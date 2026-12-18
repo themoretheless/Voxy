@@ -108,6 +108,18 @@ pub(crate) fn rendered_line_count(
     line_height: f32,
     content: &str,
 ) -> usize {
+    // Mixed-size runs carry exact per-glyph line indexes: a glyph's recorded
+    // line is its wrapped row, so no ink-geometry rounding is needed.
+    if !run.lines().is_empty() {
+        if let Some(line) = run.glyphs().iter().map(|glyph| glyph.line).max() {
+            return line as usize + 1;
+        }
+        return if content.is_empty() {
+            0
+        } else {
+            content.split('\n').count()
+        };
+    }
     let mut max_line: Option<f32> = None;
     for glyph in run.glyphs() {
         let height = glyph.region.size[1] as f32;
@@ -140,6 +152,13 @@ pub(crate) fn rendered_line_count(
 /// rows), so the height criterion is `min(rendered, max_lines) * line_height
 /// <= rect height` and never charges rows that overflow hides.
 /// Both comparisons are exact `<=` on `f32` values.
+///
+/// Mixed-size (`<size=...>`) runs take their line count from the exact
+/// per-glyph line indexes and measure block height as the sum of the run's
+/// per-line heights (each line is as tall as its largest glyph size). Best-fit
+/// candidates still scale only the base `UiText.size`; `<size>` overrides are
+/// absolute and stay unchanged in every candidate. Uniform runs keep the
+/// legacy `line_count * line_height` arithmetic bit-for-bit.
 pub(crate) fn fits(element: &UiElementSnapshot, run: &TextRun, size: f32) -> bool {
     let [_, _, width, height] = element.rect;
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
@@ -162,7 +181,19 @@ pub(crate) fn fits(element: &UiElementSnapshot, run: &TextRun, size: f32) -> boo
     if let Some(overflow) = element.text_overflow {
         line_count = line_count.min(overflow.max_lines as usize);
     }
-    (line_count as f32) * line_height <= height
+    if run.lines().is_empty() {
+        return (line_count as f32) * line_height <= height;
+    }
+    // Mixed-size lines have their own height (largest size on each line), so
+    // the block is the sum of the rendered line heights. The legacy branch
+    // above keeps `line_count * line_height` bit-for-bit.
+    let block_height: f32 = run
+        .lines()
+        .iter()
+        .take(line_count)
+        .map(|line| line.height)
+        .sum();
+    block_height.is_finite() && block_height <= height
 }
 
 /// Validates every best-fit descriptor, active or inactive, requires a

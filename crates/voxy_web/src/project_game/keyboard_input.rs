@@ -138,6 +138,30 @@ pub(crate) fn route_key(
     Ok(RoutedKey { consumed, action })
 }
 
+/// Routes one browser clipboard paste into the focused scene-UI text field.
+/// Returns whether a text field owned the paste (even when the content filter,
+/// character limit, read-only state or byte budget rejected the edit). The
+/// runtime applies content-type filtering before truncating to the remaining
+/// `character_limit` scalar budget; no host-side budget check bypasses it.
+pub(crate) fn route_paste(ui: &mut SceneUiRuntime, text: &str) -> bool {
+    if ui.text_focus().is_none() {
+        return false;
+    }
+    let _ = ui.paste_text(text);
+    true
+}
+
+/// Routes one browser IME composition commit into the focused scene-UI text
+/// field. Returns whether a text field owned the commit; the runtime enforces
+/// content-type filtering, `character_limit` truncation and `max_bytes`.
+pub(crate) fn route_ime_commit(ui: &mut SceneUiRuntime, text: &str) -> bool {
+    if ui.text_focus().is_none() {
+        return false;
+    }
+    let _ = ui.insert_text(text);
+    true
+}
+
 /// Text-field ownership for one key edge, before generic UI routing.
 /// `None` means the edge falls through (Tab traversal, browser shortcuts).
 fn route_text_key(
@@ -1568,5 +1592,163 @@ mod tests {
         );
         assert_eq!(control_kind_name(UiControlKind::TabBar), "tab_bar");
         let _snapshot: SceneUiSnapshot = extract_scene_ui(&form_scene().0, VIEWPORT, 16).unwrap();
+    }
+
+    fn limited_field(
+        kind: UiTextInputContentType,
+        text: &str,
+        max_bytes: usize,
+        character_limit: u32,
+    ) -> (SceneGraph, voxy_scene::NodeId) {
+        let mut scene = SceneGraph::new(2);
+        let field = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(field, text_input([0.05, 0.05], [0.50, 0.15], text))
+            .unwrap();
+        scene
+            .insert_component(
+                field,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes,
+                    content_type: kind,
+                    character_limit: Some(character_limit),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (scene, field)
+    }
+
+    #[test]
+    fn character_limit_truncates_web_keyboard_inserts_and_selection_replacement() {
+        let (mut scene, field) = limited_field(UiTextInputContentType::Standard, "", 8, 2);
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        let mut activation = 0;
+        assert!(press(&mut ui, &mut activation, &mut scene, key("KeyA", "a", true)).consumed);
+        assert!(press(&mut ui, &mut activation, &mut scene, key("KeyB", "b", true)).consumed);
+        assert_eq!(ui.text_value(field), Some("ab"));
+        let routed = press(&mut ui, &mut activation, &mut scene, key("KeyC", "c", true));
+        assert!(routed.consumed, "a full field still consumes the key");
+        assert_eq!(ui.text_value(field), Some("ab"), "no scalar budget left");
+
+        // Shift+ArrowLeft selects the last scalar; typing replaces it.
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                with_modifiers("ArrowLeft", "ArrowLeft", MODIFIER_SHIFT, true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_selection(field), Some((1, 2)));
+        assert!(press(&mut ui, &mut activation, &mut scene, key("KeyX", "x", true)).consumed);
+        assert_eq!(ui.text_value(field), Some("ax"));
+        assert_eq!(ui.text_selection(field), None);
+
+        // Ctrl+A frees both scalars, then multi-byte keys fill the budget.
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                with_modifiers("KeyA", "a", MODIFIER_CTRL, true)
+            )
+            .consumed
+        );
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("KeyX", "猫", true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_value(field), Some("猫"));
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("KeyY", "😊", true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_value(field), Some("猫😊"));
+        assert_eq!(ui.text_value(field).unwrap().len(), 7);
+        assert!(press(&mut ui, &mut activation, &mut scene, key("KeyC", "c", true)).consumed);
+        assert_eq!(ui.text_value(field), Some("猫😊"));
+    }
+
+    #[test]
+    fn web_paste_and_ime_commit_route_through_character_limit() {
+        let (mut scene, field) = limited_field(UiTextInputContentType::Standard, "", 8, 2);
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        // Without a focused field neither browser event is owned.
+        assert!(!route_paste(&mut ui, "x"));
+        assert!(!route_ime_commit(&mut ui, "x"));
+        assert!(ui.focus_owner(field));
+        assert!(route_paste(&mut ui, "abcde"));
+        assert_eq!(ui.text_value(field), Some("ab"));
+        assert!(route_paste(&mut ui, "z"));
+        assert_eq!(
+            ui.text_value(field),
+            Some("ab"),
+            "paste at the limit is a no-op"
+        );
+        assert!(route_ime_commit(&mut ui, "q"));
+        assert_eq!(
+            ui.text_value(field),
+            Some("ab"),
+            "IME at the limit is a no-op"
+        );
+
+        // Replacing a selection accepts the truncated multi-byte text.
+        assert!(ui.set_text_selection(field, 0, 2));
+        assert!(route_paste(&mut ui, "猫😊x"));
+        assert_eq!(ui.text_value(field), Some("猫😊"));
+        assert!(route_ime_commit(&mut ui, "q"));
+        assert_eq!(ui.text_value(field), Some("猫😊"));
+        let mut activation = 0;
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("Backspace", "Backspace", true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_value(field), Some("猫"));
+        assert!(route_ime_commit(&mut ui, "y"));
+        assert_eq!(ui.text_value(field), Some("猫y"));
+
+        // Content-type filtering runs before the limit for browser paste/IME.
+        let (integer_scene, integer) =
+            limited_field(UiTextInputContentType::IntegerNumber, "", 3, 2);
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&integer_scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(integer));
+        assert!(route_paste(&mut ui, "a1b2c3"));
+        assert_eq!(ui.text_value(integer), Some("12"));
+        assert!(route_ime_commit(&mut ui, "x9y"));
+        assert_eq!(
+            ui.text_value(integer),
+            Some("12"),
+            "the filtered digit cannot exceed the scalar limit"
+        );
+        assert_eq!(
+            integer_scene
+                .component::<UiTextInput>(integer)
+                .unwrap()
+                .unwrap()
+                .character_limit,
+            Some(2)
+        );
     }
 }

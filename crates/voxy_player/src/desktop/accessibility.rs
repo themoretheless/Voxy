@@ -3,7 +3,7 @@
 mod text;
 use accesskit::{
     Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler,
-    NodeId, Role, TreeId, TreeUpdate,
+    NodeId, Role, TextPosition, TextSelection, TreeId, TreeUpdate,
 };
 use accesskit_winit::Adapter;
 use std::{
@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 pub use text::Selection;
-use voxy_gameplay::{SceneUiRuntime, SceneUiSnapshot, UiRole};
+use voxy_gameplay::{SceneUiRuntime, SceneUiSnapshot, UiRole, UiTextInput, UiTextInputContentType};
 use voxy_scene::NodeId as Owner;
 use winit::{event::WindowEvent, event_loop::ActiveEventLoop, window::Window};
 
@@ -32,13 +32,101 @@ pub fn scroll_step(action: Action) -> Option<[f32; 2]> {
     }
 }
 
+/// The parts of a `UiTextInput` descriptor that decide whether an accessibility
+/// value replacement fits: the byte budget, the raw scalar limit and the
+/// content-type filter. Comparing it invalidates queued requests when any of
+/// them changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TextInputLimits {
+    max_bytes: usize,
+    character_limit: Option<u32>,
+    content_type: UiTextInputContentType,
+}
+
+impl TextInputLimits {
+    fn of(input: &UiTextInput) -> Self {
+        Self {
+            max_bytes: input.max_bytes,
+            character_limit: input.character_limit,
+            content_type: input.content_type,
+        }
+    }
+}
+
 struct Target {
     runs: Vec<NodeId>,
     id: NodeId,
     role: UiRole,
     binding: Option<String>,
     enabled: bool,
-    input_limit: Option<usize>,
+    input_limit: Option<TextInputLimits>,
+}
+
+impl Target {
+    /// UTF-8 byte offset into the published display value for an AccessKit
+    /// text position. One AccessKit character is one Unicode scalar.
+    fn byte_offset(&self, text: &str, position: TextPosition) -> Option<usize> {
+        let run = self.runs.iter().position(|id| *id == position.node)?;
+        if position.character_index > text::CHUNK {
+            return None;
+        }
+        let characters = run * text::CHUNK + position.character_index;
+        text.char_indices()
+            .map(|(index, _)| index)
+            .chain([text.len()])
+            .nth(characters)
+    }
+
+    fn selection_bytes(&self, text: &str, range: TextSelection) -> Option<(usize, usize)> {
+        let anchor = self.byte_offset(text, range.anchor)?;
+        let focus = self.byte_offset(text, range.focus)?;
+        Some(if anchor <= focus {
+            (anchor, focus)
+        } else {
+            (focus, anchor)
+        })
+    }
+
+    /// Accepted text for an accessibility value replacement, or `None` when
+    /// the edit cannot fit the descriptor. This mirrors the runtime's
+    /// content-type filter followed by the scalar `character_limit` clamp and
+    /// the raw UTF-8 `max_bytes` budget, using the published value and
+    /// selection to find the replaced range. Password values are masked in
+    /// the tree, but the mask is one byte per raw scalar, so the range still
+    /// yields the exact scalar budget; the runtime enforces the final raw byte
+    /// budget for that case.
+    fn accepted_value(
+        &self,
+        node: &accesskit::Node,
+        action: Action,
+        value: &str,
+    ) -> Option<String> {
+        let limits = self.input_limit?;
+        if value.chars().any(char::is_control) {
+            return None;
+        }
+        let current = node.value().unwrap_or_default();
+        let range = if action == Action::SetValue {
+            (0, current.len())
+        } else {
+            node.text_selection()
+                .and_then(|selection| self.selection_bytes(current, *selection))
+                .unwrap_or((current.len(), current.len()))
+        };
+        let accepted =
+            limits
+                .content_type
+                .accept_insert(limits.character_limit, current, range, value);
+        let result_bytes = if limits.content_type == UiTextInputContentType::Password {
+            accepted.len()
+        } else {
+            current
+                .len()
+                .saturating_sub(range.1 - range.0)
+                .saturating_add(accepted.len())
+        };
+        (result_bytes <= limits.max_bytes).then_some(accepted)
+    }
 }
 
 /// Resolved against the same on-screen control both at enqueue and dispatch.
@@ -84,7 +172,7 @@ impl State {
             let (element, role) = visible.next().expect("one owner per accessible element");
             let owner = element.owner;
             let binding = &element.descriptor.action;
-            let input_limit = element.text_input.as_ref().map(|input| input.max_bytes);
+            let input_limit = element.text_input.as_ref().map(TextInputLimits::of);
             let mut target = self
                 .targets
                 .remove(&owner)
@@ -171,9 +259,7 @@ impl State {
         match (&request.data, request.action) {
             (Some(ActionData::Value(text)), Action::ReplaceSelectedText | Action::SetValue)
                 if target.role == UiRole::TextInput
-                    && text.len() <= target.input_limit?
-                    && text.len() <= MAX_TEXT_BYTES
-                    && !text.chars().any(char::is_control) => {}
+                    && target.accepted_value(node, request.action, text).is_some() => {}
             (Some(ActionData::NumericValue(number)), Action::SetValue)
                 if target.role == UiRole::Slider && (*number as f32).is_finite() => {}
             (Some(ActionData::SetScrollOffset(point)), Action::SetScrollOffset)
@@ -208,6 +294,29 @@ impl State {
         } else {
             None
         };
+        let mut request = request;
+        if target.role == UiRole::TextInput
+            && matches!(
+                request.action,
+                Action::ReplaceSelectedText | Action::SetValue
+            )
+            && let Some(ActionData::Value(text)) = &request.data
+            && let Some(accepted) = target.accepted_value(node, request.action, text)
+        {
+            if accepted.is_empty() {
+                // Normal-size rejected-only/zero-budget values stay queued and
+                // become the runtime's usual silent no-op. Only an oversized
+                // payload is dropped so the bounded queue never retains it.
+                if !text.is_empty() && text.len() > MAX_TEXT_BYTES {
+                    return;
+                }
+            } else if text.len() > MAX_TEXT_BYTES {
+                // Keep the bounded queue guarantee while letting a character
+                // limit or content filter shrink an oversized payload to the
+                // exact text the runtime would accept.
+                request.data = Some(ActionData::Value(accepted.into_boxed_str()));
+            }
+        }
         self.pending.push_back((request, selection));
     }
 

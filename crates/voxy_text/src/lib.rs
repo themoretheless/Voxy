@@ -2,8 +2,8 @@
 mod run;
 pub use run::{
     EditableLine, PlacedGlyph, PlacedGlyphCheckpoint, RunOptions, TextFont, TextFontCheckpoint,
-    TextRun, TextRunCheckpoint, TextSpacing, bidi_visual_runs, knuth_plass_line_badness,
-    paragraph_line_height,
+    TextLineMetric, TextLineMetricCheckpoint, TextRun, TextRunCheckpoint, TextSpacing,
+    bidi_visual_runs, knuth_plass_line_badness, paragraph_line_height,
 };
 mod shape;
 pub use shape::{RunDirection, ShapeFont, ShapedGlyph};

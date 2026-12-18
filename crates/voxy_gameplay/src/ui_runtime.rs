@@ -4958,6 +4958,7 @@ mod text_input_runtime_tests {
                     read_only,
                     placeholder_color: [0.25, 0.5, 0.75, 0.5],
                     content_type: crate::UiTextInputContentType::Standard,
+                    character_limit: None,
                 },
             )
             .unwrap();

@@ -5,7 +5,7 @@ use voxy_gameplay::SceneUiRuntime;
 
 // Word start offsets in AccessKit are bytes indexing the character-length array.
 // Split long inputs without truncating text, words or a multibyte code point.
-const CHUNK: usize = u8::MAX as usize;
+pub(super) const CHUNK: usize = u8::MAX as usize;
 
 pub(super) fn allocate(next: &mut u64) -> NodeId {
     *next = next.checked_add(1).expect("exhausted platform node IDs");
@@ -51,20 +51,9 @@ impl Target {
     }
 
     pub(super) fn selection(&self, text: &str, range: TextSelection) -> Option<Selection> {
-        let offset = |position: TextPosition| {
-            let run = self.runs.iter().position(|id| *id == position.node)?;
-            if position.character_index > CHUNK {
-                return None;
-            }
-            let characters = run * CHUNK + position.character_index;
-            text.char_indices()
-                .map(|(i, _)| i)
-                .chain([text.len()])
-                .nth(characters)
-        };
         Some(Selection {
-            anchor: offset(range.anchor)?,
-            focus: offset(range.focus)?,
+            anchor: self.byte_offset(text, range.anchor)?,
+            focus: self.byte_offset(text, range.focus)?,
             text: text.into(),
         })
     }

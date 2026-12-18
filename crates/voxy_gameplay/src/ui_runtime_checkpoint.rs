@@ -374,6 +374,9 @@ impl SceneUiCheckpoint {
                 }
                 let mut input = voxy_ui::TextInput::new(descriptor.max_bytes);
                 input
+                    .set_character_limit(descriptor.character_limit.map(|limit| limit as usize))
+                    .map_err(|error| error.to_string())?;
+                input
                     .set_text(
                         saved
                             .text

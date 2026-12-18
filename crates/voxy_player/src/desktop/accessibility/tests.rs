@@ -1,5 +1,5 @@
 use super::*;
-use voxy_gameplay::{UiElement, UiText, UiTextInput, extract_scene_ui};
+use voxy_gameplay::{UiElement, UiText, UiTextInput, UiTextInputContentType, extract_scene_ui};
 use voxy_scene::{SceneGraph, Transform};
 
 fn pair() -> SceneUiSnapshot {
@@ -34,6 +34,59 @@ fn click(id: NodeId) -> ActionRequest {
         target_tree: TreeId::ROOT,
         target_node: id,
         data: None,
+    }
+}
+
+fn limited_input(
+    kind: UiTextInputContentType,
+    text: &str,
+    max_bytes: usize,
+    character_limit: Option<u32>,
+) -> (SceneGraph, voxy_scene::NodeId, SceneUiRuntime) {
+    let mut scene = SceneGraph::new(1);
+    let owner = scene.spawn(None, Transform::default()).unwrap();
+    scene
+        .insert_component(
+            owner,
+            UiElement {
+                origin: [0.; 2],
+                size: [1.; 2],
+                color: [1.; 4],
+                layer: 0,
+                enabled: true,
+                action: None,
+                text: Some(UiText {
+                    font: "interface".into(),
+                    content: text.into(),
+                    size: 16.,
+                    color: [1.; 4],
+                }),
+            },
+        )
+        .unwrap();
+    scene
+        .insert_component(
+            owner,
+            UiTextInput {
+                text: text.into(),
+                max_bytes,
+                content_type: kind,
+                character_limit,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut ui = SceneUiRuntime::new(1);
+    ui.refresh(&scene, [320., 200.]).unwrap();
+    ui.focus_text(Some(owner));
+    (scene, owner, ui)
+}
+
+fn value_request(id: NodeId, action: Action, text: &str) -> ActionRequest {
+    ActionRequest {
+        action,
+        data: Some(ActionData::Value(text.into())),
+        ..click(id)
     }
 }
 
@@ -339,4 +392,148 @@ fn password_accessibility_value_is_masked_and_selection_maps_back_to_raw_bytes()
     assert_eq!(ui.text_cursor(owner), Some(4));
     assert_eq!(ui.copy_text().as_deref(), Some("a猫"));
     assert_eq!(ui.text_value(owner), Some("a猫b"));
+}
+
+#[test]
+fn character_limit_truncates_accessibility_values_before_the_byte_gate() {
+    let (_scene, owner, mut ui) = limited_input(UiTextInputContentType::Standard, "", 4, Some(2));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+
+    // Raw "abcde" is over max_bytes=4, but the scalar-clamped accepted text
+    // "ab" fits: the pre-dispatch gate must admit it instead of dropping it.
+    state.enqueue(value_request(id, Action::SetValue, "abcde"));
+    let actions = state.take_actions();
+    assert_eq!(actions.len(), 1);
+    let Some(ActionData::Value(text)) = &actions[0].request.data else {
+        panic!("SetValue request must carry its text");
+    };
+    assert_eq!(text.as_ref(), "abcde");
+    ui.replace_text(owner, text).unwrap();
+    assert_eq!(ui.text_value(owner), Some("ab"));
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+
+    // Two multibyte scalars fit max_bytes=4; three do not even after the clamp.
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "猫a"));
+    let actions = state.take_actions();
+    assert_eq!(actions.len(), 1);
+    let Some(ActionData::Value(text)) = &actions[0].request.data else {
+        panic!("SetValue request must carry its text");
+    };
+    ui.replace_text(owner, text).unwrap();
+    assert_eq!(ui.text_value(owner), Some("猫a"));
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "猫猫猫"));
+    assert!(
+        state.take_actions().is_empty(),
+        "clamped 猫猫 is six bytes and still over max_bytes=4"
+    );
+
+    // Content-type filtering runs before the scalar limit too: "a1b2c3" is six
+    // bytes but the integer field's accepted "12" fits max_bytes=3.
+    let (_scene, owner, mut ui) =
+        limited_input(UiTextInputContentType::IntegerNumber, "", 3, Some(2));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "a1b2c3"));
+    let actions = state.take_actions();
+    assert_eq!(actions.len(), 1);
+    let Some(ActionData::Value(text)) = &actions[0].request.data else {
+        panic!("SetValue request must carry its text");
+    };
+    ui.replace_text(owner, text).unwrap();
+    assert_eq!(ui.text_value(owner), Some("12"));
+
+    // ReplaceSelectedText uses the published selection to compute the scalar
+    // budget: "abcd" with "ab" selected and limit 4 accepts only "WX".
+    let (_scene, owner, mut ui) =
+        limited_input(UiTextInputContentType::Standard, "abcd", 4, Some(4));
+    assert!(ui.set_text_selection(owner, 0, 2));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::ReplaceSelectedText, "WXYZ"));
+    let actions = state.take_actions();
+    assert_eq!(actions.len(), 1);
+    let Some(ActionData::Value(text)) = &actions[0].request.data else {
+        panic!("ReplaceSelectedText request must carry its text");
+    };
+    ui.replace_selected_text(owner, text).unwrap();
+    assert_eq!(ui.text_value(owner), Some("WXcd"));
+
+    // An oversized payload shrunk by the scalar limit is queued as the
+    // accepted text, so the bounded pending queue never retains the full raw
+    // input.
+    let (_scene, owner, mut ui) = limited_input(UiTextInputContentType::Standard, "", 4, Some(2));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, &"a".repeat(5000)));
+    let actions = state.take_actions();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(
+        actions[0].request.data,
+        Some(ActionData::Value("aa".into())),
+        "the queued payload is clamped to the accepted scalars"
+    );
+    let Some(ActionData::Value(text)) = &actions[0].request.data else {
+        panic!("SetValue request must carry its text");
+    };
+    ui.replace_text(owner, text).unwrap();
+    assert_eq!(ui.text_value(owner), Some("aa"));
+
+    // A normal-size rejected-only value still reaches the host so the runtime
+    // can take its silent no-op path.
+    let (_scene, owner, mut ui) =
+        limited_input(UiTextInputContentType::IntegerNumber, "", 8, Some(4));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "abc"));
+    let actions = state.take_actions();
+    assert_eq!(actions.len(), 1);
+    let Some(ActionData::Value(text)) = &actions[0].request.data else {
+        panic!("SetValue request must carry its text");
+    };
+    assert!(ui.replace_text(owner, text).unwrap().is_none());
+    assert_eq!(ui.text_value(owner), Some(""));
+}
+
+#[test]
+fn character_limit_changes_invalidate_queued_accessibility_values() {
+    let (_scene, owner, ui) = limited_input(UiTextInputContentType::Standard, "", 16, Some(5));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "abc"));
+    assert_eq!(state.pending.len(), 1);
+    let mut snapshot = ui.snapshot().unwrap().clone();
+    snapshot.elements[0]
+        .text_input
+        .as_mut()
+        .unwrap()
+        .character_limit = Some(2);
+    state.update_with_runtime(Some(&ui), &snapshot, Some(owner), None);
+    assert!(
+        state.take_actions().is_empty(),
+        "a character_limit change must invalidate queued value replacements"
+    );
+
+    // The same happens for content_type changes.
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "abc"));
+    assert_eq!(state.pending.len(), 1);
+    let mut snapshot = ui.snapshot().unwrap().clone();
+    snapshot.elements[0]
+        .text_input
+        .as_mut()
+        .unwrap()
+        .content_type = UiTextInputContentType::IntegerNumber;
+    state.update_with_runtime(Some(&ui), &snapshot, Some(owner), None);
+    assert!(state.take_actions().is_empty());
 }

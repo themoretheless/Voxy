@@ -8,6 +8,9 @@ pub struct TextRunCheckpoint {
     pub atlas: crate::GlyphAtlasCheckpoint,
     pub glyphs: Vec<PlacedGlyphCheckpoint>,
     pub advance: [u32; 2],
+    /// Per-line metrics of a mixed-size run. Empty for uniform runs (their
+    /// geometry is recovered from glyph positions exactly as before).
+    pub lines: Vec<TextLineMetricCheckpoint>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlacedGlyphCheckpoint {
@@ -15,6 +18,15 @@ pub struct PlacedGlyphCheckpoint {
     pub region_origin: [usize; 2],
     pub region_size: [usize; 2],
     pub cluster: u32,
+    /// Zero-based line index for a mixed-size run, `None` for uniform runs.
+    pub line: Option<u32>,
+}
+/// Bit-exact per-line metrics of a mixed-size run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextLineMetricCheckpoint {
+    pub baseline: u32,
+    pub size: u32,
+    pub height: u32,
 }
 impl TextRun {
     pub fn checkpoint(&self) -> TextRunCheckpoint {
@@ -23,7 +35,9 @@ impl TextRun {
             glyphs,
             advance,
             spans: _,
+            lines,
         } = self;
+        let mixed = !lines.is_empty();
         TextRunCheckpoint {
             version: 1,
             atlas: atlas.checkpoint(),
@@ -35,13 +49,23 @@ impl TextRun {
                         region: GlyphRegion { origin, size },
                         origin: position,
                         cluster,
+                        line,
                     } = glyph;
                     PlacedGlyphCheckpoint {
                         origin: position.map(f32::to_bits),
                         region_origin: *origin,
                         region_size: *size,
                         cluster: *cluster,
+                        line: mixed.then_some(*line),
                     }
+                })
+                .collect(),
+            lines: lines
+                .iter()
+                .map(|line| TextLineMetricCheckpoint {
+                    baseline: line.baseline.to_bits(),
+                    size: line.size.to_bits(),
+                    height: line.height.to_bits(),
                 })
                 .collect(),
         }
@@ -61,6 +85,32 @@ impl TextRunCheckpoint {
         {
             return Err(TextError::InvalidSize);
         }
+        if self.lines.len() > 64 {
+            return Err(TextError::Capacity);
+        }
+        let lines = self
+            .lines
+            .iter()
+            .map(|line| {
+                let baseline = f32::from_bits(line.baseline);
+                let size = f32::from_bits(line.size);
+                let height = f32::from_bits(line.height);
+                if !baseline.is_finite()
+                    || !size.is_finite()
+                    || size <= 0.0
+                    || !height.is_finite()
+                    || height <= 0.0
+                {
+                    return Err(TextError::InvalidSize);
+                }
+                Ok(TextLineMetric {
+                    baseline,
+                    size,
+                    height,
+                })
+            })
+            .collect::<Result<Vec<_>, TextError>>()?;
+        let mixed = !lines.is_empty();
         let atlas = self.atlas.prepare(max_pixels, max_glyphs)?;
         let dimensions = atlas.dimensions();
         let mut regions = std::collections::BTreeSet::new();
@@ -80,6 +130,11 @@ impl TextRunCheckpoint {
                 {
                     return Err(TextError::InvalidBitmap);
                 }
+                let line = match (glyph.line, mixed) {
+                    (Some(line), true) if (line as usize) < lines.len() => line,
+                    (None, false) => 0,
+                    _ => return Err(TextError::InvalidSize),
+                };
                 regions.insert((glyph.region_origin, glyph.region_size));
                 Ok(PlacedGlyph {
                     origin,
@@ -88,6 +143,7 @@ impl TextRunCheckpoint {
                         size: glyph.region_size,
                     },
                     cluster: glyph.cluster,
+                    line,
                 })
             })
             .collect::<Result<Vec<_>, TextError>>()?;
@@ -102,6 +158,7 @@ impl TextRunCheckpoint {
             // shaped pen spans (including omitted spaces) fall back to the
             // documented neighbouring-edge approximation.
             spans: Vec::new(),
+            lines,
         })
     }
 }

@@ -41,10 +41,14 @@ pub struct PreparedUiText {
     /// Authored descriptor text; `source.size` stays the authored `UiText.size`
     /// even when best fit picked another size.
     pub source: UiText,
-    /// Effective font size used to shape `run`: the chosen `UiTextBestFit`
-    /// candidate when the element carries `game.ui-text-best-fit.v1`, otherwise
-    /// the authored `source.size`. Hosts that derive metrics from the font size
-    /// (for example rich-text decoration baselines) must use this value.
+    /// Effective base font size used to shape `run`: the chosen
+    /// `UiTextBestFit` candidate when the element carries
+    /// `game.ui-text-best-fit.v1`, otherwise the authored `source.size`. Hosts
+    /// that derive metrics from the font size (for example rich-text
+    /// decoration baselines) must use this value. For a mixed-size rich-text
+    /// label this is the base candidate size; bytes covered by a
+    /// `UiRichTextSpan::font_size` override use that absolute size instead
+    /// (`UiElementSnapshot::main_text_glyph_size`).
     pub font_size: f32,
     /// Number of rendered rows in `run`: `0` for empty text, otherwise the
     /// line count after optional `game.ui-text-overflow.v1` clipping. A
@@ -229,7 +233,7 @@ fn prepare<'a>(
         // applies to static labels and display-only placeholders.
         let overflow = crate::ui_scene::label_max_lines(element).and(element.text_overflow);
         let max_width = clip[2].max(1.0);
-        let cache_key = |size: f32| {
+        let cache_key = |size: f32, sizes: Option<&[f32]>| {
             (
                 text.font.as_str(),
                 text.content.as_str(),
@@ -245,6 +249,10 @@ fn prepare<'a>(
                     )
                 }),
                 overflow.map(|overflow| (overflow.max_lines, overflow.ellipsis)),
+                // `<size>` overrides change glyph geometry without changing the
+                // stripped text, so the per-byte size vector is part of the
+                // cache key. Legacy labels pass `None` exactly as before.
+                sizes.map(|sizes| sizes.iter().map(|size| size.to_bits()).collect::<Vec<_>>()),
             )
         };
         // Without best fit there is exactly one candidate: the authored size.
@@ -256,7 +264,8 @@ fn prepare<'a>(
             .map_or_else(|| vec![text.size], |best_fit| best_fit.candidate_sizes());
         let mut chosen = None;
         for (index, size) in candidates.iter().copied().enumerate() {
-            let key = cache_key(size);
+            let sizes = mixed_size_overrides(element, size);
+            let key = cache_key(size, sizes.as_deref());
             if let Some(shaped) = cache.get(&key) {
                 if element.text_best_fit.is_none()
                     || index + 1 == candidates.len()
@@ -268,7 +277,16 @@ fn prepare<'a>(
                 continue;
             }
             let shaped = Arc::new(shape_prepared_run(
-                text, size, caret, primary, max_glyphs, fallbacks, max_width, spacing, overflow,
+                text,
+                size,
+                caret,
+                primary,
+                max_glyphs,
+                fallbacks,
+                max_width,
+                spacing,
+                overflow,
+                sizes.as_deref(),
             )?);
             if element.text_best_fit.is_none()
                 || index + 1 == candidates.len()
@@ -353,6 +371,34 @@ fn shaped_from_run(
     }
 }
 
+/// Per-byte font sizes for one rich-text candidate, or `None` when no
+/// `<size>` span differs from the candidate base size (the legacy single-size
+/// path then runs bit-for-bit unchanged).
+///
+/// Bytes outside every `<size>` span use `base` (the candidate `UiText.size`,
+/// including a `UiTextBestFit` candidate); `<size>` spans are absolute and are
+/// copied unchanged into every candidate. The returned vector always has
+/// `descriptor.text.content.len()` entries.
+fn mixed_size_overrides(element: &crate::UiElementSnapshot, base: f32) -> Option<Vec<f32>> {
+    let text = element.descriptor.text.as_ref()?;
+    let spans = element.rich_text.as_deref()?;
+    if !spans.iter().any(|span| span.font_size.is_some()) {
+        return None;
+    }
+    let mut sizes = vec![base; text.content.len()];
+    for span in spans {
+        if let Some(size) = span.font_size {
+            for slot in &mut sizes[span.start..span.end] {
+                *slot = size;
+            }
+        }
+    }
+    sizes
+        .iter()
+        .any(|size| size.to_bits() != base.to_bits())
+        .then_some(sizes)
+}
+
 /// Shapes one candidate label or editable field at `size` with the same
 /// spacing, fallback and width limits as the chosen run.
 #[expect(
@@ -369,9 +415,18 @@ fn shape_prepared_run(
     max_width: f32,
     spacing: TextSpacing,
     overflow: Option<UiTextOverflow>,
+    sizes: Option<&[f32]>,
 ) -> Result<ShapedUiRun, GameplayError> {
     let options = ui_run_options(size, max_glyphs);
     let line_height = spacing.line_height(size);
+    if let Some(sizes) = sizes {
+        if caret.is_some() {
+            return Err("UI field: rich text size layout is label-only".into());
+        }
+        return prepare_label_sized_with_overflow(
+            text, size, primary, options, fallbacks, max_width, spacing, overflow, sizes,
+        );
+    }
     if let Some(cursor) = caret {
         let run = primary
             .prepare_editable_with_spacing(
@@ -534,6 +589,153 @@ fn prepare_label_with_overflow(
     )
 }
 
+/// Mixed-size (`<size=...>`) label shaping: the legacy overflow rules with
+/// per-byte font sizes. `sizes.len() == text.content.len()`, absolute span
+/// sizes stay fixed while untagged bytes follow the candidate `size`.
+///
+/// Definition of the layout choices:
+/// - a same-size range is shaped as one face run; per-glyph fallback applies
+///   on the un-wrapped single-line path exactly like the legacy fast path;
+/// - wrapped paragraphs use the block face's bidi layout (so RTL mixed-size
+///   text is never shaped as LTR); a mixed-size single line that contains RTL
+///   also goes through this paragraph path instead of the LTR fast path;
+/// - baselines/line heights come from `voxy_text`'s mixed-size metrics: block
+///   top = label top, line height = max(1.0, line_max_size * 1.2) * line_spacing,
+///   baseline = line top + line_max_size;
+/// - overflow/ellipsis clipping and best fit measure the same sized runs; the
+///   appended `…` uses the candidate base `size`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sized label shaping shares the per-element font, width, spacing and overflow context"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "mirrors prepare_label_with_overflow's single-line, wrapped and overflow branches"
+)]
+fn prepare_label_sized_with_overflow(
+    text: &UiText,
+    size: f32,
+    primary: &TextFont,
+    options: RunOptions,
+    fallbacks: &[&TextFont],
+    max_width: f32,
+    spacing: TextSpacing,
+    overflow: Option<UiTextOverflow>,
+    sizes: &[f32],
+) -> Result<ShapedUiRun, GameplayError> {
+    let baseline = [0.0, size];
+    let line_height = spacing.line_height(size);
+    let block_font = if primary.supports_text(&text.content) {
+        primary
+    } else {
+        fallbacks
+            .iter()
+            .find(|fallback| fallback.supports_text(&text.content))
+            .copied()
+            .unwrap_or(primary)
+    };
+    // Mixed-size single-line fast path: only when the text has no newline and
+    // no RTL (a same-size LTR fallback run would reorder bidi text). It
+    // preserves literal whitespace like the legacy fast path.
+    if !text.content.contains('\n') && !TextFont::contains_rtl(&text.content) {
+        let run = primary
+            .prepare_sized_fallback_with_spacing(
+                &text.content,
+                baseline,
+                options,
+                sizes,
+                fallbacks,
+                64,
+                spacing,
+            )
+            .map_err(|error| format!("UI text: {error}"))?;
+        if run.advance()[0] <= max_width {
+            return Ok(shaped_from_run(
+                run,
+                text.content.clone(),
+                false,
+                size,
+                line_height,
+            ));
+        }
+    }
+    let Some(overflow) = overflow else {
+        let run = block_font
+            .prepare_sized_paragraph_with_spacing(
+                &text.content,
+                baseline,
+                options,
+                sizes,
+                max_width,
+                16,
+                spacing,
+            )
+            .map_err(|error| format!("UI text: {error}"))?;
+        return Ok(shaped_from_run(
+            run,
+            text.content.clone(),
+            false,
+            size,
+            line_height,
+        ));
+    };
+    let cap = overflow.max_lines as usize;
+    match block_font.prepare_sized_paragraph_with_spacing(
+        &text.content,
+        baseline,
+        options,
+        sizes,
+        max_width,
+        cap,
+        spacing,
+    ) {
+        Ok(run) if run.advance()[0] <= max_width || !overflow.ellipsis => {
+            return Ok(shaped_from_run(
+                run,
+                text.content.clone(),
+                false,
+                size,
+                line_height,
+            ));
+        }
+        Ok(_) => {}
+        Err(voxy_text::TextError::Capacity) => {}
+        Err(error) => return Err(format!("UI text: {error}").into()),
+    }
+    if overflow.ellipsis {
+        let mut fonts: Vec<&TextFont> = vec![block_font, primary];
+        fonts.extend(fallbacks.iter().copied());
+        if let Some(ellipsis_font) = fonts
+            .into_iter()
+            .find(|font| font.supports_text(&text.content) && font.has_glyph(UI_TEXT_ELLIPSIS))
+        {
+            return clip_label_with_ellipsis_sized(
+                text,
+                size,
+                ellipsis_font,
+                options,
+                max_width,
+                spacing,
+                cap,
+                line_height,
+                sizes,
+            );
+        }
+        // No available face covers U+2026: fall back to plain line clipping.
+    }
+    clip_label_lines_sized(
+        text,
+        size,
+        block_font,
+        options,
+        max_width,
+        spacing,
+        cap,
+        line_height,
+        sizes,
+    )
+}
+
 /// All char boundaries of `text`, including `0` and `text.len()`.
 fn char_boundaries(text: &str) -> Vec<usize> {
     text.char_indices()
@@ -629,6 +831,137 @@ fn clip_label_with_ellipsis(
         ellipsis.push(UI_TEXT_ELLIPSIS);
         let run = ellipsis_font
             .prepare_paragraph_with_spacing(&ellipsis, baseline, options, max_width, cap, spacing)
+            .map_err(|error| format!("UI text: {error}"))?;
+        return Ok(shaped_from_run(run, ellipsis, true, size, line_height));
+    };
+    let mut visible_text = text.content[..boundary].trim_end().to_string();
+    visible_text.push(UI_TEXT_ELLIPSIS);
+    Ok(shaped_from_run(run, visible_text, true, size, line_height))
+}
+
+/// Mixed-size line clipping: the longest UTF-8 prefix whose sized wrapped
+/// layout fits `cap` rows. Prefix sizes are the leading slice of `sizes`;
+/// trailing whitespace trimmed from the prefix is dropped from that slice too.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sized clipping reuses the label font, width, spacing and line height context"
+)]
+fn clip_label_lines_sized(
+    text: &UiText,
+    size: f32,
+    block_font: &TextFont,
+    options: RunOptions,
+    max_width: f32,
+    spacing: TextSpacing,
+    cap: usize,
+    line_height: f32,
+    sizes: &[f32],
+) -> Result<ShapedUiRun, GameplayError> {
+    let baseline = [0.0, size];
+    let boundaries = char_boundaries(&text.content);
+    let mut low = 0_usize;
+    let mut high = boundaries.len();
+    let mut best: Option<(usize, TextRun)> = None;
+    while low < high {
+        let middle = usize::midpoint(low, high);
+        let boundary = boundaries[middle];
+        let prefix = text.content[..boundary].trim_end();
+        match block_font.prepare_sized_paragraph_with_spacing(
+            prefix,
+            baseline,
+            options,
+            &sizes[..prefix.len()],
+            max_width,
+            cap,
+            spacing,
+        ) {
+            Ok(run) => {
+                best = Some((boundary, run));
+                low = middle + 1;
+            }
+            Err(voxy_text::TextError::Capacity) => high = middle,
+            Err(error) => return Err(format!("UI text: {error}").into()),
+        }
+    }
+    let (boundary, run) = best.ok_or("UI text overflow prefix")?;
+    let visible_text = text.content[..boundary].trim_end().to_string();
+    Ok(shaped_from_run(run, visible_text, true, size, line_height))
+}
+
+/// Mixed-size ellipsis clipping: the longest UTF-8 prefix such that
+/// `prefix + '…'` (the `…` at the candidate base size) wraps within `cap` rows
+/// and its widest line fits `max_width`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sized ellipsis clipping reuses the label font, width, spacing and line height context"
+)]
+fn clip_label_with_ellipsis_sized(
+    text: &UiText,
+    size: f32,
+    ellipsis_font: &TextFont,
+    options: RunOptions,
+    max_width: f32,
+    spacing: TextSpacing,
+    cap: usize,
+    line_height: f32,
+    sizes: &[f32],
+) -> Result<ShapedUiRun, GameplayError> {
+    let baseline = [0.0, size];
+    let boundaries = char_boundaries(&text.content);
+    let mut low = 0_usize;
+    let mut high = boundaries.len();
+    let mut best: Option<(usize, TextRun)> = None;
+    while low < high {
+        let middle = usize::midpoint(low, high);
+        let boundary = boundaries[middle];
+        let prefix = text.content[..boundary].trim_end();
+        let mut candidate = String::with_capacity(prefix.len() + UI_TEXT_ELLIPSIS.len_utf8());
+        candidate.push_str(prefix);
+        candidate.push(UI_TEXT_ELLIPSIS);
+        // The appended `…` takes the same size the glyph-to-span lookup will
+        // report for its cluster (`main_text_glyph_size`): a `<size>` span
+        // covering the ellipsis byte wins, otherwise the candidate base size.
+        // Decorations therefore stay consistent with the rasterized glyph.
+        let ellipsis_size = sizes.get(prefix.len()).copied().unwrap_or(size);
+        let mut candidate_sizes = Vec::with_capacity(candidate.len());
+        candidate_sizes.extend_from_slice(&sizes[..prefix.len()]);
+        candidate_sizes.extend(std::iter::repeat_n(
+            ellipsis_size,
+            UI_TEXT_ELLIPSIS.len_utf8(),
+        ));
+        match ellipsis_font.prepare_sized_paragraph_with_spacing(
+            &candidate,
+            baseline,
+            options,
+            &candidate_sizes,
+            max_width,
+            cap,
+            spacing,
+        ) {
+            Ok(run) if run.advance()[0] <= max_width => {
+                best = Some((boundary, run));
+                low = middle + 1;
+            }
+            Ok(_) | Err(voxy_text::TextError::Capacity) => high = middle,
+            Err(error) => return Err(format!("UI text: {error}").into()),
+        }
+    }
+    let Some((boundary, run)) = best else {
+        // Even `…` alone is wider than the clip: emit it as a best effort.
+        let mut ellipsis = String::new();
+        ellipsis.push(UI_TEXT_ELLIPSIS);
+        let ellipsis_size = sizes.first().copied().unwrap_or(size);
+        let ellipsis_sizes = vec![ellipsis_size; UI_TEXT_ELLIPSIS.len_utf8()];
+        let run = ellipsis_font
+            .prepare_sized_paragraph_with_spacing(
+                &ellipsis,
+                baseline,
+                options,
+                &ellipsis_sizes,
+                max_width,
+                cap,
+                spacing,
+            )
             .map_err(|error| format!("UI text: {error}"))?;
         return Ok(shaped_from_run(run, ellipsis, true, size, line_height));
     };
@@ -2564,6 +2897,74 @@ mod tests {
     }
 
     #[test]
+    fn ui_text_overflow_size_spans_clip_and_ellipsize_the_visible_rows() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping sized rich-text overflow test: no Unicode system font");
+            return;
+        };
+        let markup = "<u><size=30>one two three</size> four five six seven eight</u>";
+        let plain = "one two three four five six seven eight";
+        let mut scene = overflow_scene_px(
+            markup,
+            120.0,
+            1000.0,
+            20.0,
+            None,
+            Some(UiTextOverflow {
+                max_lines: 2,
+                ellipsis: true,
+            }),
+        );
+        let owner = scene.nodes().next().unwrap().0;
+        scene.insert_component(owner, crate::UiRichText {}).unwrap();
+        let snapshot = extract_scene_ui(&scene, [1000.0; 2], 8).unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            plain
+        );
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        assert!(label.truncated);
+        assert_eq!(label.line_count, 2);
+        assert!(label.visible_text.ends_with(UI_TEXT_ELLIPSIS));
+        assert!(label.visible_text.len() < plain.len());
+        assert_eq!(label.run.lines().len(), 2);
+        assert_eq!(label.run.lines()[0].size.to_bits(), 30.0_f32.to_bits());
+        for glyph in label.run.glyphs() {
+            assert!((glyph.line as usize) < label.run.lines().len());
+            assert!((glyph.cluster as usize) < label.visible_text.len());
+        }
+        // Decorations follow only the visible sized rows.
+        let decorations = snapshot.elements[0].rich_text_decorations(label);
+        let underline_rows: std::collections::BTreeSet<u32> = decorations
+            .iter()
+            .filter(|decoration| decoration.kind == crate::UiRichTextDecorationKind::Underline)
+            .map(|decoration| decoration.rect[1].to_bits())
+            .collect();
+        // A mixed-size last row can split its underline into one quad per
+        // size (different y/thickness), so at least one quad per visible row.
+        assert!(underline_rows.len() >= 2);
+        assert!(decorations.iter().all(|decoration| {
+            decoration.rect[1] + decoration.rect[3] <= label.clip[1] + label.clip[3] + 0.01
+        }));
+        // A 30 px span on the first row drives its larger underline thickness.
+        let big = decorations
+            .iter()
+            .find(|decoration| decoration.kind == crate::UiRichTextDecorationKind::Underline)
+            .unwrap();
+        assert!(
+            (big.rect[3] - crate::ui_rich_text_thickness(30.0)).abs() < 1e-4,
+            "first underline thickness {} must use the 30 px size",
+            big.rect[3]
+        );
+    }
+
+    #[test]
     fn invalid_snapshot_text_overflow_is_rejected_and_textless_is_a_noop() {
         let Some(font) = spacing_font() else {
             eprintln!("skipping UI overflow validation test: no Unicode system font");
@@ -2615,6 +3016,84 @@ mod tests {
             prepare_ui_text(&snapshot, |_| Some(&font))
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn ui_text_overflow_ellipsis_size_follows_the_covering_size_span() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping sized ellipsis test: no Unicode system font");
+            return;
+        };
+        let markup = "<u><size=30>one two three four five six seven eight</size></u>";
+        let mut scene = overflow_scene_px(
+            markup,
+            120.0,
+            1000.0,
+            20.0,
+            None,
+            Some(UiTextOverflow {
+                max_lines: 2,
+                ellipsis: true,
+            }),
+        );
+        let owner = scene.nodes().next().unwrap().0;
+        scene.insert_component(owner, crate::UiRichText {}).unwrap();
+        let snapshot = extract_scene_ui(&scene, [1000.0; 2], 8).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        assert!(label.truncated);
+        assert!(label.visible_text.ends_with(UI_TEXT_ELLIPSIS));
+        let ellipsis_cluster = label.visible_text.len() - UI_TEXT_ELLIPSIS.len_utf8();
+        let ellipsis = label
+            .run
+            .glyphs()
+            .iter()
+            .find(|glyph| glyph.cluster as usize == ellipsis_cluster)
+            .expect("ellipsis glyph");
+        assert_eq!(
+            snapshot.elements[0].main_text_glyph_size(ellipsis_cluster),
+            Some(30.0)
+        );
+        // The rasterized ellipsis follows the span that covers its cluster,
+        // not the base candidate 20, so glyph geometry and span lookups agree.
+        let options = RunOptions {
+            size: 20.0,
+            direction: voxy_text::RunDirection::Guess,
+            max_text_bytes: 4096,
+            max_glyphs: 1024,
+            atlas_size: [512, 256],
+            max_atlas_pixels: 512 * 256,
+        };
+        let mut ellipsis_text = String::new();
+        ellipsis_text.push(UI_TEXT_ELLIPSIS);
+        let ellipsis_size_at = |size: f32| {
+            let mut options = options;
+            options.size = size;
+            font.prepare(&ellipsis_text, [0.0, size], options)
+                .unwrap()
+                .glyphs()[0]
+                .region
+                .size
+        };
+        assert_eq!(ellipsis.region.size, ellipsis_size_at(30.0));
+        assert_ne!(ellipsis.region.size, ellipsis_size_at(20.0));
+        assert_eq!(label.run.lines()[0].size.to_bits(), 30.0_f32.to_bits());
+        // Its underline stays on the same 30 px baseline band/thickness.
+        let decorations = snapshot.elements[0].rich_text_decorations(label);
+        let ellipsis_left = label.origin[0] + ellipsis.origin[0];
+        let underline = decorations
+            .iter()
+            .find(|decoration| {
+                decoration.kind == crate::UiRichTextDecorationKind::Underline
+                    && decoration.rect[0] <= ellipsis_left
+                    && ellipsis_left <= decoration.rect[0] + decoration.rect[2]
+            })
+            .expect("ellipsis underline segment");
+        assert!(
+            (underline.rect[3] - crate::ui_rich_text_thickness(30.0)).abs() < 1e-2,
+            "ellipsis underline thickness {} must match the 30 px span",
+            underline.rect[3]
         );
     }
 }

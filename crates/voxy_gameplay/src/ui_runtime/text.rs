@@ -151,15 +151,22 @@ impl SceneUiRuntime {
         owner: NodeId,
         descriptor: &crate::UiTextInput,
     ) -> voxy_ui::TextInput {
+        let character_limit = descriptor.character_limit.map(|limit| limit as usize);
         self.text_inputs
             .get(&owner)
             .cloned()
             .and_then(|mut input| {
                 input.set_max_bytes(descriptor.max_bytes).ok()?;
+                // A shrinking scalar limit drops undo/redo snapshots that no
+                // longer fit, exactly like a shrinking byte budget.
+                input.set_character_limit(character_limit).ok()?;
                 Some(input)
             })
             .unwrap_or_else(|| {
                 let mut input = voxy_ui::TextInput::new(descriptor.max_bytes);
+                input
+                    .set_character_limit(character_limit)
+                    .expect("validated UI text input");
                 input
                     .set_text(descriptor.text.clone())
                     .expect("validated UI text input");
@@ -288,10 +295,12 @@ impl SceneUiRuntime {
     }
 
     /// Replaces an editable field's text from an accessibility client.
-    /// The replacement is filtered by the field's `content_type`; a non-empty
-    /// value whose characters are all rejected is a silent no-op (`Ok(None)`)
-    /// that keeps the current value, while an empty value still clears the
-    /// field. Read-only fields ignore the request (`Ok(None)`).
+    /// The replacement is filtered by the field's `content_type` and then
+    /// truncated to the remaining `character_limit` budget; a non-empty value
+    /// that yields no accepted scalars (all rejected or no budget) is a silent
+    /// no-op (`Ok(None)`) that keeps the current value and selection, while an
+    /// empty value still clears the field. Read-only fields ignore the request
+    /// (`Ok(None)`).
     /// # Errors
     /// Rejects unknown owners, over-budget text or disabled inputs.
     pub fn replace_text(
@@ -302,19 +311,21 @@ impl SceneUiRuntime {
         if self.text_input_read_only(owner) == Some(true) {
             return Ok(None);
         }
-        let content_type = self.text_input_content_type(owner);
+        let Some(descriptor) = self.text_input_descriptor(owner).cloned() else {
+            return Err("unknown UI text input".into());
+        };
         let Some(input) = self.text_inputs.get_mut(&owner) else {
             return Err("unknown UI text input".into());
         };
         if !input.enabled() || value.chars().any(char::is_control) {
             return Err("invalid UI text input".into());
         }
-        let filtered = content_type.filter_insert(input.text(), (0, input.text().len()), value);
-        if !value.is_empty() && filtered.is_empty() {
+        let accepted = descriptor.accept_insert(input.text(), (0, input.text().len()), value);
+        if !value.is_empty() && accepted.is_empty() {
             return Ok(None);
         }
         input
-            .set_text(filtered)
+            .set_text(accepted)
             .map_err(|_| GameplayError::Message("invalid UI text input".into()))?;
         let event = UiTextEvent {
             owner,
@@ -341,10 +352,12 @@ impl SceneUiRuntime {
     }
 
     /// Replaces the selection of a particular input, leaving other focus and text intact.
-    /// The value is filtered by the field's `content_type` before insertion.
-    /// A rejected-only value is a no-op that keeps the selection and publishes
-    /// no event; an empty value deletes the selection as before. Read-only
-    /// fields return `Ok(None)` without changing text or selection.
+    /// The value is filtered by the field's `content_type` first and then
+    /// clamped by `character_limit` to the scalar budget left after the
+    /// replaced range. A value that yields no accepted scalars is a no-op that
+    /// keeps the selection and publishes no event; an empty value deletes the
+    /// selection as before. Read-only fields return `Ok(None)` without
+    /// changing text or selection.
     /// # Errors
     /// Rejects invalid insertions without partially changing the field.
     pub fn replace_selected_text(
@@ -355,7 +368,10 @@ impl SceneUiRuntime {
         if self.text_input_read_only(owner) == Some(true) {
             return Ok(None);
         }
-        let content_type = self.text_input_content_type(owner);
+        let descriptor = self
+            .text_input_descriptor(owner)
+            .cloned()
+            .unwrap_or_default();
         let Some(input) = self.text_inputs.get_mut(&owner) else {
             return Ok(None);
         };
@@ -368,11 +384,11 @@ impl SceneUiRuntime {
             let range = input
                 .selection()
                 .unwrap_or((input.cursor(), input.cursor()));
-            let filtered = content_type.filter_insert(input.text(), range, value);
-            if filtered.is_empty() {
+            let accepted = descriptor.accept_insert(input.text(), range, value);
+            if accepted.is_empty() {
                 return Ok(None);
             }
-            input.insert(&filtered).map_err(|error| error.to_string())?
+            input.insert(&accepted).map_err(|error| error.to_string())?
         };
         Ok(changed.then(|| self.text_event(owner)))
     }
@@ -1184,5 +1200,483 @@ mod content_type_tests {
                 .content,
             "*****"
         );
+    }
+}
+
+#[cfg(test)]
+mod character_limit_tests {
+    use super::*;
+    use crate::ui_scene::tests::element;
+    use crate::{SceneUiCheckpoint, UiText, UiTextInput, UiTextInputContentType, extract_scene_ui};
+    use voxy_scene::{ObjectId, SceneGraph, Transform};
+
+    const VIEWPORT: [f32; 2] = [200.0, 100.0];
+
+    fn limited_scene(
+        kind: UiTextInputContentType,
+        text: &str,
+        max_bytes: usize,
+        character_limit: Option<u32>,
+        read_only: bool,
+    ) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut ui = element(None);
+        ui.origin = [0.0, 0.0];
+        ui.size = [1.0, 1.0];
+        ui.text = Some(UiText {
+            font: "interface".into(),
+            content: text.into(),
+            size: 20.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, ui).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes,
+                    read_only,
+                    content_type: kind,
+                    character_limit,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    fn limited_runtime(
+        kind: UiTextInputContentType,
+        text: &str,
+        max_bytes: usize,
+        character_limit: u32,
+    ) -> (SceneGraph, NodeId, SceneUiRuntime) {
+        let (scene, owner) = limited_scene(kind, text, max_bytes, Some(character_limit), false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        (scene, owner, ui)
+    }
+
+    #[test]
+    fn character_limit_truncates_typing_paste_ime_and_programmatic_replacements() {
+        let (_scene, owner, mut ui) = limited_runtime(UiTextInputContentType::Standard, "", 64, 3);
+        let event = ui.insert_text("ab").unwrap().unwrap();
+        assert_eq!(event.text, "ab");
+        assert_eq!(event.cursor, 2);
+        assert_eq!(event.selection, None);
+        let event = ui.insert_text("cdef").unwrap().unwrap();
+        assert_eq!(
+            event.text, "abc",
+            "accepted insertion is truncated to the budget"
+        );
+        assert_eq!(event.cursor, 3);
+        assert!(
+            ui.insert_text("g").unwrap().is_none(),
+            "full field is a no-op"
+        );
+        assert_eq!(ui.text_value(owner), Some("abc"));
+        assert!(ui.take_text_event().is_none());
+        assert!(ui.paste_text("12").unwrap().is_none());
+        assert!(ui.take_text_event().is_none());
+
+        // Selection replacement only accepts what fits after removing the range.
+        assert!(ui.set_text_selection(owner, 1, 3));
+        let event = ui.replace_selected_text(owner, "猫😊z").unwrap().unwrap();
+        assert_eq!(event.text, "a猫😊");
+        assert_eq!(event.cursor, 1 + "猫😊".len());
+        assert_eq!(event.selection, None);
+        // Paste replacing the leading scalar: room = 3 - 2 retained = 1.
+        assert!(ui.set_text_selection(owner, 0, 1));
+        let event = ui.paste_text("XY").unwrap().unwrap();
+        assert_eq!(event.text, "X猫😊");
+        assert_eq!(ui.take_text_event(), Some(event));
+        // IME commits use the same focused insertion path.
+        assert!(ui.set_text_selection(owner, 1, 1 + "猫".len()));
+        let event = ui.insert_text("q猫").unwrap().unwrap();
+        assert_eq!(event.text, "Xq😊");
+        // Accessibility full replacement truncates from the start.
+        let event = ui.replace_text(owner, "abcdef").unwrap().unwrap();
+        assert_eq!(event.text, "abc");
+        assert_eq!(event.cursor, 3);
+        assert_eq!(ui.take_text_event(), Some(event));
+        // A full replacement does not retain the old value, so a one-scalar
+        // value fits even though the previous text was at the limit.
+        let event = ui.replace_text(owner, "z").unwrap().unwrap();
+        assert_eq!(event.text, "z");
+        assert_eq!(ui.take_text_event(), Some(event));
+        let event = ui.replace_text(owner, "").unwrap().unwrap();
+        assert_eq!(event.text, "");
+        assert_eq!(event.cursor, 0);
+    }
+
+    #[test]
+    fn character_limit_filters_content_first_and_preserves_rejected_only_noops() {
+        let (_scene, owner, mut ui) =
+            limited_runtime(UiTextInputContentType::IntegerNumber, "", 3, 2);
+        // Leading rejected letters never consume the scalar budget.
+        let event = ui.paste_text("a1b2c3").unwrap().unwrap();
+        assert_eq!(event.text, "12");
+        assert_eq!(ui.take_text_event(), Some(event));
+        assert!(ui.insert_text("3").unwrap().is_none());
+        assert!(ui.paste_text("9").unwrap().is_none());
+        assert!(ui.take_text_event().is_none());
+        assert_eq!(ui.text_value(owner), Some("12"));
+
+        ui.select_all_text();
+        assert_eq!(ui.text_selection(owner), Some((0, 2)));
+        assert!(ui.replace_selected_text(owner, "abc").unwrap().is_none());
+        assert_eq!(ui.text_selection(owner), Some((0, 2)));
+        assert!(ui.take_text_event().is_none());
+        assert_eq!(ui.text_value(owner), Some("12"));
+        let event = ui.replace_selected_text(owner, "x7y8z9").unwrap().unwrap();
+        assert_eq!(
+            event.text, "78",
+            "selection frees the budget; content filter runs first"
+        );
+        assert_eq!(event.cursor, 2);
+        assert_eq!(event.selection, None);
+        // A filtered-empty full replacement is a silent no-op as well.
+        assert!(ui.replace_text(owner, "abc").unwrap().is_none());
+        assert!(ui.take_text_event().is_none());
+        assert_eq!(ui.text_value(owner), Some("78"));
+
+        let (_scene, owner, mut ui) =
+            limited_runtime(UiTextInputContentType::DecimalNumber, "", 8, 2);
+        let event = ui.insert_text("1,5x").unwrap().unwrap();
+        assert_eq!(
+            event.text, "1.",
+            "comma normalization happens before truncation"
+        );
+        assert_eq!(ui.text_value(owner), Some("1."));
+    }
+
+    #[test]
+    fn character_limit_and_max_bytes_are_both_enforced() {
+        // The scalar clamp runs first, then the raw UTF-8 byte budget still
+        // rejects an over-budget result without partial writes.
+        let (_scene, owner, mut ui) = limited_runtime(UiTextInputContentType::Standard, "", 4, 5);
+        assert!(ui.insert_text("abcdef").is_err());
+        assert_eq!(ui.text_value(owner), Some(""));
+        let event = ui.insert_text("abc").unwrap().unwrap();
+        assert_eq!(event.text, "abc");
+        let event = ui.insert_text("d").unwrap().unwrap();
+        assert_eq!(event.text, "abcd", "4 scalars = 4 bytes fit both limits");
+        assert!(ui.insert_text("e").is_err(), "5 bytes over max_bytes=4");
+        assert_eq!(ui.text_value(owner), Some("abcd"));
+
+        // Multi-byte scalars count once for character_limit but by UTF-8 bytes
+        // for max_bytes.
+        let (_scene, owner, mut ui) = limited_runtime(UiTextInputContentType::Standard, "", 32, 2);
+        let event = ui.insert_text("猫😊").unwrap().unwrap();
+        assert_eq!(event.text, "猫😊");
+        assert!(ui.insert_text("x").unwrap().is_none(), "scalar budget full");
+        assert!(ui.insert_text("猫").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("猫😊"));
+
+        let (_scene, owner, mut ui) = limited_runtime(UiTextInputContentType::Standard, "", 3, 8);
+        let event = ui.insert_text("猫").unwrap().unwrap();
+        assert_eq!(event.text, "猫");
+        assert!(
+            ui.insert_text("a").is_err(),
+            "3 one-byte scalars would be 4 bytes over max_bytes=3"
+        );
+        assert_eq!(ui.text_value(owner), Some("猫"));
+
+        // Replacing a selection frees bytes before both limits are applied.
+        let (_scene, owner, mut ui) =
+            limited_runtime(UiTextInputContentType::Standard, "abcd", 4, 4);
+        assert!(ui.set_text_selection(owner, 0, 2));
+        assert!(
+            ui.insert_text("猫").is_err(),
+            "retained cd (2) + 猫 (3) > 4"
+        );
+        let event = ui.insert_text("a").unwrap().unwrap();
+        assert_eq!(event.text, "acd");
+    }
+
+    #[test]
+    fn character_limit_rejected_only_keeps_selection_and_undo_redo_respect_limit() {
+        let (_scene, owner, mut ui) =
+            limited_runtime(UiTextInputContentType::Standard, "ab", 16, 2);
+        assert!(
+            ui.insert_text("c").unwrap().is_none(),
+            "no scalar budget left"
+        );
+        assert_eq!(ui.text_value(owner), Some("ab"));
+        assert!(ui.take_text_event().is_none());
+        ui.select_all_text();
+        let event = ui.insert_text("wxyz").unwrap().unwrap();
+        assert_eq!(event.text, "wx");
+        assert_eq!(event.selection, None);
+        assert_eq!(event.cursor, 2);
+        let undone = ui.undo_text().unwrap();
+        assert_eq!(undone.text, "ab");
+        assert_eq!(undone.selection, Some((0, 2)));
+        assert_eq!(ui.redo_text().unwrap().text, "wx");
+
+        // Deletion is unfiltered; undo/redo snapshots all stay within the limit.
+        assert!(ui.set_text_selection(owner, 2, 2));
+        assert_eq!(ui.backspace_text().unwrap().text, "w");
+        let event = ui.insert_text("yz").unwrap().unwrap();
+        assert_eq!(event.text, "wy", "only one scalar fits after the deletion");
+        assert_eq!(ui.undo_text().unwrap().text, "w");
+        assert_eq!(ui.undo_text().unwrap().text, "wx");
+        let undone = ui.undo_text().unwrap();
+        assert_eq!(undone.text, "ab");
+        assert_eq!(undone.selection, Some((0, 2)));
+        assert!(ui.undo_text().is_none(), "history fully unwound");
+        assert_eq!(ui.redo_text().unwrap().text, "wx");
+        assert_eq!(ui.redo_text().unwrap().text, "w");
+        assert_eq!(ui.redo_text().unwrap().text, "wy");
+        assert!(ui.redo_text().is_none());
+
+        // A content-rejected-only selection replacement is also a no-op that
+        // keeps the selection.
+        let (_scene, owner, mut ui) =
+            limited_runtime(UiTextInputContentType::IntegerNumber, "12", 16, 2);
+        ui.select_all_text();
+        assert!(ui.replace_selected_text(owner, "abc").unwrap().is_none());
+        assert_eq!(ui.text_selection(owner), Some((0, 2)));
+        assert_eq!(ui.text_value(owner), Some("12"));
+    }
+
+    #[test]
+    fn refreshed_character_limit_applies_to_edits_and_history() {
+        let (mut scene, owner) =
+            limited_scene(UiTextInputContentType::Standard, "x", 64, Some(7), false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        ui.insert_text("yz").unwrap();
+        ui.insert_text("abc").unwrap();
+        assert_eq!(ui.text_value(owner), Some("xyzabc"));
+        for _ in 0..3 {
+            ui.backspace_text().unwrap();
+        }
+        assert_eq!(ui.text_value(owner), Some("xyz"));
+        scene
+            .component_mut::<UiTextInput>(owner)
+            .unwrap()
+            .unwrap()
+            .character_limit = Some(3);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert_eq!(ui.text_value(owner), Some("xyz"));
+        assert!(
+            ui.replace_selected_text(owner, "a").unwrap().is_none(),
+            "the refreshed scalar limit leaves no insertion room"
+        );
+        assert!(ui.take_text_event().is_none());
+        let event = ui.replace_text(owner, "long").unwrap().unwrap();
+        assert_eq!(event.text, "lon");
+        // Undo/redo snapshots over the new limit were dropped, mirroring
+        // max_bytes history pruning.
+        assert_eq!(ui.undo_text().unwrap().text, "xyz");
+        assert_eq!(ui.undo_text().unwrap().text, "x");
+        assert!(ui.undo_text().is_none());
+        assert_eq!(ui.redo_text().unwrap().text, "xyz");
+    }
+
+    #[test]
+    fn shrinking_character_limit_resets_runtime_text_to_the_authored_value() {
+        let (mut scene, owner) =
+            limited_scene(UiTextInputContentType::Standard, "ab", 64, Some(8), false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        ui.insert_text("cdef").unwrap();
+        assert_eq!(ui.text_value(owner), Some("abcdef"));
+        scene
+            .component_mut::<UiTextInput>(owner)
+            .unwrap()
+            .unwrap()
+            .character_limit = Some(3);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert_eq!(
+            ui.text_value(owner),
+            Some("ab"),
+            "runtime text over a shrunk scalar limit falls back to the authored value"
+        );
+        assert!(ui.insert_text("c").unwrap().is_some());
+        assert_eq!(ui.text_value(owner), Some("abc"));
+    }
+
+    #[test]
+    fn character_limit_password_mask_read_only_and_changed_only_events() {
+        let (_scene, owner, mut ui) = limited_runtime(UiTextInputContentType::Password, "", 16, 2);
+        let event = ui.insert_text("a猫b").unwrap().unwrap();
+        assert_eq!(event.text, "a猫", "two scalars, four raw UTF-8 bytes");
+        assert_eq!(event.cursor, "a猫".len());
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("**"));
+        assert_eq!(ui.text_input_display_cursor(owner), Some(2));
+        assert!(ui.insert_text("x").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("a猫"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("**"));
+        let snapshot = ui.snapshot_with_text().unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "**"
+        );
+        assert_eq!(
+            snapshot.elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .character_limit,
+            Some(2)
+        );
+        ui.select_all_text();
+        let event = ui.replace_selected_text(owner, "猫😊z").unwrap().unwrap();
+        assert_eq!(event.text, "猫😊");
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("**"));
+        assert_eq!(ui.undo_text().unwrap().text, "a猫");
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("**"));
+        assert_eq!(ui.redo_text().unwrap().text, "猫😊");
+
+        // Read-only still blocks every edit path before any truncation.
+        let (scene, owner) =
+            limited_scene(UiTextInputContentType::Password, "pw", 16, Some(3), true);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        assert!(ui.insert_text("x").unwrap().is_none());
+        assert!(ui.replace_selected_text(owner, "x").unwrap().is_none());
+        assert!(ui.replace_text(owner, "abc").unwrap().is_none());
+        assert!(ui.paste_text("x").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("pw"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("**"));
+    }
+
+    #[test]
+    fn checkpoint_roundtrip_preserves_character_limit_and_rejects_tampering() {
+        let (scene, owner) =
+            limited_scene(UiTextInputContentType::Standard, "", 32, Some(3), false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        ui.insert_text("a猫bcd").unwrap();
+        assert_eq!(ui.text_value(owner), Some("a猫b"));
+        let id = ObjectId("limited".into());
+        let saved = ui.checkpoint(|_| Some(id.clone()), 100_000).unwrap();
+        let json = saved.to_json(100_000).unwrap();
+        assert!(json.contains(r#""character_limit":3"#), "{json}");
+        let loaded = SceneUiCheckpoint::from_json(&json, 100_000).unwrap();
+        let mut restored = loaded.prepare(&scene, |_| Some(owner), 1, 100_000).unwrap();
+        assert_eq!(restored.text_value(owner), Some("a猫b"));
+        assert_eq!(
+            restored.snapshot().unwrap().elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .character_limit,
+            Some(3)
+        );
+        restored.focus_text(Some(owner));
+        assert!(restored.insert_text("x").unwrap().is_none());
+        restored.backspace_text().unwrap();
+        assert_eq!(restored.text_value(owner), Some("a猫"));
+        let event = restored.insert_text("😊").unwrap().unwrap();
+        assert_eq!(event.text, "a猫😊");
+        assert_eq!(restored.text_value(owner), Some("a猫😊"));
+
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for limit in [0, 4097] {
+            let mut tampered = value.clone();
+            tampered["elements"][0]["text_input"]["character_limit"] = serde_json::json!(limit);
+            let parsed = SceneUiCheckpoint::from_json(&tampered.to_string(), 100_000)
+                .expect("bounds are semantic checkpoint validation");
+            assert!(
+                parsed.prepare(&scene, |_| Some(owner), 1, 100_000).is_err(),
+                "tampered character_limit={limit} must be rejected on restore"
+            );
+        }
+        for bad in [
+            serde_json::json!(-1),
+            serde_json::json!("3"),
+            serde_json::json!(3.5),
+        ] {
+            let mut tampered = value.clone();
+            tampered["elements"][0]["text_input"]["character_limit"] = bad;
+            assert!(
+                SceneUiCheckpoint::from_json(&tampered.to_string(), 100_000).is_err(),
+                "non-u32 character_limit must fail the checkpoint codec"
+            );
+        }
+        // Runtime text tampering beyond the scalar limit is rejected.
+        let mut tampered = value.clone();
+        tampered["elements"][0]["text"] = serde_json::json!("abcd");
+        let parsed = SceneUiCheckpoint::from_json(&tampered.to_string(), 100_000).unwrap();
+        assert!(parsed.prepare(&scene, |_| Some(owner), 1, 100_000).is_err());
+        // Authored descriptor text tampering beyond the scalar limit is rejected.
+        let mut tampered = value.clone();
+        tampered["elements"][0]["text_input"]["text"] = serde_json::json!("abcd");
+        let parsed = SceneUiCheckpoint::from_json(&tampered.to_string(), 100_000).unwrap();
+        assert!(parsed.prepare(&scene, |_| Some(owner), 1, 100_000).is_err());
+        // Removing the optional field restores legacy unlimited behavior.
+        let mut removed = value.clone();
+        removed["elements"][0]["text_input"]
+            .as_object_mut()
+            .unwrap()
+            .remove("character_limit");
+        let parsed = SceneUiCheckpoint::from_json(&removed.to_string(), 100_000).unwrap();
+        let mut unlimited = parsed.prepare(&scene, |_| Some(owner), 1, 100_000).unwrap();
+        assert_eq!(
+            unlimited.snapshot().unwrap().elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .character_limit,
+            None
+        );
+        unlimited.focus_text(Some(owner));
+        assert_eq!(
+            unlimited.insert_text("xyz").unwrap().unwrap().text,
+            "a猫bxyz"
+        );
+
+        // Legacy checkpoints without the field stay legacy-shaped.
+        let (plain_scene, plain_owner) =
+            limited_scene(UiTextInputContentType::Standard, "plain", 32, None, false);
+        let mut plain_ui = SceneUiRuntime::new(1);
+        plain_ui.refresh(&plain_scene, VIEWPORT).unwrap();
+        let plain_saved = plain_ui
+            .checkpoint(|_| Some(id.clone()), 100_000)
+            .unwrap()
+            .to_json(100_000)
+            .unwrap();
+        assert!(!plain_saved.contains("character_limit"), "{plain_saved}");
+        let loaded = SceneUiCheckpoint::from_json(&plain_saved, 100_000).unwrap();
+        let restored = loaded
+            .prepare(&plain_scene, |_| Some(plain_owner), 1, 100_000)
+            .unwrap();
+        assert_eq!(restored.text_value(plain_owner), Some("plain"));
+    }
+
+    #[test]
+    fn character_limit_validation_rejects_bad_descriptors_on_extraction() {
+        for limit in [0, 4097] {
+            let (scene, _) =
+                limited_scene(UiTextInputContentType::Standard, "", 16, Some(limit), false);
+            assert!(
+                extract_scene_ui(&scene, VIEWPORT, 1).is_err(),
+                "extraction must reject character_limit={limit}"
+            );
+        }
+        let (scene, _) =
+            limited_scene(UiTextInputContentType::Standard, "猫😊", 16, Some(1), false);
+        assert!(
+            extract_scene_ui(&scene, VIEWPORT, 1).is_err(),
+            "authored text over the scalar limit is invalid"
+        );
+        let (scene, _) =
+            limited_scene(UiTextInputContentType::Standard, "猫😊", 16, Some(2), false);
+        assert!(extract_scene_ui(&scene, VIEWPORT, 1).is_ok());
     }
 }

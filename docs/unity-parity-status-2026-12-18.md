@@ -61,9 +61,9 @@ profiles → ошибка; raycast straight-segment planar.
 Реализовано: image modes (simple/sliced/tiled/filled, fillMethod/origin/amount,
 preserve aspect, aspect-fit), sprites/atlas, `UiSpriteImage`/`UiSpriteTransition`
 (normal/hover/pressed/disabled), button color transitions, text shadow/outline/
-rich text colors + `<u>/<s>/<b>/<i>`, text alignment, text scale, UiAspectRatioFitter, UiTextSpacing
+rich text colors + `<u>/<s>/<b>/<i>/<size>`, text alignment, text scale, UiAspectRatioFitter, UiTextSpacing
 (line/character/word), UiTextBestFit, UiTextOverflow (max lines/ellipsis),
-input placeholder/read-only/content types/password masking, dropdown/tabs/
+input placeholder/read-only/content types/password masking/character_limit, dropdown/tabs/
 checkbox/radio/slider (direction), scroll inertia+elasticity, CanvasGroup,
 layout groups, tooltip, accessibility labels; keyboard/pointer/scrollbar.
 

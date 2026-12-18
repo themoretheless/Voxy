@@ -112,8 +112,8 @@ pub use text_effects::{
     UiTextOutline, UiTextShadow,
 };
 pub use text_input::{
-    DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, UI_TEXT_INPUT_PASSWORD_MASK, UiTextInput,
-    UiTextInputContentType,
+    DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, MAX_UI_TEXT_INPUT_CHARACTER_LIMIT,
+    UI_TEXT_INPUT_PASSWORD_MASK, UiTextInput, UiTextInputContentType,
 };
 pub(crate) use text_overflow::label_max_lines;
 pub use text_overflow::{
@@ -371,9 +371,10 @@ pub struct UiElementSnapshot {
     /// or validate the policy without mutating the authored `UiElement`.
     pub aspect_ratio_fitter: Option<UiAspectRatioFitter>,
     /// Optional sorted non-overlapping rich-text spans over
-    /// `descriptor.text.content` (optional colour override + underline/
-    /// strikethrough/bold/italic flags) parsed from `game.ui-rich-text.v1`;
-    /// `None` when the component is absent.
+    /// `descriptor.text.content` (optional colour override, underline/
+    /// strikethrough/bold/italic flags and an optional absolute `font_size`
+    /// from `<size=...>`) parsed from `game.ui-rich-text.v1`; `None` when the
+    /// component is absent.
     pub rich_text: Option<Box<[UiRichTextSpan]>>,
     /// Horizontal alignment for this element's text.
     pub text_align: UiTextAlign,
@@ -3463,6 +3464,7 @@ mod text_input_schema_tests {
             read_only: true,
             placeholder_color: [0.25, 0.5, 0.75, 1.0],
             content_type: UiTextInputContentType::Standard,
+            character_limit: None,
         });
         let snapshot = extract_scene_ui(&scene, [100.0; 2], 1).unwrap();
         let element = snapshot

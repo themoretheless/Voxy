@@ -291,4 +291,97 @@ mod tests {
         assert!(player.rebind.is_none());
         assert_eq!(player.runtime.input.state("move_z").unwrap().value, 0.0);
     }
+
+    #[test]
+    fn native_text_key_routes_through_character_limit() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&path, &registry).unwrap();
+        let runtime = StandaloneRuntime::start(registry, project, true).unwrap();
+        let mut player = WindowedPlayer::new(
+            runtime,
+            None,
+            None,
+            std::env::temp_dir(),
+            "quick".into(),
+            960,
+            540,
+            false,
+            false,
+        );
+        let owner = player
+            .runtime
+            .project
+            .loaded
+            .graph
+            .spawn(None, voxy_scene::Transform::default())
+            .unwrap();
+        player
+            .runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiElement {
+                    origin: [0.2, 0.2],
+                    size: [0.4, 0.2],
+                    color: [0.0, 0.0, 0.0, 0.0],
+                    layer: 40,
+                    enabled: true,
+                    action: None,
+                    text: Some(voxy_gameplay::UiText {
+                        font: "interface".into(),
+                        content: String::new(),
+                        size: 24.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        player
+            .runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextInput {
+                    text: String::new(),
+                    max_bytes: 8,
+                    character_limit: Some(2),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [960.0, 540.0];
+        player
+            .runtime
+            .ui
+            .refresh(&player.runtime.project.loaded.graph, viewport)
+            .unwrap();
+        player.runtime.ui.focus_text(Some(owner));
+
+        // The native printable-text route truncates to the scalar limit and
+        // consumes keys at the limit as no-ops.
+        assert!(player.text_input_key(KeyCode::KeyA, ElementState::Pressed, Some("abc")));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab"));
+        assert!(player.text_input_key(KeyCode::KeyQ, ElementState::Pressed, Some("q")));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab"));
+
+        // Shift+ArrowLeft selects the trailing scalar; typing replaces it.
+        player.modifiers = winit::keyboard::ModifiersState::SHIFT;
+        assert!(player.text_input_key(KeyCode::ArrowLeft, ElementState::Pressed, None));
+        player.modifiers = winit::keyboard::ModifiersState::empty();
+        assert_eq!(player.runtime.ui.text_selection(owner), Some((1, 2)));
+        assert!(player.text_input_key(KeyCode::KeyX, ElementState::Pressed, Some("x")));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ax"));
+
+        // Ctrl+Z undo still goes through the runtime text-limit history.
+        player.modifiers = winit::keyboard::ModifiersState::CONTROL;
+        assert!(player.text_input_key(KeyCode::KeyZ, ElementState::Pressed, None));
+        player.modifiers = winit::keyboard::ModifiersState::empty();
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab"));
+    }
 }

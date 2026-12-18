@@ -3565,6 +3565,70 @@ mod text_effect_tests {
             layouts
         );
     }
+    #[test]
+    fn native_mixed_size_glyphs_keep_per_glyph_geometry_and_sized_decorations() {
+        let Some(font) = unicode_test_font() else {
+            return;
+        };
+        let (scene, _) = style_effect_scene("<u><size=40><b><i>B</i></b></size></u><u>a</u>");
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "Ba");
+        assert_eq!(label.run.lines().len(), 1);
+        assert_eq!(label.run.lines()[0].size.to_bits(), 40.0_f32.to_bits());
+        let big = &label.run.glyphs()[0];
+        let small = &label.run.glyphs()[1];
+        assert_eq!((big.cluster, small.cluster), (0, 1));
+        assert!(big.region.size[1] > small.region.size[1]);
+        assert!(big.region.size[0] > small.region.size[0]);
+        let layouts = ui_text_pass_layouts(label, element);
+        assert_eq!(layouts.len(), 6);
+        // Shadow and outline passes carry the same mixed-size geometry, one
+        // copy per glyph, without shear or rich colours.
+        for pass_index in 0..5 {
+            let glyphs = ui_text_pass_glyphs(label, element, pass_index, 6).collect::<Vec<_>>();
+            assert_eq!(glyphs.len(), 2);
+            assert_eq!(glyphs[0].size, big.region.size);
+            assert_eq!(glyphs[1].size, small.region.size);
+            assert!(glyphs[0].size[1] > glyphs[1].size[1]);
+            assert!(
+                glyphs
+                    .iter()
+                    .all(|glyph| glyph.shear == 0.0 && glyph.color.is_none())
+            );
+        }
+        let slant = voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT;
+        let offset = voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET;
+        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
+        assert_eq!(main.len(), 3, "the 40 px B, its bold copy, then a");
+        assert_eq!(main[0].origin, big.origin);
+        assert_eq!(main[0].size, big.region.size);
+        assert_eq!(main[0].shear, slant);
+        assert_eq!(
+            main[1].origin,
+            [big.origin[0] + offset[0], big.origin[1] + offset[1]]
+        );
+        assert_eq!(main[1].size, big.region.size);
+        assert_eq!(main[1].shear, slant);
+        assert_eq!(main[2].origin, small.origin);
+        assert_eq!(main[2].size, small.region.size);
+        assert_eq!(main[2].shear, 0.0);
+
+        // Decoration quads follow the shared per-glyph metrics: one underline
+        // segment per glyph size on the shared baseline.
+        let rects = ui_text_decoration_rects(label, element);
+        let expected = element.rich_text_decorations(label);
+        assert_eq!(rects.len(), 2);
+        assert_eq!(rects.len(), expected.len());
+        for (rect, decoration) in rects.iter().zip(&expected) {
+            assert_eq!(*rect, (decoration.rect, decoration.color));
+        }
+        assert!((rects[0].0[3] - voxy_gameplay::ui_rich_text_thickness(40.0)).abs() < 1e-2);
+        assert!((rects[1].0[3] - voxy_gameplay::ui_rich_text_thickness(20.0)).abs() < 1e-2);
+        assert!(rects[0].0[1] > rects[1].0[1]);
+    }
 }
 
 #[cfg(test)]

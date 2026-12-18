@@ -23,32 +23,41 @@
 //!   not a slanted font face; shadow/outline passes are never sheared, bold
 //!   copies are sheared as well, and underline/strikethrough quads stay
 //!   horizontal.
+//! - `<size=N>...</size>` absolute logical-pixel font sizes: a plain unsigned
+//!   ASCII decimal (integer or fraction, no sign/exponent/unit/percent) in
+//!   `1.0..=128.0`. `</size>` closes the innermost open size; a nested size
+//!   wins for the bytes between its tags and the outer size resumes after it.
+//!   The size is absolute and never scales with `UiTextBestFit`.
 //! - `</color>` closes the innermost open colour; nested colours override the
 //!   enclosing colour for the bytes between their tags.
-//! - `</u>`, `</s>`, `</b>` and `</i>` close the innermost open tag of the same
-//!   kind. Each kind keeps its own stack, so properly nested tags compose and
-//!   a crossing close only removes its own kind (`<u><b>x</u>y</b>` leaves `y`
-//!   bold). Inner spans inherit outer flags; their own flags are added.
+//! - `</u>`, `</s>`, `</b>`, `</i>` and `</size>` close the innermost open tag
+//!   of the same kind. Each kind keeps its own stack, so properly nested tags
+//!   compose and a crossing close only removes its own kind
+//!   (`<u><b>x</u>y</b>` leaves `y` bold; `<u><size=30>x</u>y</size>` leaves
+//!   `y` at 30 px). Inner spans inherit outer flags; their own flags are added.
 //! - Tag names and hex digits and named colours are ASCII case-insensitive.
 //!   ASCII whitespace is allowed around `=` and before the closing `>`; it is
 //!   not allowed between `<` (or `</`) and the tag name.
 //! - `<<` produces one literal `<` (so `<<color=red>x` displays
 //!   `<color=red>x` without colouring it).
-//! - An unclosed `<color=...>`, `<u>`, `<s>`, `<b>` or `<i>` extends to the
-//!   end of the text. Unmatched closing tags and every malformed tag are
-//!   copied literally as plain text. A bare `<` that does not start a valid
-//!   tag stays literal too. Style tags take no value: `<u = 1>`, `<u x>` and
-//!   `<b=1>` are literal.
+//! - An unclosed `<color=...>`, `<size=...>`, `<u>`, `<s>`, `<b>` or `<i>`
+//!   extends to the end of the text. Unmatched closing tags and every
+//!   malformed tag are copied literally as plain text. A bare `<` that does not
+//!   start a valid tag stays literal too. Style tags take no value:
+//!   `<u = 1>`, `<u x>` and `<b=1>` are literal; a size value must parse as a
+//!   number in range (`<size=0>`, `<size=129>`, `<size=150%>`, `<size=24px>`,
+//!   `<size=1e2>` are literal).
 //!
 //! Parsing happens after localization formatting/placeholder substitution (and
 //! pseudo-localization, which preserves recognised rich-text tags like format
 //! syntax). `UiElement::text.content` in the authored scene is never mutated:
 //! extraction replaces the snapshot's `UiText.content` with the stripped plain
 //! text and records effective, non-overlapping, sorted `UiRichTextSpan` byte
-//! ranges over that stripped text. A span carries an optional colour override
-//! and the accumulated underline/strikethrough/bold/italic flags for its
-//! bytes; spans never split a UTF-8 character and adjacent runs with the same
-//! colour and flags are coalesced. A component present with no tag yields
+//! ranges over that stripped text. A span carries an optional colour override,
+//! the accumulated underline/strikethrough/bold/italic flags and an optional
+//! absolute `font_size` for its bytes; a size-only span is valid. Spans never
+//! split a UTF-8 character, and adjacent runs with the same colour, flags and
+//! font size are coalesced. A component present with no tag yields
 //! `Some(empty)`; absence yields `None` (legacy).
 //!
 //! # Painting
@@ -73,7 +82,31 @@
 //! [`voxy_text::paragraph_line_height`] and wrapped paragraphs keep their own
 //! band. Contiguous styled glyphs of the same colour coalesce into one quad per
 //! line (so spaces inside an underlined run are bridged); each line emits its
-//! underlines then its strikethroughs, top to bottom. Bold adds one more
+//! underlines then its strikethroughs, top to bottom.
+//!
+//! # Mixed sizes
+//!
+//! A `<size>` span changes glyph geometry, so the whole label is shaped as one
+//! mixed-size run by `voxy_text` (the legacy uniform path still produces
+//! identical bytes when no size differs from the effective base size). Lines
+//! wrap at the text clip width exactly like uniform paragraphs; every glyph
+//! keeps its own font size and every line shares one baseline: the block top
+//! is `baseline[1] - UiText.size` (the candidate base size), each line is
+//! `max(line_max_size * 1.2, 1.0) * line_spacing` tall and its baseline
+//! sits `line_max_size` below the line top (`line_max_size` is the largest
+//! glyph size on the line, the base size for an empty line). `UiTextBestFit`
+//! candidates scale only the base `UiText.size`; `<size>` stays absolute and
+//! the best-fit block height sums the per-line heights. Overflow/ellipsis
+//! clipping runs on the same sized layout and appends a base-size `…`.
+//! [`voxy_text::TextRun::lines`] exposes the per-line metrics and
+//! `PlacedGlyph.line` the exact line index, so [`UiElementSnapshot::rich_text_decorations`]
+//! places underline/strikethrough bands from real baselines (per glyph size)
+//! instead of the uniform ink-geometry heuristic. Hosts keep drawing the same
+//! single atlas/run: each glyph quad already carries its own raster size and
+//! position, faux bold shifts by the shared logical offset, and faux italic
+//! shears each glyph about its own bottom edge.
+//!
+//! Bold adds one more
 //! main-pass glyph copy at `+0.5` logical px; shadow/outline passes stay
 //! uniform colour copies and never carry styles. An italic glyph's main-pass
 //! quad has its top corners shifted right by `0.2 * glyph height` (the bottom
@@ -127,6 +160,11 @@ pub const UI_RICH_TEXT_MAX_THICKNESS: f32 = 3.0;
 pub const UI_RICH_TEXT_UNDERLINE_RATIO: f32 = 0.1;
 /// Minimum underline distance below the line baseline in logical pixels.
 pub const UI_RICH_TEXT_MIN_UNDERLINE_OFFSET: f32 = 1.0;
+/// Minimum accepted `<size=...>` logical font size in pixels.
+pub const UI_RICH_TEXT_MIN_SIZE: f32 = 1.0;
+/// Maximum accepted `<size=...>` logical font size in pixels (the same bound
+/// as `UiText.size` and the UI font admission limit).
+pub const UI_RICH_TEXT_MAX_SIZE: f32 = 128.0;
 
 /// Thickness of an underline/strikethrough quad for a label of `size` logical
 /// pixels: `clamp(0.08 * size, 1, 3)`.
@@ -164,6 +202,12 @@ pub struct UiRichText {}
 /// is faux bold: a second main-pass glyph copy, not a font weight. `italic` is
 /// faux italic: the main-pass glyph quad is sheared rightward at the top by
 /// `UI_RICH_TEXT_ITALIC_SLANT * glyph height`, not a slanted font face.
+///
+/// `font_size` is the optional absolute logical-pixel override from
+/// `<size=...>` (`1.0..=128.0`, finite). `None` means the label's effective
+/// base size (`PreparedUiText::font_size`, which may be a `UiTextBestFit`
+/// candidate); an absolute `<size>` does not scale with best fit. A
+/// size-only span such as `<size=24>text</size>` is an effective style.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiRichTextSpan {
@@ -179,6 +223,8 @@ pub struct UiRichTextSpan {
     pub bold: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub italic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -188,8 +234,9 @@ fn is_false(value: &bool) -> bool {
 
 impl UiRichTextSpan {
     /// A span is non-empty, its optional colour is finite and within `0..=1`,
-    /// and it carries at least one effective style (a colour override or one
-    /// of the underline/strikethrough/bold/italic flags).
+    /// its optional font size is finite and within `1..=128`, and it carries at
+    /// least one effective style (a colour override, a font-size override or
+    /// one of the underline/strikethrough/bold/italic flags).
     #[must_use]
     pub fn valid(&self) -> bool {
         self.start < self.end
@@ -198,11 +245,15 @@ impl UiRichTextSpan {
                     .iter()
                     .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
             })
+            && self.font_size.is_none_or(|size| {
+                size.is_finite() && (UI_RICH_TEXT_MIN_SIZE..=UI_RICH_TEXT_MAX_SIZE).contains(&size)
+            })
             && (self.color.is_some()
                 || self.underline
                 || self.strikethrough
                 || self.bold
-                || self.italic)
+                || self.italic
+                || self.font_size.is_some())
     }
 }
 
@@ -258,8 +309,9 @@ pub struct ParsedUiRichText {
 }
 
 /// True when `spans` are ordered, non-overlapping, non-empty UTF-8 byte ranges
-/// of `text`, each with a valid optional colour and at least one effective
-/// style (colour override or underline/strikethrough/bold/italic flag).
+/// of `text`, each with a valid optional colour, a valid optional `font_size`
+/// (finite in `1..=128`) and at least one effective style (colour override,
+/// font-size override or underline/strikethrough/bold/italic flag).
 #[must_use]
 pub fn rich_text_spans_valid(spans: &[UiRichTextSpan], text: &str) -> bool {
     let mut previous_end = 0;
@@ -292,6 +344,8 @@ pub fn rich_text_valid(element: &UiElementSnapshot) -> bool {
 enum Tag {
     OpenColor([f32; 4]),
     CloseColor,
+    OpenSize(f32),
+    CloseSize,
     OpenStyle(StyleKind),
     CloseStyle(StyleKind),
 }
@@ -323,6 +377,7 @@ impl StyleKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Frame {
     Color([f32; 4]),
+    Size(f32),
     Style(StyleKind),
 }
 
@@ -330,17 +385,20 @@ impl Frame {
     fn same_kind(self, other: Self) -> bool {
         match (self, other) {
             (Self::Color(_), Self::Color(_)) => true,
+            (Self::Size(_), Self::Size(_)) => true,
             (Self::Style(left), Self::Style(right)) => left == right,
             _ => false,
         }
     }
 }
 
-/// Effective run state derived from all open frames: the innermost open colour
-/// and the union of the style flags (inner inherits outer and adds its own).
+/// Effective run state derived from all open frames: the innermost open colour,
+/// the innermost open size (inner wins for its own bytes) and the union of the
+/// style flags (inner inherits outer and adds its own).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct RunStyle {
     color: Option<[f32; 4]>,
+    font_size: Option<f32>,
     underline: bool,
     strikethrough: bool,
     bold: bool,
@@ -352,6 +410,7 @@ fn run_style(stack: &[Frame]) -> RunStyle {
     for frame in stack {
         match frame {
             Frame::Color(color) => style.color = Some(*color),
+            Frame::Size(size) => style.font_size = Some(*size),
             Frame::Style(StyleKind::Underline) => style.underline = true,
             Frame::Style(StyleKind::Strikethrough) => style.strikethrough = true,
             Frame::Style(StyleKind::Bold) => style.bold = true,
@@ -442,6 +501,34 @@ fn color_value(value: &str) -> Option<[f32; 4]> {
     }
 }
 
+/// Parses the `<size=...>` value: a plain unsigned decimal number (digits with
+/// an optional fractional part, ASCII only; no sign, exponent, unit or
+/// percent sign) in `UI_RICH_TEXT_MIN_SIZE..=UI_RICH_TEXT_MAX_SIZE`. `.5` and
+/// `5.` parse as decimals; `0`, `129`, `NaN`, `inf`, `1e2`, `50%` and `24px`
+/// are rejected so the whole tag stays literal text.
+fn size_value(value: &str) -> Option<f32> {
+    if value.is_empty() || value.len() > 16 {
+        return None;
+    }
+    let mut digits = 0_usize;
+    let mut dot = false;
+    for byte in value.bytes() {
+        if byte.is_ascii_digit() {
+            digits += 1;
+        } else if byte == b'.' && !dot {
+            dot = true;
+        } else {
+            return None;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    let size = value.parse::<f32>().ok()?;
+    (size.is_finite() && (UI_RICH_TEXT_MIN_SIZE..=UI_RICH_TEXT_MAX_SIZE).contains(&size))
+        .then_some(size)
+}
+
 /// Scans one well-formed tag starting at `start` and returns its kind and byte
 /// length. Anything not matching the documented grammar returns `None` so the
 /// caller keeps it literal.
@@ -497,6 +584,37 @@ fn scan_tag(source: &str, start: usize) -> Option<(Tag, usize)> {
         }
         return Some((Tag::OpenColor(color), cursor + 1 - start));
     }
+    if name.eq_ignore_ascii_case("size") {
+        if closing {
+            if bytes.get(cursor) != Some(&b'>') {
+                return None;
+            }
+            return Some((Tag::CloseSize, cursor + 1 - start));
+        }
+        if bytes.get(cursor) != Some(&b'=') {
+            return None;
+        }
+        cursor += 1;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+        let value_start = cursor;
+        while cursor < bytes.len() && !bytes[cursor].is_ascii_whitespace() && bytes[cursor] != b'>'
+        {
+            cursor += 1;
+        }
+        if cursor == value_start {
+            return None;
+        }
+        let size = size_value(source.get(value_start..cursor)?)?;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'>') {
+            return None;
+        }
+        return Some((Tag::OpenSize(size), cursor + 1 - start));
+    }
     let style = StyleKind::from_name(name)?;
     if bytes.get(cursor) != Some(&b'>') {
         return None;
@@ -509,10 +627,10 @@ fn scan_tag(source: &str, start: usize) -> Option<(Tag, usize)> {
     Some((tag, cursor + 1 - start))
 }
 
-/// Byte length of a well-formed `<color=...>`, `</color>`, `<u>`, `<s>`, `<b>`
-/// or `<i>` (opening or closing) tag starting at `index`, or `None`. Used by
-/// pseudo-localization to keep markup intact while mapping the text between
-/// tags.
+/// Byte length of a well-formed `<color=...>`, `</color>`, `<size=...>`,
+/// `</size>`, `<u>`, `<s>`, `<b>` or `<i>` (opening or closing) tag starting
+/// at `index`, or `None`. Used by pseudo-localization to keep markup intact
+/// while mapping the text between tags.
 #[must_use]
 pub fn rich_text_tag_len(source: &str, index: usize) -> Option<usize> {
     scan_tag(source, index).map(|(_, length)| length)
@@ -524,6 +642,7 @@ fn flush_span(spans: &mut Vec<UiRichTextSpan>, stack: &[Frame], start: usize, en
     }
     let style = run_style(stack);
     if style.color.is_none()
+        && style.font_size.is_none()
         && !style.underline
         && !style.strikethrough
         && !style.bold
@@ -534,6 +653,7 @@ fn flush_span(spans: &mut Vec<UiRichTextSpan>, stack: &[Frame], start: usize, en
     if let Some(last) = spans.last_mut()
         && last.end == start
         && last.color == style.color
+        && last.font_size == style.font_size
         && last.underline == style.underline
         && last.strikethrough == style.strikethrough
         && last.bold == style.bold
@@ -546,6 +666,7 @@ fn flush_span(spans: &mut Vec<UiRichTextSpan>, stack: &[Frame], start: usize, en
         start,
         end,
         color: style.color,
+        font_size: style.font_size,
         underline: style.underline,
         strikethrough: style.strikethrough,
         bold: style.bold,
@@ -605,6 +726,22 @@ pub fn parse_ui_rich_text(source: &str) -> ParsedUiRichText {
                             &mut run_start,
                             text.len(),
                             Frame::Color([0.0; 4]),
+                        ) {
+                            text.push_str(&source[cursor..cursor + length]);
+                        }
+                    }
+                    Tag::OpenSize(size) => {
+                        flush_span(&mut spans, &stack, run_start, text.len());
+                        stack.push(Frame::Size(size));
+                        run_start = text.len();
+                    }
+                    Tag::CloseSize => {
+                        if !close_frame(
+                            &mut spans,
+                            &mut stack,
+                            &mut run_start,
+                            text.len(),
+                            Frame::Size(0.0),
                         ) {
                             text.push_str(&source[cursor..cursor + length]);
                         }
@@ -683,6 +820,20 @@ impl UiElementSnapshot {
             })
     }
 
+    /// Resolved absolute `<size=...>` logical font size for a glyph whose
+    /// source cluster begins at `cluster`, or `None` when the glyph uses the
+    /// label's effective base size (`PreparedUiText::font_size`, which carries
+    /// the chosen `UiTextBestFit` candidate when present). `<size>` values are
+    /// absolute and never scale with best fit.
+    ///
+    /// Hosts combine this with `label.font_size` for per-glyph decoration
+    /// offsets/thickness and for any per-glyph size metric: the glyph's own
+    /// rasterized quad already carries its mixed-size geometry and baseline.
+    #[must_use]
+    pub fn main_text_glyph_size(&self, cluster: usize) -> Option<f32> {
+        self.rich_text_span(cluster)?.font_size
+    }
+
     /// Underline and strikethrough quads for the final main text pass of
     /// `label`, in absolute logical pixels (`[x, y, width, height]`) and
     /// already clipped to `label.clip`.
@@ -698,6 +849,13 @@ impl UiElementSnapshot {
     /// quads are centred on the line's ink band (`min origin_y` ..
     /// `max origin_y + height`). Both use the glyph's resolved main colour and
     /// `ui_rich_text_thickness(size)`.
+    ///
+    /// Mixed-size runs (`TextRun::lines` non-empty) use the exact per-glyph
+    /// line index and per-line baseline instead: the underline y/thickness
+    /// follow each glyph's own `<size>` override (or `PreparedUiText::font_size`),
+    /// strikethrough stays on the line ink band with per-glyph thickness, and
+    /// a segment splits whenever colour, y or thickness changes. Uniform runs
+    /// keep the geometry heuristic below bit-for-bit.
     ///
     /// Consecutive glyphs of the same line with the same decoration and colour
     /// coalesce into one quad even across an omitted space (a space inside an
@@ -731,6 +889,12 @@ impl UiElementSnapshot {
             || clip[3] <= 0.0
         {
             return Vec::new();
+        }
+        // Mixed-size runs carry exact per-line baselines and glyph line
+        // indexes; the uniform geometry heuristic below cannot recover them
+        // (different sizes have different baselines inside one block).
+        if !label.run.lines().is_empty() {
+            return self.rich_text_decorations_sized(label, clip);
         }
         let line_height = self.text_line_height_at(size);
         let thickness = ui_rich_text_thickness(size);
@@ -774,6 +938,7 @@ impl UiElementSnapshot {
                 underline: style.underline,
                 strikethrough: style.strikethrough,
                 color,
+                font_size: size,
             });
         }
         let mut decorations = Vec::new();
@@ -799,6 +964,88 @@ impl UiElementSnapshot {
         }
         decorations
     }
+
+    /// Mixed-size counterpart of [`Self::rich_text_decorations`]: lines and
+    /// baselines come from the shaped run's own [`voxy_text::TextLineMetric`]
+    /// list (`PlacedGlyph.line`), not from ink-geometry rounding.
+    ///
+    /// Each glyph's decoration size is its `<size>` override or
+    /// `PreparedUiText::font_size`; underline y/thickness use that glyph's
+    /// `ui_rich_text_underline_offset` / `ui_rich_text_thickness`, while
+    /// strikethrough stays centred on the line's ink band with per-glyph
+    /// thickness. A segment splits whenever colour, y or thickness changes.
+    fn rich_text_decorations_sized(
+        &self,
+        label: &PreparedUiText,
+        clip: [f32; 4],
+    ) -> Vec<UiRichTextDecoration> {
+        let Some(text) = self.descriptor.text.as_ref() else {
+            return Vec::new();
+        };
+        let lines = label.run.lines();
+        let mut bands: BTreeMap<u32, RichTextLineBand> = BTreeMap::new();
+        for glyph in label.run.glyphs() {
+            let [width, height] = glyph.region.size;
+            if width == 0 || height == 0 {
+                continue;
+            }
+            let Some(metric) = lines.get(glyph.line as usize) else {
+                continue;
+            };
+            let size = self
+                .main_text_glyph_size(glyph.cluster as usize)
+                .unwrap_or(label.font_size);
+            if !size.is_finite() || size <= 0.0 || !metric.baseline.is_finite() {
+                continue;
+            }
+            let width = width as f32;
+            let height = height as f32;
+            let x0 = label.origin[0] + glyph.origin[0];
+            let top = label.origin[1] + glyph.origin[1];
+            let bottom = top + height;
+            let style = self.main_text_glyph_style(glyph.cluster as usize);
+            let color = self
+                .main_text_glyph_color(glyph.cluster as usize)
+                .unwrap_or(text.color);
+            let band = bands.entry(glyph.line).or_insert(RichTextLineBand {
+                top,
+                bottom,
+                glyphs: Vec::new(),
+            });
+            band.top = band.top.min(top);
+            band.bottom = band.bottom.max(bottom);
+            band.glyphs.push(RichTextGlyphBox {
+                x0,
+                x1: x0 + width,
+                underline: style.underline,
+                strikethrough: style.strikethrough,
+                color,
+                font_size: size,
+            });
+        }
+        let mut decorations = Vec::new();
+        for (line, band) in &bands {
+            let baseline = label.origin[1] + lines[*line as usize].baseline;
+            let band_mid = (band.top + band.bottom) * 0.5;
+            push_sized_decoration_segments(
+                &mut decorations,
+                &band.glyphs,
+                UiRichTextDecorationKind::Underline,
+                baseline,
+                band_mid,
+                clip,
+            );
+            push_sized_decoration_segments(
+                &mut decorations,
+                &band.glyphs,
+                UiRichTextDecorationKind::Strikethrough,
+                baseline,
+                band_mid,
+                clip,
+            );
+        }
+        decorations
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -808,6 +1055,7 @@ struct RichTextGlyphBox {
     underline: bool,
     strikethrough: bool,
     color: [f32; 4],
+    font_size: f32,
 }
 
 struct RichTextLineBand {
@@ -859,6 +1107,56 @@ fn push_decoration_segment(
     clip: [f32; 4],
 ) {
     if let Some((x0, x1, color)) = segment.take() {
+        push_clipped_decoration(out, kind, [x0, y, x1 - x0, thickness], color, clip);
+    }
+}
+
+/// Mixed-size decoration segments: each glyph carries its own font size, so
+/// underline y/thickness (and strikethrough thickness) can change mid-run. A
+/// segment only coalesces glyphs with equal colour, y and thickness.
+fn push_sized_decoration_segments(
+    out: &mut Vec<UiRichTextDecoration>,
+    glyphs: &[RichTextGlyphBox],
+    kind: UiRichTextDecorationKind,
+    baseline: f32,
+    band_mid: f32,
+    clip: [f32; 4],
+) {
+    let mut segment: Option<(f32, f32, [f32; 4], f32, f32)> = None;
+    for glyph in glyphs {
+        if glyph_has_decoration(glyph, kind) {
+            let thickness = ui_rich_text_thickness(glyph.font_size);
+            let y = match kind {
+                UiRichTextDecorationKind::Underline => {
+                    baseline + ui_rich_text_underline_offset(glyph.font_size)
+                }
+                UiRichTextDecorationKind::Strikethrough => band_mid - thickness * 0.5,
+            };
+            if let Some((x0, x1, color, old_y, old_thickness)) = segment.as_mut()
+                && *color == glyph.color
+                && *old_y == y
+                && *old_thickness == thickness
+            {
+                *x0 = x0.min(glyph.x0);
+                *x1 = x1.max(glyph.x1);
+                continue;
+            }
+            flush_sized_segment(out, &mut segment, kind, clip);
+            segment = Some((glyph.x0, glyph.x1, glyph.color, y, thickness));
+        } else {
+            flush_sized_segment(out, &mut segment, kind, clip);
+        }
+    }
+    flush_sized_segment(out, &mut segment, kind, clip);
+}
+
+fn flush_sized_segment(
+    out: &mut Vec<UiRichTextDecoration>,
+    segment: &mut Option<(f32, f32, [f32; 4], f32, f32)>,
+    kind: UiRichTextDecorationKind,
+    clip: [f32; 4],
+) {
+    if let Some((x0, x1, color, y, thickness)) = segment.take() {
         push_clipped_decoration(out, kind, [x0, y, x1 - x0, thickness], color, clip);
     }
 }
@@ -963,9 +1261,9 @@ mod tests {
     use super::*;
     use crate::ui_scene::tests::element;
     use crate::{
-        LocalizationEntry, LocalizationLocale, LocalizationTable, SceneUiRuntime, UiLocalizedText,
-        UiRole, UiText, UiTextBestFit, UiTextInput, UiTextSpacing, extract_scene_ui,
-        prepare_ui_text,
+        LocalizationEntry, LocalizationLocale, LocalizationTable, SceneUiRuntime, UiAccessibility,
+        UiLocalizedText, UiRole, UiText, UiTextBestFit, UiTextInput, UiTextSpacing,
+        extract_scene_ui, prepare_ui_text,
     };
     use std::collections::BTreeMap;
     use voxy_scene::{ObjectId, Transform};
@@ -1027,6 +1325,7 @@ mod tests {
             strikethrough,
             bold,
             italic,
+            font_size: None,
         }
     }
 
@@ -2698,5 +2997,609 @@ mod tests {
         }
         assert!(underline_count >= lines.len());
         assert_eq!(underline_count, strike_count);
+    }
+
+    fn sized_span(start: usize, end: usize, size: f32) -> UiRichTextSpan {
+        let mut span = styled_italic(start, end, None, false, false, false, false);
+        span.font_size = Some(size);
+        span
+    }
+
+    #[test]
+    fn size_tags_parse_trim_nest_override_unclosed_and_coalesce() {
+        let parsed = parse_ui_rich_text("<size=24>big</size> plain");
+        assert_eq!(parsed.text, "big plain");
+        assert_eq!(parsed.spans.as_ref(), &[sized_span(0, 3, 24.0)]);
+        assert!(rich_text_spans_valid(&parsed.spans, &parsed.text));
+
+        // ASCII case-insensitive names, whitespace around `=` and before `>`.
+        let parsed = parse_ui_rich_text("<SIZE = 24.5 >x</size >");
+        assert_eq!(parsed.text, "x");
+        assert_eq!(parsed.spans.as_ref(), &[sized_span(0, 1, 24.5)]);
+        for (source, size) in [
+            ("<size=1>x</size>", 1.0),
+            ("<size=128>x</size>", 128.0),
+            ("<size=24.0>x</size>", 24.0),
+            ("<size= 30>x</size>", 30.0),
+        ] {
+            let parsed = parse_ui_rich_text(source);
+            assert_eq!(
+                parsed.spans.as_ref(),
+                &[sized_span(0, 1, size)],
+                "{source:?}"
+            );
+        }
+
+        // Nested size: inner wins for its own bytes, outer resumes after close.
+        let parsed = parse_ui_rich_text("<size=30>A<size=40>B</size>C</size>D");
+        assert_eq!(parsed.text, "ABCD");
+        assert_eq!(
+            parsed.spans.as_ref(),
+            &[
+                sized_span(0, 1, 30.0),
+                sized_span(1, 2, 40.0),
+                sized_span(2, 3, 30.0),
+            ]
+        );
+        // Unclosed sizes extend to the end; an inner size wins.
+        let parsed = parse_ui_rich_text("<size=30>A<size=12>B");
+        assert_eq!(parsed.text, "AB");
+        assert_eq!(
+            parsed.spans.as_ref(),
+            &[sized_span(0, 1, 30.0), sized_span(1, 2, 12.0)]
+        );
+
+        // Adjacent equal-size spans coalesce (even across an equal nested tag).
+        let parsed = parse_ui_rich_text("<size=24>a</size><size=24>b</size>");
+        assert_eq!(parsed.spans.as_ref(), &[sized_span(0, 2, 24.0)]);
+        let parsed = parse_ui_rich_text("<size=24>a<size=24>b</size>c</size>");
+        assert_eq!(parsed.spans.as_ref(), &[sized_span(0, 3, 24.0)]);
+        // Different sizes never coalesce.
+        let parsed = parse_ui_rich_text("<size=24>a</size><size=30>b</size>");
+        assert_eq!(
+            parsed.spans.as_ref(),
+            &[sized_span(0, 1, 24.0), sized_span(1, 2, 30.0)]
+        );
+
+        // Crossing closes only remove their own kind: `y` keeps the size.
+        let parsed = parse_ui_rich_text("<u><size=30>x</u>y</size>z");
+        assert_eq!(parsed.text, "xyz");
+        let mut x = sized_span(0, 1, 30.0);
+        x.underline = true;
+        assert_eq!(parsed.spans.as_ref(), &[x, sized_span(1, 2, 30.0)]);
+
+        // Size composes with colour and the other style flags.
+        let parsed = parse_ui_rich_text("<color=red><size=30><b><i><u><s>x</u></size>y");
+        assert_eq!(parsed.text, "xy");
+        assert_eq!(parsed.spans.len(), 2);
+        let first = parsed.spans[0];
+        assert_eq!(first.color, Some(red()));
+        assert_eq!(first.font_size, Some(30.0));
+        assert!(first.bold && first.italic && first.strikethrough && first.underline);
+        let second = parsed.spans[1];
+        assert_eq!(second.color, Some(red()));
+        assert_eq!(second.font_size, None);
+        assert!(!second.underline);
+        assert!(second.bold && second.italic && second.strikethrough);
+
+        // `<<` escape keeps `<size=...>` literal.
+        let parsed = parse_ui_rich_text("<<size=24>x");
+        assert_eq!(parsed.text, "<size=24>x");
+        assert!(parsed.spans.is_empty());
+        // Spans are UTF-8 byte ranges over the stripped text.
+        let parsed = parse_ui_rich_text("<size=24>猫a</size>");
+        assert_eq!(parsed.text, "猫a");
+        assert_eq!(parsed.spans.as_ref(), &[sized_span(0, 4, 24.0)]);
+        assert!(rich_text_spans_valid(&parsed.spans, &parsed.text));
+    }
+
+    #[test]
+    fn malformed_and_unmatched_size_tags_stay_literal() {
+        for source in [
+            "</size>",
+            "a</size>b",
+            "<size>x</size>",
+            "<size=>x",
+            "<size = >x",
+            "<size=0>x</size>",
+            "<size=129>x</size>",
+            "<size=-1>x</size>",
+            "<size=+24>x</size>",
+            "<size=NaN>x</size>",
+            "<size=inf>x</size>",
+            "<size=1e2>x</size>",
+            "<size=24px>x</size>",
+            "<size=150%>x</size>",
+            "<size=24.2.1>x</size>",
+            "<size=24 x>",
+            "<size=24",
+            "<size>24</size>",
+        ] {
+            let parsed = parse_ui_rich_text(source);
+            assert_eq!(
+                parsed.text, source,
+                "malformed source must stay literal: {source:?}"
+            );
+            assert!(parsed.spans.is_empty(), "{source:?}");
+        }
+        // An unmatched closing tag after a completed span stays literal.
+        let parsed = parse_ui_rich_text("<size=24>a</size></size>");
+        assert_eq!(parsed.text, "a</size>");
+        assert_eq!(parsed.spans.as_ref(), &[sized_span(0, 1, 24.0)]);
+        // An unclosed opener extends to the end; a malformed trailing close is literal.
+        let parsed = parse_ui_rich_text("<size=24>a</size");
+        assert_eq!(parsed.text, "a</size");
+        assert_eq!(parsed.spans.as_ref(), &[sized_span(0, 7, 24.0)]);
+    }
+
+    #[test]
+    fn size_span_serde_defaults_validation_and_legacy_wire_stay_compatible() {
+        assert_eq!(
+            serde_json::to_value(span(1, 2, red())).unwrap(),
+            serde_json::json!({"start": 1, "end": 2, "color": [1.0, 0.0, 0.0, 1.0]})
+        );
+        let size_only: UiRichTextSpan =
+            serde_json::from_value(serde_json::json!({"start": 0, "end": 1, "font_size": 24.0}))
+                .unwrap();
+        assert_eq!(size_only, sized_span(0, 1, 24.0));
+        assert_eq!(
+            serde_json::to_value(size_only).unwrap(),
+            serde_json::json!({"start": 0, "end": 1, "font_size": 24.0})
+        );
+        let legacy = serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+            "start": 0, "end": 1, "underline": true
+        }))
+        .unwrap();
+        assert_eq!(legacy.font_size, None);
+        assert_eq!(legacy, styled(0, 1, None, true, false, false));
+        assert!(
+            serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+                "start": 0, "end": 1, "font_size": "24"
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+                "start": 0, "end": 1, "font_size": 24.0, "unknown": true
+            }))
+            .is_err()
+        );
+
+        assert!(sized_span(0, 1, 24.0).valid());
+        for bad in [0.0, 0.99, 128.01, 129.0, -1.0, f32::NAN, f32::INFINITY] {
+            let mut span = sized_span(0, 1, 24.0);
+            span.font_size = Some(bad);
+            assert!(!span.valid(), "font_size {bad} must reject");
+            assert!(!rich_text_spans_valid(&[span], "a"));
+        }
+        assert!(sized_span(0, 1, 1.0).valid());
+        assert!(sized_span(0, 1, 128.0).valid());
+        assert!(rich_text_spans_valid(&[sized_span(0, 1, 24.0)], "a"));
+        // A size override alone is an effective span style.
+        assert!(sized_span(0, 1, 24.0).valid());
+    }
+
+    #[test]
+    fn size_tags_survive_pseudo_localization_and_strip_for_accessibility() {
+        assert_eq!(rich_text_tag_len("<size=24>", 0), Some(9));
+        assert_eq!(rich_text_tag_len("</size>", 0), Some(7));
+        assert_eq!(rich_text_tag_len("</SIZE >", 0), Some(8));
+        assert_eq!(rich_text_tag_len("<size = 24 >", 0), Some(12));
+        assert_eq!(rich_text_tag_len("x<size=24>", 1), Some(9));
+        assert_eq!(rich_text_tag_len("<size=24 >", 0), Some(10));
+        assert_eq!(rich_text_tag_len("<size=24", 0), None);
+        assert_eq!(rich_text_tag_len("<size=24%>", 0), None);
+
+        let mapped = crate::pseudo_localize_text("<size=24>Play</size> <u><size=16>now</size></u>");
+        assert!(mapped.contains("<size=24>"), "{mapped}");
+        assert!(mapped.contains("</size>"), "{mapped}");
+        assert!(mapped.contains("<size=16>"), "{mapped}");
+        let parsed = parse_ui_rich_text(&mapped);
+        assert!(!parsed.text.contains('<') && !parsed.text.contains('>'));
+        assert!(parsed.spans.iter().any(|span| span.font_size == Some(24.0)));
+        assert!(
+            parsed
+                .spans
+                .iter()
+                .any(|span| span.font_size == Some(16.0) && span.underline)
+        );
+
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(owner, text_element("<size=24>Big</size> label", [1.0; 4]))
+            .unwrap();
+        scene.insert_component(owner, UiRichText {}).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiAccessibility {
+                    role: UiRole::Button,
+                    label: "<size=24>Big</size> label".into(),
+                    description: "<size=24>Big</size> label".into(),
+                    hidden: false,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let element = &snapshot.elements[0];
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().content,
+            "Big label"
+        );
+        assert_eq!(
+            element.rich_text.as_deref(),
+            Some(&[sized_span(0, 3, 24.0)][..])
+        );
+        assert_eq!(element.main_text_glyph_size(0), Some(24.0));
+        assert_eq!(element.main_text_glyph_size(4), None);
+        assert_eq!(snapshot.accessibility_tree()[0].label, "Big label");
+        let semantics = element.accessibility.as_ref().unwrap();
+        assert_eq!(semantics.label, "Big label");
+        assert_eq!(semantics.description, "Big label");
+    }
+
+    #[test]
+    fn size_spans_shape_larger_glyphs_on_a_shared_baseline_and_expose_per_glyph_size() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let (scene, _) = rich_scene("<size=40>B</size>a");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let element = &snapshot.elements[0];
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "Ba");
+        assert_eq!(label.source.size, 20.0);
+        assert_eq!(label.font_size, 20.0);
+        assert_eq!(element.main_text_glyph_size(0), Some(40.0));
+        assert_eq!(element.main_text_glyph_size(1), None);
+        assert_eq!(label.run.lines().len(), 1);
+        let line = label.run.lines()[0];
+        assert_eq!(line.size.to_bits(), 40.0_f32.to_bits());
+        assert_eq!(line.baseline.to_bits(), 40.0_f32.to_bits());
+        assert_eq!(
+            line.height.to_bits(),
+            voxy_text::paragraph_line_height(40.0).to_bits()
+        );
+        let big = glyph_with_cluster(label, 0);
+        let small = glyph_with_cluster(label, 1);
+        assert_eq!(big.line, 0);
+        assert_eq!(small.line, 0);
+        assert!(big.region.size[1] > small.region.size[1]);
+        assert!(big.region.size[0] > small.region.size[0]);
+        let bottom = |glyph: &voxy_text::PlacedGlyph| glyph.origin[1] + glyph.region.size[1] as f32;
+        assert!(
+            (bottom(big) - 40.0).abs() <= 1.5,
+            "big bottom {}",
+            bottom(big)
+        );
+        assert!(
+            (bottom(small) - 40.0).abs() <= 1.5,
+            "small bottom {}",
+            bottom(small)
+        );
+        assert!(
+            big.origin[1] < small.origin[1],
+            "the 40 px glyph rises above the 20 px one on the shared baseline"
+        );
+
+        // An all-equal size span uses the legacy uniform path bit-for-bit.
+        let (tagged, _) = rich_scene("<size=20>B</size>a");
+        let (plain, _) = rich_scene("Ba");
+        let tagged = extract_scene_ui(&tagged, [200.0; 2], 4).unwrap();
+        let plain = extract_scene_ui(&plain, [200.0; 2], 4).unwrap();
+        let tl = prepare_ui_text(&tagged, |_| Some(&font)).unwrap();
+        let pl = prepare_ui_text(&plain, |_| Some(&font)).unwrap();
+        assert!(
+            tl[0].run.lines().is_empty(),
+            "all-equal size must keep the legacy path"
+        );
+        assert_eq!(tl[0].origin, pl[0].origin);
+        assert_eq!(tl[0].run.advance(), pl[0].run.advance());
+        let geometry = |label: &PreparedUiText| {
+            label
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| {
+                    (
+                        glyph.cluster,
+                        glyph.origin.map(f32::to_bits),
+                        glyph.region.size,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(geometry(&tl[0]), geometry(&pl[0]));
+    }
+
+    #[test]
+    fn mixed_size_lines_wrap_at_the_clip_width_with_per_line_max_size() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let mut value = text_element("<size=30>aa</size> bb cc dd", [0.9, 0.8, 0.7, 0.5]);
+        value.size = [0.4, 1.0];
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, value).unwrap();
+        scene.insert_component(owner, UiRichText {}).unwrap();
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        assert!(label.run.lines().len() >= 2, "the 80 px clip must wrap");
+        assert_eq!(label.line_count, label.run.lines().len());
+        let mut top = 0.0_f32;
+        for (index, line) in label.run.lines().iter().enumerate() {
+            assert_eq!(line.baseline.to_bits(), (top + line.size).to_bits());
+            assert_eq!(
+                line.height.to_bits(),
+                voxy_text::paragraph_line_height(line.size).to_bits()
+            );
+            assert!(
+                label
+                    .run
+                    .glyphs()
+                    .iter()
+                    .any(|glyph| glyph.line as usize == index),
+                "line {index} must own glyphs"
+            );
+            top += line.height;
+        }
+        assert_eq!(label.run.lines()[0].size.to_bits(), 30.0_f32.to_bits());
+        assert!(label.run.lines().iter().any(|line| line.size == 20.0));
+        // Glyphs from the `aa` span carry line-local size 30; the rest is base 20.
+        for glyph in label.run.glyphs() {
+            let size = if glyph.cluster < 2 { 30.0 } else { 20.0 };
+            let line = &label.run.lines()[glyph.line as usize];
+            assert!(line.size >= size, "glyph size {size} vs line {}", line.size);
+        }
+    }
+
+    #[test]
+    fn mixed_size_decorations_use_per_glyph_underline_offsets_and_line_bands() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let (scene, _) = rich_scene("<u><s><size=40>B</size></s></u><u><s>a</s></u>");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let element = &snapshot.elements[0];
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        assert_eq!(label.run.lines().len(), 1);
+        let line = label.run.lines()[0];
+        let big = glyph_with_cluster(label, 0);
+        let small = glyph_with_cluster(label, 1);
+        let decorations = element.rich_text_decorations(label);
+        assert_eq!(decorations.len(), 4);
+        let base_y = label.origin[1] + line.baseline;
+        let big_underline = &decorations[0];
+        assert_eq!(big_underline.kind, UiRichTextDecorationKind::Underline);
+        assert_near(
+            big_underline.rect[1],
+            base_y + ui_rich_text_underline_offset(40.0),
+        );
+        assert_near(big_underline.rect[3], ui_rich_text_thickness(40.0));
+        assert_near(big_underline.rect[0], label.origin[0] + big.origin[0]);
+        assert_near(big_underline.rect[2], big.region.size[0] as f32);
+        let small_underline = &decorations[1];
+        assert_eq!(small_underline.kind, UiRichTextDecorationKind::Underline);
+        assert_near(
+            small_underline.rect[1],
+            base_y + ui_rich_text_underline_offset(20.0),
+        );
+        assert_near(small_underline.rect[3], ui_rich_text_thickness(20.0));
+        assert_near(small_underline.rect[0], label.origin[0] + small.origin[0]);
+        assert_ne!(
+            big_underline.rect[1].to_bits(),
+            small_underline.rect[1].to_bits(),
+            "the 40 px underline uses its own offset"
+        );
+        assert_ne!(
+            big_underline.rect[3].to_bits(),
+            small_underline.rect[3].to_bits()
+        );
+        let band_top = label.origin[1] + big.origin[1].min(small.origin[1]);
+        let band_bottom = label.origin[1]
+            + (big.origin[1] + big.region.size[1] as f32)
+                .max(small.origin[1] + small.region.size[1] as f32);
+        let band_mid = (band_top + band_bottom) * 0.5;
+        let big_strike = &decorations[2];
+        assert_eq!(big_strike.kind, UiRichTextDecorationKind::Strikethrough);
+        assert_near(
+            big_strike.rect[1],
+            band_mid - ui_rich_text_thickness(40.0) * 0.5,
+        );
+        assert_near(big_strike.rect[3], ui_rich_text_thickness(40.0));
+        let small_strike = &decorations[3];
+        assert_eq!(small_strike.kind, UiRichTextDecorationKind::Strikethrough);
+        assert_near(
+            small_strike.rect[1],
+            band_mid - ui_rich_text_thickness(20.0) * 0.5,
+        );
+        assert_near(small_strike.rect[3], ui_rich_text_thickness(20.0));
+        // Same glyph size on adjacent glyphs of one underlined run coalesces.
+        let (joined, _) = rich_scene("<u><size=30>ab</size></u>");
+        let joined = extract_scene_ui(&joined, [200.0; 2], 4).unwrap();
+        let joined_labels = prepare_ui_text(&joined, |_| Some(&font)).unwrap();
+        let one = joined.elements[0].rich_text_decorations(&joined_labels[0]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].kind, UiRichTextDecorationKind::Underline);
+        assert_near(one[0].rect[3], ui_rich_text_thickness(30.0));
+    }
+
+    #[test]
+    fn mixed_size_styles_stay_per_glyph_without_changing_shaped_geometry() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let (styled_scene, _) =
+            rich_scene("<b><i><size=40>B</size></i></b><size=20><b>a</b></size>");
+        let (plain_scene, _) = rich_scene("<size=40>B</size>a");
+        let styled = extract_scene_ui(&styled_scene, [200.0; 2], 4).unwrap();
+        let plain = extract_scene_ui(&plain_scene, [200.0; 2], 4).unwrap();
+        let styled_labels = prepare_ui_text(&styled, |_| Some(&font)).unwrap();
+        let plain_labels = prepare_ui_text(&plain, |_| Some(&font)).unwrap();
+        let element = &styled.elements[0];
+        let big_style = element.main_text_glyph_style(0);
+        let small_style = element.main_text_glyph_style(1);
+        assert!(big_style.bold && big_style.italic);
+        assert!(small_style.bold && !small_style.italic);
+        assert_eq!(big_style.italic_shear(), UI_RICH_TEXT_ITALIC_SLANT);
+        assert_eq!(small_style.italic_shear(), 0.0);
+        // Faux styles never change the shaped glyph geometry: the host applies
+        // the bold copy offset and italic shear per glyph at draw time.
+        let geometry = |label: &PreparedUiText| {
+            label
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| {
+                    (
+                        glyph.cluster,
+                        glyph.line,
+                        glyph.origin.map(f32::to_bits),
+                        glyph.region.size,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(geometry(&styled_labels[0]), geometry(&plain_labels[0]));
+        assert_eq!(styled_labels[0].run.lines(), plain_labels[0].run.lines());
+    }
+
+    #[test]
+    fn best_fit_scales_only_the_base_size_and_keeps_size_spans_absolute() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let mut glyph_sizes = Vec::new();
+        for base in [20.0_f32, 28.0] {
+            let mut scene = SceneGraph::new(1);
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            let mut value = text_element("<size=40>B</size>a", [1.0; 4]);
+            value.text.as_mut().unwrap().size = base;
+            scene.insert_component(owner, value).unwrap();
+            scene.insert_component(owner, UiRichText {}).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiTextBestFit {
+                        min_size: base,
+                        max_size: base,
+                    },
+                )
+                .unwrap();
+            let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+            let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+            let label = &labels[0];
+            assert_eq!(label.font_size, base);
+            assert_eq!(label.run.lines().len(), 1);
+            assert_eq!(label.run.lines()[0].size.to_bits(), 40.0_f32.to_bits());
+            let big = glyph_with_cluster(label, 0);
+            let small = glyph_with_cluster(label, 1);
+            assert!(big.region.size[1] > small.region.size[1]);
+            glyph_sizes.push((big.region.size, small.region.size));
+        }
+        assert_eq!(
+            glyph_sizes[0].0, glyph_sizes[1].0,
+            "the <size=40> span is absolute"
+        );
+        assert_ne!(
+            glyph_sizes[0].1, glyph_sizes[1].1,
+            "untagged text follows best fit"
+        );
+    }
+
+    #[test]
+    fn mixed_size_best_fit_block_height_sums_the_per_line_heights() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let (scene, _) = rich_scene("<size=40>Big</size>");
+        let mut snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        snapshot.elements[0].rect = [0.0, 0.0, 200.0, 45.0];
+        snapshot.elements[0].clip = Some([0.0, 0.0, 200.0, 45.0]);
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        assert_eq!(label.run.lines().len(), 1);
+        let block_height = label
+            .run
+            .lines()
+            .iter()
+            .map(|line| line.height)
+            .sum::<f32>();
+        assert_eq!(block_height.to_bits(), 48.0_f32.to_bits());
+        // Legacy `line_count * base_line_height` would be 24 <= 45 and fit;
+        // the mixed-size block is 48 px tall and does not.
+        assert!(!crate::ui_scene::text_best_fit::fits(
+            element, &label.run, 20.0
+        ));
+        snapshot.elements[0].rect = [0.0, 0.0, 200.0, 48.0];
+        snapshot.elements[0].clip = Some([0.0, 0.0, 200.0, 48.0]);
+        assert!(crate::ui_scene::text_best_fit::fits(
+            &snapshot.elements[0],
+            &label.run,
+            20.0
+        ));
+    }
+
+    #[test]
+    fn snapshot_and_runtime_checkpoints_roundtrip_font_size_spans_and_reject_bad_sizes() {
+        let (scene, owner) = rich_scene("A <size=24>B</size>");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let id = ObjectId("rich".into());
+        let saved = snapshot.checkpoint(|_| Some(id.clone()), 100_000).unwrap();
+        let json = saved.to_json(100_000).unwrap();
+        assert!(json.contains("\"font_size\":24.0"), "{json}");
+        let restored = saved.prepare(&scene, |_| Some(owner), 4, 100_000).unwrap();
+        assert_eq!(restored, snapshot);
+        assert_eq!(
+            restored.elements[0].rich_text.as_deref(),
+            Some(&[sized_span(2, 3, 24.0)][..])
+        );
+        // Out-of-range / non-finite font sizes are rejected on snapshot restore.
+        for bad in [0.0_f32, 0.5, 129.0, f32::NAN, f32::INFINITY] {
+            let mut wrong: serde_json::Value = serde_json::from_str(&json).unwrap();
+            wrong["layout"]["elements"][0]["rich_text"][0]["font_size"] = serde_json::json!(bad);
+            let checkpoint =
+                crate::SceneUiSnapshotCheckpoint::from_json(&wrong.to_string(), 100_000).unwrap();
+            assert!(
+                checkpoint
+                    .prepare(&scene, |_| Some(owner), 4, 100_000)
+                    .is_err(),
+                "font_size {bad} must reject"
+            );
+        }
+        // A span whose `font_size` key is removed keeps its legacy meaning
+        // (`None`) and, being size-only, is no longer an effective style.
+        let mut dropped: serde_json::Value = serde_json::from_str(&json).unwrap();
+        dropped["layout"]["elements"][0]["rich_text"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("font_size");
+        let checkpoint =
+            crate::SceneUiSnapshotCheckpoint::from_json(&dropped.to_string(), 100_000).unwrap();
+        assert!(
+            checkpoint
+                .prepare(&scene, |_| Some(owner), 4, 100_000)
+                .is_err(),
+            "a size-only span without its size is not an effective style"
+        );
+
+        // The runtime checkpoint captures and restores the same span.
+        let mut runtime = SceneUiRuntime::new(4);
+        runtime.refresh(&scene, [200.0; 2]).unwrap();
+        let checkpoint = runtime.checkpoint(|_| Some(id.clone()), 100_000).unwrap();
+        let runtime_json = checkpoint.to_json(100_000).unwrap();
+        assert!(
+            runtime_json.contains("\"font_size\":24.0"),
+            "{runtime_json}"
+        );
+        let loaded = crate::SceneUiCheckpoint::from_json(&runtime_json, 100_000).unwrap();
+        let restored_runtime = loaded.prepare(&scene, |_| Some(owner), 4, 100_000).unwrap();
+        assert_eq!(restored_runtime.snapshot(), runtime.snapshot());
     }
 }

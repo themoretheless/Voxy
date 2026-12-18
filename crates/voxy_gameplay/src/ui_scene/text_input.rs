@@ -10,6 +10,10 @@ pub const DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR: [f32; 4] = [0.6, 0.6, 0.6, 0.
 /// face. One mask scalar is emitted per raw Unicode scalar: the scalar count
 /// (and therefore caret character offsets) stays unchanged.
 pub const UI_TEXT_INPUT_PASSWORD_MASK: char = '*';
+/// Inclusive upper bound for [`UiTextInput::character_limit`]. The legacy
+/// default is `None` (unlimited); `Some(0)` is rejected so Unity's zero
+/// sentinel can never be confused with the omitted/no-limit representation.
+pub const MAX_UI_TEXT_INPUT_CHARACTER_LIMIT: u32 = 4096;
 
 fn default_ui_text_input_placeholder_color() -> [f32; 4] {
     DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR
@@ -97,6 +101,33 @@ impl UiTextInputContentType {
             Self::IntegerNumber => filter_numeric_insert(current, range, value, false),
             Self::DecimalNumber => filter_numeric_insert(current, range, value, true),
         }
+    }
+
+    /// Filter a replacement by this content type and then clamp the accepted
+    /// text to `character_limit` raw Unicode scalars.
+    ///
+    /// Content-type filtering always runs first, so leading characters the
+    /// type rejects never consume the character budget. The remaining budget
+    /// is `character_limit` minus the scalars kept by the unreplaced
+    /// prefix/suffix of `current`; at most that many accepted scalars are
+    /// returned. `None` leaves the filtered text unchanged (legacy unlimited
+    /// behavior). Returned text is always at a scalar boundary.
+    #[must_use]
+    pub fn accept_insert(
+        self,
+        character_limit: Option<u32>,
+        current: &str,
+        range: (usize, usize),
+        value: &str,
+    ) -> String {
+        let filtered = self.filter_insert(current, range, value);
+        let Some(limit) = character_limit else {
+            return filtered;
+        };
+        let (prefix, suffix) = split_at_range(current, range);
+        let retained = prefix.chars().count() + suffix.chars().count();
+        let room = (limit as usize).saturating_sub(retained);
+        filtered.chars().take(room).collect()
     }
 }
 
@@ -201,6 +232,12 @@ fn filter_email_insert(current: &str, range: (usize, usize), value: &str) -> Str
 /// every runtime edit path while keeping focus, caret movement, selection and
 /// copy usable. `content_type` filters runtime edits and (for `password`)
 /// masks display/accessibility while keeping the raw value in runtime state.
+/// `character_limit` (1..=4096 Unicode scalars, omitted = unlimited) caps
+/// the raw runtime value: incoming text is content-filtered first and then
+/// truncated to the remaining scalar budget, while `max_bytes` remains a
+/// separate UTF-8 byte budget. Deleting, undo/redo and authored text are
+/// never rewritten by a content filter; the placeholder is display-only and
+/// is not constrained by `character_limit`.
 /// The legacy shape (`{"text": ..., "max_bytes": ...}`) serializes unchanged
 /// because new default fields are skipped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -219,6 +256,8 @@ pub struct UiTextInput {
     pub placeholder_color: [f32; 4],
     #[serde(default, skip_serializing_if = "UiTextInputContentType::is_standard")]
     pub content_type: UiTextInputContentType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_limit: Option<u32>,
 }
 
 impl Default for UiTextInput {
@@ -230,6 +269,7 @@ impl Default for UiTextInput {
             read_only: false,
             placeholder_color: DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR,
             content_type: UiTextInputContentType::Standard,
+            character_limit: None,
         }
     }
 }
@@ -244,14 +284,38 @@ impl UiTextInput {
             && self.placeholder.as_ref().is_none_or(|placeholder| {
                 placeholder.len() <= self.max_bytes && !placeholder.chars().any(char::is_control)
             })
+            && self.character_limit.is_none_or(|limit| {
+                (1..=MAX_UI_TEXT_INPUT_CHARACTER_LIMIT).contains(&limit)
+                    && self.text.chars().count() <= limit as usize
+            })
             && color_valid(self.placeholder_color)
     }
 
     /// Filter a replacement of the UTF-8 byte `range` in `current` for this
-    /// descriptor's content type. See [`UiTextInputContentType::filter_insert`].
+    /// descriptor's content type only (no character-limit clamp). See
+    /// [`UiTextInputContentType::filter_insert`].
     #[must_use]
     pub fn filter_insert(&self, current: &str, range: (usize, usize), value: &str) -> String {
         self.content_type.filter_insert(current, range, value)
+    }
+
+    /// Accepted subset of `value` when replacing the UTF-8 byte `range` in
+    /// `current`: content-type filtering runs first, then the optional
+    /// `character_limit` truncates the accepted scalars so the resulting raw
+    /// value holds at most the limit. An empty result for a non-empty `value`
+    /// means the whole edit is rejected (the runtime keeps the field and its
+    /// selection untouched). See [`UiTextInputContentType::accept_insert`].
+    #[must_use]
+    pub fn accept_insert(&self, current: &str, range: (usize, usize), value: &str) -> String {
+        self.content_type
+            .accept_insert(self.character_limit, current, range, value)
+    }
+
+    /// Whether `text` fits this descriptor's optional raw scalar limit.
+    #[must_use]
+    pub fn within_character_limit(&self, text: &str) -> bool {
+        self.character_limit
+            .is_none_or(|limit| text.chars().count() <= limit as usize)
     }
 
     /// Whether this descriptor masks its runtime value for display and
@@ -578,5 +642,208 @@ mod tests {
         ] {
             assert_eq!(kind.display_text("a猫😊 1"), "a猫😊 1");
         }
+    }
+
+    #[test]
+    fn character_limit_serde_is_optional_legacy_exact_and_typed() {
+        let legacy: UiTextInput = serde_json::from_str(r#"{"text":"AB","max_bytes":64}"#).unwrap();
+        assert_eq!(legacy.character_limit, None);
+        assert_eq!(
+            serde_json::to_string(&legacy).unwrap(),
+            r#"{"text":"AB","max_bytes":64}"#,
+            "omitted character_limit keeps the legacy JSON byte-identical"
+        );
+        let explicit_null: UiTextInput =
+            serde_json::from_str(r#"{"text":"AB","max_bytes":64,"character_limit":null}"#).unwrap();
+        assert_eq!(explicit_null, legacy);
+        assert_eq!(
+            serde_json::to_string(&explicit_null).unwrap(),
+            r#"{"text":"AB","max_bytes":64}"#,
+            "explicit null normalizes back to the legacy shape"
+        );
+        let limited: UiTextInput =
+            serde_json::from_str(r#"{"text":"猫😊","max_bytes":16,"character_limit":2}"#).unwrap();
+        assert_eq!(limited.character_limit, Some(2));
+        assert!(
+            limited.valid(),
+            "the limit counts Unicode scalars, not bytes"
+        );
+        assert_eq!(
+            serde_json::to_value(&limited).unwrap()["character_limit"],
+            serde_json::json!(2)
+        );
+        let back: UiTextInput =
+            serde_json::from_value(serde_json::to_value(&limited).unwrap()).unwrap();
+        assert_eq!(back, limited);
+        for bad in ["\"3\"", "-1", "3.5", "true", "\"unlimited\""] {
+            assert!(
+                serde_json::from_str::<UiTextInput>(&format!(
+                    r#"{{"text":"","max_bytes":16,"character_limit":{bad}}}"#
+                ))
+                .is_err(),
+                "{bad} must be rejected by the serde codec"
+            );
+        }
+        assert!(
+            serde_json::from_str::<UiTextInput>(
+                r#"{"text":"","max_bytes":16,"character_limitt":2}"#
+            )
+            .is_err(),
+            "unknown fields stay rejected"
+        );
+    }
+
+    #[test]
+    fn character_limit_validation_bounds_and_scalar_counts() {
+        let mut input = UiTextInput {
+            text: "猫😊".into(),
+            max_bytes: 16,
+            character_limit: Some(2),
+            ..Default::default()
+        };
+        assert!(input.valid(), "two scalars fit a limit of two");
+        assert!(input.within_character_limit("猫😊"));
+        assert!(!input.within_character_limit("猫😊x"));
+        for limit in [0, 4097, u32::MAX] {
+            input.character_limit = Some(limit);
+            assert!(!input.valid(), "character_limit={limit} must be rejected");
+        }
+        input.character_limit = Some(1);
+        assert!(!input.valid(), "two scalars exceed a limit of one");
+        input.text = "猫".into();
+        assert!(input.valid());
+        input.character_limit = Some(4096);
+        input.max_bytes = 4096;
+        input.text = "a".repeat(4096);
+        assert!(input.valid(), "4096 is the inclusive upper bound");
+        input.character_limit = Some(4095);
+        assert!(!input.valid(), "4096 scalars exceed a limit of 4095");
+        input.character_limit = None;
+        input.text = "a".repeat(256);
+        input.max_bytes = 256;
+        assert!(input.valid(), "None keeps the legacy unlimited behavior");
+        // Both limits are validated independently: a value can fit the byte
+        // budget and still exceed the scalar limit (and vice versa).
+        input.text = "猫猫".into();
+        input.max_bytes = 6;
+        input.character_limit = Some(1);
+        assert!(!input.valid());
+        input.character_limit = Some(2);
+        assert!(input.valid());
+        input.max_bytes = 5;
+        assert!(!input.valid(), "four bytes per scalar overflow max_bytes");
+        // character_limit bounds the raw value only; the placeholder is
+        // display-only and keeps its existing max_bytes validation.
+        input.text = String::new();
+        input.max_bytes = 16;
+        input.placeholder = Some("Enter amount".into());
+        input.character_limit = Some(2);
+        assert!(
+            input.valid(),
+            "a 12-scalar placeholder is not character-limited"
+        );
+        input.max_bytes = 4;
+        assert!(!input.valid(), "placeholder still has to fit max_bytes");
+    }
+
+    #[test]
+    fn character_limit_accept_insert_filters_content_first_then_clamps_scalars() {
+        let limited =
+            |kind: UiTextInputContentType,
+             limit: u32,
+             current: &str,
+             range: (usize, usize),
+             value: &str| kind.accept_insert(Some(limit), current, range, value);
+        // Standard: accepted scalars fill the budget left at the insertion.
+        assert_eq!(
+            limited(UiTextInputContentType::Standard, 2, "", (0, 0), "abc"),
+            "ab"
+        );
+        assert_eq!(
+            limited(UiTextInputContentType::Standard, 2, "a", (1, 1), "bc"),
+            "b"
+        );
+        assert_eq!(
+            limited(UiTextInputContentType::Standard, 2, "ab", (2, 2), "c"),
+            "",
+            "a full field accepts nothing more"
+        );
+        // Unicode scalars, not bytes or graphemes: emoji and CJK count once.
+        assert_eq!(
+            limited(UiTextInputContentType::Standard, 2, "", (0, 0), "猫😊x"),
+            "猫😊"
+        );
+        assert_eq!(
+            limited(UiTextInputContentType::Standard, 1, "", (0, 0), "e\u{301}x"),
+            "e",
+            "combining mark is a separate scalar"
+        );
+        // Content type filtering runs first: leading rejected characters never
+        // consume the scalar budget.
+        assert_eq!(
+            limited(
+                UiTextInputContentType::IntegerNumber,
+                2,
+                "",
+                (0, 0),
+                "a1b2c3"
+            ),
+            "12"
+        );
+        assert_eq!(
+            limited(UiTextInputContentType::IntegerNumber, 1, "", (0, 0), "a1b2"),
+            "1"
+        );
+        assert_eq!(
+            limited(
+                UiTextInputContentType::DecimalNumber,
+                2,
+                "",
+                (0, 0),
+                "a1,2b3"
+            ),
+            "1."
+        );
+        assert_eq!(
+            limited(UiTextInputContentType::EmailAddress, 2, "", (0, 0), "a@b@c"),
+            "a@"
+        );
+        // Replacing a selection credits the removed scalars back to the budget.
+        assert_eq!(
+            limited(UiTextInputContentType::Standard, 4, "abcd", (1, 3), "WXYZ"),
+            "WX"
+        );
+        assert_eq!(
+            limited(UiTextInputContentType::Standard, 2, "abc", (0, 3), "xyz"),
+            "xy"
+        );
+        // Existing text is never rewritten by a filter; it only consumes budget.
+        assert_eq!(
+            limited(UiTextInputContentType::Alphanumeric, 3, "a1!", (3, 3), "b"),
+            ""
+        );
+        assert_eq!(
+            limited(UiTextInputContentType::Alphanumeric, 4, "a1!", (3, 3), "b"),
+            "b"
+        );
+        // None keeps the legacy unlimited content-filter-only behavior.
+        assert_eq!(
+            UiTextInputContentType::Standard.accept_insert(None, "", (0, 0), "abcdef"),
+            "abcdef"
+        );
+        assert_eq!(
+            UiTextInputContentType::IntegerNumber.accept_insert(None, "", (0, 0), "a1b2"),
+            "12"
+        );
+        // The descriptor method applies its own content type and limit.
+        let input = UiTextInput {
+            text: String::new(),
+            max_bytes: 64,
+            content_type: UiTextInputContentType::IntegerNumber,
+            character_limit: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(input.accept_insert("", (0, 0), "x-3y4z"), "-3");
+        assert_eq!(input.filter_insert("", (0, 0), "x-3y4z"), "-34");
     }
 }

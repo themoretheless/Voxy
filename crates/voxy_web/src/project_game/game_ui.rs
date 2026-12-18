@@ -1167,4 +1167,116 @@ mod tests {
         assert!(!frames.contains("ui/legacy-base"));
         Ok(())
     }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test covers mixed-size shadow/main pass geometry, bold/italic and decorations"
+    )]
+    fn browser_mixed_size_glyphs_keep_per_glyph_geometry_and_sized_decorations()
+    -> Result<(), String> {
+        let font = voxy_text::TextFont::parse(
+            include_bytes!("../../../../examples/reference-3d-action/fonts/axis.ttf"),
+            voxy_text::FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        let mut scene = SceneGraph::new(1);
+        let owner = scene
+            .spawn(None, Transform::default())
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(voxy_gameplay::UiText {
+                        font: "interface".into(),
+                        content: "<u><size=40><b><i>B</i></b></size></u><u>a</u>".into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(owner, voxy_gameplay::UiRichText {})
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextShadow {
+                    offset: [2.0, 3.0],
+                    color: [0.25, 0.5, 0.75, 0.8],
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let snapshot =
+            extract_scene_ui(&scene, [200.0; 2], 4).map_err(|error| error.to_string())?;
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font))
+            .map_err(|error| error.to_string())?;
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "Ba");
+        assert_eq!(label.run.lines().len(), 1);
+        assert_eq!(label.run.lines()[0].size.to_bits(), 40.0_f32.to_bits());
+        let big = label.run.glyphs().iter().find(|g| g.cluster == 0).unwrap();
+        let small = label.run.glyphs().iter().find(|g| g.cluster == 1).unwrap();
+        assert!(big.region.size[1] > small.region.size[1]);
+        let passes = element.text_effect_passes();
+        assert_eq!(passes.len(), 2, "shadow + main");
+        for pass_index in 0..passes.len() {
+            let glyphs =
+                ui_text_pass_glyphs(label, element, pass_index, passes.len()).collect::<Vec<_>>();
+            if pass_index + 1 < passes.len() {
+                assert_eq!(glyphs.len(), 2);
+                assert!(glyphs[0].size[1] > glyphs[1].size[1]);
+                assert!(
+                    glyphs
+                        .iter()
+                        .all(|glyph| glyph.color.is_none() && glyph.shear == 0.0)
+                );
+            } else {
+                assert_eq!(glyphs.len(), 3, "40 px B, its bold copy, then a");
+                assert_eq!(glyphs[0].origin, big.origin);
+                assert_eq!(glyphs[0].size, big.region.size);
+                assert_eq!(glyphs[0].shear, voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT);
+                assert_eq!(
+                    glyphs[1].origin,
+                    [
+                        big.origin[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
+                        big.origin[1] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[1],
+                    ]
+                );
+                assert_eq!(glyphs[1].size, big.region.size);
+                assert_eq!(glyphs[1].shear, voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT);
+                assert_eq!(glyphs[2].origin, small.origin);
+                assert_eq!(glyphs[2].size, small.region.size);
+                assert_eq!(glyphs[2].shear, 0.0);
+            }
+        }
+        let decorations = element.rich_text_decorations(label);
+        assert_eq!(decorations.len(), 2);
+        assert!(
+            decorations
+                .iter()
+                .all(|d| d.kind == voxy_gameplay::UiRichTextDecorationKind::Underline)
+        );
+        assert!(
+            (decorations[0].rect[3] - voxy_gameplay::ui_rich_text_thickness(40.0)).abs() < 1e-2
+        );
+        assert!(
+            (decorations[1].rect[3] - voxy_gameplay::ui_rich_text_thickness(20.0)).abs() < 1e-2
+        );
+        assert!(decorations[0].rect[1] > decorations[1].rect[1]);
+        Ok(())
+    }
 }

@@ -73,20 +73,12 @@ impl Interface {
     /// # Errors
     /// No error is surfaced for a rejected edit; the field stays unchanged.
     pub(crate) fn paste_clipboard(&mut self, text: &str) -> bool {
-        if self.ui.text_focus().is_none() {
-            return false;
-        }
-        let _ = self.ui.paste_text(text);
-        true
+        keyboard_input::route_paste(&mut self.ui, text)
     }
 
     /// Inserts committed IME text into the focused field. Returns whether a
     /// text field owned the composition commit.
     pub(crate) fn commit_ime(&mut self, text: &str) -> bool {
-        if self.ui.text_focus().is_none() {
-            return false;
-        }
-        let _ = self.ui.insert_text(text);
-        true
+        keyboard_input::route_ime_commit(&mut self.ui, text)
     }
 }

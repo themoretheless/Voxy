@@ -1,11 +1,16 @@
 mod checkpoint;
 mod editable;
+mod sized;
 use crate::{
     FontLimits, GlyphAtlas, GlyphRegion, RasterFont, RunDirection, ShapeFont, ShapedGlyph,
     TextError,
 };
-pub use checkpoint::{PlacedGlyphCheckpoint, TextFontCheckpoint, TextRunCheckpoint};
+pub use checkpoint::{
+    PlacedGlyphCheckpoint, TextFontCheckpoint, TextLineMetricCheckpoint, TextRunCheckpoint,
+};
 pub use editable::EditableLine;
+pub use sized::TextLineMetric;
+use sized::{FontRun, measure_fallback, shape_fallback_groups};
 use std::collections::{BTreeMap, btree_map::Entry};
 use unicode_bidi::BidiInfo;
 /// Logical line height used by wrapped paragraph layouts for `size` pixels:
@@ -134,7 +139,14 @@ pub struct PlacedGlyph {
     /// whitespace back to the full source text, so this is always a source
     /// byte offset rather than a glyph index or a line-local offset.
     pub cluster: u32,
+    /// Zero-based rendered line index inside the shaped block. Uniform
+    /// single-size runs report `0` (their lines are recovered from glyph
+    /// geometry as before); mixed-size layouts set the exact line each glyph
+    /// was placed on, so decoration bands and line counts never have to guess
+    /// baselines from ink geometry.
+    pub line: u32,
 }
+
 /// Visual-order bidi runs for one single-line paragraph: source byte ranges
 /// with their resolved RTL direction, in display order. Uses the same Unicode
 /// bidi resolution as [`TextFont::prepare_bidi`].
@@ -316,6 +328,7 @@ pub struct TextRun {
     glyphs: Vec<PlacedGlyph>,
     advance: [f32; 2],
     spans: Vec<ShapedSpan>,
+    lines: Vec<TextLineMetric>,
 }
 impl TextRun {
     #[must_use]
@@ -329,6 +342,12 @@ impl TextRun {
     #[must_use]
     pub fn advance(&self) -> [f32; 2] {
         self.advance
+    }
+    /// Per-line metrics for a mixed-size run; empty for every single-size run
+    /// (the legacy geometry heuristics apply there unchanged).
+    #[must_use]
+    pub fn lines(&self) -> &[TextLineMetric] {
+        &self.lines
     }
 
     /// Logical caret boundaries in visual x (relative to the shaping baseline)
@@ -838,10 +857,17 @@ impl TextFont {
         )?;
         let word_gaps = word_gap_clusters(text);
         self.prepare_font_runs(
-            vec![(0, shaped, baseline, word_gaps)],
+            vec![FontRun::uniform(
+                0,
+                shaped,
+                baseline,
+                word_gaps,
+                options.size,
+            )],
             &[self],
             options,
             spacing,
+            Vec::new(),
         )
     }
 
@@ -876,10 +902,17 @@ impl TextFont {
         let shaped = self.shape_bidi(text, options, max_runs)?;
         let word_gaps = word_gap_clusters(text);
         self.prepare_font_runs(
-            vec![(0, shaped, baseline, word_gaps)],
+            vec![FontRun::uniform(
+                0,
+                shaped,
+                baseline,
+                word_gaps,
+                options.size,
+            )],
             &[self],
             options,
             spacing,
+            Vec::new(),
         )
     }
 
@@ -969,9 +1002,15 @@ impl TextFont {
             let mut shaped = self.shape_bidi(&line, options, 16)?;
             remap_line_clusters(&mut shaped, &source_maps[index])?;
             let y = baseline[1] + index as f32 * line_height;
-            runs.push((0, shaped, [baseline[0], y], word_gaps));
+            runs.push(FontRun::uniform(
+                0,
+                shaped,
+                [baseline[0], y],
+                word_gaps,
+                options.size,
+            ));
         }
-        self.prepare_font_runs(runs, &[self], options, spacing)
+        self.prepare_font_runs(runs, &[self], options, spacing, Vec::new())
     }
 
     fn shape_bidi(
@@ -1126,9 +1165,17 @@ impl TextFont {
         let word_gaps = word_gap_clusters(text);
         let runs = groups
             .into_iter()
-            .map(|(font_index, shaped)| (font_index, shaped, baseline, word_gaps.clone()))
+            .map(|(font_index, shaped)| {
+                FontRun::uniform(
+                    font_index,
+                    shaped,
+                    baseline,
+                    word_gaps.clone(),
+                    options.size,
+                )
+            })
             .collect();
-        self.prepare_font_runs(runs, &fonts, options, spacing)
+        self.prepare_font_runs(runs, &fonts, options, spacing, Vec::new())
     }
 
     /// Lays out LTR paragraphs while choosing a fallback face per character.
@@ -1225,18 +1272,25 @@ impl TextFont {
             let y = baseline[1] + index as f32 * line_height;
             for (font_index, mut shaped) in shape_fallback_groups(&line, &fonts, options, 64)? {
                 remap_line_clusters(&mut shaped, &source_maps[index])?;
-                runs.push((font_index, shaped, [baseline[0], y], word_gaps.clone()));
+                runs.push(FontRun::uniform(
+                    font_index,
+                    shaped,
+                    [baseline[0], y],
+                    word_gaps.clone(),
+                    options.size,
+                ));
             }
         }
-        self.prepare_font_runs(runs, &fonts, options, spacing)
+        self.prepare_font_runs(runs, &fonts, options, spacing, Vec::new())
     }
 
     fn prepare_font_runs(
         &self,
-        runs: Vec<(usize, Vec<ShapedGlyph>, [f32; 2], Vec<usize>)>,
+        runs: Vec<FontRun>,
         fonts: &[&TextFont],
         options: RunOptions,
         spacing: TextSpacing,
+        lines: Vec<TextLineMetric>,
     ) -> Result<TextRun, TextError> {
         let mut atlas = GlyphAtlas::new(
             options.atlas_size[0],
@@ -1251,7 +1305,15 @@ impl TextFont {
         let mut max_advance = [0.0_f64; 2];
         let mut previous_baseline = None;
         let mut pen = [0.0_f64; 2];
-        for (font_index, shaped, baseline, word_gaps) in runs {
+        for FontRun {
+            font_index,
+            glyphs: shaped,
+            baseline,
+            word_gaps,
+            size,
+            line,
+        } in runs
+        {
             if baseline.iter().any(|value| !value.is_finite()) {
                 return Err(TextError::InvalidSize);
             }
@@ -1266,10 +1328,12 @@ impl TextFont {
                     return Err(TextError::Capacity);
                 }
                 total += 1;
-                let cached = match cache.entry((font_index, item.id)) {
+                // A glyph's bitmap depends on both the face and the size, so
+                // the same glyph ID at two `<size>` values is two atlas entries.
+                let cached = match cache.entry((font_index, item.id, size.to_bits())) {
                     Entry::Occupied(entry) => *entry.get(),
                     Entry::Vacant(entry) => {
-                        let bitmap = font.raster.rasterize_indexed(item.id, options.size)?;
+                        let bitmap = font.raster.rasterize_indexed(item.id, size)?;
                         let height =
                             u32::try_from(bitmap.height).map_err(|_| TextError::Capacity)?;
                         let region = atlas.insert(&bitmap)?;
@@ -1304,6 +1368,7 @@ impl TextFont {
                         region,
                         origin,
                         cluster: item.cluster,
+                        line,
                     });
                 }
                 pen[0] += x_advance;
@@ -1317,86 +1382,10 @@ impl TextFont {
             glyphs,
             advance: finite_pixels(max_advance)?,
             spans,
+            lines,
         })
     }
 }
-fn shape_fallback_groups(
-    text: &str,
-    fonts: &[&TextFont],
-    options: RunOptions,
-    max_runs: usize,
-) -> Result<Vec<(usize, Vec<ShapedGlyph>)>, TextError> {
-    if max_runs == 0 || text.len() > options.max_text_bytes {
-        return Err(TextError::Capacity);
-    }
-    let mut groups: Vec<(usize, usize, usize)> = Vec::new();
-    for (offset, character) in text.char_indices() {
-        let end = offset + character.len_utf8();
-        let font_index = fonts
-            .iter()
-            .position(|font| font.raster.has_glyph(character))
-            .unwrap_or(0);
-        if let Some(last) = groups.last_mut()
-            && last.0 == font_index
-            && last.2 == offset
-        {
-            last.2 = end;
-        } else {
-            groups.push((font_index, offset, end));
-        }
-        if groups.len() > max_runs {
-            return Err(TextError::Capacity);
-        }
-    }
-    let mut runs = Vec::with_capacity(groups.len());
-    for (font_index, start, end) in groups {
-        let font = fonts.get(font_index).ok_or(TextError::InvalidFont)?;
-        let mut shaped = font.shaper.shape(
-            &text[start..end],
-            options.size,
-            RunDirection::LeftToRight,
-            options.max_text_bytes,
-            options.max_glyphs,
-        )?;
-        let offset = u32::try_from(start).map_err(|_| TextError::Capacity)?;
-        for glyph in &mut shaped {
-            glyph.cluster = glyph
-                .cluster
-                .checked_add(offset)
-                .ok_or(TextError::Capacity)?;
-        }
-        runs.push((font_index, shaped));
-    }
-    Ok(runs)
-}
-
-fn measure_fallback(
-    text: &str,
-    fonts: &[&TextFont],
-    options: RunOptions,
-    spacing: TextSpacing,
-) -> Result<f32, TextError> {
-    let runs = shape_fallback_groups(text, fonts, options, 64)?;
-    let word_gaps = word_gap_clusters(text);
-    let width: f64 = runs
-        .iter()
-        .flat_map(|(_, glyphs)| glyphs)
-        .map(|glyph| {
-            let word_gap = word_gaps.binary_search(&(glyph.cluster as usize)).is_ok();
-            spaced_advance_x(
-                glyph.advance[0],
-                spacing.character_spacing,
-                spacing.word_spacing,
-                word_gap,
-            )
-        })
-        .sum();
-    if !width.is_finite() || width < 0.0 {
-        return Err(TextError::InvalidSize);
-    }
-    Ok(width as f32)
-}
-
 #[derive(Clone, Copy, Debug)]
 struct CachedGlyph {
     bearing: [i32; 2],
@@ -3583,6 +3572,613 @@ mod tests {
         );
         assert!(narrow_spaced.advance()[0].is_finite());
         assert!(narrow_spaced.caret_x(text, text.len()).is_some());
+    }
+
+    fn sized_bytes(text: &str, overrides: &[(usize, usize, f32)], base: f32) -> Vec<f32> {
+        let mut sizes = vec![base; text.len()];
+        for &(start, end, size) in overrides {
+            for slot in &mut sizes[start..end] {
+                *slot = size;
+            }
+        }
+        sizes
+    }
+
+    fn glyph_geometry(run: &TextRun) -> Vec<([usize; 2], [usize; 2], [u32; 2], u32)> {
+        run.glyphs()
+            .iter()
+            .map(|glyph| {
+                (
+                    glyph.region.origin,
+                    glyph.region.size,
+                    glyph.origin.map(f32::to_bits),
+                    glyph.cluster,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sized_paragraph_uniform_sizes_match_legacy_geometry_bit_for_bit() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let options = rtl_options();
+        let spacing = TextSpacing {
+            character_spacing: 1.25,
+            word_spacing: 2.5,
+            line_spacing: 1.5,
+        };
+        for (text, width, lines) in [
+            ("one two three four", 55.0, 8),
+            ("one two\nthree", 200.0, 4),
+            ("one\u{00a0}two three", 90.0, 5),
+            ("", 100.0, 2),
+        ] {
+            let sizes = vec![options.size; text.len()];
+            let baseline = [0.0, options.size];
+            let legacy = font
+                .prepare_paragraph_with_spacing(text, baseline, options, width, lines, spacing)
+                .unwrap();
+            let sized = font
+                .prepare_sized_paragraph_with_spacing(
+                    text, baseline, options, &sizes, width, lines, spacing,
+                )
+                .unwrap();
+            assert_eq!(sized.advance(), legacy.advance(), "text={text:?}");
+            assert_eq!(
+                sized.atlas().alpha(),
+                legacy.atlas().alpha(),
+                "text={text:?}"
+            );
+            assert_eq!(
+                glyph_geometry(&sized),
+                glyph_geometry(&legacy),
+                "text={text:?}"
+            );
+            assert!(legacy.lines().is_empty());
+            assert!(!sized.lines().is_empty());
+            for glyph in sized.glyphs() {
+                assert!((glyph.line as usize) < sized.lines().len());
+            }
+        }
+        // Multi-line uniform sized runs still report exact line indexes.
+        let text = "one two three four";
+        let sizes = vec![options.size; text.len()];
+        let legacy = font
+            .prepare_paragraph_with_spacing(text, [0.0, options.size], options, 55.0, 8, spacing)
+            .unwrap();
+        let sized = font
+            .prepare_sized_paragraph_with_spacing(
+                text,
+                [0.0, options.size],
+                options,
+                &sizes,
+                55.0,
+                8,
+                spacing,
+            )
+            .unwrap();
+        assert_eq!(glyph_geometry(&sized), glyph_geometry(&legacy));
+        for glyph in sized.glyphs() {
+            assert!(
+                glyph.line as usize <= sized.lines().len(),
+                "glyph line must index the line metrics"
+            );
+        }
+        let mut top = 0.0_f32;
+        for line in sized.lines() {
+            assert_eq!(line.size.to_bits(), options.size.to_bits());
+            assert_eq!(line.baseline.to_bits(), (top + options.size).to_bits());
+            assert_eq!(
+                line.height.to_bits(),
+                spacing.line_height(options.size).to_bits()
+            );
+            top += line.height;
+        }
+    }
+
+    #[test]
+    fn sized_single_line_uniform_sizes_match_legacy_fallback_bit_for_bit() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let options = rtl_options();
+        let spacing = TextSpacing {
+            character_spacing: -0.25,
+            word_spacing: 1.0,
+            line_spacing: 1.0,
+        };
+        for text in ["one two", "abc אבג"] {
+            let sizes = vec![options.size; text.len()];
+            let baseline = [0.0, options.size];
+            let legacy = font
+                .prepare_fallback_with_spacing(text, baseline, options, &[], 8, spacing)
+                .unwrap();
+            let sized = font
+                .prepare_sized_fallback_with_spacing(
+                    text,
+                    baseline,
+                    options,
+                    &sizes,
+                    &[],
+                    8,
+                    spacing,
+                )
+                .unwrap();
+            assert_eq!(sized.advance(), legacy.advance(), "text={text:?}");
+            assert_eq!(glyph_geometry(&sized), glyph_geometry(&legacy));
+            assert!(legacy.lines().is_empty());
+            assert_eq!(sized.lines().len(), 1);
+            assert_eq!(sized.lines()[0].baseline.to_bits(), options.size.to_bits());
+            assert_eq!(sized.lines()[0].size.to_bits(), options.size.to_bits());
+        }
+    }
+
+    #[test]
+    fn sized_paragraph_mixed_sizes_share_a_line_baseline_and_use_max_line_size() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let options = rtl_options();
+        let text = "aa BB cc";
+        let sizes = sized_bytes(text, &[(3, 5, 40.0)], options.size);
+        let baseline = [0.0, options.size];
+        let run = font
+            .prepare_sized_paragraph_with_spacing(
+                text,
+                baseline,
+                options,
+                &sizes,
+                500.0,
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        assert_eq!(run.lines().len(), 1);
+        let line = run.lines()[0];
+        assert_eq!(line.size.to_bits(), 40.0_f32.to_bits());
+        assert_eq!(line.height.to_bits(), paragraph_line_height(40.0).to_bits());
+        assert_eq!(line.baseline.to_bits(), 40.0_f32.to_bits());
+        assert!(run.glyphs().iter().all(|glyph| glyph.line == 0));
+        let big = run
+            .glyphs()
+            .iter()
+            .find(|glyph| glyph.cluster == 3)
+            .unwrap();
+        let small = run
+            .glyphs()
+            .iter()
+            .find(|glyph| glyph.cluster == 0)
+            .unwrap();
+        assert!(big.region.size[1] > small.region.size[1]);
+        assert!(big.region.size[0] > small.region.size[0]);
+        // Flat-bottom letters sit on the shared baseline at their own size:
+        // the 40 px glyph's ink top is above the 20 px glyph's, while both
+        // bottoms land on the same 40 px baseline.
+        assert!(big.origin[1] < small.origin[1]);
+        let bottom = |glyph: &PlacedGlyph| glyph.origin[1] + glyph.region.size[1] as f32;
+        assert!(
+            (bottom(big) - 40.0).abs() <= 2.0,
+            "big bottom {}",
+            bottom(big)
+        );
+        assert!(
+            (bottom(small) - 40.0).abs() <= 2.0,
+            "small bottom {}",
+            bottom(small)
+        );
+        let all_base = font
+            .prepare_sized_paragraph_with_spacing(
+                text,
+                baseline,
+                options,
+                &vec![options.size; text.len()],
+                500.0,
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        assert!(run.advance()[0] > all_base.advance()[0]);
+    }
+
+    #[test]
+    fn sized_paragraph_wraps_lines_at_max_line_size_and_advances_baselines() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let options = rtl_options();
+        let text = "aa BB cc DD ee";
+        let sizes = sized_bytes(text, &[(3, 5, 40.0), (9, 11, 40.0)], options.size);
+        let run = font
+            .prepare_sized_paragraph_with_spacing(
+                text,
+                [0.0, options.size],
+                options,
+                &sizes,
+                90.0,
+                8,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        assert!(run.lines().len() >= 2, "the wide spans must force wrapping");
+        let mut top = 0.0_f32;
+        for (index, line) in run.lines().iter().enumerate() {
+            assert_eq!(line.baseline.to_bits(), (top + line.size).to_bits());
+            assert_eq!(
+                line.height.to_bits(),
+                paragraph_line_height(line.size).to_bits()
+            );
+            let sizes_on_line: Vec<f32> = run
+                .glyphs()
+                .iter()
+                .filter(|glyph| glyph.line as usize == index)
+                .map(|glyph| sizes[glyph.cluster as usize])
+                .collect();
+            let expected = sizes_on_line
+                .iter()
+                .copied()
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert_eq!(line.size.to_bits(), expected.to_bits(), "line {index}");
+            top += line.height;
+        }
+        assert!(run.lines().iter().any(|line| line.size == 40.0));
+        assert!(run.lines().iter().any(|line| line.size == 20.0));
+        // Every glyph's line index points into the metrics and its size is the
+        // source size of its cluster.
+        for glyph in run.glyphs() {
+            assert!((glyph.line as usize) < run.lines().len());
+            assert!(sizes[glyph.cluster as usize] > 0.0);
+        }
+    }
+
+    #[test]
+    fn sized_paragraph_spacing_drives_advance_and_line_height() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let options = rtl_options();
+        let text = "aa BB cc";
+        let sizes = sized_bytes(text, &[(3, 5, 40.0)], options.size);
+        let baseline = [0.0, options.size];
+        let plain = font
+            .prepare_sized_paragraph_with_spacing(
+                text,
+                baseline,
+                options,
+                &sizes,
+                500.0,
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        let spacing = TextSpacing {
+            character_spacing: 5.0,
+            word_spacing: 7.0,
+            line_spacing: 1.5,
+        };
+        let spaced = font
+            .prepare_sized_paragraph_with_spacing(
+                text, baseline, options, &sizes, 500.0, 4, spacing,
+            )
+            .unwrap();
+        assert!(spaced.advance()[0] > plain.advance()[0]);
+        for line in spaced.lines() {
+            assert_eq!(
+                line.height.to_bits(),
+                (paragraph_line_height(line.size) * 1.5).to_bits()
+            );
+        }
+    }
+
+    #[test]
+    fn sized_single_line_fallback_shares_baseline_and_uses_fallback_faces() {
+        let (axis, hack, options) = editable_fonts();
+        let text = "AЖB";
+        let mut sizes = vec![options.size; text.len()];
+        for slot in &mut sizes[1..3] {
+            *slot = 33.0;
+        }
+        let baseline = [0.0, options.size];
+        let run = axis
+            .prepare_sized_fallback_with_spacing(
+                text,
+                baseline,
+                options,
+                &sizes,
+                &[&hack],
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        assert_eq!(
+            run.glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>(),
+            [0, 1, 3]
+        );
+        assert_eq!(run.lines().len(), 1);
+        assert_eq!(run.lines()[0].size.to_bits(), 33.0_f32.to_bits());
+        assert_eq!(run.lines()[0].baseline.to_bits(), 33.0_f32.to_bits());
+        assert!(run.glyphs().iter().all(|glyph| glyph.line == 0));
+        let wide = run
+            .glyphs()
+            .iter()
+            .find(|glyph| glyph.cluster == 1)
+            .unwrap();
+        let narrow = run
+            .glyphs()
+            .iter()
+            .find(|glyph| glyph.cluster == 0)
+            .unwrap();
+        assert!(wide.region.size[1] > narrow.region.size[1]);
+        // The fallback face still resumes the shared pen baseline.
+        assert!(
+            run.glyphs()
+                .windows(2)
+                .all(|pair| pair[0].origin[0] < pair[1].origin[0])
+        );
+    }
+
+    #[test]
+    fn sized_bidi_splits_rtl_visual_runs_by_size_in_visual_order() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let options = rtl_options();
+        let text = "אבג";
+        let sizes = sized_bytes(text, &[(4, 6, 40.0)], options.size);
+        let run = font
+            .prepare_sized_paragraph_with_spacing(
+                text,
+                [0.0, options.size],
+                options,
+                &sizes,
+                500.0,
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        assert_eq!(
+            run.glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>(),
+            [4, 2, 0],
+            "the enlarged last logical character stays leftmost in RTL visual order"
+        );
+        assert_eq!(run.lines().len(), 1);
+        assert_eq!(run.lines()[0].size.to_bits(), 40.0_f32.to_bits());
+        assert!(
+            run.glyphs()
+                .windows(2)
+                .all(|pair| pair[0].origin[0] < pair[1].origin[0])
+        );
+        // Mixed LTR/RTL line: size changes inside the RTL run still keep the
+        // surrounding LTR run in place.
+        let text = "abc אבג";
+        let sizes = sized_bytes(text, &[(0, 3, 30.0), (8, 10, 40.0)], options.size);
+        let run = font
+            .prepare_sized_paragraph_with_spacing(
+                text,
+                [0.0, options.size],
+                options,
+                &sizes,
+                500.0,
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        assert_eq!(
+            run.glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 8, 6, 4]
+        );
+    }
+
+    #[test]
+    fn sized_layout_validates_sizes_and_budgets() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, options.size];
+        assert!(matches!(
+            font.prepare_sized_paragraph_with_spacing(
+                "ab",
+                baseline,
+                options,
+                &[20.0],
+                100.0,
+                2,
+                TextSpacing::NONE
+            ),
+            Err(TextError::InvalidSize)
+        ));
+        assert!(matches!(
+            font.prepare_sized_paragraph_with_spacing(
+                "ab",
+                baseline,
+                options,
+                &[20.0, 0.0],
+                100.0,
+                2,
+                TextSpacing::NONE
+            ),
+            Err(TextError::InvalidSize)
+        ));
+        assert!(matches!(
+            font.prepare_sized_paragraph_with_spacing(
+                "ab",
+                baseline,
+                options,
+                &[20.0, f32::NAN],
+                100.0,
+                2,
+                TextSpacing::NONE
+            ),
+            Err(TextError::InvalidSize)
+        ));
+        assert!(matches!(
+            font.prepare_sized_paragraph_with_spacing(
+                "ab",
+                baseline,
+                options,
+                &[20.0, 20.0],
+                100.0,
+                0,
+                TextSpacing::NONE
+            ),
+            Err(TextError::InvalidSize)
+        ));
+        let text = "one two three";
+        let sizes = vec![20.0; text.len()];
+        assert!(matches!(
+            font.prepare_sized_paragraph_with_spacing(
+                text,
+                baseline,
+                options,
+                &sizes,
+                30.0,
+                1,
+                TextSpacing::NONE
+            ),
+            Err(TextError::Capacity)
+        ));
+        assert!(matches!(
+            font.prepare_sized_fallback_with_spacing(
+                "a\nb",
+                baseline,
+                options,
+                &[20.0; 3],
+                &[],
+                4,
+                TextSpacing::NONE
+            ),
+            Err(TextError::InvalidSize)
+        ));
+        let rtl = "אבג";
+        let rtl_sizes = vec![20.0; rtl.len()];
+        assert!(matches!(
+            font.prepare_sized_paragraph_fallback_with_spacing(
+                rtl,
+                baseline,
+                options,
+                &rtl_sizes,
+                &[],
+                100.0,
+                4,
+                TextSpacing::NONE
+            ),
+            Err(TextError::InvalidSize)
+        ));
+    }
+
+    #[test]
+    fn sized_paragraph_fallback_chooses_faces_and_sizes_per_character() {
+        let (axis, hack, options) = editable_fonts();
+        let text = "AЖB AЖB";
+        let mut sizes = vec![options.size; text.len()];
+        for slot in &mut sizes[6..8] {
+            *slot = 33.0;
+        }
+        let run = axis
+            .prepare_sized_paragraph_fallback_with_spacing(
+                text,
+                [0.0, options.size],
+                options,
+                &sizes,
+                &[&hack],
+                500.0,
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        assert_eq!(run.lines().len(), 1);
+        assert_eq!(run.lines()[0].size.to_bits(), 33.0_f32.to_bits());
+        assert_eq!(run.lines()[0].baseline.to_bits(), 33.0_f32.to_bits());
+        assert_eq!(
+            run.glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>(),
+            [0, 1, 3, 5, 6, 8]
+        );
+        let big = run
+            .glyphs()
+            .iter()
+            .find(|glyph| glyph.cluster == 6)
+            .unwrap();
+        let small = run
+            .glyphs()
+            .iter()
+            .find(|glyph| glyph.cluster == 1)
+            .unwrap();
+        assert!(big.region.size[1] > small.region.size[1]);
+        assert!(
+            run.glyphs()
+                .windows(2)
+                .all(|pair| pair[0].origin[0] < pair[1].origin[0])
+        );
+    }
+
+    #[test]
+    fn sized_run_checkpoint_roundtrips_lines_and_legacy_runs_omit_them() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let options = rtl_options();
+        let text = "aa BB cc";
+        let sizes = sized_bytes(text, &[(3, 5, 40.0)], options.size);
+        let run = font
+            .prepare_sized_paragraph_with_spacing(
+                text,
+                [0.0, options.size],
+                options,
+                &sizes,
+                500.0,
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        let checkpoint = run.checkpoint();
+        assert_eq!(checkpoint.lines.len(), 1);
+        assert!(checkpoint.glyphs.iter().all(|glyph| glyph.line.is_some()));
+        let restored = checkpoint.prepare(512 * 256, 1024).unwrap();
+        assert_eq!(restored.lines(), run.lines());
+        assert_eq!(restored.glyphs(), run.glyphs());
+        assert_eq!(restored.checkpoint(), checkpoint);
+        // A glyph without its line index is rejected on a mixed-size run.
+        let mut tampered = checkpoint.clone();
+        tampered.glyphs[0].line = None;
+        assert!(matches!(
+            tampered.prepare(512 * 256, 1024),
+            Err(TextError::InvalidSize)
+        ));
+        let legacy = font
+            .prepare_paragraph_with_spacing(
+                text,
+                [0.0, options.size],
+                options,
+                500.0,
+                4,
+                TextSpacing::NONE,
+            )
+            .unwrap();
+        let legacy_checkpoint = legacy.checkpoint();
+        assert!(legacy_checkpoint.lines.is_empty());
+        assert!(
+            legacy_checkpoint
+                .glyphs
+                .iter()
+                .all(|glyph| glyph.line.is_none())
+        );
+        let restored_legacy = legacy_checkpoint.prepare(512 * 256, 1024).unwrap();
+        assert!(restored_legacy.lines().is_empty());
+        assert_eq!(restored_legacy.glyphs(), legacy.glyphs());
     }
 }
 

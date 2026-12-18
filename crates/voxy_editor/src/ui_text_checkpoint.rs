@@ -35,15 +35,89 @@ macro_rules! primitive_record {
 }
 primitive_record!(TextFontCheckpoint,FontWire{version:u32,bytes:Vec<u8>,max_font_bytes:usize,max_glyph_pixels:usize,max_size:u32});
 primitive_record!(GlyphAtlasCheckpoint,AtlasWire{version:u32,dimensions:[usize;2],alpha:Vec<u8>,cursor:[usize;3],entries:usize,max_entries:usize});
-primitive_record!(
-    PlacedGlyphCheckpoint,
-    GlyphWire {
-        origin: [u32; 2],
-        region_origin: [usize; 2],
-        region_size: [usize; 2],
-        cluster: u32
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GlyphWire {
+    origin: [u32; 2],
+    region_origin: [usize; 2],
+    region_size: [usize; 2],
+    cluster: u32,
+    /// Mixed-size run line index; omitted for uniform runs so legacy payloads
+    /// stay byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    line: Option<u32>,
+}
+impl From<PlacedGlyphCheckpoint> for GlyphWire {
+    fn from(value: PlacedGlyphCheckpoint) -> Self {
+        let PlacedGlyphCheckpoint {
+            origin,
+            region_origin,
+            region_size,
+            cluster,
+            line,
+        } = value;
+        Self {
+            origin,
+            region_origin,
+            region_size,
+            cluster,
+            line,
+        }
     }
-);
+}
+impl From<GlyphWire> for PlacedGlyphCheckpoint {
+    fn from(value: GlyphWire) -> Self {
+        let GlyphWire {
+            origin,
+            region_origin,
+            region_size,
+            cluster,
+            line,
+        } = value;
+        Self {
+            origin,
+            region_origin,
+            region_size,
+            cluster,
+            line,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LineWire {
+    baseline: u32,
+    size: u32,
+    height: u32,
+}
+impl From<voxy_text::TextLineMetricCheckpoint> for LineWire {
+    fn from(value: voxy_text::TextLineMetricCheckpoint) -> Self {
+        let voxy_text::TextLineMetricCheckpoint {
+            baseline,
+            size,
+            height,
+        } = value;
+        Self {
+            baseline,
+            size,
+            height,
+        }
+    }
+}
+impl From<LineWire> for voxy_text::TextLineMetricCheckpoint {
+    fn from(value: LineWire) -> Self {
+        let LineWire {
+            baseline,
+            size,
+            height,
+        } = value;
+        Self {
+            baseline,
+            size,
+            height,
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunWire {
@@ -51,6 +125,9 @@ struct RunWire {
     atlas: AtlasWire,
     glyphs: Vec<GlyphWire>,
     advance: [u32; 2],
+    /// Mixed-size per-line metrics; omitted for uniform runs (legacy bytes).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lines: Vec<LineWire>,
 }
 impl From<&TextRun> for RunWire {
     fn from(value: &TextRun) -> Self {
@@ -59,12 +136,14 @@ impl From<&TextRun> for RunWire {
             atlas,
             glyphs,
             advance,
+            lines,
         } = value.checkpoint();
         Self {
             version,
             atlas: atlas.into(),
             glyphs: glyphs.into_iter().map(Into::into).collect(),
             advance,
+            lines: lines.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -75,12 +154,14 @@ impl From<RunWire> for TextRunCheckpoint {
             atlas,
             glyphs,
             advance,
+            lines,
         } = value;
         Self {
             version,
             atlas: atlas.into(),
             glyphs: glyphs.into_iter().map(Into::into).collect(),
             advance,
+            lines: lines.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -578,6 +659,17 @@ fn decode_inner_with_runs(
 /// metadata existed: recovers rows from glyph baseline geometry with the
 /// default paragraph line height (the archive does not carry line spacing).
 fn archived_line_count(run: &TextRun, font_size: f32, text: &str) -> usize {
+    // Mixed-size runs carry exact per-glyph line indexes.
+    if !run.lines().is_empty() {
+        if let Some(line) = run.glyphs().iter().map(|glyph| glyph.line).max() {
+            return line as usize + 1;
+        }
+        return if text.is_empty() {
+            0
+        } else {
+            text.split('\n').count()
+        };
+    }
     let line_height = voxy_text::paragraph_line_height(font_size);
     if !line_height.is_finite() || line_height <= 0.0 {
         return usize::from(!text.is_empty());
@@ -1249,6 +1341,159 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
         let clean = (0..wire.labels.len()).find(|at| *at != index).unwrap();
         bad_wire["labels"][clean]["line_count"] = serde_json::json!(1);
+        let bad_bytes = publication
+            .to_checkpoint_bytes(
+                |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),
+                limits().imported,
+            )
+            .unwrap();
+        assert!(decode(&bad_bytes, &scene, resolve, limits()).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one archive roundtrip covers mixed line wire, legacy wire and tamper cases"
+    )]
+    fn sized_rich_text_publication_roundtrips_mixed_lines_and_legacy_wire_stays_exact() {
+        let (temp, mut scene, nodes, legacy) = fixture();
+        let legacy_bytes = encode(&legacy, |node| identify(&nodes, node), limits()).unwrap();
+        let legacy_wire = payload(&legacy_bytes);
+        assert!(
+            legacy_wire.runs.iter().all(|run| run.lines.is_empty()),
+            "legacy runs must not serialize mixed-size line metrics"
+        );
+        assert!(
+            legacy_wire
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .all(|glyph| glyph.line.is_none()),
+            "legacy glyphs must not serialize a line index"
+        );
+
+        scene
+            .insert_component(nodes[0], voxy_gameplay::UiRichText {})
+            .unwrap();
+        scene
+            .component_mut::<voxy_gameplay::UiElement>(nodes[0])
+            .unwrap()
+            .unwrap()
+            .text
+            .as_mut()
+            .unwrap()
+            .content = "<size=40>B</size>ig <u>word</u>".into();
+        let project = AuthoringProject::new(
+            &temp.0.join("source"),
+            &crate::InputRecipe::Manifest(AssetId("assets.json".into())),
+        )
+        .unwrap();
+        let publication = UiTextPreparation::prepare_import(&scene, &project, [512.; 2]).unwrap();
+        let original = publication
+            .value()
+            .runs
+            .iter()
+            .find(|label| label.owner == nodes[0])
+            .unwrap();
+        assert!(
+            !original.run.lines().is_empty(),
+            "the size span must produce mixed-size line metrics"
+        );
+        assert!(original.run.glyphs().iter().any(|glyph| glyph.line == 0));
+
+        let bytes = encode(&publication, |node| identify(&nodes, node), limits()).unwrap();
+        let wire = payload(&bytes);
+        let index = wire
+            .labels
+            .iter()
+            .position(|label| label.owner == ObjectId("owner-0".into()))
+            .unwrap();
+        let run_index = wire.labels[index].run;
+        assert!(!wire.runs[run_index].lines.is_empty());
+        assert!(
+            wire.runs[run_index]
+                .glyphs
+                .iter()
+                .all(|glyph| glyph.line.is_some()),
+            "mixed-size glyphs carry their line index"
+        );
+        let legacy_index = wire
+            .labels
+            .iter()
+            .find(|label| label.owner == ObjectId("owner-3".into()))
+            .unwrap()
+            .run;
+        assert!(wire.runs[legacy_index].lines.is_empty());
+        assert!(
+            wire.runs[legacy_index]
+                .glyphs
+                .iter()
+                .all(|glyph| glyph.line.is_none())
+        );
+
+        let resolve = |id: &ObjectId| {
+            nodes
+                .iter()
+                .enumerate()
+                .find(|(i, _)| id.0 == format!("owner-{i}"))
+                .map(|(_, node)| *node)
+        };
+        let restored = decode(&bytes, &scene, resolve, limits()).unwrap();
+        let restored_label = restored
+            .value()
+            .runs
+            .iter()
+            .find(|label| label.owner == nodes[0])
+            .unwrap();
+        assert_eq!(restored_label.run.lines(), original.run.lines());
+        assert_eq!(restored_label.run.glyphs(), original.run.glyphs());
+        assert_eq!(restored_label.line_count, original.line_count);
+        assert_eq!(restored_label.visible_text, original.visible_text);
+        assert_eq!(restored_label.font_size, original.font_size);
+        assert_eq!(
+            encode(&restored, |node| identify(&nodes, node), limits()).unwrap(),
+            bytes
+        );
+
+        // A mixed-size glyph without its line index is rejected.
+        let mut bad_wire: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        bad_wire["runs"][run_index]["glyphs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("line");
+        let bad_bytes = publication
+            .to_checkpoint_bytes(
+                |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),
+                limits().imported,
+            )
+            .unwrap();
+        assert!(decode(&bad_bytes, &scene, resolve, limits()).is_err());
+
+        // Invalid line metrics reject.
+        for (field, value) in [
+            ("size", 0u32),
+            ("height", 0u32),
+            ("baseline", f32::NAN.to_bits()),
+        ] {
+            let mut bad_wire: serde_json::Value =
+                serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+            bad_wire["runs"][run_index]["lines"][0][field] = serde_json::json!(value);
+            let bad_bytes = publication
+                .to_checkpoint_bytes(
+                    |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),
+                    limits().imported,
+                )
+                .unwrap();
+            assert!(
+                decode(&bad_bytes, &scene, resolve, limits()).is_err(),
+                "bad line {field} must reject"
+            );
+        }
+        // An out-of-range glyph line index rejects.
+        let mut bad_wire: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        bad_wire["runs"][run_index]["glyphs"][0]["line"] = serde_json::json!(99u32);
         let bad_bytes = publication
             .to_checkpoint_bytes(
                 |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),

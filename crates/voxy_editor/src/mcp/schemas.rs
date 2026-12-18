@@ -1049,14 +1049,14 @@ mod tests {
     }
 
     #[test]
-    fn ui_text_input_schema_documents_placeholder_read_only_and_content_type_with_legacy_defaults()
-    {
+    fn ui_text_input_schema_documents_placeholder_read_only_content_type_and_character_limit() {
         let schema = find_schema("game.ui-text-input.v1").expect("text input schema");
         assert_eq!(schema.category, "ui");
         assert_eq!(schema.sample["text"], json!(""));
         assert_eq!(schema.sample["max_bytes"], json!(256));
         assert_eq!(schema.sample["placeholder"], json!("Enter amount"));
         assert_eq!(schema.sample["content_type"], json!("integer_number"));
+        assert_eq!(schema.sample["character_limit"], json!(8));
         let placeholder_color = schema.sample["placeholder_color"].as_array().unwrap();
         assert_eq!(placeholder_color.len(), 4);
         for (value, expected) in placeholder_color.iter().zip([0.72, 0.76, 0.82, 0.65]) {
@@ -1072,6 +1072,9 @@ mod tests {
         assert!(schema.summary.contains("placeholder"));
         assert!(schema.summary.contains("read_only"));
         assert!(schema.summary.contains("content_type"));
+        assert!(schema.summary.contains("character_limit"));
+        assert!(schema.summary.contains("Unicode scalars"));
+        assert!(schema.summary.contains("4096"));
         for content_type in [
             "standard",
             "password",
@@ -1103,8 +1106,20 @@ mod tests {
             roundtrip.content_type,
             voxy_gameplay::UiTextInputContentType::IntegerNumber
         );
+        assert_eq!(roundtrip.character_limit, Some(8));
         assert!(!roundtrip.read_only);
         assert_eq!(roundtrip.placeholder_color, [0.72, 0.76, 0.82, 0.65]);
+        assert!(roundtrip.valid());
+        for invalid in [0, 4097] {
+            let mut tampered = schema.sample.clone();
+            tampered["character_limit"] = json!(invalid);
+            let parsed: voxy_gameplay::UiTextInput =
+                serde_json::from_value(tampered).expect("bounds are semantic validation");
+            assert!(
+                !parsed.valid(),
+                "character_limit={invalid} must be rejected by valid()"
+            );
+        }
         assert!(
             serde_json::from_value::<voxy_gameplay::UiTextInput>(json!({
                 "text": "",

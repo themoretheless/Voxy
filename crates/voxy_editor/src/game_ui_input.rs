@@ -627,18 +627,20 @@ impl GameUiInput {
             .runtime
             .text_selection(owner)
             .unwrap_or((cursor, cursor));
-        // Content types filter before the byte budget is measured, so text
-        // that is mostly rejected (e.g. "a1b2c3" into an integer field with a
-        // three-byte limit) is admitted when its filtered subset fits. A
-        // rejected-only payload is a silent no-op, never a budget error.
-        let filtered = descriptor.filter_insert(current, range, text);
-        if filtered.is_empty() {
+        // Content types filter first and character_limit truncates the accepted
+        // scalars before the byte budget is measured, so text that is mostly
+        // rejected (e.g. "a1b2c3" into an integer field with a three-byte
+        // limit) or truncated by the scalar limit is admitted when the
+        // accepted subset fits. A rejected-only or zero-budget payload is a
+        // silent no-op, never a budget error.
+        let accepted = descriptor.accept_insert(current, range, text);
+        if accepted.is_empty() {
             return Ok(());
         }
         let required = current
             .len()
             .saturating_sub(range.1.saturating_sub(range.0))
-            .saturating_add(filtered.len());
+            .saturating_add(accepted.len());
         if required > descriptor.max_bytes {
             return Err(format!(
                 "text input exceeds the focused UI field budget ({required} UTF-8 bytes needed, {} allowed)",
@@ -2709,6 +2711,7 @@ mod tests {
                     read_only: false,
                     placeholder_color,
                     content_type: voxy_gameplay::UiTextInputContentType::Standard,
+                    character_limit: None,
                 },
             )
             .unwrap();
@@ -3247,6 +3250,273 @@ mod tests {
                 .content,
             "*******"
         );
+    }
+
+    fn character_limit_field(
+        kind: voxy_gameplay::UiTextInputContentType,
+        text: &str,
+        max_bytes: usize,
+        character_limit: u32,
+    ) -> (SceneGraph, NodeId, GameUiInput, [f32; 2]) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes,
+                    content_type: kind,
+                    character_limit: Some(character_limit),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let mut input = GameUiInput::new();
+        input.pointer(&scene, viewport, [50.0; 2], true).unwrap();
+        input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+        (scene, owner, input, viewport)
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one editor test covers typing, IME, clipboard, runtime frame and content ordering"
+    )]
+    fn character_limit_truncates_editor_typing_ime_and_clipboard_and_runtime_frame() {
+        use voxy_gameplay::UiTextInputContentType;
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut element = button();
+        element.text = Some(voxy_gameplay::UiText {
+            font: "interface".into(),
+            content: String::new(),
+            size: 20.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, element).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: String::new(),
+                    max_bytes: 8,
+                    character_limit: Some(3),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let presented = voxy_gameplay::extract_scene_ui(&scene, viewport, 128).unwrap();
+        let mut input = GameUiInput::new();
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&presented))
+                .unwrap()
+        );
+        input.update_hover(&mut scene, viewport).unwrap();
+        input.pointer(&scene, viewport, [50.0; 2], true).unwrap();
+        input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Pressed,
+                    Some("a"),
+                )
+                .unwrap()
+        );
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyB,
+                    ElementState::Pressed,
+                    Some("b"),
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("ab"));
+        // Typing multi-byte text truncates on a scalar boundary.
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyX,
+                    ElementState::Pressed,
+                    Some("猫z"),
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("ab猫"));
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyQ,
+                    ElementState::Pressed,
+                    Some("q"),
+                )
+                .unwrap(),
+            "typing at the scalar limit is consumed as a silent no-op"
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("ab猫"));
+        assert!(input.ime(&scene, viewport, "猫😊y").unwrap());
+        assert_eq!(input.runtime.text_value(owner), Some("ab猫"));
+
+        // Ctrl+V must not be rejected by the byte pre-check before the scalar
+        // limit truncates the accepted text.
+        let mut clipboard = String::from("abcdef");
+        input.runtime.select_all_text();
+        assert!(
+            input
+                .text_key_with_clipboard(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyV,
+                    ElementState::Pressed,
+                    None,
+                    true,
+                    false,
+                    &mut clipboard,
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("abc"));
+        // IME at a selection replaces it with the truncated accepted scalars.
+        assert!(input.runtime.set_text_selection(owner, 0, 3));
+        assert!(input.ime(&scene, viewport, "wxyz").unwrap());
+        assert_eq!(input.runtime.text_value(owner), Some("wxy"));
+        assert!(input.ime(&scene, viewport, "q").unwrap());
+        assert_eq!(input.runtime.text_value(owner), Some("wxy"));
+
+        // The runtime frame carries the truncated raw text and the limit.
+        let frame = input
+            .runtime_frame(&presented)
+            .expect("limited runtime frame");
+        let element = &frame.elements[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "wxy");
+        assert_eq!(element.text_input.as_ref().unwrap().text, "wxy");
+        assert_eq!(
+            element.text_input.as_ref().unwrap().character_limit,
+            Some(3)
+        );
+
+        // Content-type filtering runs before the limit in the editor precheck.
+        let (scene, owner, mut input, viewport) =
+            character_limit_field(UiTextInputContentType::IntegerNumber, "", 3, 2);
+        let mut clipboard = String::from("a1b2c3");
+        input
+            .text_key_with_clipboard(
+                &scene,
+                viewport,
+                KeyCode::KeyV,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(input.runtime.text_value(owner), Some("12"));
+        assert!(input.ime(&scene, viewport, "a3b").unwrap());
+        assert_eq!(
+            input.runtime.text_value(owner),
+            Some("12"),
+            "the filtered scalar at the limit is a silent no-op"
+        );
+    }
+
+    #[test]
+    fn character_limit_editor_budget_precheck_accounts_for_the_scalar_clamp() {
+        use voxy_gameplay::UiTextInputContentType;
+        // accepted "abc" fits max_bytes=4; raw "abcdef" would have been over budget.
+        let (scene, owner, mut input, viewport) =
+            character_limit_field(UiTextInputContentType::Standard, "", 4, 5);
+        let mut clipboard = String::from("abcdef");
+        assert!(
+            input
+                .text_key_with_clipboard(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyV,
+                    ElementState::Pressed,
+                    None,
+                    true,
+                    false,
+                    &mut clipboard,
+                )
+                .is_err(),
+            "accepted abcde still needs five bytes and must be rejected"
+        );
+        assert_eq!(input.runtime.text_value(owner), Some(""));
+        let mut clipboard = String::from("abc");
+        input
+            .text_key_with_clipboard(
+                &scene,
+                viewport,
+                KeyCode::KeyV,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(input.runtime.text_value(owner), Some("abc"));
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyD,
+                    ElementState::Pressed,
+                    Some("d")
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("abcd"));
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyE,
+                    ElementState::Pressed,
+                    Some("e")
+                )
+                .is_err(),
+            "a fifth byte is over max_bytes even though the scalar budget allows it"
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("abcd"));
+
+        // Multi-byte scalars: the clamp can make an otherwise over-budget paste fit.
+        let (scene, owner, mut input, viewport) =
+            character_limit_field(UiTextInputContentType::Standard, "", 4, 2);
+        let mut clipboard = String::from("a猫b猫");
+        input
+            .text_key_with_clipboard(
+                &scene,
+                viewport,
+                KeyCode::KeyV,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(input.runtime.text_value(owner), Some("a猫"));
+        assert_eq!(input.runtime.text_value(owner).unwrap().len(), 4);
+        assert_eq!(input.runtime.text_cursor(owner), Some(4));
     }
 }
 

@@ -2077,4 +2077,74 @@ mod rich_text_tests {
             "best-fit draws must differ from authored-size draws"
         );
     }
+
+    #[test]
+    fn editor_mixed_size_draws_per_glyph_quads_effects_bold_and_decorations() {
+        let font = fixture_font();
+        let viewport = [200.0; 2];
+        let snapshot = voxy_gameplay::extract_scene_ui(
+            &scene("<u>a</u><u><size=40><b>B</b></size></u>", true),
+            viewport,
+            4,
+        )
+        .unwrap();
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        assert_eq!(label.source.content, "aB");
+        assert_eq!(label.run.lines().len(), 1);
+        let draws = build(&snapshot, &labels).unwrap();
+        let text = text_draws(&draws);
+        assert_eq!(text.len(), 6, "shadow + 4 outline passes + main");
+        // Every non-main effect pass carries both glyphs at their own mixed sizes.
+        for draw in &text[..5] {
+            assert_eq!(draw.mesh.vertices().len(), 2 * 4, "one quad per glyph");
+            let quads = draw.mesh.vertices().chunks_exact(4).collect::<Vec<_>>();
+            let small = quad_bounds(quads[0], viewport);
+            let big = quad_bounds(quads[1], viewport);
+            assert!(
+                big[2] > small[2] && big[3] > small[3],
+                "the 40 px glyph quad is larger in every pass: {small:?} vs {big:?}"
+            );
+        }
+        let main = text[5];
+        let main_quads = main.mesh.vertices().chunks_exact(4).collect::<Vec<_>>();
+        assert_eq!(main_quads.len(), 3, "a, B and the faux-bold B copy");
+        let small_main = quad_bounds(main_quads[0], viewport);
+        let big_main = quad_bounds(main_quads[1], viewport);
+        let bold_main = quad_bounds(main_quads[2], viewport);
+        assert!(big_main[2] > small_main[2] && big_main[3] > small_main[3]);
+        // The faux-bold copy keeps the 40 px geometry and the shared logical offset.
+        let offset = voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET;
+        assert!((bold_main[0] - big_main[0] - offset[0]).abs() < 1e-3);
+        assert!((bold_main[1] - big_main[1] - offset[1]).abs() < 1e-3);
+        assert!((bold_main[2] - big_main[2]).abs() < 1e-3);
+        assert!((bold_main[3] - big_main[3]).abs() < 1e-3);
+        // The shadow pass translates the same per-glyph sized geometry.
+        let shadow_quads = text[0].mesh.vertices().chunks_exact(4).collect::<Vec<_>>();
+        let small_shadow = quad_bounds(shadow_quads[0], viewport);
+        let big_shadow = quad_bounds(shadow_quads[1], viewport);
+        assert!((small_shadow[0] - small_main[0] - 2.0).abs() < 1e-3);
+        assert!((small_shadow[1] - small_main[1] - 3.0).abs() < 1e-3);
+        assert!((big_shadow[2] - big_main[2]).abs() < 1e-3);
+        assert!((big_shadow[3] - big_main[3]).abs() < 1e-3);
+        // Underline quads follow the visible glyph geometry, one per size.
+        let decoration_draw = draws.last().unwrap();
+        assert!(decoration_draw.atlas.is_none() && decoration_draw.image.is_none());
+        assert_eq!(decoration_draw.mesh.vertices().len(), 2 * 4);
+        let underline_quads = decoration_draw
+            .mesh
+            .vertices()
+            .chunks_exact(4)
+            .collect::<Vec<_>>();
+        let small_underline = quad_bounds(underline_quads[0], viewport);
+        let big_underline = quad_bounds(underline_quads[1], viewport);
+        assert!((small_underline[2] - small_main[2]).abs() < 1e-2);
+        assert!((big_underline[2] - big_main[2]).abs() < 1e-2);
+        assert!((small_underline[3] - voxy_gameplay::ui_rich_text_thickness(20.0)).abs() < 1e-2);
+        assert!((big_underline[3] - voxy_gameplay::ui_rich_text_thickness(40.0)).abs() < 1e-2);
+        assert!(
+            big_underline[1] > small_underline[1],
+            "the 40 px underline sits lower on its shared baseline"
+        );
+    }
 }

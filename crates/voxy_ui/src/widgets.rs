@@ -350,6 +350,7 @@ pub struct TextInput {
     cursor: usize,
     anchor: usize,
     max_bytes: usize,
+    character_limit: Option<usize>,
     enabled: bool,
     history: Vec<(String, usize, usize)>,
     redo: Vec<(String, usize, usize)>,
@@ -363,6 +364,7 @@ impl TextInput {
             cursor: 0,
             anchor: 0,
             max_bytes: max_bytes.max(1),
+            character_limit: None,
             enabled: true,
             history: Vec::new(),
             redo: Vec::new(),
@@ -383,6 +385,29 @@ impl TextInput {
         }
         self.max_bytes = max_bytes;
         Ok(())
+    }
+
+    /// Update the optional raw Unicode scalar limit (`None` = unlimited).
+    /// Undo/redo snapshots over the new limit are dropped just like
+    /// [`Self::set_max_bytes`], and the current value must already fit.
+    /// # Errors
+    /// Leaves the field untouched if the current scalar count exceeds `limit`.
+    pub fn set_character_limit(&mut self, limit: Option<usize>) -> Result<(), UiError> {
+        if let Some(limit) = limit {
+            if self.text.chars().count() > limit {
+                return Err(UiError::Capacity);
+            }
+            // Undo/redo must never reintroduce text over the scalar limit.
+            self.history.retain(|old| old.0.chars().count() <= limit);
+            self.redo.retain(|old| old.0.chars().count() <= limit);
+        }
+        self.character_limit = limit;
+        Ok(())
+    }
+
+    fn within_character_limit(&self, text: &str) -> bool {
+        self.character_limit
+            .is_none_or(|limit| text.chars().count() <= limit)
     }
 
     #[must_use]
@@ -480,10 +505,10 @@ impl TextInput {
 
     /// Replaces all text, placing the cursor at the end.
     /// # Errors
-    /// Rejects text above the byte budget.
+    /// Rejects text above the byte or character budget.
     pub fn set_text(&mut self, text: impl Into<String>) -> Result<(), UiError> {
         let text = text.into();
-        if text.len() > self.max_bytes {
+        if text.len() > self.max_bytes || !self.within_character_limit(&text) {
             return Err(UiError::Capacity);
         }
         self.text = text;
@@ -494,7 +519,7 @@ impl TextInput {
 
     /// Inserts text at the cursor, replacing a selection.
     /// # Errors
-    /// Rejects enabled input above the byte budget.
+    /// Rejects enabled input above the byte or character budget.
     pub fn insert(&mut self, value: &str) -> Result<bool, UiError> {
         if !self.enabled || value.is_empty() {
             return Ok(false);
@@ -508,6 +533,12 @@ impl TextInput {
             .checked_add(value.len())
             .ok_or(UiError::Capacity)?;
         if new_len > self.max_bytes {
+            return Err(UiError::Capacity);
+        }
+        let new_chars = self.text[..start].chars().count()
+            + self.text[end..].chars().count()
+            + value.chars().count();
+        if self.character_limit.is_some_and(|limit| new_chars > limit) {
             return Err(UiError::Capacity);
         }
         self.push_history();
@@ -908,5 +939,65 @@ mod tests {
         input.move_word_right(true);
         assert_eq!(input.cursor(), 10);
         assert_eq!(input.selected_text(), Some("beta"));
+    }
+
+    #[test]
+    fn text_input_character_limit_counts_scalars_prunes_history_and_keeps_byte_budget() {
+        let mut input = TextInput::new(32);
+        input.set_text("a猫").unwrap();
+        assert_eq!(input.set_character_limit(Some(1)), Err(UiError::Capacity));
+        assert_eq!(
+            input.text(),
+            "a猫",
+            "a too-small limit leaves the value untouched"
+        );
+        input.set_character_limit(Some(2)).unwrap();
+        assert_eq!(input.insert("x"), Err(UiError::Capacity));
+        input.select_all();
+        assert_eq!(input.insert("猫😊"), Ok(true));
+        assert_eq!(input.text(), "猫😊");
+        assert!(input.undo());
+        assert_eq!(input.text(), "a猫");
+        assert!(input.redo());
+        assert_eq!(input.text(), "猫😊");
+        input.set_character_limit(None).unwrap();
+        assert_eq!(input.insert("x"), Ok(true));
+        assert_eq!(input.text(), "猫😊x");
+
+        // The scalar limit and max_bytes stay independent.
+        let mut bytes = TextInput::new(4);
+        bytes.set_character_limit(Some(3)).unwrap();
+        assert_eq!(bytes.insert("猫😊"), Err(UiError::Capacity));
+        assert_eq!(bytes.insert("猫"), Ok(true));
+        assert_eq!(bytes.insert("a"), Ok(true));
+        assert_eq!(bytes.text(), "猫a");
+        assert_eq!(bytes.insert("b"), Err(UiError::Capacity));
+        assert_eq!(bytes.text(), "猫a");
+
+        // Shrinking the scalar limit drops over-limit undo/redo snapshots and
+        // never lets undo reintroduce them.
+        let mut history = TextInput::new(64);
+        history.insert("abc").unwrap();
+        history.insert("d").unwrap();
+        assert!(history.backspace());
+        assert_eq!(history.set_character_limit(Some(3)), Ok(()));
+        assert!(history.undo());
+        assert_eq!(history.text(), "abc");
+        assert!(history.undo());
+        assert_eq!(history.text(), "");
+        assert!(
+            !history.undo(),
+            "the four-scalar snapshot was dropped by the new limit"
+        );
+        assert!(history.redo());
+        assert_eq!(history.text(), "abc");
+
+        let mut text = TextInput::new(32);
+        text.set_character_limit(Some(2)).unwrap();
+        assert_eq!(text.set_text("abc"), Err(UiError::Capacity));
+        assert_eq!(text.text(), "");
+        assert!(text.set_text("猫😊").is_ok());
+        text.set_character_limit(Some(1)).unwrap_err();
+        assert_eq!(text.text(), "猫😊");
     }
 }
