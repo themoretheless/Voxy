@@ -297,9 +297,12 @@ fn bypass_reverb_zones_zeroes_only_wet_and_preserves_dry_filters_and_listener_vo
     let low = AudioLowPassFilter {
         cutoff_hz: 500.0,
         resonance: 1.0,
+        ..AudioLowPassFilter::default()
     };
-    wet_scene.insert_component(wet_owner, low).unwrap();
-    bypass_scene.insert_component(bypass_owner, low).unwrap();
+    wet_scene.insert_component(wet_owner, low.clone()).unwrap();
+    bypass_scene
+        .insert_component(bypass_owner, low.clone())
+        .unwrap();
     dry_scene.insert_component(dry_owner, low).unwrap();
     assert_ne!(render_bits(&bypass_scene, &clip, 4_000), dry);
     assert_eq!(
@@ -395,6 +398,7 @@ fn bypass_reverb_zones_zeroes_only_wet_and_preserves_dry_filters_and_listener_vo
             AudioLowPassFilter {
                 cutoff_hz: 500.0,
                 resonance: 1.0,
+                ..AudioLowPassFilter::default()
             },
         )
         .unwrap();
@@ -540,8 +544,9 @@ fn bypass_listener_effects_zeroes_shared_reverb_but_not_source_filters() {
     let low = AudioLowPassFilter {
         cutoff_hz: 500.0,
         resonance: 1.0,
+        ..AudioLowPassFilter::default()
     };
-    scene.insert_component(owner, low).unwrap();
+    scene.insert_component(owner, low.clone()).unwrap();
     let (mut dry_filtered, _, dry_filtered_owner) = scene_with(descriptor(1.0, 1.0));
     dry_filtered
         .insert_component(dry_filtered_owner, low)

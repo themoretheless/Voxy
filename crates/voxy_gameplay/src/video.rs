@@ -26,9 +26,9 @@
 //!   never checkpointed; see the checkpoint note at the end of this header.
 //! - Frame keys are ordinary UI image keys and share the host's UI texture
 //!   count/byte budgets. Hosts that preload authored UI textures (the browser
-//!   project player) must include `frames` keys in that preload; hosts that
-//!   refresh their UI image cache from the snapshot pick up video frames as
-//!   they appear.
+//!   project player) must include `frames` keys and a sheet's `texture` in
+//!   that preload; hosts that refresh their UI image cache from the snapshot
+//!   pick up video frames as they appear.
 //! - Automatic time advances only through [`SceneVideoRuntime::step`] (manual
 //!   whole-frame transport goes through [`SceneVideoRuntime::step_frames`]).
 //!   A host calls `step` from its fixed simulation tick, after scene mutations
@@ -79,6 +79,11 @@
 //!   `playback_speed` are read live; changing `frames`, `frames_per_second`,
 //!   `playback_speed` or `start_frame` resyncs the clock in place (see
 //!   [`SceneVideoRuntime::step`]).
+//! - An optional [`VideoSpriteSheet`] (`sheet`) replaces the `frames` list
+//!   with one atlas texture and a row-major grid. When present, `frames` is
+//!   ignored and may be empty or omitted; the runtime writes
+//!   `UiImage.texture = sheet.texture` plus the current cell's `uv_min` and
+//!   `uv_max`. Legacy frame-list players leave `UiImage` UVs untouched.
 //! - `aspect_ratio` and `source_size` are synchronised into the same-owner
 //!   `UiImage` by every `sync`/`step` (and by `restore`). `no_scaling` never
 //!   writes aspect metadata: the authored `UiImage` fields stay exactly as
@@ -103,6 +108,9 @@ use voxy_scene::{NodeId, ObjectId, SceneGraph};
 #[path = "ui_runtime/video/controls.rs"]
 mod controls;
 pub use controls::VideoTimeUpdateMode;
+#[path = "ui_runtime/video/sheet.rs"]
+mod sheet;
+pub use sheet::{MAX_VIDEO_SHEET_AXIS, VideoSpriteSheet};
 
 /// Schema name for an authored image-sequence video player.
 pub const VIDEO_PLAYER_SCHEMA: &str = "game.video-player.v1";
@@ -215,9 +223,18 @@ impl VideoAspectRatio {
 #[serde(deny_unknown_fields)]
 pub struct VideoPlayerElement {
     /// Texture asset keys or direct project paths, one per displayed frame.
+    /// Ignored (and may be empty or omitted) when [`Self::sheet`] is present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub frames: Vec<String>,
     /// Frames per second; finite and within `0.1..=120`.
     pub frames_per_second: f32,
+    /// Optional texture-atlas source. When present it takes precedence over
+    /// `frames` and the runtime writes the atlas texture plus the current
+    /// cell's `uv_min`/`uv_max` into the same-owner `UiImage`.
+    /// `frames_per_second` still drives timing, and `source_size`/`aspect_ratio`
+    /// keep their existing meaning (a sheet does not derive a source aspect).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<VideoSpriteSheet>,
     /// Playback speed multiplier; finite and within `0.05..=16`. Defaults to
     /// `1.0`. The runtime reads it live, so a speed edit keeps the current
     /// frame and fractional phase.
@@ -274,14 +291,20 @@ fn valid_video_name(name: &str) -> bool {
 }
 
 impl VideoPlayerElement {
-    /// Rejects malformed frame lists, rates, start indices and names. Owner
-    /// requirements (a same-owner `UiElement` and `UiImage`) are checked by
-    /// [`validate_video_player_descriptors`].
+    /// Rejects malformed frame lists or sheets, rates, start indices and names.
+    /// Owner requirements (a same-owner `UiElement` and `UiImage`) are checked
+    /// by [`validate_video_player_descriptors`].
     #[must_use]
     pub fn valid(&self) -> bool {
-        !self.frames.is_empty()
-            && self.frames.len() <= MAX_VIDEO_FRAMES
-            && self.frames.iter().all(|frame| valid_video_frame_key(frame))
+        let source_valid = self.sheet.as_ref().map_or_else(
+            || {
+                !self.frames.is_empty()
+                    && self.frames.len() <= MAX_VIDEO_FRAMES
+                    && self.frames.iter().all(|frame| valid_video_frame_key(frame))
+            },
+            VideoSpriteSheet::valid,
+        );
+        source_valid
             && self.frames_per_second.is_finite()
             && (MIN_VIDEO_FPS..=MAX_VIDEO_FPS).contains(&self.frames_per_second)
             && self.playback_speed.is_finite()
@@ -292,21 +315,24 @@ impl VideoPlayerElement {
                     && (MIN_VIDEO_SOURCE_DIMENSION..=MAX_VIDEO_SOURCE_DIMENSION).contains(&width)
                     && (MIN_VIDEO_SOURCE_DIMENSION..=MAX_VIDEO_SOURCE_DIMENSION).contains(&height)
             })
-            && self.start_frame < self.frames.len()
+            && self.start_frame < self.frame_count()
             && self.name.as_deref().is_none_or(valid_video_name)
     }
 
-    /// Number of authored frames in this clip.
+    /// Number of authored frames in this clip: the sheet's `frame_count` when
+    /// a sheet is present, otherwise `frames.len()`.
     #[must_use]
     pub fn frame_count(&self) -> usize {
-        self.frames.len()
+        self.sheet
+            .as_ref()
+            .map_or(self.frames.len(), |sheet| sheet.frame_count as usize)
     }
 
     /// Clip length in seconds at the authored frame rate (independent of
     /// `playback_speed`).
     #[must_use]
     pub fn duration_seconds(&self) -> f64 {
-        self.frames.len() as f64 / f64::from(self.frames_per_second)
+        self.frame_count() as f64 / f64::from(self.frames_per_second)
     }
 }
 
@@ -394,7 +420,7 @@ pub struct VideoPlayerEvent {
 pub struct VideoPlayerState {
     /// Owner of the `VideoPlayerElement`.
     pub owner: NodeId,
-    /// Current absolute frame index in `frames`.
+    /// Current absolute frame index in the selected source (`frames` or sheet cell).
     pub frame: usize,
     /// Seconds accumulated toward the next frame transition; always in
     /// `[0, 1 / frames_per_second)`.
@@ -594,6 +620,14 @@ fn write_video_frame(
     owner: NodeId,
     frame: usize,
 ) -> Result<(), GameplayError> {
+    let sheet = scene
+        .component::<VideoPlayerElement>(owner)?
+        .ok_or("missing game.video-player.v1 descriptor")?
+        .sheet
+        .clone();
+    if let Some(sheet) = sheet {
+        return sheet::write_video_sheet_frame(scene, owner, &sheet, frame);
+    }
     let key = {
         let player = scene
             .component::<VideoPlayerElement>(owner)?
@@ -669,11 +703,12 @@ fn apply_video_aspect(
 
 /// Bounded per-scene video player runtime. It stores exactly one small clock
 /// entry per authored player and never copies frame lists. All writes go
-/// through `SceneGraph::component_mut::<UiImage>`: they replace the `texture`
-/// key and, when the descriptor selects a non-`no_scaling` aspect mode, write
-/// the matching `UiImage.aspect_fit`/`source_size`. UVs, borders, tint and
-/// every other authored field are preserved; a `no_scaling` player never
-/// writes aspect metadata.
+/// through `SceneGraph::component_mut::<UiImage>`: a legacy frame-list player
+/// replaces the `texture` key and leaves `uv_min`/`uv_max` untouched, while a
+/// sheet player writes `sheet.texture` plus the current cell's UVs. A
+/// non-`no_scaling` aspect mode also writes `UiImage.aspect_fit` and
+/// `source_size`. Borders, tint and every other authored field are preserved;
+/// a `no_scaling` player never writes aspect metadata.
 /// A bounded [`VideoPlayerEvent`] log (at most [`MAX_VIDEO_EVENTS`] entries) is
 /// kept in memory only and is not checkpointed.
 #[derive(Debug)]
@@ -880,7 +915,7 @@ impl SceneVideoRuntime {
                     .component::<VideoPlayerElement>(owner)?
                     .ok_or("missing game.video-player.v1 descriptor")?;
                 (
-                    descriptor.frames.len(),
+                    descriptor.frame_count(),
                     descriptor.frames_per_second,
                     descriptor.start_frame,
                     descriptor.looping,
@@ -1014,7 +1049,7 @@ impl SceneVideoRuntime {
                     .component::<VideoPlayerElement>(owner)?
                     .ok_or("missing game.video-player.v1 descriptor")?;
                 (
-                    descriptor.frames.len(),
+                    descriptor.frame_count(),
                     descriptor.looping,
                     descriptor.start_frame,
                 )
@@ -1113,8 +1148,7 @@ impl SceneVideoRuntime {
         let frames_len = scene
             .component::<VideoPlayerElement>(owner)?
             .ok_or("missing game.video-player.v1 descriptor")?
-            .frames
-            .len();
+            .frame_count();
         if frame >= frames_len {
             return Err("invalid video frame index".into());
         }
@@ -1162,7 +1196,7 @@ impl SceneVideoRuntime {
             let descriptor = scene
                 .component::<VideoPlayerElement>(owner)?
                 .ok_or("missing game.video-player.v1 descriptor")?;
-            (descriptor.frames.len(), descriptor.frames_per_second)
+            (descriptor.frame_count(), descriptor.frames_per_second)
         };
         let frame_duration = 1.0 / f64::from(fps);
         let duration = frames_len as f64 * frame_duration;
@@ -1268,7 +1302,7 @@ impl SceneVideoRuntime {
                     .component::<VideoPlayerElement>(owner)?
                     .ok_or("foreign video checkpoint owner")?;
                 (
-                    descriptor.frames.len(),
+                    descriptor.frame_count(),
                     descriptor.frames_per_second,
                     descriptor.start_frame,
                     descriptor.playback_speed,
@@ -1477,6 +1511,7 @@ mod tests {
             aspect_ratio: VideoAspectRatio::NoScaling,
             source_size: None,
             name: None,
+            sheet: None,
         }
     }
 
@@ -1553,6 +1588,7 @@ mod tests {
             aspect_ratio: VideoAspectRatio::FitOutside,
             source_size: Some([640.0, 360.0]),
             name: Some("intro".into()),
+            sheet: None,
         };
         let text = serde_json::to_string(&full).unwrap();
         assert!(text.contains("\"loop\":false"));
@@ -4318,5 +4354,608 @@ mod tests {
         assert_eq!(state.frame, before.frame);
         assert_eq!(state.elapsed.to_bits(), before.elapsed.to_bits());
         assert_eq!(state.time.to_bits(), before.time.to_bits());
+    }
+
+    fn sheet_source(texture: &str, columns: u32, rows: u32, frame_count: u32) -> VideoSpriteSheet {
+        VideoSpriteSheet {
+            texture: texture.into(),
+            columns,
+            rows,
+            frame_count,
+        }
+    }
+
+    fn sheet_player(
+        texture: &str,
+        columns: u32,
+        rows: u32,
+        frame_count: u32,
+        fps: f32,
+    ) -> VideoPlayerElement {
+        let mut descriptor = player(&[], fps);
+        descriptor.sheet = Some(sheet_source(texture, columns, rows, frame_count));
+        descriptor
+    }
+
+    fn uv_pair(scene: &SceneGraph, owner: NodeId) -> ([f32; 2], [f32; 2]) {
+        let image = image_at(scene, owner);
+        (image.uv_min, image.uv_max)
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers sheet serde, precedence and every validation boundary"
+    )]
+    fn video_sprite_sheet_serde_and_validation_boundaries() {
+        let minimal: VideoPlayerElement = serde_json::from_value(serde_json::json!({
+            "frames_per_second": 10.0,
+            "sheet": {"texture": "atlas/hero", "columns": 3, "rows": 2, "frame_count": 5}
+        }))
+        .unwrap();
+        assert!(minimal.frames.is_empty());
+        assert_eq!(minimal.sheet, Some(sheet_source("atlas/hero", 3, 2, 5)));
+        assert!(minimal.valid());
+        assert_eq!(minimal.frame_count(), 5);
+        assert_eq!(minimal.duration_seconds(), 0.5);
+        let text = serde_json::to_string(&minimal).unwrap();
+        assert!(!text.contains("\"frames\""));
+        assert!(text.contains(
+            "\"sheet\":{\"texture\":\"atlas/hero\",\"columns\":3,\"rows\":2,\"frame_count\":5}"
+        ));
+
+        // Legacy serialization is unchanged: no `sheet` field, `frames` stays.
+        let legacy = player(&["f0", "f1"], 10.0);
+        let text = serde_json::to_string(&legacy).unwrap();
+        assert!(!text.contains("sheet"));
+        assert!(text.contains("\"frames\":[\"f0\",\"f1\"]"));
+        assert_eq!(
+            serde_json::from_str::<VideoPlayerElement>(&text).unwrap(),
+            legacy
+        );
+
+        // Unknown fields are rejected at both levels; sheet fields are required.
+        assert!(
+            serde_json::from_value::<VideoPlayerElement>(serde_json::json!({
+                "frames_per_second": 10.0,
+                "sheet": {"texture": "atlas/hero", "columns": 3, "rows": 2, "frame_count": 5, "extra": 1}
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<VideoPlayerElement>(serde_json::json!({
+                "frames_per_second": 10.0,
+                "sheet": {"texture": "atlas/hero", "columns": 3, "rows": 2}
+            }))
+            .is_err()
+        );
+
+        // Without a sheet the legacy frame list is required again.
+        let no_frames = serde_json::from_value::<VideoPlayerElement>(serde_json::json!({
+            "frames_per_second": 10.0
+        }))
+        .unwrap();
+        assert!(no_frames.frames.is_empty());
+        assert!(!no_frames.valid());
+
+        // The sheet takes precedence: arbitrarily bad frames are ignored.
+        let mut precedence = sheet_player("atlas/hero", 3, 2, 5, 10.0);
+        precedence.frames =
+            vec!["\u{1}".repeat(MAX_VIDEO_FRAME_KEY_BYTES + 1); MAX_VIDEO_FRAMES + 2];
+        assert!(precedence.valid());
+        assert_eq!(precedence.frame_count(), 5);
+
+        // Texture key bounds mirror the legacy frame key.
+        let max_texture = "x".repeat(MAX_VIDEO_FRAME_KEY_BYTES);
+        assert!(sheet_source(&max_texture, 1, 1, 1).valid());
+        for texture in [
+            String::new(),
+            "a\u{1}b".into(),
+            "x".repeat(MAX_VIDEO_FRAME_KEY_BYTES + 1),
+        ] {
+            assert!(!sheet_source(&texture, 1, 1, 1).valid());
+        }
+
+        // Grid and frame_count bounds (`columns * rows` caps the cell count).
+        for (columns, rows, frame_count) in [
+            (0, 1, 1),
+            (17, 1, 1),
+            (1, 0, 1),
+            (1, 17, 1),
+            (3, 2, 0),
+            (3, 2, 7),
+            (16, 16, 241),
+            (16, 16, 256),
+            (2, 2, 5),
+        ] {
+            assert!(
+                !sheet_source("atlas/hero", columns, rows, frame_count).valid(),
+                "{columns}x{rows} f{frame_count}"
+            );
+        }
+        assert!(sheet_source("atlas/hero", 16, 16, 240).valid());
+        assert!(sheet_source("atlas/hero", 3, 2, 6).valid());
+        assert!(sheet_source("atlas/hero", 1, 1, 1).valid());
+
+        // start_frame follows the effective frame count.
+        let mut boundary = sheet_player("atlas/hero", 3, 2, 5, 10.0);
+        boundary.start_frame = 4;
+        assert!(boundary.valid());
+        boundary.start_frame = 5;
+        assert!(!boundary.valid());
+        boundary.sheet = None;
+        boundary.frames = vec![
+            "f0".into(),
+            "f1".into(),
+            "f2".into(),
+            "f3".into(),
+            "f4".into(),
+        ];
+        boundary.start_frame = 4;
+        assert!(boundary.valid());
+        boundary.start_frame = 5;
+        assert!(!boundary.valid());
+
+        // A sheet round-trips even when ignored legacy frames are retained.
+        let mut both = sheet_player("atlas/hero", 3, 2, 5, 10.0);
+        both.frames = vec!["unused".into()];
+        assert!(both.valid());
+        let text = serde_json::to_string(&both).unwrap();
+        assert_eq!(
+            serde_json::from_str::<VideoPlayerElement>(&text).unwrap(),
+            both
+        );
+    }
+
+    #[test]
+    fn video_sprite_sheet_frame_uv_maps_row_major_from_top_left() {
+        let grid = sheet_source("atlas/hero", 3, 2, 5);
+        for (frame, uv_min, uv_max) in [
+            (0usize, [0.0, 0.0], [1.0 / 3.0, 0.5]),
+            (1, [1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5]),
+            (2, [2.0 / 3.0, 0.0], [1.0, 0.5]),
+            (3, [0.0, 0.5], [1.0 / 3.0, 1.0]),
+            (4, [1.0 / 3.0, 0.5], [2.0 / 3.0, 1.0]),
+        ] {
+            assert_eq!(grid.frame_uv(frame), Some([uv_min, uv_max]));
+        }
+        assert_eq!(grid.frame_uv(5), None);
+        assert_eq!(grid.frame_uv(usize::MAX), None);
+
+        // Odd grid, non-square cells and unused trailing cells.
+        let odd = sheet_source("atlas/odd", 5, 3, 11);
+        assert_eq!(
+            odd.frame_uv(7),
+            Some([[2.0 / 5.0, 1.0 / 3.0], [3.0 / 5.0, 2.0 / 3.0]])
+        );
+        assert_eq!(odd.frame_uv(10), Some([[0.0, 2.0 / 3.0], [1.0 / 5.0, 1.0]]));
+        assert_eq!(odd.frame_uv(11), None);
+        for frame in 0..odd.frame_count as usize {
+            let [uv_min, uv_max] = odd.frame_uv(frame).unwrap();
+            assert!(uv_min[0] < uv_max[0] && uv_min[1] < uv_max[1]);
+            assert!(
+                uv_min
+                    .iter()
+                    .chain(uv_max.iter())
+                    .all(|value| (0.0..=1.0).contains(value))
+            );
+        }
+
+        // 1x1 fills the whole texture; a 16x16 240-frame atlas ends at cell
+        // (15, 14).
+        assert_eq!(
+            sheet_source("atlas/one", 1, 1, 1).frame_uv(0),
+            Some([[0.0, 0.0], [1.0, 1.0]])
+        );
+        assert_eq!(
+            sheet_source("atlas/grid", 16, 16, 240).frame_uv(239),
+            Some([[15.0 / 16.0, 14.0 / 16.0], [1.0, 15.0 / 16.0]])
+        );
+
+        // Invalid descriptors produce no UVs.
+        assert_eq!(sheet_source("atlas/hero", 3, 2, 7).frame_uv(0), None);
+    }
+
+    #[test]
+    fn video_sheet_sync_step_seek_and_step_frames_write_texture_and_cell_uvs() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = sheet_player("atlas/hero", 3, 2, 5, 10.0);
+        descriptor.autoplay = true;
+        descriptor.start_frame = 1;
+        scene.insert_component(owner, descriptor).unwrap();
+        let before = image_at(&scene, owner);
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+
+        // Discovery sync writes frame 1's cell over the authored image.
+        let image = image_at(&scene, owner);
+        assert_eq!(image.texture, "atlas/hero");
+        assert_eq!(
+            (image.uv_min, image.uv_max),
+            ([1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5])
+        );
+        assert_eq!(image.borders, before.borders);
+        assert_eq!(image.tint, before.tint);
+        assert_eq!(image.aspect_fit, before.aspect_fit);
+        assert_eq!(image.source_size, before.source_size);
+        assert_eq!(image.aspect_ratio, before.aspect_ratio);
+        assert_eq!(runtime.frame_count(owner), Some(5));
+        assert_eq!(runtime.duration_seconds(owner), Some(0.5));
+
+        runtime.step(&mut scene, 0.1).unwrap(); // frame 2
+        assert_eq!(runtime.frame(owner), Some(2));
+        assert_eq!(uv_pair(&scene, owner), ([2.0 / 3.0, 0.0], [1.0, 0.5]));
+
+        runtime.step(&mut scene, 0.15).unwrap(); // frame 3, elapsed .05
+        assert_eq!(runtime.frame(owner), Some(3));
+        assert_eq!(uv_pair(&scene, owner), ([0.0, 0.5], [1.0 / 3.0, 1.0]));
+
+        // Seeking by index and seconds writes the selected cell.
+        runtime.seek(&mut scene, owner, 4).unwrap();
+        assert_eq!(uv_pair(&scene, owner), ([1.0 / 3.0, 0.5], [2.0 / 3.0, 1.0]));
+        runtime.seek_time(&mut scene, owner, 0.25).unwrap(); // frame 2
+        assert_eq!(runtime.frame(owner), Some(2));
+        assert_eq!(uv_pair(&scene, owner), ([2.0 / 3.0, 0.0], [1.0, 0.5]));
+        runtime.seek_time(&mut scene, owner, 100.0).unwrap(); // clamps to frame 4
+        assert_eq!(runtime.frame(owner), Some(4));
+        assert_eq!(uv_pair(&scene, owner), ([1.0 / 3.0, 0.5], [2.0 / 3.0, 1.0]));
+
+        // Manual stepping rewrites the cell too (wrapping and clamping).
+        runtime.step_frames(&mut scene, owner, 2).unwrap(); // 4 -> 1 (wrap)
+        assert_eq!(runtime.frame(owner), Some(1));
+        assert_eq!(uv_pair(&scene, owner), ([1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5]));
+        runtime.step_frames(&mut scene, owner, -3).unwrap(); // 1 -> 3 (wrap)
+        assert_eq!(runtime.frame(owner), Some(3));
+        assert_eq!(uv_pair(&scene, owner), ([0.0, 0.5], [1.0 / 3.0, 1.0]));
+        runtime.pause(owner);
+        runtime.step(&mut scene, 1.0).unwrap();
+        assert_eq!(runtime.frame(owner), Some(3));
+        assert_eq!(uv_pair(&scene, owner), ([0.0, 0.5], [1.0 / 3.0, 1.0]));
+
+        // stop rewinds to start_frame and its cell.
+        runtime.stop(&mut scene, owner).unwrap();
+        assert_eq!(runtime.frame(owner), Some(1));
+        assert_eq!(uv_pair(&scene, owner), ([1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5]));
+        assert_eq!(image_at(&scene, owner).texture, "atlas/hero");
+    }
+
+    #[test]
+    fn video_sheet_loop_and_non_loop_completion_hold_or_wrap_cell_uvs() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = sheet_player("atlas/hero", 2, 2, 3, 10.0);
+        descriptor.autoplay = true;
+        descriptor.looping = false;
+        scene.insert_component(owner, descriptor).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        assert_eq!(runtime.frame(owner), Some(0));
+        // 0 -> 1 -> 2, then completion clamps to the last cell (frame_count 3).
+        runtime.step(&mut scene, 0.1).unwrap();
+        assert_eq!(runtime.frame(owner), Some(1));
+        assert_eq!(uv_pair(&scene, owner), ([0.5, 0.0], [1.0, 0.5]));
+        runtime.step(&mut scene, 0.1).unwrap();
+        assert_eq!(runtime.frame(owner), Some(2));
+        assert_eq!(uv_pair(&scene, owner), ([0.0, 0.5], [0.5, 1.0]));
+        runtime.step(&mut scene, 0.5).unwrap();
+        let state = runtime.state(owner).unwrap();
+        assert_eq!(state.status, VideoPlaybackStatus::Stopped);
+        assert_eq!(state.frame, 2);
+        assert_eq!(uv_pair(&scene, owner), ([0.0, 0.5], [0.5, 1.0]));
+        assert_eq!(
+            kinds(runtime.events()).last(),
+            Some(&VideoEventKind::Completed)
+        );
+        // Further steps leave the completed frame and cell alone.
+        runtime.step(&mut scene, 1.0).unwrap();
+        assert_eq!(runtime.frame(owner), Some(2));
+        assert_eq!(uv_pair(&scene, owner), ([0.0, 0.5], [0.5, 1.0]));
+
+        // Looping wraps to frame 0 and writes its cell (3 -> 0).
+        let loop_owner = spawn_ui(&mut scene);
+        let mut looping = sheet_player("atlas/loop", 2, 2, 3, 10.0);
+        looping.autoplay = true;
+        scene.insert_component(loop_owner, looping).unwrap();
+        runtime.sync(&mut scene).unwrap();
+        runtime.seek(&mut scene, loop_owner, 2).unwrap();
+        assert_eq!(uv_pair(&scene, loop_owner), ([0.0, 0.5], [0.5, 1.0]));
+        runtime.clear_events();
+        runtime.step(&mut scene, 0.1).unwrap();
+        assert_eq!(runtime.frame(loop_owner), Some(0));
+        assert_eq!(uv_pair(&scene, loop_owner), ([0.0, 0.0], [0.5, 0.5]));
+        assert_eq!(
+            kinds(runtime.events()),
+            vec![VideoEventKind::FrameReady, VideoEventKind::Looped]
+        );
+    }
+
+    #[test]
+    fn video_sheet_checkpoint_roundtrip_restores_cell_uvs_after_step_and_seek() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = sheet_player("atlas/hero", 3, 2, 5, 10.0);
+        descriptor.autoplay = true;
+        descriptor.start_frame = 1;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.25).unwrap(); // frame 3, elapsed .05
+        let stepped = runtime.state(owner).unwrap();
+        assert_eq!(stepped.frame, 3);
+        close(stepped.elapsed, 0.05);
+        assert_eq!(uv_pair(&scene, owner), ([0.0, 0.5], [1.0 / 3.0, 1.0]));
+        let saved = runtime
+            .checkpoint(|_| Some(ObjectId("owner".into())), 4096)
+            .unwrap();
+        let json = saved.to_json(4096).unwrap();
+        // The sheet clock uses the same checkpoint shape as legacy frames.
+        assert!(json.contains("\"frames_len\":5"));
+        assert!(!json.contains("uv"));
+        assert!(!json.contains("\"sheet\""));
+        let decoded = SceneVideoRuntimeCheckpoint::from_json(&json, 4096).unwrap();
+
+        // Restore into a fresh authored image: the runtime re-derives both the
+        // atlas texture and the saved cell's UVs from the sheet descriptor.
+        let mut restored_scene = SceneGraph::new(4);
+        let restored_owner = spawn_ui(&mut restored_scene);
+        restored_scene
+            .insert_component(restored_owner, descriptor.clone())
+            .unwrap();
+        assert_eq!(image_at(&restored_scene, restored_owner).texture, "ui/base");
+        let mut restored = SceneVideoRuntime::new(4);
+        restored
+            .restore(&mut restored_scene, &decoded, |_| Some(restored_owner))
+            .unwrap();
+        assert_eq!(restored.state(restored_owner).unwrap().frame, 3);
+        assert_eq!(
+            image_at(&restored_scene, restored_owner).texture,
+            "atlas/hero"
+        );
+        assert_eq!(
+            uv_pair(&restored_scene, restored_owner),
+            ([0.0, 0.5], [1.0 / 3.0, 1.0])
+        );
+
+        // Continuation stays bit-identical.
+        for dt in [0.03, 0.02, 0.17] {
+            runtime.step(&mut scene, dt).unwrap();
+            restored.step(&mut restored_scene, dt).unwrap();
+            let a = runtime.state(owner).unwrap();
+            let b = restored.state(restored_owner).unwrap();
+            assert_eq!(a.frame, b.frame);
+            assert_eq!(a.elapsed.to_bits(), b.elapsed.to_bits());
+            assert_eq!(
+                image_at(&scene, owner).texture,
+                image_at(&restored_scene, restored_owner).texture
+            );
+            assert_eq!(
+                uv_pair(&scene, owner),
+                uv_pair(&restored_scene, restored_owner)
+            );
+        }
+
+        // A checkpoint of a seek state restores that cell as well.
+        let mut seek_scene = SceneGraph::new(4);
+        let seek_owner = spawn_ui(&mut seek_scene);
+        seek_scene
+            .insert_component(seek_owner, descriptor.clone())
+            .unwrap();
+        let mut seek_runtime = SceneVideoRuntime::build(&mut seek_scene, 4).unwrap();
+        seek_runtime.seek(&mut seek_scene, seek_owner, 4).unwrap();
+        let saved_seek = seek_runtime
+            .checkpoint(|_| Some(ObjectId("seek".into())), 4096)
+            .unwrap();
+        let mut seek_restore_scene = SceneGraph::new(4);
+        let seek_restore_owner = spawn_ui(&mut seek_restore_scene);
+        seek_restore_scene
+            .insert_component(seek_restore_owner, descriptor)
+            .unwrap();
+        let mut seek_restored = SceneVideoRuntime::new(4);
+        seek_restored
+            .restore(&mut seek_restore_scene, &saved_seek, |_| {
+                Some(seek_restore_owner)
+            })
+            .unwrap();
+        assert_eq!(seek_restored.frame(seek_restore_owner), Some(4));
+        assert_eq!(
+            image_at(&seek_restore_scene, seek_restore_owner).texture,
+            "atlas/hero"
+        );
+        assert_eq!(
+            uv_pair(&seek_restore_scene, seek_restore_owner),
+            ([1.0 / 3.0, 0.5], [2.0 / 3.0, 1.0])
+        );
+    }
+
+    #[test]
+    fn legacy_frame_playback_leaves_authored_uv_fields_untouched() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let descriptor = player(&["f0", "f1", "f2"], 10.0);
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let authored = image_at(&scene, owner);
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        let check = |scene: &SceneGraph| {
+            let image = image_at(scene, owner);
+            assert_eq!(image.uv_min, authored.uv_min);
+            assert_eq!(image.uv_max, authored.uv_max);
+            assert_eq!(image.borders, authored.borders);
+            assert_eq!(image.tint, authored.tint);
+        };
+        check(&scene);
+        runtime.step(&mut scene, 0.1).unwrap();
+        check(&scene);
+        runtime.seek(&mut scene, owner, 2).unwrap();
+        check(&scene);
+        runtime.seek_time(&mut scene, owner, 0.05).unwrap();
+        check(&scene);
+        runtime.step_frames(&mut scene, owner, 1).unwrap();
+        check(&scene);
+        runtime.stop(&mut scene, owner).unwrap();
+        check(&scene);
+
+        let saved = runtime
+            .checkpoint(|_| Some(ObjectId("legacy".into())), 4096)
+            .unwrap();
+        let mut restored_scene = SceneGraph::new(4);
+        let restored_owner = spawn_ui(&mut restored_scene);
+        restored_scene
+            .insert_component(restored_owner, descriptor)
+            .unwrap();
+        let authored_restored = image_at(&restored_scene, restored_owner);
+        let mut restored = SceneVideoRuntime::new(4);
+        restored
+            .restore(&mut restored_scene, &saved, |_| Some(restored_owner))
+            .unwrap();
+        let image = image_at(&restored_scene, restored_owner);
+        assert_eq!(image.uv_min, authored_restored.uv_min);
+        assert_eq!(image.uv_max, authored_restored.uv_max);
+    }
+
+    #[test]
+    fn snapshot_matches_layout_accepts_video_managed_texture_and_sheet_cell_uvs() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = sheet_player("atlas/hero", 3, 2, 5, 10.0);
+        descriptor.aspect_ratio = VideoAspectRatio::FitInside;
+        descriptor.source_size = Some([320.0, 180.0]);
+        scene.insert_component(owner, descriptor).unwrap();
+        let admitted = crate::extract_scene_ui(&scene, [100.0, 100.0], 8).unwrap();
+        let mut ui = crate::SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.0, 100.0]).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.15).unwrap(); // frame 1
+        ui.refresh(&scene, [100.0, 100.0]).unwrap();
+        let live = ui.snapshot().unwrap().elements[0].image.clone().unwrap();
+        assert_eq!(live.texture, "atlas/hero");
+        assert_eq!(
+            (live.uv_min, live.uv_max),
+            ([1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5])
+        );
+        assert_eq!(live.aspect_fit, Some(UiImageAspectFit::FitInside));
+        assert_ne!(ui.snapshot().unwrap(), &admitted);
+        assert!(ui.snapshot_matches_layout(&admitted));
+
+        // A real authored-field change is still detected.
+        scene
+            .component_mut::<UiImage>(owner)
+            .unwrap()
+            .unwrap()
+            .borders[0] = 9.0;
+        ui.refresh(&scene, [100.0, 100.0]).unwrap();
+        assert!(!ui.snapshot_matches_layout(&admitted));
+
+        // Legacy frame-list players ignore their runtime-written texture too.
+        let mut legacy_scene = SceneGraph::new(4);
+        let legacy_owner = spawn_ui(&mut legacy_scene);
+        legacy_scene
+            .insert_component(legacy_owner, player(&["f0", "f1"], 10.0))
+            .unwrap();
+        let legacy_admitted = crate::extract_scene_ui(&legacy_scene, [100.0, 100.0], 8).unwrap();
+        let mut legacy_ui = crate::SceneUiRuntime::new(8);
+        legacy_ui.refresh(&legacy_scene, [100.0, 100.0]).unwrap();
+        let mut legacy_runtime = SceneVideoRuntime::build(&mut legacy_scene, 4).unwrap();
+        legacy_runtime.step(&mut legacy_scene, 0.1).unwrap();
+        legacy_ui.refresh(&legacy_scene, [100.0, 100.0]).unwrap();
+        assert_ne!(legacy_ui.snapshot().unwrap(), &legacy_admitted);
+        assert!(legacy_ui.snapshot_matches_layout(&legacy_admitted));
+
+        // Legacy playback leaves UVs alone, so a UV edit remains a real change.
+        legacy_scene
+            .component_mut::<UiImage>(legacy_owner)
+            .unwrap()
+            .unwrap()
+            .uv_min = [0.2, 0.3];
+        legacy_ui.refresh(&legacy_scene, [100.0, 100.0]).unwrap();
+        assert!(!legacy_ui.snapshot_matches_layout(&legacy_admitted));
+    }
+
+    #[test]
+    fn video_sheet_unchanged_sync_does_not_bump_the_image_revision() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let descriptor = sheet_player("atlas/hero", 3, 2, 5, 10.0);
+        scene.insert_component(owner, descriptor).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        let revision = scene.component_revision::<UiImage>(owner).unwrap();
+        runtime.sync(&mut scene).unwrap();
+        runtime.sync(&mut scene).unwrap();
+        assert_eq!(
+            scene.component_revision::<UiImage>(owner).unwrap(),
+            revision
+        );
+        runtime.seek(&mut scene, owner, 1).unwrap();
+        assert_ne!(
+            scene.component_revision::<UiImage>(owner).unwrap(),
+            revision
+        );
+        let moved = scene.component_revision::<UiImage>(owner).unwrap();
+        runtime.seek(&mut scene, owner, 1).unwrap();
+        assert_eq!(scene.component_revision::<UiImage>(owner).unwrap(), moved);
+    }
+
+    #[test]
+    fn ui_checkpoint_carries_sheet_runtime_uv_and_refresh_rederives_it() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = sheet_player("atlas/hero", 3, 2, 5, 10.0);
+        descriptor.autoplay = true;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.15).unwrap(); // frame 1
+        let mut ui = crate::SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.0, 100.0]).unwrap();
+        let saved = ui
+            .checkpoint(|_| Some(ObjectId("owner".into())), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        // The accepted snapshot stores the runtime-written sheet image, UVs
+        // included; that image is valid checkpoint data.
+        assert_eq!(value["elements"][0]["image"]["texture"], "atlas/hero");
+        assert!(
+            (value["elements"][0]["image"]["uv_min"][0].as_f64().unwrap() - 1.0 / 3.0).abs() < 1e-6
+        );
+        assert_eq!(value["elements"][0]["image"]["uv_max"][1], 0.5);
+        let decoded = crate::SceneUiCheckpoint::from_json(&json, 65536).unwrap();
+        let restored = decoded.prepare(&scene, |_| Some(owner), 8, 65536).unwrap();
+        let image = restored.snapshot().unwrap().elements[0]
+            .image
+            .as_ref()
+            .unwrap();
+        assert_eq!(image.texture, "atlas/hero");
+        assert_eq!(
+            (image.uv_min, image.uv_max),
+            ([1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5])
+        );
+
+        // Restoring the video runtime re-derives the same cell from the sheet
+        // descriptor, and a fresh refresh agrees with the restored snapshot.
+        let saved_video = runtime
+            .checkpoint(|_| Some(ObjectId("owner".into())), 4096)
+            .unwrap();
+        let mut restored_scene = SceneGraph::new(4);
+        let restored_owner = spawn_ui(&mut restored_scene);
+        restored_scene
+            .insert_component(restored_owner, descriptor)
+            .unwrap();
+        let mut restored_video = SceneVideoRuntime::new(4);
+        restored_video
+            .restore(&mut restored_scene, &saved_video, |_| Some(restored_owner))
+            .unwrap();
+        assert_eq!(
+            uv_pair(&restored_scene, restored_owner),
+            ([1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5])
+        );
+        let mut refreshed_ui = crate::SceneUiRuntime::new(8);
+        refreshed_ui
+            .refresh(&restored_scene, [100.0, 100.0])
+            .unwrap();
+        let refreshed = refreshed_ui.snapshot().unwrap().elements[0]
+            .image
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (refreshed.uv_min, refreshed.uv_max),
+            ([1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5])
+        );
     }
 }

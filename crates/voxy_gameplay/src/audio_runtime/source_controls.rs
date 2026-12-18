@@ -346,7 +346,11 @@ impl SceneAudioRuntime {
     /// Applied authored source filter chain of one active source: distortion →
     /// low-pass → high-pass → chorus → echo → per-voice reverb filter, with the
     /// default empty chain reported when no filter component is authored. `None`
-    /// when the owner or its mixer voice is absent.
+    /// when the owner or its mixer voice is absent. For a low-pass with a
+    /// non-empty authored `custom_cutoff_curve`, `cutoff_hz` stays the authored
+    /// base cutoff, `custom_cutoff_curve` is carried, and `applied_cutoff_hz`
+    /// is the distance-resolved cutoff currently installed in the biquad
+    /// (`None` for the legacy empty-curve path, where `cutoff_hz` applies).
     #[must_use]
     pub fn source_filters(&self, owner: NodeId) -> Option<voxy_audio::AudioFilterSettings> {
         let voice = self.sources.get(&owner)?.voice?;
@@ -783,15 +787,25 @@ impl SceneAudioRuntime {
         let Some(entry) = self.sources.get_mut(&owner) else {
             return Ok(false);
         };
+        let position = self.positions.get(&owner).copied();
+        let listener = self.listener;
+        let curve_cutoff_hz =
+            custom_lowpass_cutoff_hz(&entry.filters, listener, position, &entry.descriptor);
+        if let Some(cutoff_hz) = curve_cutoff_hz
+            && let Some(low_pass) = entry.filters.low_pass.as_mut()
+        {
+            low_pass.applied_cutoff_hz = Some(cutoff_hz);
+        }
         let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
             spatial_route(SpatialRouteInput {
-                listener: self.listener,
-                position: self.positions.get(&owner).copied(),
+                listener,
+                position,
                 forward: entry.forward,
                 cone: entry.cone,
                 descriptor: &entry.descriptor,
                 occlusion_gain: entry.occlusion_gain,
                 rate: self.rate,
+                custom_lowpass_cutoff_hz: curve_cutoff_hz,
             })?;
         entry.cone_gain = cone_gain;
         entry.pinna = pinna;
@@ -802,6 +816,10 @@ impl SceneAudioRuntime {
                 .map_err(|error| error.to_string())?;
             if self.mixer.voice_lowpass(voice) != lowpass {
                 self.mixer.set_voice_lowpass(voice, lowpass)?;
+            }
+            let filters = entry.filters.clone();
+            if self.mixer.voice_filters(voice).as_ref() != Some(&filters) {
+                self.mixer.set_voice_filters(voice, &filters)?;
             }
             if self.mixer.voice_itd(voice) != Some(itd) {
                 self.mixer.set_voice_itd(voice, itd)?;

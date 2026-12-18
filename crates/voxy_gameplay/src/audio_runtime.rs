@@ -8,8 +8,16 @@
 //! output stays an exact bit-identical bypass. Occlusion is derived during
 //! `extract_scene_audio` / `extract_scene_audio_with_voxel_world` from authored
 //! scene geometry (including scene voxel cells) and is not stored in
-//! checkpoint wires (the next `synchronize` re-derives it). Scene reverb from
-//! the selected active [`crate::AudioReverb`] zone is applied post-mix through
+//! checkpoint wires (the next `synchronize` re-derives it).
+//! An authored low-pass `custom_cutoff_curve` resolves a distance-dependent
+//! cutoff `clamp(cutoff_hz * curve(t), 10..=20000)` with `t = 0` at `near` and
+//! `t = 1` at `far` (clamped outside; `t = 0` for non-spatial, listenerless or
+//! degenerate ranges). The resolved cutoff retunes the authored low-pass biquad
+//! and combines by `min` with the air-absorption/occlusion cutoffs before the
+//! Nyquist ceiling, so `source_lowpass` reports the combined applied value; an
+//! empty curve is the exact legacy path.
+//! Scene reverb from the selected active [`crate::AudioReverb`] zone is applied
+//! post-mix through
 //! the mixer's bounded stereo reverb: containing zones win, otherwise
 //! falloff-expanded candidates blend wet by normalized outside distance. Wet
 //! `0`, no candidate (or at/beyond falloff), or no listener is an exact dry
@@ -414,6 +422,9 @@ struct PreparedSource<'a> {
     source: &'a AudioSourceSnapshot,
     gains: [f32; 2],
     lowpass: Option<f32>,
+    /// Distance-resolved custom low-pass cutoff from a non-empty
+    /// `custom_cutoff_curve` (`None` = legacy empty curve / bypassed filters).
+    custom_lowpass_cutoff_hz: Option<f32>,
     cone_gain: f32,
     itd: f32,
     head_shadow: f32,
@@ -672,6 +683,12 @@ impl SceneAudioRuntime {
                     (None, None) => old.descriptor.asset != d.asset,
                     _ => true,
                 });
+            let curve_cutoff_hz = custom_lowpass_cutoff_hz(
+                &source.filters,
+                snapshot.listener,
+                Some(source.position),
+                d,
+            );
             let (gains, lowpass, cone_gain, itd, head_shadow, pinna) =
                 spatial_route(SpatialRouteInput {
                     listener: snapshot.listener,
@@ -681,6 +698,7 @@ impl SceneAudioRuntime {
                     descriptor: d,
                     occlusion_gain: source.occlusion_gain,
                     rate: self.rate,
+                    custom_lowpass_cutoff_hz: curve_cutoff_hz,
                 })?;
             let source_velocity = match (valid_elapsed, self.positions.get(&source.owner).copied())
             {
@@ -808,6 +826,7 @@ impl SceneAudioRuntime {
                 source,
                 gains,
                 lowpass,
+                custom_lowpass_cutoff_hz: curve_cutoff_hz,
                 cone_gain,
                 itd,
                 head_shadow,
@@ -922,6 +941,7 @@ impl SceneAudioRuntime {
             source,
             gains,
             lowpass,
+            custom_lowpass_cutoff_hz,
             cone_gain,
             itd,
             head_shadow,
@@ -1047,12 +1067,17 @@ impl SceneAudioRuntime {
             entry.doppler_pitch = doppler_pitch;
             entry.velocity = source_velocity;
             let desired_range = source.range.map(AudioRange::to_voice_range);
-            let applied_filters = if source.descriptor.bypass {
+            let mut applied_filters = if source.descriptor.bypass {
                 voxy_audio::AudioFilterSettings::default()
             } else {
-                source.filters
+                source.filters.clone()
             };
-            entry.filters = applied_filters;
+            if let Some(cutoff_hz) = custom_lowpass_cutoff_hz
+                && let Some(low_pass) = applied_filters.low_pass.as_mut()
+            {
+                low_pass.applied_cutoff_hz = Some(cutoff_hz);
+            }
+            entry.filters = applied_filters.clone();
             if let Some(voice) = entry.voice {
                 match self.mixer.pause(
                     voice,
@@ -1106,9 +1131,9 @@ impl SceneAudioRuntime {
                             }
                         }
                         if entry.voice.is_some()
-                            && self.mixer.voice_filters(voice) != Some(applied_filters)
+                            && self.mixer.voice_filters(voice).as_ref() != Some(&applied_filters)
                         {
-                            match self.mixer.set_voice_filters(voice, applied_filters) {
+                            match self.mixer.set_voice_filters(voice, &applied_filters) {
                                 Err(AudioError::InvalidVoice) => entry.voice = None,
                                 Err(e) => return Err(e.into()),
                                 Ok(()) => {}
@@ -6000,9 +6025,10 @@ mod tests {
         let low = AudioLowPassFilter {
             cutoff_hz: 800.0,
             resonance: 1.0,
+            ..AudioLowPassFilter::default()
         };
-        scene.insert_component(spatial, low).unwrap();
-        scene.insert_component(flat, low).unwrap();
+        scene.insert_component(spatial, low.clone()).unwrap();
+        scene.insert_component(flat, low.clone()).unwrap();
         let clip = spatial_sine_clip(300.0, 4_800);
         let mut runtime = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
         runtime
@@ -6014,7 +6040,7 @@ mod tests {
             low_pass: Some(low.settings()),
             ..voxy_audio::AudioFilterSettings::default()
         };
-        assert_eq!(runtime.source_filters(spatial), Some(expected));
+        assert_eq!(runtime.source_filters(spatial), Some(expected.clone()));
         assert_eq!(runtime.source_filters(flat), Some(expected));
         let mut before = vec![[0.0; 2]; 200];
         runtime.render(&mut before);
@@ -6029,11 +6055,12 @@ mod tests {
         let retuned = AudioLowPassFilter {
             cutoff_hz: 1_500.0,
             resonance: 2.0,
+            ..AudioLowPassFilter::default()
         };
         *scene
             .component_mut::<AudioLowPassFilter>(spatial)
             .unwrap()
-            .unwrap() = retuned;
+            .unwrap() = retuned.clone();
         let snapshot = extract_scene_audio(&scene, 2).unwrap();
         runtime
             .synchronize(&snapshot, |_| Ok(clip.clone()))
@@ -6089,6 +6116,7 @@ mod tests {
             .low_pass = Some(voxy_audio::LowPassFilterSettings {
             cutoff_hz: 0.0,
             resonance: 1.0,
+            ..Default::default()
         });
         let time = runtime.source_time(spatial).unwrap();
         let error = runtime.synchronize(&bad, |_| Ok(clip.clone())).unwrap_err();
@@ -6565,8 +6593,9 @@ mod tests {
         let low = AudioLowPassFilter {
             cutoff_hz: 500.0,
             resonance: 1.0,
+            ..AudioLowPassFilter::default()
         };
-        scene.insert_component(owner, low).unwrap();
+        scene.insert_component(owner, low.clone()).unwrap();
         let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
         runtime
             .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
@@ -8027,6 +8056,7 @@ mod tests {
                 AudioLowPassFilter {
                     cutoff_hz: 400.0,
                     resonance: 1.0,
+                    ..AudioLowPassFilter::default()
                 },
             )
             .unwrap();
@@ -8066,6 +8096,302 @@ mod tests {
             probed.render(&mut b);
             assert_eq!(sample_bits(&a), sample_bits(&b));
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers custom low-pass curve distance interpolation, non-spatial t=0, local mutations and the legacy empty-curve restore"
+    )]
+    fn custom_lowpass_curve_resolves_distance_and_local_mutations() {
+        use crate::audio_scene::AudioLowPassFilter;
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        let listener_state = AudioListener::default();
+        scene.insert_component(listener, listener_state).unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 3.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let low = AudioLowPassFilter {
+            cutoff_hz: 1_000.0,
+            resonance: 1.0,
+            custom_cutoff_curve: vec![1.0, 0.5, 0.25],
+        };
+        scene.insert_component(owner, low.clone()).unwrap();
+        let clip = spatial_sine_clip(200.0, 4_800);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+
+        // 3 m in the 1..5 m window: t = 0.5 -> 500 Hz applied to both the
+        // authored biquad and the combined spatial low-pass.
+        assert_eq!(runtime.source_lowpass(owner), Some(500.0));
+        let filters = runtime.source_filters(owner).unwrap();
+        let applied = filters.low_pass.as_ref().unwrap();
+        assert_eq!(applied.cutoff_hz, 1_000.0);
+        assert_eq!(applied.custom_cutoff_curve, vec![1.0, 0.5, 0.25]);
+        assert_eq!(applied.applied_cutoff_hz, Some(500.0));
+        assert_eq!(applied.applied_cutoff_hz(), 500.0);
+
+        // Moving through synchronize tracks t: near (t=0), far (t=1) and the
+        // clamped regions outside the authored range.
+        for (x, cutoff) in [
+            (1.0_f32, 1_000.0_f32),
+            (5.0, 250.0),
+            (7.0, 250.0),
+            (0.25, 1_000.0),
+            (3.0, 500.0),
+        ] {
+            move_audio_node(&mut scene, owner, Vec3::X * x);
+            runtime
+                .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                    Ok(clip.clone())
+                })
+                .unwrap();
+            assert_eq!(
+                runtime.source_lowpass(owner),
+                Some(cutoff),
+                "distance {x} m"
+            );
+            assert_eq!(
+                runtime
+                    .source_filters(owner)
+                    .unwrap()
+                    .low_pass
+                    .unwrap()
+                    .applied_cutoff_hz,
+                Some(cutoff),
+                "distance {x} m"
+            );
+        }
+
+        // Local range changes recompute the curve from the new near/far window:
+        // 3 m with far = 3 is t = 1.
+        assert!(runtime.set_source_range(owner, 1.0, 3.0).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), Some(250.0));
+        assert_eq!(
+            runtime
+                .source_filters(owner)
+                .unwrap()
+                .low_pass
+                .unwrap()
+                .applied_cutoff_hz,
+            Some(250.0)
+        );
+        assert!(runtime.set_source_range(owner, 1.0, 5.0).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), Some(500.0));
+
+        // Non-spatial sources use t = 0 (first anchor) for the authored biquad
+        // and bypass the spatial low-pass; toggling spatial back re-derives t.
+        assert!(runtime.set_source_spatial(owner, false).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), None);
+        assert_eq!(
+            runtime
+                .source_filters(owner)
+                .unwrap()
+                .low_pass
+                .unwrap()
+                .applied_cutoff_hz,
+            Some(1_000.0)
+        );
+        assert!(runtime.set_source_spatial(owner, true).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), Some(500.0));
+        assert_eq!(
+            runtime
+                .source_filters(owner)
+                .unwrap()
+                .low_pass
+                .unwrap()
+                .applied_cutoff_hz,
+            Some(500.0)
+        );
+
+        // A snapshot with spatial = false reads t = 0 from the first anchor
+        // rather than the listener distance.
+        let mut non_spatial = extract_scene_audio(&scene, 1).unwrap();
+        non_spatial.sources[0].descriptor.spatial = false;
+        non_spatial.sources[0]
+            .filters
+            .low_pass
+            .as_mut()
+            .unwrap()
+            .custom_cutoff_curve = vec![0.25, 1.0];
+        runtime
+            .synchronize(&non_spatial, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_lowpass(owner), None);
+        assert_eq!(
+            runtime
+                .source_filters(owner)
+                .unwrap()
+                .low_pass
+                .unwrap()
+                .applied_cutoff_hz,
+            Some(250.0)
+        );
+
+        // An empty curve removes the distance dependence exactly: the filter
+        // returns to its authored 1000 Hz cutoff and the spatial cutoff is the
+        // legacy air-absorption one (air at 3 m, nothing else).
+        let mut legacy = non_spatial;
+        legacy.sources[0].descriptor.spatial = true;
+        legacy.sources[0]
+            .filters
+            .low_pass
+            .as_mut()
+            .unwrap()
+            .custom_cutoff_curve = Vec::new();
+        runtime.synchronize(&legacy, |_| Ok(clip.clone())).unwrap();
+        let air = voxy_audio::air_absorption_lowpass_cutoff_hz_at(
+            [0.0; 3],
+            [3.0, 0.0, 0.0],
+            1.0,
+            listener_state.temperature_c,
+            listener_state.humidity_percent,
+            listener_state.pressure_kpa,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(runtime.source_lowpass(owner), Some(air));
+        let legacy_low = runtime.source_filters(owner).unwrap().low_pass.unwrap();
+        assert_eq!(legacy_low.cutoff_hz, 1_000.0);
+        assert!(legacy_low.custom_cutoff_curve.is_empty());
+        assert_eq!(legacy_low.applied_cutoff_hz, None);
+    }
+
+    #[test]
+    fn custom_lowpass_curve_combines_with_air_absorption_and_occlusion() {
+        use crate::audio_scene::AudioLowPassFilter;
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        let listener_state = AudioListener::default();
+        scene.insert_component(listener, listener_state).unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 100.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 200.0,
+                    reverb_send: 1.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        // A constant top multiplier: the curve cutoff is the authored 20 kHz
+        // max and does not lower the ~4 kHz air-absorption cutoff at 100 m.
+        scene
+            .insert_component(
+                owner,
+                AudioLowPassFilter {
+                    cutoff_hz: 20_000.0,
+                    resonance: 1.0,
+                    custom_cutoff_curve: vec![1.0],
+                },
+            )
+            .unwrap();
+        let clip = spatial_sine_clip(200.0, 4_800);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        let air = voxy_audio::air_absorption_lowpass_cutoff_hz_at(
+            [0.0; 3],
+            [100.0, 0.0, 0.0],
+            1.0,
+            listener_state.temperature_c,
+            listener_state.humidity_percent,
+            listener_state.pressure_kpa,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(air < 20_000.0, "air cutoff {air}");
+        assert_eq!(runtime.source_lowpass(owner), Some(air));
+        assert_eq!(
+            runtime
+                .source_filters(owner)
+                .unwrap()
+                .low_pass
+                .unwrap()
+                .applied_cutoff_hz,
+            Some(20_000.0)
+        );
+
+        // The occlusion muffle cutoff combines with air absorption and the
+        // curve cutoff by min.
+        let mut occluded = snapshot.clone();
+        occluded.sources[0].occlusion_gain = 0.5; // 2400 Hz muffle
+        runtime
+            .synchronize(&occluded, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_lowpass(owner), Some(2_400.0));
+        occluded.sources[0].occlusion_gain = 0.05; // clamps to the 600 Hz floor
+        runtime
+            .synchronize(&occluded, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(
+            runtime.source_lowpass(owner),
+            Some(OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ)
+        );
+        // A lower curve cutoff now wins over the occluded muffle.
+        occluded.sources[0]
+            .filters
+            .low_pass
+            .as_mut()
+            .unwrap()
+            .custom_cutoff_curve = vec![0.01];
+        runtime
+            .synchronize(&occluded, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_lowpass(owner), Some(200.0));
+
+        // At the near bound, air absorption bypasses and the curve cutoff is
+        // the only spatial low-pass.
+        let mut near = snapshot;
+        near.sources[0].position = [1.0, 0.0, 0.0];
+        runtime.synchronize(&near, |_| Ok(clip.clone())).unwrap();
+        assert_eq!(runtime.source_lowpass(owner), Some(20_000.0));
     }
 }
 

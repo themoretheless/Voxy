@@ -481,8 +481,12 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-lowpass.v1",
             "audio",
-            "Authored source low-pass biquad: cutoff 10..20000 Hz and resonance Q 1..5; processed after distortion and before high-pass/chorus/echo and the spatial chain.",
-            &AudioLowPassFilter::default(),
+            "Authored source low-pass biquad: cutoff 10..20000 Hz and resonance Q 1..5; optional custom_cutoff_curve holds 0..=32 uniform normalized-distance (0 at near, 1 at far) 0..=1 cutoff multipliers sampled as cutoff_hz * curve(t) (empty/omitted = legacy constant cutoff) and applied before the spatial low-pass min-combines it with air absorption and occlusion; processed after distortion and before high-pass/chorus/echo and the spatial chain.",
+            &AudioLowPassFilter {
+                cutoff_hz: 5_000.0,
+                resonance: 1.0,
+                custom_cutoff_curve: vec![1.0, 0.5, 0.2],
+            },
         ),
         entry(
             "game.audio-highpass.v1",
@@ -943,6 +947,87 @@ mod tests {
             voxy_gameplay::VideoAspectRatio::FitInside
         );
         assert_eq!(parsed.source_size, Some([1280.0, 720.0]));
+    }
+
+    #[test]
+    fn video_sprite_sheet_schema_roundtrips_without_frames() {
+        let schema = find_schema("game.video-player.v1").expect("video player schema");
+        assert!(schema.summary.contains("sheet"));
+        assert!(schema.summary.contains("columns"));
+        assert!(schema.summary.contains("uv_min"));
+        // The catalog's shipped sample stays the legacy frame list.
+        assert!(schema.sample.get("sheet").is_none());
+        assert!(schema.sample["frames"].is_array());
+
+        let mut sample = schema.sample.clone();
+        sample.as_object_mut().unwrap().remove("frames");
+        sample["sheet"] = json!({
+            "texture": "ui/atlas",
+            "columns": 4,
+            "rows": 2,
+            "frame_count": 7,
+        });
+        let parsed: voxy_gameplay::VideoPlayerElement =
+            serde_json::from_value(sample.clone()).expect("sheet sample parses");
+        assert!(parsed.valid());
+        assert!(parsed.frames.is_empty());
+        assert_eq!(parsed.frame_count(), 7);
+        assert_eq!(
+            parsed.sheet.as_ref().unwrap().frame_uv(6),
+            Some([[0.5, 0.5], [0.75, 1.0]])
+        );
+        let encoded = serde_json::to_value(&parsed).unwrap();
+        assert!(encoded.get("frames").is_none());
+        assert_eq!(encoded["sheet"], sample["sheet"]);
+        assert_eq!(
+            serde_json::from_value::<voxy_gameplay::VideoPlayerElement>(encoded.clone()).unwrap(),
+            parsed
+        );
+
+        // The registered scene codec round-trips the sheet descriptor and
+        // drops the omitted (ignored) frame list.
+        let registry = crate::editor_component_registry().unwrap();
+        let mut components = BTreeMap::new();
+        components.insert("game.video-player.v1".to_owned(), encoded);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![
+                SceneObject {
+                    id: ObjectId("target".into()),
+                    parent: None,
+                    name: "target".into(),
+                    active: true,
+                    translation: [0.0, 0.0, 0.0],
+                    precise_translation_bits: None,
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    components: BTreeMap::new(),
+                },
+                SceneObject {
+                    id: ObjectId("owner".into()),
+                    parent: None,
+                    name: "owner".into(),
+                    active: true,
+                    translation: [1.0, 0.0, 0.0],
+                    precise_translation_bits: None,
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                    components,
+                },
+            ],
+        };
+        let loaded = doc
+            .load(&registry, 8)
+            .expect("sheet sample codec roundtrip");
+        let captured = loaded.capture(&registry).unwrap();
+        let owner = captured
+            .objects
+            .iter()
+            .find(|object| object.id.0 == "owner")
+            .expect("owner object captured");
+        let video = &owner.components["game.video-player.v1"];
+        assert!(video.get("frames").is_none());
+        assert_eq!(video["sheet"], sample["sheet"]);
     }
 
     #[test]
@@ -1575,5 +1660,28 @@ mod tests {
         assert_eq!(parsed.morphs[0].scale, 1.0);
         assert_eq!(parsed.morphs[0].offset, 0.0);
         parsed.validate().unwrap();
+    }
+
+    #[test]
+    fn audio_lowpass_schema_documents_custom_cutoff_curve() {
+        let entry = find_schema("game.audio-lowpass.v1").expect("lowpass schema");
+        assert_eq!(entry.category, "audio");
+        assert!(
+            entry.summary.contains("custom_cutoff_curve"),
+            "{}",
+            entry.summary
+        );
+        assert!(entry.summary.contains("0..=32"), "{}", entry.summary);
+        let sample: AudioLowPassFilter = serde_json::from_value(entry.sample.clone()).unwrap();
+        assert!(sample.valid());
+        assert_eq!(sample.custom_cutoff_curve, vec![1.0, 0.5, 0.2]);
+        assert_eq!(sample.cutoff_hz, 5_000.0);
+        assert_eq!(sample.resonance, 1.0);
+        // The authored default (empty curve) keeps omitting the field.
+        let default_json = serde_json::to_string(&AudioLowPassFilter::default()).unwrap();
+        assert!(
+            !default_json.contains("custom_cutoff_curve"),
+            "{default_json}"
+        );
     }
 }

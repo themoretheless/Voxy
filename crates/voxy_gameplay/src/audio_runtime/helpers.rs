@@ -1,6 +1,7 @@
 //! Audio spatial routing and snapshot validation helpers.
 
 use super::*;
+use voxy_audio::AudioFilterSettings;
 
 /// Upper bound for the spatial low-pass cutoff as a fraction of the mixer rate.
 /// Keeps the cutoff strictly below Nyquist even when a host uses a low rate; at
@@ -124,6 +125,69 @@ pub(super) fn blend_lowpass_cutoff(cutoff: Option<f32>, weight: f32, ceiling: f3
     })
 }
 
+/// Normalized position of a source inside its authored `near..=far` window:
+/// `0.0` at `near` (Unity `minDistance`) and `1.0` at `far` (Unity
+/// `maxDistance`), clamped outside. Returns `0.0` for a non-spatial source
+/// (`spatial_weight() == 0`), a missing listener or source position, non-finite
+/// geometry, or a degenerate range (`far <= near`), so a custom cutoff curve
+/// reads its first anchor in every non-distance case.
+pub(super) fn custom_lowpass_curve_fraction(
+    listener: Option<AudioListenerSnapshot>,
+    position: Option<[f32; 3]>,
+    descriptor: &AudioSource,
+) -> f32 {
+    if descriptor.spatial_weight() <= 0.0 {
+        return 0.0;
+    }
+    let (Some(listener), Some(position)) = (listener, position) else {
+        return 0.0;
+    };
+    let (near, far) = (descriptor.near, descriptor.far);
+    if !near.is_finite() || !far.is_finite() || far <= near {
+        return 0.0;
+    }
+    if !listener
+        .position
+        .iter()
+        .chain(position.iter())
+        .all(|value| value.is_finite())
+    {
+        return 0.0;
+    }
+    let delta = std::array::from_fn::<_, 3, _>(|axis| {
+        f64::from(position[axis]) - f64::from(listener.position[axis])
+    });
+    let distance = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if !distance.is_finite() {
+        return 0.0;
+    }
+    let fraction =
+        ((distance - f64::from(near)) / (f64::from(far) - f64::from(near))).clamp(0.0, 1.0);
+    fraction as f32
+}
+
+/// Distance-resolved custom low-pass cutoff for one source, or `None` when the
+/// chain has no low-pass, its `custom_cutoff_curve` is empty (exact legacy
+/// path), the source bypasses authored filters, or the curve is degenerate.
+/// The returned value is `clamp(cutoff_hz * curve(t), min..=max)` from
+/// [`voxy_audio::LowPassFilterSettings::cutoff_hz_at`].
+pub(super) fn custom_lowpass_cutoff_hz(
+    filters: &AudioFilterSettings,
+    listener: Option<AudioListenerSnapshot>,
+    position: Option<[f32; 3]>,
+    descriptor: &AudioSource,
+) -> Option<f32> {
+    if descriptor.bypass {
+        return None;
+    }
+    let low_pass = filters.low_pass.as_ref()?;
+    if low_pass.custom_cutoff_curve.is_empty() {
+        return None;
+    }
+    let fraction = custom_lowpass_curve_fraction(listener, position, descriptor);
+    Some(low_pass.cutoff_hz_at(fraction))
+}
+
 /// Blends one pinna cue with its 2D bypass for a spatial weight in `(0, 1)`:
 /// the cutoff moves logarithmically from the cue cutoff toward
 /// [`voxy_audio::PINNA_MAX_CUTOFF_HZ`], and the notch/elevation cues scale
@@ -183,8 +247,12 @@ pub(super) fn derive_velocity(old: [f32; 3], new: [f32; 3], elapsed_seconds: f64
 /// Spatial gains include the snapshot's
 /// combined scene-static/voxel occlusion gain and are multiplied by the cone gain first; the
 /// cutoff is the lower of the air-absorption cutoff (which bypasses inside
-/// `near`) and the occlusion muffle cutoff (which applies even inside `near`
-/// when occluded and depends on occlusion alone, not on the cone). Non-spatial
+/// `near`), the occlusion muffle cutoff (which applies even inside `near` when
+/// occluded and depends on occlusion alone, not on the cone) and, when
+/// supplied, the distance-resolved `custom_lowpass_cutoff_hz` of a non-empty
+/// authored low-pass cutoff curve (empty curve = `None`, the legacy path);
+/// the Nyquist ceiling applies last and partial `spatial_blend` then blends
+/// logarithmically toward that ceiling. Non-spatial
 /// sources and spatial sources without a listener bypass the low-pass, keep
 /// unity occlusion and cone gain, and derive zero ITD; missing positions keep
 /// the historical zero-gain spatial fallback. Spatial sources with a listener
@@ -225,6 +293,10 @@ pub(super) struct SpatialRouteInput<'a> {
     pub(super) descriptor: &'a AudioSource,
     pub(super) occlusion_gain: f32,
     pub(super) rate: u32,
+    /// Distance-resolved authored low-pass cutoff from a non-empty
+    /// `custom_cutoff_curve` (`None` = legacy empty curve or bypassed filters).
+    /// Combined into the spatial cutoff by `min` before the Nyquist guard.
+    pub(super) custom_lowpass_cutoff_hz: Option<f32>,
 }
 pub(super) fn rolloff_spatial_gains(
     listener: &AudioListenerSnapshot,
@@ -258,6 +330,7 @@ pub(super) fn spatial_route(
         descriptor,
         occlusion_gain,
         rate,
+        custom_lowpass_cutoff_hz,
     } = input;
     // Effective 3D weight: non-spatial is always the legacy 2D route; a
     // spatial source defaults to full 3D (legacy `None`) or the authored blend.
@@ -316,6 +389,15 @@ pub(super) fn spatial_route(
     let muffle_cutoff = occlusion_muffle_cutoff_hz(occlusion_gain)?;
     let cutoff = match (air_cutoff, muffle_cutoff) {
         (Some(air), Some(muffle)) => Some(air.min(muffle)),
+        (Some(cutoff), None) | (None, Some(cutoff)) => Some(cutoff),
+        (None, None) => None,
+    };
+    // Order: the authored curve cutoff (already clamped to the authored
+    // cutoff bounds) is one more distance-dependent cutoff and combines with
+    // the air-absorption and occlusion-muffle cutoffs by `min`; the Nyquist
+    // guard applies last.
+    let cutoff = match (cutoff, custom_lowpass_cutoff_hz) {
+        (Some(cutoff), Some(curve)) => Some(cutoff.min(curve)),
         (Some(cutoff), None) | (None, Some(cutoff)) => Some(cutoff),
         (None, None) => None,
     }
@@ -476,5 +558,142 @@ mod tests {
         // Nonfinite/extreme inputs never yield nonfinite output.
         let huge = spread_spatial_gains([f32::MAX, f32::MAX], 180.0);
         assert!(huge.iter().all(|value| value.is_finite()));
+    }
+
+    fn curve_listener(position: [f32; 3]) -> AudioListenerSnapshot {
+        AudioListenerSnapshot {
+            position,
+            right: [1.0, 0.0, 0.0],
+            forward: [0.0, 0.0, -1.0],
+            up: [0.0, 1.0, 0.0],
+            temperature_c: 20.0,
+            humidity_percent: 50.0,
+            pressure_kpa: 101.325,
+            volume: 1.0,
+            pause: false,
+            velocity_update_mode: AudioVelocityUpdateMode::Auto,
+        }
+    }
+
+    #[test]
+    fn custom_lowpass_curve_fraction_clamps_and_handles_degenerate_geometry() {
+        let listener = curve_listener([0.0; 3]);
+        let mut source = AudioSource {
+            spatial: true,
+            near: 2.0,
+            far: 10.0,
+            ..AudioSource::default()
+        };
+        let fraction = |source: &AudioSource, position: [f32; 3]| {
+            custom_lowpass_curve_fraction(Some(listener), Some(position), source)
+        };
+        // Endpoints map to t = 0 / t = 1; outside the window clamps.
+        assert_eq!(fraction(&source, [2.0, 0.0, 0.0]), 0.0);
+        assert!((fraction(&source, [6.0, 0.0, 0.0]) - 0.5).abs() < 1e-6);
+        assert_eq!(fraction(&source, [10.0, 0.0, 0.0]), 1.0);
+        assert_eq!(fraction(&source, [1.0, 0.0, 0.0]), 0.0);
+        assert_eq!(fraction(&source, [30.0, 0.0, 0.0]), 1.0);
+        // The distance is relative to the listener position, not the origin:
+        // 4 m in 2..10 is t = 0.25.
+        assert!(
+            (custom_lowpass_curve_fraction(
+                Some(curve_listener([3.0, 0.0, 0.0])),
+                Some([7.0, 0.0, 0.0]),
+                &source
+            ) - 0.25)
+                .abs()
+                < 1e-6
+        );
+
+        // Non-spatial and spatial_blend 0 sources read the first anchor.
+        source.spatial = false;
+        assert_eq!(fraction(&source, [6.0, 0.0, 0.0]), 0.0);
+        source.spatial = true;
+        source.spatial_blend = Some(0.0);
+        assert_eq!(fraction(&source, [6.0, 0.0, 0.0]), 0.0);
+        source.spatial_blend = None;
+
+        // Missing listener/position, degenerate ranges and nonfinite geometry
+        // all fall back to t = 0.
+        assert_eq!(
+            custom_lowpass_curve_fraction(None, Some([6.0, 0.0, 0.0]), &source),
+            0.0
+        );
+        assert_eq!(
+            custom_lowpass_curve_fraction(Some(listener), None, &source),
+            0.0
+        );
+        source.near = 5.0;
+        source.far = 5.0;
+        assert_eq!(fraction(&source, [5.0, 0.0, 0.0]), 0.0);
+        source.near = 8.0;
+        source.far = 4.0;
+        assert_eq!(fraction(&source, [6.0, 0.0, 0.0]), 0.0);
+        source.near = 1.0;
+        source.far = 10.0;
+        assert_eq!(fraction(&source, [f32::NAN, 0.0, 0.0]), 0.0);
+        assert_eq!(
+            custom_lowpass_curve_fraction(
+                Some(curve_listener([f32::INFINITY, 0.0, 0.0])),
+                Some([6.0, 0.0, 0.0]),
+                &source
+            ),
+            0.0
+        );
+    }
+
+    #[test]
+    fn custom_lowpass_cutoff_hz_only_resolves_non_empty_active_curves() {
+        let listener = curve_listener([0.0; 3]);
+        let source = AudioSource {
+            spatial: true,
+            near: 2.0,
+            far: 10.0,
+            ..AudioSource::default()
+        };
+        let mut filters = AudioFilterSettings {
+            low_pass: Some(voxy_audio::LowPassFilterSettings {
+                cutoff_hz: 1_000.0,
+                resonance: 1.0,
+                custom_cutoff_curve: vec![1.0, 0.5, 0.25],
+                applied_cutoff_hz: None,
+            }),
+            ..AudioFilterSettings::default()
+        };
+        // 6 m in 2..10 = t 0.5 -> 500 Hz.
+        assert_eq!(
+            custom_lowpass_cutoff_hz(&filters, Some(listener), Some([6.0, 0.0, 0.0]), &source),
+            Some(500.0)
+        );
+        // Non-spatial reads t = 0 -> 1000 Hz.
+        let mut flat = source.clone();
+        flat.spatial = false;
+        assert_eq!(
+            custom_lowpass_cutoff_hz(&filters, Some(listener), Some([6.0, 0.0, 0.0]), &flat),
+            Some(1_000.0)
+        );
+        // Empty curve = legacy None, bypass = None, no low-pass = None.
+        filters
+            .low_pass
+            .as_mut()
+            .unwrap()
+            .custom_cutoff_curve
+            .clear();
+        assert_eq!(
+            custom_lowpass_cutoff_hz(&filters, Some(listener), Some([6.0, 0.0, 0.0]), &source),
+            None
+        );
+        filters.low_pass.as_mut().unwrap().custom_cutoff_curve = vec![1.0, 0.5, 0.25];
+        let mut bypass = source.clone();
+        bypass.bypass = true;
+        assert_eq!(
+            custom_lowpass_cutoff_hz(&filters, Some(listener), Some([6.0, 0.0, 0.0]), &bypass),
+            None
+        );
+        let no_low_pass = AudioFilterSettings::default();
+        assert_eq!(
+            custom_lowpass_cutoff_hz(&no_low_pass, Some(listener), Some([6.0, 0.0, 0.0]), &source),
+            None
+        );
     }
 }

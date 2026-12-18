@@ -303,6 +303,10 @@ impl SceneAudioRuntime {
     /// Starts a freshly admitted (or restarted) voice for `owner` from its
     /// stored clip and current descriptor state, consuming any pending seek and
     /// applying the same settings a synchronization would apply.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "starts a voice and applies authored filters, the spatial route, gain and playback state"
+    )]
     fn start_source_voice(&mut self, owner: NodeId) -> Result<(), GameplayError> {
         let Some(entry) = self.sources.get(&owner) else {
             return Err("missing audio source for playback".into());
@@ -328,11 +332,22 @@ impl SceneAudioRuntime {
         let paused = entry.paused_override
             || !entry.active
             || (descriptor.spatial_weight() > 0.0 && self.listener.is_none());
-        let applied_filters = if descriptor.bypass {
+        let custom_cutoff_hz = custom_lowpass_cutoff_hz(
+            &entry.filters,
+            self.listener,
+            self.positions.get(&owner).copied(),
+            &descriptor,
+        );
+        let mut applied_filters = if descriptor.bypass {
             voxy_audio::AudioFilterSettings::default()
         } else {
-            entry.filters
+            entry.filters.clone()
         };
+        if let Some(cutoff_hz) = custom_cutoff_hz
+            && let Some(low_pass) = applied_filters.low_pass.as_mut()
+        {
+            low_pass.applied_cutoff_hz = Some(cutoff_hz);
+        }
         let effective = effective_pitch(entry.base_pitch, entry.doppler_pitch);
         let send = descriptor.effective_reverb_send();
         let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
@@ -344,6 +359,7 @@ impl SceneAudioRuntime {
                 descriptor: &descriptor,
                 occlusion_gain: entry.occlusion_gain,
                 rate: self.rate,
+                custom_lowpass_cutoff_hz: custom_cutoff_hz,
             })?;
         // A stale tombstone or any old voice handle is released first; the old
         // mapping is cleared so later requests target only the new voice.
@@ -384,11 +400,12 @@ impl SceneAudioRuntime {
         if self.mixer.reverb_send(voice) != Some(send) {
             self.mixer.set_reverb_send(voice, send)?;
         }
-        if self.mixer.voice_filters(voice) != Some(applied_filters) {
-            self.mixer.set_voice_filters(voice, applied_filters)?;
+        if self.mixer.voice_filters(voice).as_ref() != Some(&applied_filters) {
+            self.mixer.set_voice_filters(voice, &applied_filters)?;
         }
         let entry = self.sources.get_mut(&owner).expect("checked above");
         entry.voice = Some(voice);
+        entry.filters = applied_filters;
         entry.playback = PlaybackState::Playing;
         entry.deferred = false;
         entry.pending_seek = None;

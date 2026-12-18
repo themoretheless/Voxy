@@ -112,6 +112,9 @@ pub struct SceneUiRuntime {
     hover_elapsed: f32,
     button_transitions: BTreeMap<NodeId, ButtonTransitionState>,
     sprite_transitions: BTreeMap<NodeId, SpriteTransitionState>,
+    /// Owners with an authored video descriptor, and whether it uses a
+    /// texture sheet (runtime-written cell UVs); see `snapshot_matches_layout`.
+    video_layout: BTreeMap<NodeId, bool>,
     tooltip: Option<crate::UiTooltipView>,
     localized: SceneUiLocalizedExtras,
     next: u64,
@@ -143,6 +146,7 @@ impl SceneUiRuntime {
             hover_elapsed: 0.0,
             button_transitions: BTreeMap::new(),
             sprite_transitions: BTreeMap::new(),
+            video_layout: BTreeMap::new(),
             tooltip: None,
             localized: SceneUiLocalizedExtras::default(),
             next: 1,
@@ -927,6 +931,7 @@ impl SceneUiRuntime {
         self.snapshot = Some(snapshot);
         self.localized = localized;
         self.reconcile_transitions(scene)?;
+        self.remember_video_layout(scene);
         Ok(())
     }
 

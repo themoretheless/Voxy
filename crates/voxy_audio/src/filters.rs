@@ -98,32 +98,128 @@ pub const AUDIO_FILTER_MAX_DELAY_SAMPLES: usize = 1 << 20;
 pub const AUDIO_FILTER_MAX_TAIL_FRAMES: usize = 1 << 20;
 /// Magnitude ceiling for restored authored-filter memories.
 pub const AUDIO_FILTER_STATE_LIMIT: f64 = 1.0e6;
+/// Maximum number of uniformly spaced anchors in a custom low-pass cutoff curve.
+pub const AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS: usize = 32;
 
 /// Nyquist guard for RBJ biquad coefficient design, matching the spatial chain.
 const NYQUIST_RATIO: f32 = 0.45;
 
 /// Authored low-pass filter settings (`game.audio-lowpass.v1`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// `cutoff_hz` is the authored base cutoff in
+/// `AUDIO_FILTER_CUTOFF_MIN_HZ..=AUDIO_FILTER_CUTOFF_MAX_HZ`; `resonance` is
+/// the biquad Q within `AUDIO_FILTER_RESONANCE_MIN..=AUDIO_FILTER_RESONANCE_MAX`.
+/// `custom_cutoff_curve` is an optional list of at most
+/// [`AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS`] finite multiplier anchors in
+/// `0..=1`, sampled uniformly over the normalized source distance (`t = 0` at
+/// `AudioSource::near`/Unity `minDistance`, `t = 1` at
+/// `AudioSource::far`/Unity `maxDistance`; endpoints hold outside `0..=1`).
+/// The empty default is the exact legacy constant-cutoff behavior. A non-empty
+/// curve resolves `clamp(cutoff_hz * curve(t), min..=max)`: the runtime applies
+/// it as the authored low-pass biquad cutoff and includes it in the combined
+/// spatial low-pass (`min(curve, air absorption, occlusion muffle)`). One
+/// anchor is a constant multiplier. `applied_cutoff_hz` is runtime-resolved
+/// state: `None` means "use `cutoff_hz`" (authored settings and the empty-curve
+/// legacy path); `Some` carries the distance-resolved cutoff installed in the
+/// mixer and is persisted in checkpoints.
+#[derive(Clone, Debug, PartialEq)]
 pub struct LowPassFilterSettings {
     /// Cutoff frequency in Hz (`AUDIO_FILTER_CUTOFF_MIN_HZ..=AUDIO_FILTER_CUTOFF_MAX_HZ`).
     pub cutoff_hz: f32,
     /// Biquad resonance Q (`AUDIO_FILTER_RESONANCE_MIN..=AUDIO_FILTER_RESONANCE_MAX`).
     pub resonance: f32,
+    /// Uniform normalized-distance cutoff multipliers (`0..=32` finite `0..=1`
+    /// anchors; empty = legacy constant cutoff).
+    pub custom_cutoff_curve: Vec<f32>,
+    /// Runtime-resolved effective cutoff in Hz (only when the curve is
+    /// non-empty); `None` = use `cutoff_hz`.
+    pub applied_cutoff_hz: Option<f32>,
 }
 impl Default for LowPassFilterSettings {
     fn default() -> Self {
         Self {
             cutoff_hz: 5000.0,
             resonance: 1.0,
+            custom_cutoff_curve: Vec::new(),
+            applied_cutoff_hz: None,
         }
     }
 }
 impl LowPassFilterSettings {
-    /// Whether the fields are finite and inside the authored bounds.
+    /// Whether the fields are finite and inside the authored bounds (including
+    /// the optional curve and runtime-resolved cutoff).
     #[must_use]
-    pub fn valid(self) -> bool {
-        filter_cutoff_valid(self.cutoff_hz) && filter_resonance_valid(self.resonance)
+    pub fn valid(&self) -> bool {
+        filter_cutoff_valid(self.cutoff_hz)
+            && filter_resonance_valid(self.resonance)
+            && lowpass_custom_cutoff_curve_valid(&self.custom_cutoff_curve)
+            && self.applied_cutoff_hz.is_none_or(|cutoff_hz| {
+                filter_cutoff_valid(cutoff_hz) && !self.custom_cutoff_curve.is_empty()
+            })
     }
+
+    /// Samples the custom distance multiplier at normalized distance `t`.
+    ///
+    /// An empty curve reads as `1.0` (legacy constant). Anchors are uniformly
+    /// spaced and linearly interpolated; the endpoints hold outside `0..=1`,
+    /// nonfinite `t` reads as `0.0`, and a single anchor is a constant
+    /// multiplier. Invalid (nonfinite) anchors defensively read as `1.0`.
+    #[must_use]
+    pub fn custom_cutoff_multiplier(&self, t: f32) -> f32 {
+        let curve = self.custom_cutoff_curve.as_slice();
+        if curve.is_empty() || curve.iter().any(|anchor| !anchor.is_finite()) {
+            return 1.0;
+        }
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if curve.len() == 1 {
+            return curve[0].clamp(0.0, 1.0);
+        }
+        let position = t * (curve.len() - 1) as f32;
+        let index = position.floor() as usize;
+        if index >= curve.len() - 1 {
+            return curve[curve.len() - 1].clamp(0.0, 1.0);
+        }
+        let fraction = position - index as f32;
+        (curve[index] + (curve[index + 1] - curve[index]) * fraction).clamp(0.0, 1.0)
+    }
+
+    /// Effective low-pass cutoff in Hz at normalized source distance `t`:
+    /// `clamp(cutoff_hz * custom_cutoff_multiplier(t), min..=max)`. With an
+    /// empty curve this returns `cutoff_hz` bit-exactly (legacy).
+    #[must_use]
+    pub fn cutoff_hz_at(&self, t: f32) -> f32 {
+        if self.custom_cutoff_curve.is_empty() {
+            return self.cutoff_hz;
+        }
+        let scaled = self.cutoff_hz * self.custom_cutoff_multiplier(t);
+        if scaled.is_finite() {
+            scaled.clamp(AUDIO_FILTER_CUTOFF_MIN_HZ, AUDIO_FILTER_CUTOFF_MAX_HZ)
+        } else {
+            self.cutoff_hz
+        }
+    }
+
+    /// Cutoff actually installed in the filter chain: the runtime-resolved
+    /// curve cutoff when present, otherwise the authored `cutoff_hz`.
+    #[must_use]
+    pub fn applied_cutoff_hz(&self) -> f32 {
+        self.applied_cutoff_hz.unwrap_or(self.cutoff_hz)
+    }
+}
+
+/// Whether a custom low-pass cutoff curve is well-formed: at most
+/// [`AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS`] anchors, each finite and within
+/// `0..=1`. An empty curve is valid (legacy constant cutoff).
+#[must_use]
+pub fn lowpass_custom_cutoff_curve_valid(curve: &[f32]) -> bool {
+    curve.len() <= AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS
+        && curve
+            .iter()
+            .all(|anchor| anchor.is_finite() && (0.0..=1.0).contains(anchor))
 }
 
 /// Authored high-pass filter settings (`game.audio-highpass.v1`).
@@ -292,7 +388,7 @@ impl ChorusFilterSettings {
 /// Complete authored filter chain of one voice. All fields default to `None`
 /// (the exact legacy bypass: no filter state is allocated and the voice sample
 /// path stays bit-identical).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioFilterSettings {
     /// Low-pass biquad.
     pub low_pass: Option<LowPassFilterSettings>,
@@ -314,7 +410,9 @@ impl AudioFilterSettings {
     /// Whether every configured filter's fields are finite and bounded.
     #[must_use]
     pub fn valid(&self) -> bool {
-        self.low_pass.is_none_or(LowPassFilterSettings::valid)
+        self.low_pass
+            .as_ref()
+            .is_none_or(LowPassFilterSettings::valid)
             && self.high_pass.is_none_or(HighPassFilterSettings::valid)
             && self.distortion.is_none_or(DistortionFilterSettings::valid)
             && self.echo.is_none_or(EchoFilterSettings::valid)
@@ -797,11 +895,12 @@ impl FilterChain {
         if settings.is_bypass() {
             return None;
         }
+        let low_pass = settings
+            .low_pass
+            .as_ref()
+            .map(|s| FilterBiquad::new(rate, s.applied_cutoff_hz(), s.resonance, false));
         Some(Self {
-            settings,
-            low_pass: settings
-                .low_pass
-                .map(|s| FilterBiquad::new(rate, s.cutoff_hz, s.resonance, false)),
+            low_pass,
             high_pass: settings
                 .high_pass
                 .map(|s| FilterBiquad::new(rate, s.cutoff_hz, s.resonance, true)),
@@ -810,6 +909,7 @@ impl FilterChain {
             reverb: settings
                 .reverb_filter
                 .and_then(|s| ReverbFilter::new(s, rate)),
+            settings,
         })
     }
     /// Applies validated `settings`, preserving history for retuned filters
@@ -817,11 +917,16 @@ impl FilterChain {
     /// delay/depth layout, reverb `room` or reverb pre-delay rebuilds (clears)
     /// only that filter's delay line; other filters keep their state.
     pub(crate) fn update(&mut self, settings: AudioFilterSettings, rate: u32) {
-        match settings.low_pass {
+        match settings.low_pass.as_ref() {
             Some(s) => match self.low_pass.as_mut() {
-                Some(biquad) => biquad.retune(rate, s.cutoff_hz, s.resonance, false),
+                Some(biquad) => biquad.retune(rate, s.applied_cutoff_hz(), s.resonance, false),
                 None => {
-                    self.low_pass = Some(FilterBiquad::new(rate, s.cutoff_hz, s.resonance, false));
+                    self.low_pass = Some(FilterBiquad::new(
+                        rate,
+                        s.applied_cutoff_hz(),
+                        s.resonance,
+                        false,
+                    ));
                 }
             },
             None => self.low_pass = None,
@@ -959,10 +1064,20 @@ fn decode_biquad_state(bits: [[u64; 2]; 2]) -> Result<[[f64; 2]; 2], AudioError>
 impl FilterChain {
     pub(crate) fn checkpoint(&self) -> VoiceFilterCheckpoint {
         VoiceFilterCheckpoint {
-            low_pass: self.low_pass.as_ref().map(|biquad| FilterBiquadCheckpoint {
-                cutoff_hz: biquad.cutoff_hz.to_bits(),
-                resonance: biquad.resonance.to_bits(),
-                state: biquad.state.map(|channel| channel.map(f64::to_bits)),
+            low_pass: self.low_pass.as_ref().map(|biquad| {
+                let settings = self.settings.low_pass.as_ref();
+                FilterBiquadCheckpoint {
+                    cutoff_hz: settings.map_or(biquad.cutoff_hz, |s| s.cutoff_hz).to_bits(),
+                    resonance: biquad.resonance.to_bits(),
+                    state: biquad.state.map(|channel| channel.map(f64::to_bits)),
+                    custom_cutoff_curve: settings.map_or_else(Vec::new, |s| {
+                        s.custom_cutoff_curve
+                            .iter()
+                            .map(|anchor| anchor.to_bits())
+                            .collect()
+                    }),
+                    applied_cutoff_hz: settings.and_then(|s| s.applied_cutoff_hz).map(f32::to_bits),
+                }
             }),
             high_pass: self
                 .high_pass
@@ -971,6 +1086,8 @@ impl FilterChain {
                     cutoff_hz: biquad.cutoff_hz.to_bits(),
                     resonance: biquad.resonance.to_bits(),
                     state: biquad.state.map(|channel| channel.map(f64::to_bits)),
+                    custom_cutoff_curve: Vec::new(),
+                    applied_cutoff_hz: None,
                 }),
             distortion: self
                 .settings
@@ -1024,13 +1141,26 @@ impl FilterChain {
                 let settings = LowPassFilterSettings {
                     cutoff_hz: f32::from_bits(saved.cutoff_hz),
                     resonance: f32::from_bits(saved.resonance),
+                    custom_cutoff_curve: saved
+                        .custom_cutoff_curve
+                        .iter()
+                        .map(|anchor| f32::from_bits(*anchor))
+                        .collect(),
+                    applied_cutoff_hz: saved.applied_cutoff_hz.map(f32::from_bits),
                 };
-                if !settings.valid() {
+                if !settings.valid()
+                    || (settings.custom_cutoff_curve.is_empty()
+                        != settings.applied_cutoff_hz.is_none())
+                {
                     return Err(AudioError::InvalidFormat);
                 }
                 let state = decode_biquad_state(saved.state)?;
-                let mut biquad =
-                    FilterBiquad::new(rate, settings.cutoff_hz, settings.resonance, false);
+                let mut biquad = FilterBiquad::new(
+                    rate,
+                    settings.applied_cutoff_hz(),
+                    settings.resonance,
+                    false,
+                );
                 biquad.state = state;
                 Some((settings, biquad))
             }
@@ -1038,6 +1168,9 @@ impl FilterChain {
         let high_pass = match &saved.high_pass {
             None => None,
             Some(saved) => {
+                if !saved.custom_cutoff_curve.is_empty() || saved.applied_cutoff_hz.is_some() {
+                    return Err(AudioError::InvalidFormat);
+                }
                 let settings = HighPassFilterSettings {
                     cutoff_hz: f32::from_bits(saved.cutoff_hz),
                     resonance: f32::from_bits(saved.resonance),
@@ -1121,8 +1254,8 @@ impl FilterChain {
             Some(saved) => Some(ReverbFilter::from_checkpoint(saved, rate)?),
         };
         let settings = AudioFilterSettings {
-            low_pass: low_pass.map(|(settings, _)| settings),
-            high_pass: high_pass.map(|(settings, _)| settings),
+            low_pass: low_pass.as_ref().map(|(settings, _)| settings.clone()),
+            high_pass: high_pass.as_ref().map(|(settings, _)| *settings),
             distortion,
             echo: echo.as_ref().map(|echo| EchoFilterSettings {
                 delay_ms: echo.delay_ms,
@@ -1187,22 +1320,27 @@ mod tests {
             LowPassFilterSettings {
                 cutoff_hz: f32::NAN,
                 resonance: 1.0,
+                ..LowPassFilterSettings::default()
             },
             LowPassFilterSettings {
                 cutoff_hz: 9.0,
                 resonance: 1.0,
+                ..LowPassFilterSettings::default()
             },
             LowPassFilterSettings {
                 cutoff_hz: 20_001.0,
                 resonance: 1.0,
+                ..LowPassFilterSettings::default()
             },
             LowPassFilterSettings {
                 cutoff_hz: 1000.0,
                 resonance: 0.9,
+                ..LowPassFilterSettings::default()
             },
             LowPassFilterSettings {
                 cutoff_hz: 1000.0,
                 resonance: f32::INFINITY,
+                ..LowPassFilterSettings::default()
             },
         ] {
             assert!(!bad.valid(), "{bad:?}");
@@ -1764,5 +1902,89 @@ mod tests {
             .tail_frames(rate),
             0
         );
+    }
+
+    #[test]
+    fn custom_lowpass_cutoff_curve_interpolates_clamps_and_validates() {
+        let mut settings = LowPassFilterSettings {
+            cutoff_hz: 1_000.0,
+            resonance: 1.0,
+            custom_cutoff_curve: vec![1.0, 0.5, 0.1],
+            applied_cutoff_hz: None,
+        };
+        assert!(settings.valid());
+        // Uniform anchors: piecewise linear interpolation, exact endpoints.
+        assert_eq!(settings.custom_cutoff_multiplier(0.0), 1.0);
+        assert!((settings.custom_cutoff_multiplier(0.25) - 0.75).abs() < 1e-6);
+        assert!((settings.custom_cutoff_multiplier(0.5) - 0.5).abs() < 1e-6);
+        assert!((settings.custom_cutoff_multiplier(0.75) - 0.3).abs() < 1e-6);
+        assert_eq!(settings.custom_cutoff_multiplier(1.0), 0.1);
+        // Endpoints hold outside 0..=1; nonfinite t reads as t = 0.
+        assert_eq!(settings.custom_cutoff_multiplier(-3.0), 1.0);
+        assert_eq!(settings.custom_cutoff_multiplier(99.0), 0.1);
+        assert_eq!(settings.custom_cutoff_multiplier(f32::NAN), 1.0);
+        assert_eq!(settings.cutoff_hz_at(0.0), 1_000.0);
+        assert!((settings.cutoff_hz_at(0.5) - 500.0).abs() < 1e-3);
+        assert!((settings.cutoff_hz_at(1.0) - 100.0).abs() < 1e-3);
+        assert_eq!(settings.cutoff_hz_at(2.0), 100.0);
+        assert_eq!(settings.cutoff_hz_at(-2.0), 1_000.0);
+
+        // A single anchor is a constant multiplier at every distance.
+        settings.custom_cutoff_curve = vec![0.5];
+        assert_eq!(settings.custom_cutoff_multiplier(-1.0), 0.5);
+        assert_eq!(settings.custom_cutoff_multiplier(0.0), 0.5);
+        assert_eq!(settings.custom_cutoff_multiplier(1.0), 0.5);
+        assert!((settings.cutoff_hz_at(0.37) - 500.0).abs() < 1e-3);
+
+        // The resolved cutoff clamps to the authored 10 Hz..20 kHz bounds.
+        settings.cutoff_hz = 20.0;
+        settings.custom_cutoff_curve = vec![0.0];
+        assert_eq!(
+            settings.cutoff_hz_at(0.0),
+            AUDIO_FILTER_CUTOFF_MIN_HZ,
+            "a zero anchor bottoms out at the minimum authored cutoff"
+        );
+        settings.cutoff_hz = AUDIO_FILTER_CUTOFF_MAX_HZ;
+        settings.custom_cutoff_curve = vec![1.0];
+        assert_eq!(settings.cutoff_hz_at(0.0), AUDIO_FILTER_CUTOFF_MAX_HZ);
+
+        // Empty curve = exact legacy constant cutoff (bit-identical).
+        settings.cutoff_hz = 1_234.5;
+        settings.custom_cutoff_curve.clear();
+        assert_eq!(settings.custom_cutoff_multiplier(0.0), 1.0);
+        assert_eq!(
+            settings.cutoff_hz_at(0.0).to_bits(),
+            settings.cutoff_hz.to_bits()
+        );
+        assert_eq!(
+            settings.cutoff_hz_at(1.0).to_bits(),
+            settings.cutoff_hz.to_bits()
+        );
+
+        // 32 anchors are accepted, 33 are invalid; every value must be finite
+        // and inside 0..=1.
+        settings.custom_cutoff_curve = vec![0.5; AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS];
+        assert!(settings.valid());
+        settings.custom_cutoff_curve.push(0.5);
+        assert!(!settings.valid());
+        for bad in [-0.01_f32, 1.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            settings.custom_cutoff_curve = vec![bad];
+            assert!(!settings.valid(), "{bad:?}");
+        }
+
+        // `applied_cutoff_hz` is optional runtime state: it requires a
+        // non-empty curve and an authored-range cutoff.
+        settings.custom_cutoff_curve.clear();
+        settings.applied_cutoff_hz = Some(500.0);
+        assert!(!settings.valid());
+        settings.custom_cutoff_curve = vec![0.5];
+        settings.applied_cutoff_hz = Some(500.0);
+        assert!(settings.valid());
+        assert_eq!(settings.applied_cutoff_hz(), 500.0);
+        settings.applied_cutoff_hz = Some(9.0);
+        assert!(!settings.valid());
+        settings.applied_cutoff_hz = None;
+        assert!(settings.valid());
+        assert_eq!(settings.applied_cutoff_hz(), settings.cutoff_hz);
     }
 }

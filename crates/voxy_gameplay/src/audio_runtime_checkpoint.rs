@@ -339,6 +339,13 @@ struct FilterBiquadWire {
     cutoff_hz: u32,
     resonance: u32,
     state: [[u64; 2]; 2],
+    /// Custom low-pass cutoff curve anchor bits; empty/omitted for legacy
+    /// empty-curve wires and for high-pass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    custom_cutoff_curve: Vec<u32>,
+    /// Runtime-resolved low-pass cutoff bits; omitted when no curve is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_cutoff_hz: Option<u32>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -421,11 +428,15 @@ impl From<VoiceFilterCheckpoint> for FiltersWire {
                 cutoff_hz: biquad.cutoff_hz,
                 resonance: biquad.resonance,
                 state: biquad.state,
+                custom_cutoff_curve: biquad.custom_cutoff_curve,
+                applied_cutoff_hz: biquad.applied_cutoff_hz,
             }),
             high_pass: filters.high_pass.map(|biquad| FilterBiquadWire {
                 cutoff_hz: biquad.cutoff_hz,
                 resonance: biquad.resonance,
                 state: biquad.state,
+                custom_cutoff_curve: Vec::new(),
+                applied_cutoff_hz: None,
             }),
             distortion: filters.distortion.map(|distortion| DistortionFilterWire {
                 distortion_level: distortion.distortion_level,
@@ -478,11 +489,15 @@ impl From<FiltersWire> for VoiceFilterCheckpoint {
                 cutoff_hz: biquad.cutoff_hz,
                 resonance: biquad.resonance,
                 state: biquad.state,
+                custom_cutoff_curve: biquad.custom_cutoff_curve,
+                applied_cutoff_hz: biquad.applied_cutoff_hz,
             }),
             high_pass: filters.high_pass.map(|biquad| FilterBiquadCheckpoint {
                 cutoff_hz: biquad.cutoff_hz,
                 resonance: biquad.resonance,
                 state: biquad.state,
+                custom_cutoff_curve: Vec::new(),
+                applied_cutoff_hz: None,
             }),
             distortion: filters
                 .distortion
@@ -6969,6 +6984,7 @@ mod archive_integration_tests {
         let low = AudioLowPassFilter {
             cutoff_hz: 900.0,
             resonance: 1.0,
+            ..AudioLowPassFilter::default()
         };
         let echo = AudioEchoFilter {
             delay_ms: 10.0,
@@ -6985,7 +7001,7 @@ mod archive_integration_tests {
             spread_degrees: 60.0,
             ..Default::default()
         };
-        scene.insert_component(source, low).unwrap();
+        scene.insert_component(source, low.clone()).unwrap();
         scene.insert_component(source, echo).unwrap();
         scene.insert_component(source, chorus).unwrap();
         let clip = Clip::new(
@@ -7019,7 +7035,7 @@ mod archive_integration_tests {
         let mut fresh = SceneGraph::new(1);
         let fresh_source = fresh.spawn(None, Transform::default()).unwrap();
         fresh.insert_component(fresh_source, descriptor).unwrap();
-        fresh.insert_component(fresh_source, low).unwrap();
+        fresh.insert_component(fresh_source, low.clone()).unwrap();
         fresh.insert_component(fresh_source, echo).unwrap();
         fresh.insert_component(fresh_source, chorus).unwrap();
         let resolve = |id: &ObjectId| (id.0 == "src").then_some(fresh_source);
@@ -7144,6 +7160,279 @@ mod archive_integration_tests {
         let mut unknown: serde_json::Value = serde_json::from_str(&json).unwrap();
         unknown["mixer"]["voices"][0]["filters"]["bogus"] = serde_json::json!(true);
         assert!(SceneAudioCheckpoint::from_json(&unknown.to_string(), 65536).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers custom low-pass curve checkpoint roundtrip, continuation, legacy omission, re-derivation after restore and tamper rejection"
+    )]
+    fn custom_lowpass_curve_checkpoint_roundtrips_and_rejects_tamper() {
+        use crate::audio_scene::{AudioListener, AudioLowPassFilter};
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 5.0,
+            reverb_send: 1.0,
+            ..Default::default()
+        };
+        let low = AudioLowPassFilter {
+            cutoff_hz: 1_000.0,
+            resonance: 1.5,
+            custom_cutoff_curve: vec![1.0, 0.5, 0.25],
+        };
+        let build_scene = |filter: &AudioLowPassFilter| {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let source = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::X * 3.0,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(source, descriptor.clone()).unwrap();
+            scene.insert_component(source, filter.clone()).unwrap();
+            (scene, source)
+        };
+        let (mut scene, source) = build_scene(&low);
+        let (mut fresh, fresh_source) = build_scene(&low);
+        let clip = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 440.0 / 48_000.0).sin() * 0.4;
+                    [x, -x * 0.5]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert_eq!(original.source_lowpass(source), Some(500.0));
+        original.render(&mut [[0.0; 2]; 321]);
+        let identify = |_| Some(ObjectId("src".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-curve".into()), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        assert!(json.contains("custom_cutoff_curve"), "{json}");
+        assert!(json.contains("applied_cutoff_hz"), "{json}");
+
+        let parsed = SceneAudioCheckpoint::from_json(&json, 65536).unwrap();
+        let resolve = |id: &ObjectId| (id.0 == "src").then_some(fresh_source);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 65536,
+        };
+        let mut restored = parsed
+            .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.source_lowpass(fresh_source), Some(500.0));
+        assert_eq!(
+            restored.source_filters(fresh_source),
+            original.source_filters(source)
+        );
+        let restored_low = restored
+            .source_filters(fresh_source)
+            .unwrap()
+            .low_pass
+            .unwrap();
+        assert_eq!(restored_low.cutoff_hz, 1_000.0);
+        assert_eq!(restored_low.custom_cutoff_curve, vec![1.0, 0.5, 0.25]);
+        assert_eq!(restored_low.applied_cutoff_hz, Some(500.0));
+
+        // Uninterrupted continuation after restore stays bit-identical and the
+        // re-saved checkpoint stays equal to the original wire.
+        for block in 0..120 {
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "curve block {block}"
+            );
+        }
+        let identify_fresh = |_| Some(ObjectId("src".into()));
+        assert_eq!(
+            original
+                .checkpoint(identify, |_| Some("pcm-curve".into()), 65536)
+                .unwrap()
+                .to_json(65536)
+                .unwrap(),
+            restored
+                .checkpoint(identify_fresh, |_| Some("pcm-curve".into()), 65536)
+                .unwrap()
+                .to_json(65536)
+                .unwrap()
+        );
+
+        // The checkpoint stores the authored base cutoff alongside the resolved
+        // cutoff: a local range change after restore re-derives the curve from
+        // the base (far = 3 m means t = 1 -> 250 Hz, not 500 * 0.25 = 125).
+        assert!(restored.set_source_range(fresh_source, 1.0, 3.0).unwrap());
+        assert_eq!(restored.source_lowpass(fresh_source), Some(250.0));
+        assert_eq!(
+            restored
+                .source_filters(fresh_source)
+                .unwrap()
+                .low_pass
+                .unwrap()
+                .applied_cutoff_hz,
+            Some(250.0)
+        );
+        assert!(restored.set_source_range(fresh_source, 1.0, 5.0).unwrap());
+        assert_eq!(restored.source_lowpass(fresh_source), Some(500.0));
+
+        // Moving the source and resynchronizing updates the restored curve just
+        // like the original runtime: 2 m is t = 0.25 -> 750 Hz.
+        scene
+            .set_local(
+                source,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        fresh
+            .set_local(
+                fresh_source,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        restored
+            .synchronize_published(
+                &crate::extract_scene_audio(&fresh, 1).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert_eq!(original.source_lowpass(source), Some(750.0));
+        assert_eq!(restored.source_lowpass(fresh_source), Some(750.0));
+
+        // Toggling the curve off restores the legacy wire: the new optional
+        // fields are omitted and the legacy checkpoint restores the constant
+        // authored cutoff without any curve state.
+        let legacy_low = AudioLowPassFilter {
+            custom_cutoff_curve: Vec::new(),
+            ..low.clone()
+        };
+        *scene
+            .component_mut::<AudioLowPassFilter>(source)
+            .unwrap()
+            .unwrap() = legacy_low;
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert!(
+            original
+                .source_filters(source)
+                .unwrap()
+                .low_pass
+                .unwrap()
+                .applied_cutoff_hz
+                .is_none()
+        );
+        let legacy_json = original
+            .checkpoint(identify, |_| Some("pcm-curve".into()), 65536)
+            .unwrap()
+            .to_json(65536)
+            .unwrap();
+        assert!(
+            !legacy_json.contains("custom_cutoff_curve"),
+            "{legacy_json}"
+        );
+        assert!(!legacy_json.contains("applied_cutoff_hz"), "{legacy_json}");
+        let legacy_parsed = SceneAudioCheckpoint::from_json(&legacy_json, 65536).unwrap();
+        let legacy_restored = legacy_parsed
+            .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(
+            legacy_restored.source_lowpass(fresh_source),
+            original.source_lowpass(source)
+        );
+        assert!(
+            legacy_restored
+                .source_filters(fresh_source)
+                .unwrap()
+                .low_pass
+                .unwrap()
+                .applied_cutoff_hz
+                .is_none()
+        );
+
+        let tamper = |mutate: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            mutate(&mut value["mixer"]["voices"][0]["filters"]["low_pass"]);
+            let checkpoint = SceneAudioCheckpoint::from_json(&value.to_string(), 65536).unwrap();
+            assert!(
+                checkpoint
+                    .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+                    .is_err(),
+                "tampered custom low-pass curve wire was accepted"
+            );
+        };
+        tamper(&|low| {
+            low["custom_cutoff_curve"] = serde_json::json!([f32::NAN.to_bits()]);
+        });
+        tamper(&|low| {
+            low["custom_cutoff_curve"] = serde_json::json!([1.5_f32.to_bits()]);
+        });
+        tamper(&|low| {
+            low["custom_cutoff_curve"] = serde_json::json!([(-0.1_f32).to_bits()]);
+        });
+        tamper(&|low| {
+            low["custom_cutoff_curve"] = serde_json::json!(vec![0.5_f32.to_bits(); 33]);
+        });
+        tamper(&|low| {
+            low["applied_cutoff_hz"] = serde_json::json!(f32::NAN.to_bits());
+        });
+        tamper(&|low| {
+            low["applied_cutoff_hz"] = serde_json::json!(1.0_f32.to_bits());
+        });
+        tamper(&|low| {
+            low.as_object_mut().unwrap().remove("applied_cutoff_hz");
+        });
+        tamper(&|low| {
+            low["custom_cutoff_curve"] = serde_json::json!([]);
+        });
+        tamper(&|low| low["cutoff_hz"] = serde_json::json!(0u32));
+        tamper(&|low| low["resonance"] = serde_json::json!(f32::NAN.to_bits()));
     }
 
     #[test]
@@ -7362,6 +7651,7 @@ mod archive_integration_tests {
                 AudioLowPassFilter {
                     cutoff_hz: 1_200.0,
                     resonance: 1.0,
+                    ..AudioLowPassFilter::default()
                 },
             )
             .unwrap();

@@ -365,12 +365,18 @@ impl SceneAudioRuntime {
         self.sources.get(&owner)?.pending_seek
     }
 
-    /// Current combined air-absorption and occlusion-muffle low-pass cutoff of one
-    /// active source in Hz, or `None` when bypassed (non-spatial, no listener,
-    /// `spatial_blend: Some(0.0)`, or unoccluded inside `near`). A partial
-    /// `spatial_blend` reports the logarithmically blended cutoff between the
-    /// spatial ceiling and the 3D cutoff. Restored checkpoints keep their saved
-    /// cutoff and filter history until the next `synchronize` re-derives it.
+    /// Current combined low-pass cutoff of one active source in Hz, or `None`
+    /// when bypassed (non-spatial, no listener, `spatial_blend: Some(0.0)`, or
+    /// unoccluded inside `near` with no custom cutoff curve). The combination is
+    /// `min(air absorption, occlusion muffle, custom cutoff curve)` clamped to
+    /// the Nyquist-safe spatial ceiling. A non-empty authored
+    /// `custom_cutoff_curve` resolves `clamp(cutoff_hz * curve(t), 10..=20000)`
+    /// (`t = 0` at `near`, `t = 1` at `far`) and engages this spatial low-pass
+    /// even inside `near`; an empty curve keeps the exact legacy
+    /// air/occlusion-only behavior. A partial `spatial_blend` reports the
+    /// logarithmically blended cutoff between the spatial ceiling and the 3D
+    /// cutoff. Restored checkpoints keep their saved cutoff and filter history
+    /// until the next `synchronize` re-derives it.
     #[must_use]
     pub fn source_lowpass(&self, owner: NodeId) -> Option<f32> {
         let voice = self.sources.get(&owner)?.voice?;

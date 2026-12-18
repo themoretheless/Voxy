@@ -98,15 +98,27 @@ impl LowPassCheckpoint {
 }
 /// Serialized authored low-pass/high-pass biquad: cutoff/resonance f32 bits
 /// and per-ear transposed direct-form-II state (`[z1, z2]`, f64 bits).
+///
+/// For the low-pass biquad, `cutoff_hz` is the authored base cutoff,
+/// `custom_cutoff_curve` carries the optional uniform normalized-distance
+/// multiplier anchors (empty for legacy), and `applied_cutoff_hz` carries the
+/// runtime-resolved cutoff when a curve is active (`None` = use `cutoff_hz`).
+/// High-pass checkpoints always leave the latter two empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilterBiquadCheckpoint {
-    /// Cutoff frequency encoded with `f32::to_bits`.
+    /// Authored cutoff frequency encoded with `f32::to_bits`.
     pub cutoff_hz: u32,
     /// Resonance Q encoded with `f32::to_bits`.
     pub resonance: u32,
     /// Per-ear filter memory encoded with `f64::to_bits`; `prepare` rejects
     /// nonfinite values and finite magnitudes above `1e6`.
     pub state: [[u64; 2]; 2],
+    /// Custom low-pass cutoff curve anchors encoded with `f32::to_bits`;
+    /// empty for legacy/constant-cutoff wires and for high-pass.
+    pub custom_cutoff_curve: Vec<u32>,
+    /// Runtime-resolved effective low-pass cutoff encoded with `f32::to_bits`;
+    /// `None` for empty-curve legacy wires (use `cutoff_hz`) and high-pass.
+    pub applied_cutoff_hz: Option<u32>,
 }
 /// Serialized authored distortion settings (memoryless, so no DSP state).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2186,6 +2198,7 @@ mod tests {
             low_pass: Some(LowPassFilterSettings {
                 cutoff_hz: 1_500.0,
                 resonance: 1.5,
+                ..LowPassFilterSettings::default()
             }),
             high_pass: Some(HighPassFilterSettings {
                 cutoff_hz: 80.0,
@@ -2216,7 +2229,7 @@ mod tests {
         };
         let mut original = Mixer::new(48_000, 2, 1).unwrap();
         let id = original.play(clip.clone(), 0, 1.0, true).unwrap();
-        original.set_voice_filters(id, settings).unwrap();
+        original.set_voice_filters(id, &settings).unwrap();
         original.render(&mut [[0.0; 2]; 777]);
         let saved = original.checkpoint(|_| Some("pcm-filters".into())).unwrap();
         let voice = saved.voices[0].as_ref().unwrap();
@@ -2282,6 +2295,7 @@ mod tests {
             low_pass: Some(LowPassFilterSettings {
                 cutoff_hz: 1_200.0,
                 resonance: 1.0,
+                ..LowPassFilterSettings::default()
             }),
             distortion: Some(DistortionFilterSettings {
                 distortion_level: 0.3,
@@ -2309,7 +2323,7 @@ mod tests {
         };
         let mut original = Mixer::new(rate, 1, 1).unwrap();
         let id = original.play(clip.clone(), 0, 1.0, false).unwrap();
-        original.set_voice_filters(id, settings).unwrap();
+        original.set_voice_filters(id, &settings).unwrap();
         let mut prefix = vec![[0.0; 2]; 600];
         original.render(&mut prefix);
         let saved = original.checkpoint(|_| Some("pcm-filters".into())).unwrap();
@@ -2463,7 +2477,7 @@ mod tests {
         };
         let mut original = Mixer::new(rate, 1, 1).unwrap();
         let id = original.play(clip.clone(), 0, 0.8, true).unwrap();
-        original.set_voice_filters(id, settings).unwrap();
+        original.set_voice_filters(id, &settings).unwrap();
         original.render(&mut vec![[0.0; 2]; 777]);
         let saved = original.checkpoint(|_| Some("pcm".into())).unwrap();
         let saved_chorus = saved.voices[0]
@@ -2481,7 +2495,7 @@ mod tests {
         let serial = original.voice_checkpoint_key(id).unwrap();
         let mut restored = saved.clone().prepare(|_| Some(clip.clone()), 4, 2).unwrap();
         let restored_id = restored.restored_voice(serial).unwrap();
-        assert_eq!(restored.voice_filters(restored_id), Some(settings));
+        assert_eq!(restored.voice_filters(restored_id), Some(settings.clone()));
         for block in 0..80 {
             let mut a = vec![[0.0; 2]; [257, 31, 7, 1][block % 4]];
             let mut b = a.clone();
@@ -2509,7 +2523,7 @@ mod tests {
         };
         let mut legacy_mixer = Mixer::new(rate, 1, 1).unwrap();
         let legacy_id = legacy_mixer.play(clip.clone(), 0, 0.8, true).unwrap();
-        legacy_mixer.set_voice_filters(legacy_id, legacy).unwrap();
+        legacy_mixer.set_voice_filters(legacy_id, &legacy).unwrap();
         legacy_mixer.render(&mut vec![[0.0; 2]; 777]);
         let legacy_saved = legacy_mixer.checkpoint(|_| Some("pcm".into())).unwrap();
         let legacy_chorus = legacy_saved.voices[0]

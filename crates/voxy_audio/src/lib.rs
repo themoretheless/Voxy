@@ -21,8 +21,9 @@ pub use filters::{
     AUDIO_ECHO_DELAY_MIN_MS, AUDIO_ECHO_MAX_TAIL_SECONDS, AUDIO_ECHO_TAIL_FLOOR,
     AUDIO_FILTER_CUTOFF_MAX_HZ, AUDIO_FILTER_CUTOFF_MIN_HZ, AUDIO_FILTER_MAX_DELAY_SAMPLES,
     AUDIO_FILTER_MAX_TAIL_FRAMES, AUDIO_FILTER_RESONANCE_MAX, AUDIO_FILTER_RESONANCE_MIN,
-    AUDIO_FILTER_STATE_LIMIT, AudioFilterSettings, ChorusFilterSettings, DistortionFilterSettings,
-    EchoFilterSettings, HighPassFilterSettings, LowPassFilterSettings,
+    AUDIO_FILTER_STATE_LIMIT, AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS, AudioFilterSettings,
+    ChorusFilterSettings, DistortionFilterSettings, EchoFilterSettings, HighPassFilterSettings,
+    LowPassFilterSettings, lowpass_custom_cutoff_curve_valid,
 };
 mod reverb;
 use reverb::Reverb;
@@ -1107,7 +1108,7 @@ impl Mixer {
     pub fn set_voice_filters(
         &mut self,
         id: VoiceId,
-        settings: AudioFilterSettings,
+        settings: &AudioFilterSettings,
     ) -> Result<(), AudioError> {
         if !settings.valid_for_rate(self.rate) {
             return Err(AudioError::InvalidFormat);
@@ -1122,16 +1123,18 @@ impl Mixer {
         let current = voice
             .filters
             .as_ref()
-            .map_or(AudioFilterSettings::default(), |chain| chain.settings);
-        if current == settings {
+            .map_or(AudioFilterSettings::default(), |chain| {
+                chain.settings.clone()
+            });
+        if current == *settings {
             return Ok(());
         }
         if settings.is_bypass() {
             voice.filters = None;
         } else if let Some(chain) = voice.filters.as_mut() {
-            chain.update(settings, rate);
+            chain.update(settings.clone(), rate);
         } else {
-            voice.filters = FilterChain::new(settings, rate);
+            voice.filters = FilterChain::new(settings.clone(), rate);
         }
         if voice.tail_remaining > 0 {
             let itd_flush = if voice.itd_delay.is_some() {
@@ -1160,7 +1163,9 @@ impl Mixer {
         self.voices.iter().flatten().find(|v| v.id == id).map(|v| {
             v.filters
                 .as_ref()
-                .map_or(AudioFilterSettings::default(), |chain| chain.settings)
+                .map_or(AudioFilterSettings::default(), |chain| {
+                    chain.settings.clone()
+                })
         })
     }
 
@@ -4671,7 +4676,7 @@ mod tests {
         let render = |clip: Clip, settings: AudioFilterSettings| {
             let mut mixer = Mixer::new(48_000, 1, 1).unwrap();
             let id = mixer.play(clip, 0, 1.0, true).unwrap();
-            mixer.set_voice_filters(id, settings).unwrap();
+            mixer.set_voice_filters(id, &settings).unwrap();
             let mut out = vec![[0.0; 2]; 9_600];
             mixer.render(&mut out);
             out
@@ -4680,10 +4685,11 @@ mod tests {
             low_pass: Some(LowPassFilterSettings {
                 cutoff_hz: 500.0,
                 resonance: 1.0,
+                ..LowPassFilterSettings::default()
             }),
             ..AudioFilterSettings::default()
         };
-        let low_wet = render(low.clone(), low_pass);
+        let low_wet = render(low.clone(), low_pass.clone());
         let high_wet = render(high.clone(), low_pass);
         let low_dry = render(low.clone(), AudioFilterSettings::default());
         let high_dry = render(high.clone(), AudioFilterSettings::default());
@@ -4697,7 +4703,7 @@ mod tests {
             }),
             ..AudioFilterSettings::default()
         };
-        let low_hp = render(low.clone(), high_pass);
+        let low_hp = render(low.clone(), high_pass.clone());
         let high_hp = render(high.clone(), high_pass);
         assert!(channel_rms(&low_hp, 0, 1_000) < channel_rms(&low_dry, 0, 1_000) * 0.2);
         assert!(channel_rms(&high_hp, 0, 1_000) > channel_rms(&high_dry, 0, 1_000) * 0.7);
@@ -4779,8 +4785,8 @@ mod tests {
 
         let mut mixer = Mixer::new(rate, 1, 1).unwrap();
         let id = mixer.play(clip.clone(), 0, 1.0, false).unwrap();
-        mixer.set_voice_filters(id, settings).unwrap();
-        assert_eq!(mixer.voice_filters(id), Some(settings));
+        mixer.set_voice_filters(id, &settings).unwrap();
+        assert_eq!(mixer.voice_filters(id), Some(settings.clone()));
         let mut out = vec![[0.0; 2]; total];
         mixer.render(&mut out);
         assert!(
@@ -4800,7 +4806,7 @@ mod tests {
 
         let mut alive = Mixer::new(rate, 1, 1).unwrap();
         let alive_id = alive.play(clip.clone(), 0, 1.0, false).unwrap();
-        alive.set_voice_filters(alive_id, settings).unwrap();
+        alive.set_voice_filters(alive_id, &settings).unwrap();
         let mut probe = vec![[0.0; 2]; total - 1];
         alive.render(&mut probe);
         assert!(alive.voice_time(alive_id).is_some());
@@ -4819,7 +4825,7 @@ mod tests {
         assert_eq!(dry_only.tail_frames(rate), 0);
         let mut dry = Mixer::new(rate, 1, 1).unwrap();
         let dry_id = dry.play(clip.clone(), 0, 1.0, false).unwrap();
-        dry.set_voice_filters(dry_id, dry_only).unwrap();
+        dry.set_voice_filters(dry_id, &dry_only).unwrap();
         let mut dry_out = vec![[0.0; 2]; 480];
         dry.render(&mut dry_out);
         assert_eq!(dry.voice_time(dry_id), None);
@@ -4828,10 +4834,10 @@ mod tests {
         for pause_after in [100_usize, 700] {
             let mut free = Mixer::new(rate, 1, 1).unwrap();
             let free_id = free.play(clip.clone(), 0, 1.0, false).unwrap();
-            free.set_voice_filters(free_id, settings).unwrap();
+            free.set_voice_filters(free_id, &settings).unwrap();
             let mut paused = Mixer::new(rate, 1, 1).unwrap();
             let paused_id = paused.play(clip.clone(), 0, 1.0, false).unwrap();
-            paused.set_voice_filters(paused_id, settings).unwrap();
+            paused.set_voice_filters(paused_id, &settings).unwrap();
             let mut a = vec![[0.0; 2]; pause_after];
             let mut b = a.clone();
             free.render(&mut a);
@@ -4859,7 +4865,7 @@ mod tests {
         // Seek resets the echo buffer and restarts playback from the target.
         let mut seek = Mixer::new(rate, 1, 1).unwrap();
         let seek_id = seek.play(clip.clone(), 0, 1.0, false).unwrap();
-        seek.set_voice_filters(seek_id, settings).unwrap();
+        seek.set_voice_filters(seek_id, &settings).unwrap();
         let mut pre = vec![[0.0; 2]; 700];
         seek.render(&mut pre);
         assert_eq!(seek.seek_seconds(seek_id, 0.0).unwrap(), 0.0);
@@ -4877,7 +4883,7 @@ mod tests {
         let mut fast = Mixer::new(rate, 1, 1).unwrap();
         let fast_id = fast.play(fast_clip, 0, 1.0, false).unwrap();
         fast.set_speed(fast_id, 2.0).unwrap();
-        fast.set_voice_filters(fast_id, settings).unwrap();
+        fast.set_voice_filters(fast_id, &settings).unwrap();
         let mut fast_out = vec![[0.0; 2]; 481];
         fast.render(&mut fast_out);
         assert!((fast_out[480][0] - 0.5).abs() < 1e-6);
@@ -4892,7 +4898,7 @@ mod tests {
         let ranged_id = ranged
             .play_with_range(clip.clone(), 0, 1.0, false, Some(range))
             .unwrap();
-        ranged.set_voice_filters(ranged_id, settings).unwrap();
+        ranged.set_voice_filters(ranged_id, &settings).unwrap();
         let mut range_out = vec![[0.0; 2]; 490];
         ranged.render(&mut range_out);
         assert!((range_out[480][0] - 0.5).abs() < 1e-6, "range echo tail");
@@ -4932,7 +4938,7 @@ mod tests {
         assert_eq!(tail, 1_202);
         let mut mixer = Mixer::new(rate, 1, 1).unwrap();
         let id = mixer.play(clip.clone(), 0, 1.0, false).unwrap();
-        mixer.set_voice_filters(id, settings).unwrap();
+        mixer.set_voice_filters(id, &settings).unwrap();
         let mut out = vec![[0.0; 2]; 480 + tail];
         mixer.render(&mut out);
         assert!(
@@ -4962,6 +4968,7 @@ mod tests {
                 low_pass: Some(LowPassFilterSettings {
                     cutoff_hz: 0.0,
                     resonance: 1.0,
+                    ..LowPassFilterSettings::default()
                 }),
                 ..AudioFilterSettings::default()
             },
@@ -4978,12 +4985,12 @@ mod tests {
                 }),
                 ..AudioFilterSettings::default()
             },
-            settings,
+            settings.clone(),
         ] {
             let before = guarded.voice_filters(guarded_id);
             // The final valid one is rejected only on a rate whose delay line
             // exceeds the bounded allocation.
-            let result = guarded.set_voice_filters(guarded_id, invalid);
+            let result = guarded.set_voice_filters(guarded_id, &invalid);
             if invalid == settings {
                 assert!(result.is_ok());
             } else {
@@ -5004,14 +5011,14 @@ mod tests {
         };
         // 1 s at 1 kHz is only 1000 samples: valid. A 2 MHz mixer rate would
         // need two million samples, over the 1<<20 sample allocation bound.
-        assert!(small.set_voice_filters(small_id, too_long).is_ok());
+        assert!(small.set_voice_filters(small_id, &too_long).is_ok());
         let high_rate = 2_000_000;
         let mut tiny = Mixer::new(high_rate, 1, 1).unwrap();
         let tiny_id = tiny
             .play(Clip::new(high_rate, vec![[0.0; 2]]).unwrap(), 0, 1.0, false)
             .unwrap();
         assert_eq!(
-            tiny.set_voice_filters(tiny_id, too_long),
+            tiny.set_voice_filters(tiny_id, &too_long),
             Err(AudioError::InvalidFormat)
         );
         assert_eq!(
@@ -5020,7 +5027,7 @@ mod tests {
                     owner: u64::MAX,
                     serial: 1
                 },
-                settings
+                &settings
             ),
             Err(AudioError::InvalidVoice)
         );
@@ -5049,7 +5056,7 @@ mod tests {
         assert_eq!(settings.tail_frames(rate), 4_000);
         let mut mixer = Mixer::new(rate, 1, 1).unwrap();
         let id = mixer.play(clip.clone(), 0, 1.0, false).unwrap();
-        mixer.set_voice_filters(id, settings).unwrap();
+        mixer.set_voice_filters(id, &settings).unwrap();
         let mut out = vec![[0.0; 2]; 1 + 4_000];
         mixer.render(&mut out);
         assert!(out.iter().flatten().all(|value| value.is_finite()));
@@ -5062,7 +5069,7 @@ mod tests {
         let itd = 1.0 / rate as f32; // one-sample ITD
         let mut spatial = Mixer::new(rate, 1, 1).unwrap();
         let spatial_id = spatial.play(clip, 0, 1.0, false).unwrap();
-        spatial.set_voice_filters(spatial_id, settings).unwrap();
+        spatial.set_voice_filters(spatial_id, &settings).unwrap();
         spatial.set_voice_itd(spatial_id, itd).unwrap();
         let mut spatial_out = vec![[0.0; 2]; 1 + 4_000 + 1];
         spatial.render(&mut spatial_out);
@@ -5089,7 +5096,7 @@ mod tests {
         // of releasing the voice, and the tail still finishes and releases.
         let mut mixer = Mixer::new(rate, 1, 1).unwrap();
         let id = mixer.play(clip.clone(), 0, 1.0, false).unwrap();
-        mixer.set_voice_filters(id, settings).unwrap();
+        mixer.set_voice_filters(id, &settings).unwrap();
         mixer.set_voice_itd(id, 0.001).unwrap();
         let mut out = vec![[0.0; 2]; 500];
         mixer.render(&mut out);
@@ -5117,12 +5124,12 @@ mod tests {
         // remains, and a delay change during drain re-arms the larger tail.
         let mut cleared = Mixer::new(rate, 1, 1).unwrap();
         let cleared_id = cleared.play(clip.clone(), 0, 1.0, false).unwrap();
-        cleared.set_voice_filters(cleared_id, settings).unwrap();
+        cleared.set_voice_filters(cleared_id, &settings).unwrap();
         let mut prefix = vec![[0.0; 2]; 500];
         cleared.render(&mut prefix);
         assert!(cleared.voice_time(cleared_id).is_some());
         cleared
-            .set_voice_filters(cleared_id, AudioFilterSettings::default())
+            .set_voice_filters(cleared_id, &AudioFilterSettings::default())
             .unwrap();
         assert_eq!(cleared.voice_time(cleared_id), None);
 
@@ -5135,10 +5142,10 @@ mod tests {
         };
         let mut changed = Mixer::new(rate, 1, 1).unwrap();
         let changed_id = changed.play(clip.clone(), 0, 1.0, false).unwrap();
-        changed.set_voice_filters(changed_id, settings).unwrap();
+        changed.set_voice_filters(changed_id, &settings).unwrap();
         let mut prefix = vec![[0.0; 2]; 500];
         changed.render(&mut prefix);
-        changed.set_voice_filters(changed_id, retuned).unwrap();
+        changed.set_voice_filters(changed_id, &retuned).unwrap();
         let mut old_tail = vec![[0.0; 2]; 5_300];
         changed.render(&mut old_tail);
         assert!(

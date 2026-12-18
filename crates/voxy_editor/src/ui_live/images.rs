@@ -353,4 +353,52 @@ mod tests {
         assert!(cache.texture_arc("textures/panel.png").is_none());
         assert!(cache.resolve_source("").is_none());
     }
+
+    #[test]
+    fn video_sheet_runtime_texture_reaches_the_editor_preload_keys() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiImage {
+                    texture: "ui/authored".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let video: voxy_gameplay::VideoPlayerElement = serde_json::from_value(serde_json::json!({
+            "frames_per_second": 10.0,
+            "autoplay": true,
+            "sheet": {"texture": "textures/atlas.png", "columns": 2, "rows": 2, "frame_count": 4}
+        }))
+        .unwrap();
+        scene.insert_component(owner, video).unwrap();
+        let mut video = voxy_gameplay::SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        video.step(&mut scene, 0.1).unwrap();
+        let mut ui = voxy_gameplay::SceneUiRuntime::new(4);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        let snapshot = ui.snapshot().unwrap();
+        let image = snapshot.elements[0].image.as_ref().unwrap();
+        assert_eq!(image.texture, "textures/atlas.png");
+        assert_eq!((image.uv_min, image.uv_max), ([0.5, 0.0], [1.0, 0.5]));
+        assert_eq!(
+            image_texture_keys(snapshot).into_iter().collect::<Vec<_>>(),
+            vec!["textures/atlas.png".to_owned()]
+        );
+    }
 }

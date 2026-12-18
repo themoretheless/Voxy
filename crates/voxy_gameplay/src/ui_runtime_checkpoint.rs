@@ -523,6 +523,7 @@ impl SceneUiCheckpoint {
         runtime.resolve_transition_targets();
         runtime.apply_button_colors();
         runtime.apply_sprite_images();
+        runtime.remember_video_layout(scene);
         Ok(runtime)
     }
 }

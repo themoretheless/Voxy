@@ -3086,6 +3086,7 @@ pub(crate) mod tests {
                     aspect_ratio: voxy_gameplay::VideoAspectRatio::NoScaling,
                     source_size: None,
                     name: None,
+                    sheet: None,
                 },
             )
             .unwrap();
@@ -3276,6 +3277,151 @@ pub(crate) mod tests {
                 .unwrap()
                 .texture,
             "v/f0"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers sheet checkpoint state, continuation equality and UV re-derivation"
+    )]
+    fn video_sheet_checkpoint_round_trips_through_editor_helper() {
+        let (registry, behaviors, ui) = codecs();
+        let (mut original, model) = video_fixture(&registry);
+        let original_owner = original.scene.resolve(&ObjectId("video".into())).unwrap();
+        let mut descriptor = original
+            .scene
+            .graph
+            .component::<voxy_gameplay::VideoPlayerElement>(original_owner)
+            .unwrap()
+            .unwrap()
+            .clone();
+        descriptor.frames.clear();
+        descriptor.sheet = Some(voxy_gameplay::VideoSpriteSheet {
+            texture: "v/atlas".into(),
+            columns: 2,
+            rows: 2,
+            frame_count: 4,
+        });
+        original
+            .scene
+            .graph
+            .insert_component(original_owner, descriptor)
+            .unwrap();
+        original
+            .play
+            .video
+            .as_mut()
+            .unwrap()
+            .step(&mut original.scene.graph, 0.0)
+            .unwrap();
+        let before = original
+            .play
+            .video
+            .as_ref()
+            .unwrap()
+            .state(original_owner)
+            .unwrap();
+        let before_image = original
+            .scene
+            .graph
+            .component::<voxy_gameplay::UiImage>(original_owner)
+            .unwrap()
+            .unwrap()
+            .clone();
+        assert_eq!(before_image.texture, "v/atlas");
+        assert_eq!(before_image.uv_min, [0.0, 0.5]);
+        assert_eq!(before_image.uv_max, [0.5, 1.0]);
+
+        let saved = capture(&original, &model, &registry);
+        let json = saved.to_json(limits().core.max_bytes).unwrap();
+        let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes).unwrap();
+        let mut resumed = decoded
+            .prepare(
+                "test/project/resources/adapter-v1",
+                &registry,
+                &behaviors,
+                &ui,
+                |key| (key == "model-v1").then(|| model.clone()),
+                |_| None,
+                limits(),
+            )
+            .unwrap();
+        let resumed_owner = resumed.scene.resolve(&ObjectId("video".into())).unwrap();
+        let restored = resumed
+            .play
+            .video
+            .as_ref()
+            .expect("video runtime restored")
+            .state(resumed_owner)
+            .unwrap();
+        assert_eq!(restored.frame, before.frame);
+        assert_eq!(restored.elapsed.to_bits(), before.elapsed.to_bits());
+        let resumed_image = resumed
+            .scene
+            .graph
+            .component::<voxy_gameplay::UiImage>(resumed_owner)
+            .unwrap()
+            .unwrap()
+            .clone();
+        assert_eq!(resumed_image.texture, "v/atlas");
+        assert_eq!(resumed_image.uv_min, before_image.uv_min);
+        assert_eq!(resumed_image.uv_max, before_image.uv_max);
+
+        for dt in [0.05, 0.11, 0.23] {
+            original
+                .play
+                .video
+                .as_mut()
+                .unwrap()
+                .step(&mut original.scene.graph, dt)
+                .unwrap();
+            resumed
+                .play
+                .video
+                .as_mut()
+                .unwrap()
+                .step(&mut resumed.scene.graph, dt)
+                .unwrap();
+            let a = original
+                .play
+                .video
+                .as_ref()
+                .unwrap()
+                .state(original_owner)
+                .unwrap();
+            let b = resumed
+                .play
+                .video
+                .as_ref()
+                .unwrap()
+                .state(resumed_owner)
+                .unwrap();
+            assert_eq!(a.frame, b.frame);
+            assert_eq!(a.elapsed.to_bits(), b.elapsed.to_bits());
+            let ai = original
+                .scene
+                .graph
+                .component::<voxy_gameplay::UiImage>(original_owner)
+                .unwrap()
+                .unwrap();
+            let bi = resumed
+                .scene
+                .graph
+                .component::<voxy_gameplay::UiImage>(resumed_owner)
+                .unwrap()
+                .unwrap();
+            assert_eq!(ai.texture, bi.texture);
+            assert_eq!(ai.uv_min, bi.uv_min);
+            assert_eq!(ai.uv_max, bi.uv_max);
+        }
+        assert_eq!(
+            capture(&original, &model, &registry)
+                .to_json(limits().core.max_bytes)
+                .unwrap(),
+            capture(&resumed, &model, &registry)
+                .to_json(limits().core.max_bytes)
+                .unwrap()
         );
     }
 

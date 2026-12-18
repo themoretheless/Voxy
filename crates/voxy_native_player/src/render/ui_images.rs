@@ -535,4 +535,63 @@ mod tests {
         assert_eq!(batches[0].texture.as_deref(), Some("ui/other"));
         Ok(())
     }
+
+    #[test]
+    fn native_video_sheet_runtime_texture_is_preloaded_from_the_snapshot() -> Result<(), String> {
+        let mut scene = voxy_scene::SceneGraph::new(2);
+        let owner = scene
+            .spawn(None, voxy_scene::Transform::default())
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiImage {
+                    texture: "ui/authored".into(),
+                    ..Default::default()
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let video: voxy_gameplay::VideoPlayerElement = serde_json::from_value(serde_json::json!({
+            "frames_per_second": 10.0,
+            "autoplay": true,
+            "sheet": {"texture": "ui/atlas", "columns": 2, "rows": 2, "frame_count": 4}
+        }))
+        .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(owner, video)
+            .map_err(|error| error.to_string())?;
+        let mut video = voxy_gameplay::SceneVideoRuntime::build(&mut scene, 4)
+            .map_err(|error| error.to_string())?;
+        video
+            .step(&mut scene, 0.1)
+            .map_err(|error| error.to_string())?;
+        let mut ui = voxy_gameplay::SceneUiRuntime::new(4);
+        ui.refresh(&scene, [100.0; 2])
+            .map_err(|error| error.to_string())?;
+        let snapshot = ui.snapshot().unwrap();
+        let image = snapshot.elements[0].image.as_ref().unwrap();
+        assert_eq!(image.texture, "ui/atlas");
+        assert_eq!((image.uv_min, image.uv_max), ([0.5, 0.0], [1.0, 0.5]));
+        assert_eq!(
+            ui_image_texture_keys(snapshot)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["ui/atlas".to_owned()]
+        );
+        Ok(())
+    }
 }

@@ -11,6 +11,7 @@
 //! these components extract the default bypass with no filter state allocated.
 use super::AudioSource;
 use serde::{Deserialize, Serialize};
+pub use voxy_audio::AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS;
 use voxy_audio::{
     AUDIO_CHORUS_DELAY_MAX_MS, AUDIO_CHORUS_DELAY_MIN_MS, AUDIO_CHORUS_DEPTH_MAX,
     AUDIO_CHORUS_FEEDBACK_MAX, AUDIO_CHORUS_RATE_MAX_HZ, AUDIO_CHORUS_SPREAD_MAX_DEGREES,
@@ -23,6 +24,7 @@ use voxy_audio::{
     AUDIO_REVERB_FILTER_MIN_HF_REFERENCE_HZ, AUDIO_REVERB_FILTER_MIN_LF_REFERENCE_HZ,
     AudioFilterSettings, AudioReverbFilterSettings, ChorusFilterSettings, DistortionFilterSettings,
     EchoFilterSettings, HighPassFilterSettings, LowPassFilterSettings,
+    lowpass_custom_cutoff_curve_valid,
 };
 
 /// Authored low-pass biquad settings (`game.audio-lowpass.v1`).
@@ -33,35 +35,59 @@ use voxy_audio::{
 /// `lowpassResonanceQ`). At mix rates where the cutoff is close to Nyquist the
 /// coefficient design clamps to 45 % of the mixer rate. Processed after
 /// distortion and before the high-pass/chorus/echo and the spatial chain.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+///
+/// `custom_cutoff_curve` is Unity's `AudioLowPassFilter.customCutoffCurve`
+/// equivalent, expressed as uniformly spaced normalized-distance multipliers
+/// instead of absolute Hz: unit `t = 0` is the source `near` bound (Unity
+/// `minDistance`) and `t = 1` is `far` (Unity `maxDistance`). Each anchor is
+/// finite in `0..=1`, at most
+/// [`AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS`] anchors are accepted, and an
+/// empty list is the default legacy constant-cutoff behavior (omitted from
+/// JSON). A single anchor is a constant multiplier; between anchors the curve
+/// is piecewise linear and the endpoints hold outside `0..=1`. A non-empty
+/// curve resolves the effective cutoff
+/// `clamp(cutoff_hz * curve(t), AUDIO_FILTER_CUTOFF_MIN_HZ..=AUDIO_FILTER_CUTOFF_MAX_HZ)`
+/// and applies it to both the authored biquad and the combined spatial
+/// low-pass (`min(curve, air absorption, occlusion muffle)`). Non-spatial
+/// sources, sources without a listener, and a degenerate range use `t = 0`
+/// (the first anchor).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioLowPassFilter {
     pub cutoff_hz: f32,
     pub resonance: f32,
+    /// Optional custom distance cutoff curve: uniform `t = 0..=1` multiplier
+    /// anchors (`0..=32` finite `0..=1` values). Empty/omitted = legacy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_cutoff_curve: Vec<f32>,
 }
 impl Default for AudioLowPassFilter {
     fn default() -> Self {
         Self {
             cutoff_hz: 5000.0,
             resonance: 1.0,
+            custom_cutoff_curve: Vec::new(),
         }
     }
 }
 impl AudioLowPassFilter {
     /// Whether the cutoff and resonance are finite and inside authored bounds.
     #[must_use]
-    pub fn valid(self) -> bool {
+    pub fn valid(&self) -> bool {
         self.cutoff_hz.is_finite()
             && (AUDIO_FILTER_CUTOFF_MIN_HZ..=AUDIO_FILTER_CUTOFF_MAX_HZ).contains(&self.cutoff_hz)
             && self.resonance.is_finite()
             && (AUDIO_FILTER_RESONANCE_MIN..=AUDIO_FILTER_RESONANCE_MAX).contains(&self.resonance)
+            && lowpass_custom_cutoff_curve_valid(&self.custom_cutoff_curve)
     }
     /// DSP settings derived from this descriptor.
     #[must_use]
-    pub fn settings(self) -> LowPassFilterSettings {
+    pub fn settings(&self) -> LowPassFilterSettings {
         LowPassFilterSettings {
             cutoff_hz: self.cutoff_hz,
             resonance: self.resonance,
+            custom_cutoff_curve: self.custom_cutoff_curve.clone(),
+            applied_cutoff_hz: None,
         }
     }
 }
@@ -439,7 +465,7 @@ pub(crate) fn source_filter_settings(
     Ok(AudioFilterSettings {
         low_pass: scene
             .component::<AudioLowPassFilter>(owner)?
-            .map(|filter| filter.settings()),
+            .map(AudioLowPassFilter::settings),
         high_pass: scene
             .component::<AudioHighPassFilter>(owner)?
             .map(|filter| filter.settings()),
@@ -474,6 +500,7 @@ mod tests {
         let low_pass = AudioLowPassFilter {
             cutoff_hz: 1200.0,
             resonance: 2.5,
+            ..AudioLowPassFilter::default()
         };
         assert!(low_pass.valid());
         let json = serde_json::to_string(&low_pass).unwrap();
@@ -486,26 +513,32 @@ mod tests {
             AudioLowPassFilter {
                 cutoff_hz: f32::NAN,
                 resonance: 1.0,
+                ..AudioLowPassFilter::default()
             },
             AudioLowPassFilter {
                 cutoff_hz: 9.9,
                 resonance: 1.0,
+                ..AudioLowPassFilter::default()
             },
             AudioLowPassFilter {
                 cutoff_hz: 20000.1,
                 resonance: 1.0,
+                ..AudioLowPassFilter::default()
             },
             AudioLowPassFilter {
                 cutoff_hz: 1000.0,
                 resonance: 0.9,
+                ..AudioLowPassFilter::default()
             },
             AudioLowPassFilter {
                 cutoff_hz: 1000.0,
                 resonance: 5.1,
+                ..AudioLowPassFilter::default()
             },
             AudioLowPassFilter {
                 cutoff_hz: f32::INFINITY,
                 resonance: 1.0,
+                ..AudioLowPassFilter::default()
             },
         ] {
             assert!(!bad.valid(), "{bad:?}");
@@ -741,5 +774,66 @@ mod tests {
         ] {
             assert!(!bad.valid(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn lowpass_custom_cutoff_curve_serde_defaults_and_bounds() {
+        let default = AudioLowPassFilter::default();
+        assert!(default.valid());
+        assert!(default.custom_cutoff_curve.is_empty());
+        let default_json = serde_json::to_value(&default).unwrap();
+        assert_eq!(
+            default_json,
+            serde_json::json!({"cutoff_hz": 5000.0, "resonance": 1.0}),
+            "the empty legacy curve must stay omitted from JSON"
+        );
+        let default_string = serde_json::to_string(&default).unwrap();
+        assert!(!default_string.contains("custom_cutoff_curve"));
+
+        // A non-empty curve roundtrips; the legacy two-field wire still parses
+        // with an empty default curve.
+        let curved = AudioLowPassFilter {
+            cutoff_hz: 1_000.0,
+            resonance: 1.5,
+            custom_cutoff_curve: vec![1.0, 0.5, 0.0],
+        };
+        assert!(curved.valid());
+        let json = serde_json::to_string(&curved).unwrap();
+        assert!(
+            json.contains(r#""custom_cutoff_curve":[1.0,0.5,0.0]"#),
+            "{json}"
+        );
+        assert_eq!(
+            serde_json::from_str::<AudioLowPassFilter>(&json).unwrap(),
+            curved
+        );
+        let omitted: AudioLowPassFilter =
+            serde_json::from_str(r#"{"cutoff_hz":1000,"resonance":1.5}"#).unwrap();
+        assert!(omitted.custom_cutoff_curve.is_empty());
+        assert_eq!(omitted.settings().custom_cutoff_curve, Vec::<f32>::new());
+        let settings = curved.settings();
+        assert_eq!(settings.custom_cutoff_curve, vec![1.0, 0.5, 0.0]);
+        assert_eq!(settings.applied_cutoff_hz, None);
+        assert_eq!(settings.cutoff_hz, 1_000.0);
+
+        // 32 anchors are accepted, 33 rejected; each anchor must be finite in
+        // 0..=1 and a single anchor is a valid constant multiplier.
+        let mut edge = AudioLowPassFilter {
+            cutoff_hz: 2_000.0,
+            resonance: 1.0,
+            custom_cutoff_curve: vec![0.5; AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS],
+        };
+        assert!(edge.valid());
+        edge.custom_cutoff_curve.push(0.5);
+        assert!(!edge.valid());
+        for bad in [-0.01_f32, 1.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            edge.custom_cutoff_curve = vec![bad];
+            assert!(!edge.valid(), "{bad:?}");
+        }
+        edge.custom_cutoff_curve = vec![0.0];
+        assert!(edge.valid());
+        edge.custom_cutoff_curve = vec![0.25];
+        assert!(edge.valid());
+        assert!((edge.settings().custom_cutoff_curve[0] - 0.25).abs() < 1e-6);
     }
 }

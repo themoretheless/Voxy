@@ -853,7 +853,7 @@ impl Mixer {
     ) -> Result<(), AudioError> {
         let mut current = self.voice_filters(id).ok_or(AudioError::InvalidVoice)?;
         current.reverb_filter = settings;
-        self.set_voice_filters(id, current)
+        self.set_voice_filters(id, &current)
     }
 
     /// Current per-voice reverb filter settings, or `None` when the voice is

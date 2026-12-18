@@ -45,8 +45,9 @@ fn ui_image_sampling() -> TextureSampling {
 /// Collect every authored UI image key (and every named sprite-atlas texture
 /// key), including elements that are hidden by active state, closed dropdowns
 /// or inactive tab pages, plus every frame key of an authored image-sequence
-/// video player, by encoding registered components through the same codec
-/// registry used to load the scene.
+/// video player and the texture of an authored sprite-sheet video player, by
+/// encoding registered components through the same codec registry used to load
+/// the scene.
 fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<String>), JsValue> {
     let registry = super::project_registry()?;
     let mut images = BTreeSet::new();
@@ -65,13 +66,22 @@ fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<Str
         {
             images.insert(texture.to_owned());
         }
-        if let Some(component) = components.get(VIDEO_PLAYER_SCHEMA)
-            && let Some(frame_keys) = component
+        if let Some(component) = components.get(VIDEO_PLAYER_SCHEMA) {
+            // A sheet takes precedence over the legacy frame list: preload its
+            // atlas key and ignore any stale retained `frames` entries.
+            if let Some(texture) = component
+                .get("sheet")
+                .and_then(|sheet| sheet.get("texture"))
+                .and_then(serde_json::Value::as_str)
+            {
+                frames.insert(texture.to_owned());
+            } else if let Some(frame_keys) = component
                 .get("frames")
                 .and_then(serde_json::Value::as_array)
-        {
-            for frame in frame_keys.iter().filter_map(serde_json::Value::as_str) {
-                frames.insert(frame.to_owned());
+            {
+                for frame in frame_keys.iter().filter_map(serde_json::Value::as_str) {
+                    frames.insert(frame.to_owned());
+                }
             }
         }
     }
@@ -989,6 +999,106 @@ mod tests {
         assert!(min_uv > 0.0 && max_uv < 1.0, "{min_uv}..{max_uv}");
         snapshot.elements[0].image.as_mut().unwrap().texture.clear();
         assert!(ui_image_meshes(&snapshot, Vec2::new(100.0, 100.0)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn browser_video_preload_collects_sheet_texture_even_when_authored_image_differs()
+    -> Result<(), String> {
+        let mut scene = SceneGraph::new(3);
+        let sheet_owner = scene
+            .spawn(None, Transform::default())
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                sheet_owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                sheet_owner,
+                voxy_gameplay::UiImage {
+                    texture: "ui/authored".into(),
+                    ..Default::default()
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let sheet_video: voxy_gameplay::VideoPlayerElement =
+            serde_json::from_value(serde_json::json!({
+                "frames_per_second": 12.0,
+                "frames": ["ui/stale-frame"],
+                "sheet": {"texture": "ui/atlas", "columns": 4, "rows": 2, "frame_count": 7}
+            }))
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(sheet_owner, sheet_video)
+            .map_err(|error| error.to_string())?;
+
+        let frames_owner = scene
+            .spawn(None, Transform::default())
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                frames_owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                frames_owner,
+                voxy_gameplay::UiImage {
+                    texture: "ui/legacy-base".into(),
+                    ..Default::default()
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                frames_owner,
+                voxy_gameplay::VideoPlayerElement {
+                    frames: vec!["ui/legacy0".into(), "ui/legacy1".into()],
+                    frames_per_second: 8.0,
+                    playback_speed: 1.0,
+                    time_update_mode: voxy_gameplay::VideoTimeUpdateMode::GameTime,
+                    looping: true,
+                    autoplay: false,
+                    start_frame: 0,
+                    aspect_ratio: voxy_gameplay::VideoAspectRatio::NoScaling,
+                    source_size: None,
+                    name: None,
+                    sheet: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+
+        let (images, frames) =
+            ui_texture_keys(&scene).map_err(|_| "ui_texture_keys failed".to_owned())?;
+        assert!(images.contains("ui/authored"));
+        assert!(images.contains("ui/legacy-base"));
+        assert!(!images.contains("ui/atlas"));
+        assert!(frames.contains("ui/atlas"));
+        assert!(frames.contains("ui/legacy0"));
+        assert!(frames.contains("ui/legacy1"));
+        assert!(!frames.contains("ui/stale-frame"));
+        assert!(!frames.contains("ui/authored"));
+        assert!(!frames.contains("ui/legacy-base"));
         Ok(())
     }
 }

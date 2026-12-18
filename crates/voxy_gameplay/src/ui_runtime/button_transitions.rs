@@ -183,9 +183,11 @@ impl SceneUiRuntime {
     /// Whether the accepted snapshot still matches an authored-layout snapshot
     /// such as one from `extract_scene_ui`, ignoring runtime-mutated control
     /// state, the fill colours driven by `UiButtonTransition` and the sprite
-    /// fields driven by `UiSpriteTransition`. Hosts that compare a runtime
-    /// snapshot with an eagerly extracted layout should use this so
-    /// hover/pressed colours and sprite swaps do not invalidate input admission.
+    /// fields driven by `UiSpriteTransition`, plus the `UiImage` fields a
+    /// running video player writes (current texture, sheet cell UVs and aspect
+    /// metadata). Hosts that compare a runtime snapshot with an eagerly
+    /// extracted layout should use this so hover/pressed colours, sprite swaps
+    /// and video playback do not invalidate input admission.
     #[must_use]
     pub fn snapshot_matches_layout(&self, admitted: &SceneUiSnapshot) -> bool {
         let Some(live) = self.snapshot.as_ref() else {
@@ -212,6 +214,11 @@ impl SceneUiRuntime {
             if self.sprite_transitions.contains_key(&element.owner) {
                 element.image.clone_from(&authored.image);
             }
+            self.normalize_video_layout_image(
+                element.owner,
+                &mut element.image,
+                authored.image.as_ref(),
+            );
         }
         &normalized == admitted
     }

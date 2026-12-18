@@ -1816,6 +1816,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   normal/hover/pressed/disabled sprite swap, localization/checkpoint).
   MCP каталог 115 схем; подробности —
   [unity-parity-round-27-2026-12-18.md](unity-parity-round-27-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 28: видео —
+  `VideoPlayerElement.sheet`/`VideoSpriteSheet` (texture-atlas источник,
+  UV-ячейки, preload/checkpoint); аудио — `AudioLowPassFilter.
+  custom_cutoff_curve` (distance curve, effective cutoff, checkpoint).
+  MCP каталог 115 схем; подробности —
+  [unity-parity-round-28-2026-12-18.md](unity-parity-round-28-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

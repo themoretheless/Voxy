@@ -758,6 +758,7 @@ mod tests {
                 aspect_ratio: voxy_gameplay::VideoAspectRatio::NoScaling,
                 source_size: None,
                 name: None,
+                sheet: None,
             },
         )?;
         let mut runtime = StandaloneRuntime::start(registry, project, true)?;
@@ -826,6 +827,110 @@ mod tests {
         assert_eq!(discovered.frame, 0);
         assert_eq!(discovered.playback_speed, 2.0);
         assert_eq!(discovered.status, VideoPlaybackStatus::Playing);
+
+        // The same slot checkpoint round-trips a texture-sheet player: the
+        // clock shape is unchanged and restore re-derives the cell UVs.
+        let sheet_source = voxy_gameplay::VideoSpriteSheet {
+            texture: "v/atlas".into(),
+            columns: 2,
+            rows: 2,
+            frame_count: 4,
+        };
+        let mut sheet = runtime
+            .project
+            .loaded
+            .graph
+            .component::<VideoPlayerElement>(owner)?
+            .ok_or("missing native video descriptor")?
+            .clone();
+        sheet.frames.clear();
+        sheet.sheet = Some(sheet_source.clone());
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(owner, sheet)?;
+        runtime.video.step(&mut runtime.project.loaded.graph, 0.0)?;
+        let sheet_before = runtime
+            .video
+            .state(owner)
+            .ok_or("missing sheet video state")?;
+        let sheet_image = runtime
+            .project
+            .loaded
+            .graph
+            .component::<UiImage>(owner)?
+            .ok_or("missing sheet image")?
+            .clone();
+        let sheet_uv = sheet_source
+            .frame_uv(sheet_before.frame)
+            .ok_or("missing sheet frame uv")?;
+        assert_eq!(sheet_image.texture, "v/atlas");
+        assert_eq!([sheet_image.uv_min, sheet_image.uv_max], sheet_uv);
+
+        let sheet_bytes = runtime.save_bytes()?;
+        let sheet_slot = serde_json::to_value(Slot::decode(&sheet_bytes)?)?;
+        assert_eq!(
+            sheet_slot["video"]["entries"][0]["frames_len"].as_u64(),
+            Some(4)
+        );
+        let mut sheet_reloaded = runtime.reloaded_slot_bytes(&sheet_bytes)?;
+        let sheet_restored_owner = sheet_reloaded
+            .project
+            .loaded
+            .resolve(&id)
+            .ok_or("missing restored sheet owner")?;
+        let sheet_restored = sheet_reloaded
+            .video
+            .state(sheet_restored_owner)
+            .ok_or("missing restored sheet state")?;
+        assert_eq!(sheet_restored.frame, sheet_before.frame);
+        assert_eq!(
+            sheet_restored.elapsed.to_bits(),
+            sheet_before.elapsed.to_bits()
+        );
+        let sheet_restored_image = sheet_reloaded
+            .project
+            .loaded
+            .graph
+            .component::<UiImage>(sheet_restored_owner)?
+            .ok_or("missing restored sheet image")?
+            .clone();
+        assert_eq!(sheet_restored_image.texture, "v/atlas");
+        assert_eq!(
+            [sheet_restored_image.uv_min, sheet_restored_image.uv_max],
+            sheet_uv
+        );
+
+        for dt in [0.05, 0.11, 0.23] {
+            runtime.video.step(&mut runtime.project.loaded.graph, dt)?;
+            sheet_reloaded
+                .video
+                .step(&mut sheet_reloaded.project.loaded.graph, dt)?;
+            let a = runtime.video.state(owner).ok_or("missing sheet state")?;
+            let b = sheet_reloaded
+                .video
+                .state(sheet_restored_owner)
+                .ok_or("missing restored sheet state")?;
+            assert_eq!(a.frame, b.frame);
+            assert_eq!(a.elapsed.to_bits(), b.elapsed.to_bits());
+            let ai = runtime
+                .project
+                .loaded
+                .graph
+                .component::<UiImage>(owner)?
+                .ok_or("missing sheet image")?;
+            let bi = sheet_reloaded
+                .project
+                .loaded
+                .graph
+                .component::<UiImage>(sheet_restored_owner)?
+                .ok_or("missing restored sheet image")?;
+            assert_eq!(ai.texture, bi.texture);
+            assert_eq!(ai.uv_min, bi.uv_min);
+            assert_eq!(ai.uv_max, bi.uv_max);
+        }
+        assert_eq!(runtime.save_bytes()?, sheet_reloaded.save_bytes()?);
         Ok(())
     }
 }

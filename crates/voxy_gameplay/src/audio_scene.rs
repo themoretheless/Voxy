@@ -126,8 +126,8 @@ pub use external_cache::{
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache,
 };
 pub use filters::{
-    AudioChorusFilter, AudioDistortionFilter, AudioEchoFilter, AudioHighPassFilter,
-    AudioLowPassFilter, AudioReverbFilter,
+    AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS, AudioChorusFilter, AudioDistortionFilter,
+    AudioEchoFilter, AudioHighPassFilter, AudioLowPassFilter, AudioReverbFilter,
 };
 pub use mixer::{
     AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_GROUPS, AUDIO_MIXER_MAX_NAME_LEN,
@@ -448,7 +448,9 @@ pub struct AudioSourceSnapshot {
     /// before the spatial propagation chain in the fixed order distortion →
     /// low-pass → high-pass → chorus → echo → per-voice reverb filter. Default
     /// (all `None`) is the exact legacy bypass for sources without filter
-    /// components.
+    /// components. A non-empty low-pass `custom_cutoff_curve` travels here as
+    /// authored anchors with `applied_cutoff_hz: None`; the runtime resolves
+    /// the distance-dependent cutoff on every synchronize.
     pub filters: AudioFilterSettings,
     /// Ordered playback asset keys. Legacy sources without a container carry
     /// exactly `[descriptor.asset]`; a same-owner
@@ -4602,6 +4604,7 @@ mod tests {
         let low_pass = AudioLowPassFilter {
             cutoff_hz: 1_200.0,
             resonance: 2.0,
+            ..AudioLowPassFilter::default()
         };
         let high_pass = AudioHighPassFilter {
             cutoff_hz: 200.0,
@@ -4625,13 +4628,13 @@ mod tests {
             spread_degrees: 60.0,
             ..Default::default()
         };
-        scene.insert_component(source, low_pass).unwrap();
+        scene.insert_component(source, low_pass.clone()).unwrap();
         scene.insert_component(source, high_pass).unwrap();
         scene.insert_component(source, distortion).unwrap();
         scene.insert_component(source, echo).unwrap();
         scene.insert_component(source, chorus).unwrap();
         let snapshot = extract_scene_audio(&scene, 1).unwrap();
-        let filters = snapshot.sources[0].filters;
+        let filters = snapshot.sources[0].filters.clone();
         assert_eq!(filters.low_pass, Some(low_pass.settings()));
         assert_eq!(filters.high_pass, Some(high_pass.settings()));
         assert_eq!(filters.distortion, Some(distortion.settings()));
@@ -4679,6 +4682,7 @@ mod tests {
                 AudioLowPassFilter {
                     cutoff_hz: f32::NAN,
                     resonance: 1.0,
+                    ..AudioLowPassFilter::default()
                 },
             )
             .unwrap();
@@ -4795,6 +4799,62 @@ mod tests {
     }
 
     #[test]
+    fn lowpass_curve_extracts_and_rejects_invalid_descriptors() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(source, audio_source(true)).unwrap();
+        let filter = AudioLowPassFilter {
+            cutoff_hz: 1_000.0,
+            resonance: 2.0,
+            custom_cutoff_curve: vec![1.0, 0.6, 0.2],
+        };
+        scene.insert_component(source, filter.clone()).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let low_pass = snapshot.sources[0].filters.low_pass.as_ref().unwrap();
+        assert_eq!(low_pass, &filter.settings());
+        assert_eq!(low_pass.custom_cutoff_curve, vec![1.0, 0.6, 0.2]);
+        assert_eq!(low_pass.applied_cutoff_hz, None);
+
+        for bad in [
+            AudioLowPassFilter {
+                custom_cutoff_curve: vec![-0.01],
+                ..filter.clone()
+            },
+            AudioLowPassFilter {
+                custom_cutoff_curve: vec![1.01],
+                ..filter.clone()
+            },
+            AudioLowPassFilter {
+                custom_cutoff_curve: vec![f32::NAN],
+                ..filter.clone()
+            },
+            AudioLowPassFilter {
+                custom_cutoff_curve: vec![f32::INFINITY],
+                ..filter.clone()
+            },
+            AudioLowPassFilter {
+                custom_cutoff_curve: vec![0.5; AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS + 1],
+                ..filter.clone()
+            },
+        ] {
+            *scene
+                .component_mut::<AudioLowPassFilter>(source)
+                .unwrap()
+                .unwrap() = bad;
+            let error = extract_scene_audio(&scene, 1).unwrap_err();
+            assert!(
+                error.to_string().contains("game.audio-lowpass.v1"),
+                "{error}"
+            );
+            assert!(crate::validate_game_descriptors(&scene, 4).is_err());
+        }
+    }
+
+    #[test]
     fn reverb_filter_component_extracts_validates_and_rejects_orphans() {
         let mut scene = SceneGraph::new(3);
         let listener = scene.spawn(None, Transform::default()).unwrap();
@@ -4820,7 +4880,7 @@ mod tests {
         };
         scene.insert_component(source, reverb).unwrap();
         let snapshot = extract_scene_audio(&scene, 1).unwrap();
-        let filters = snapshot.sources[0].filters;
+        let filters = snapshot.sources[0].filters.clone();
         assert_eq!(filters.reverb_filter, Some(reverb.settings()));
         assert!(!filters.is_bypass());
 
