@@ -101,4 +101,11 @@ MCP-каталог остаётся **111** (новых authored-схем нет
 
 - Temp worktrees: gameplay 1354/1361, editor ui 104, native 113, web 32,
   audio 226.
-- Полный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7462 passed, 0 failed,
+  433 ignored**. Под line budget вынесены `ui_scene/text_input.rs`; web
+  `project_game.rs` ужат до 1500. Legacy audio checkpoints без optional clip
+  остаются restorable (missing clip допускается для voice-less source;
+  editor archive accounting учитывает только реально использованные PCM).
