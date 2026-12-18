@@ -358,7 +358,7 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.nav-agent.v1",
             "navigation",
-            "Unity NavMeshAgent-like movement profile for a CharacterBody + NpcDestination follower: acceleration-limited speed, stopping distance, auto braking, deterministic avoidance and facing.",
+            "Unity NavMeshAgent-like movement profile for a CharacterBody + NpcDestination follower: acceleration-limited speed, stopping distance, auto braking, facing, and deterministic avoidance (positional legacy or sampled velocity-obstacle with avoidance_time_horizon 0.5..10 s, avoidance_strength 0..1, neighbor_distance 0.5..32 m).",
             &NavAgentElement::default(),
         ),
         entry(
@@ -394,7 +394,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), priority, bypass-filters, optional mixer_group routing, and per-source reverb send (0..1, default 1 = full legacy send).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass-filters, optional mixer_group routing, and per-source reverb send (0..1, default 1 = full legacy send).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -551,7 +551,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 108);
+        assert_eq!(schemas.len(), 109);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

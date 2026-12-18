@@ -72,20 +72,21 @@ pub use audio_scene::{
     AUDIO_SOURCE_DOPPLER_LEVEL_MAX, AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX,
     AUDIO_SOURCE_PAN_STEREO_MIN, AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN,
     AUDIO_SOURCE_PRIORITY_DEFAULT, AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_SPATIAL_BLEND_MAX,
-    AUDIO_SOURCE_SPATIAL_BLEND_MIN, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter,
-    AudioEchoFilter, AudioHighPassFilter, AudioListener, AudioListenerSnapshot, AudioLowPassFilter,
-    AudioMixerGroupElement, AudioMixerGroupSnapshot, AudioMixerSnapshotDefinition,
-    AudioMixerSnapshotElement, AudioMixerSnapshotSelection, AudioMixerSnapshotSelector,
-    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb,
-    AudioReverbFilter, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
-    EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, PinnaCue,
-    SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
-    VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s,
-    compute_doppler_pitch_shift, extract_scene_audio, extract_scene_audio_with_voxel_world,
-    extract_scene_audio_with_voxel_world_cached, head_shadow_strength_for_azimuth,
-    inverse_distance_windowed_attenuation, source_azimuth_radians, source_head_shadow_strength,
-    source_itd_seconds, source_pinna_cue, source_pinna_cutoff_hz, valid_container_asset_key,
-    voxel_snapshot_cache_stats, voxel_world_occlusion_gain,
+    AUDIO_SOURCE_SPATIAL_BLEND_MIN, AUDIO_SOURCE_SPREAD_MAX, AUDIO_SOURCE_SPREAD_MIN, AudioBus,
+    AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter, AudioHighPassFilter,
+    AudioListener, AudioListenerSnapshot, AudioLowPassFilter, AudioMixerGroupElement,
+    AudioMixerGroupSnapshot, AudioMixerSnapshotDefinition, AudioMixerSnapshotElement,
+    AudioMixerSnapshotSelection, AudioMixerSnapshotSelector, AudioRandomContainerElement,
+    AudioRandomPlaybackMode, AudioRange, AudioReverb, AudioReverbFilter, AudioRolloffMode,
+    AudioSource, AudioSourceSnapshot, EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats,
+    ExternalVoxelOcclusionCache, PinnaCue, SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL,
+    VOXEL_OCCLUSION_MAX_STEPS, VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats,
+    atmospheric_speed_of_sound_m_s, compute_doppler_pitch_shift, extract_scene_audio,
+    extract_scene_audio_with_voxel_world, extract_scene_audio_with_voxel_world_cached,
+    head_shadow_strength_for_azimuth, inverse_distance_windowed_attenuation,
+    source_azimuth_radians, source_head_shadow_strength, source_itd_seconds, source_pinna_cue,
+    source_pinna_cutoff_hz, valid_container_asset_key, voxel_snapshot_cache_stats,
+    voxel_world_occlusion_gain,
 };
 pub use behaviors::{
     AngularMotion, AngularMotionBatch, AngularMotionCheckpoint, GameplayFixedError,
@@ -154,14 +155,18 @@ pub use liquid_runtime::{
 };
 pub use liquid_source::{LiquidPulse, LiquidSource};
 pub use navigation::{
-    DEFAULT_NAV_AREA_COST, GridPathQuery, MAX_DYNAMIC_ROUTES, MAX_NAV_AGENT_ACCELERATION,
-    MAX_NAV_AGENT_ANGULAR_SPEED, MAX_NAV_AGENT_AVOIDANCE_PRIORITY, MAX_NAV_AGENT_AVOIDANCE_RADIUS,
-    MAX_NAV_AGENT_SPEED, MAX_NAV_AGENT_STOPPING_DISTANCE, MAX_NAV_AGENTS, MAX_NAV_AREA_COST,
-    MAX_NAV_AREAS, MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN,
-    MAX_NAV_GROUP_RADIUS, MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MAX_NAV_OBSTACLE_EXTENT,
-    MAX_NAV_OBSTACLES, MAX_NAV_QUERY_EXPANSIONS, MIN_NAV_AGENT_AVOIDANCE_RADIUS,
-    MIN_NAV_AGENT_SPEED, MIN_NAV_AREA_COST, MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES,
-    NavAgentElement, NavAreaElement, NavBoundsElement, NavClosestEdge, NavGroupElement,
+    DEFAULT_NAV_AGENT_AVOIDANCE_STRENGTH, DEFAULT_NAV_AGENT_AVOIDANCE_TIME_HORIZON,
+    DEFAULT_NAV_AGENT_NEIGHBOR_DISTANCE, DEFAULT_NAV_AREA_COST, GridPathQuery, MAX_DYNAMIC_ROUTES,
+    MAX_NAV_AGENT_ACCELERATION, MAX_NAV_AGENT_ANGULAR_SPEED, MAX_NAV_AGENT_AVOIDANCE_PRIORITY,
+    MAX_NAV_AGENT_AVOIDANCE_RADIUS, MAX_NAV_AGENT_AVOIDANCE_STRENGTH,
+    MAX_NAV_AGENT_AVOIDANCE_TIME_HORIZON, MAX_NAV_AGENT_NEIGHBOR_DISTANCE, MAX_NAV_AGENT_SPEED,
+    MAX_NAV_AGENT_STOPPING_DISTANCE, MAX_NAV_AGENTS, MAX_NAV_AREA_COST, MAX_NAV_AREAS,
+    MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN, MAX_NAV_GROUP_RADIUS,
+    MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES,
+    MAX_NAV_QUERY_EXPANSIONS, MIN_NAV_AGENT_AVOIDANCE_RADIUS, MIN_NAV_AGENT_AVOIDANCE_STRENGTH,
+    MIN_NAV_AGENT_AVOIDANCE_TIME_HORIZON, MIN_NAV_AGENT_NEIGHBOR_DISTANCE, MIN_NAV_AGENT_SPEED,
+    MIN_NAV_AREA_COST, MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES, NavAgentElement,
+    NavAreaElement, NavAvoidanceMode, NavBoundsElement, NavClosestEdge, NavGroupElement,
     NavLinkElement, NavMeshLinkElement, NavObstacleElement, NavPathQuery, NavPathStatus,
     NavPolygonElement, NavRaycastHit, NavSample, NavigationFingerprint, NavigationFollower,
     NavigationRefresh, NavigationRefreshState, NavigationRouteUpdate, NavigationRuntime,
@@ -261,8 +266,9 @@ pub use ui_scene::{
     MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_PATCHES, MAX_UI_IMAGE_SOURCE_DIMENSION,
     MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE, MAX_UI_SPRITE_NAME_BYTES,
     MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES, MIN_UI_IMAGE_TILE, SceneUiLocalizedExtras,
-    SceneUiSnapshot, UI_IMAGE_SCHEMA, UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA, UiAccessibility,
-    UiAccessibilityNode, UiCanvasGroup, UiControl, UiControlKind, UiDropdown, UiDropdownOption,
+    SceneUiSnapshot, UI_BUTTON_TRANSITION_SCHEMA, UI_IMAGE_SCHEMA, UI_SPRITE_IMAGE_SCHEMA,
+    UI_SPRITE_SCHEMA, UiAccessibility, UiAccessibilityNode, UiButtonTransition,
+    UiButtonVisualState, UiCanvasGroup, UiControl, UiControlKind, UiDropdown, UiDropdownOption,
     UiElement, UiElementSnapshot, UiImage, UiImageFillMethod, UiImageMode, UiImagePatch, UiRole,
     UiScroll, UiSpriteElement, UiSpriteImage, UiTabPage, UiText, UiTextAlign, UiTextAlignment,
     UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView, append_focus_ring,
@@ -548,6 +554,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<LocalizationAssetTable>("game.localization-asset-table.v1")?;
     registry.register::<LocalizationLocale>("game.localization-locale.v1")?;
     registry.register::<UiLocalizedText>("game.ui-localized-text.v1")?;
+    registry.register::<UiButtonTransition>(UI_BUTTON_TRANSITION_SCHEMA)?;
     registry.register::<UiLocalizedImage>("game.ui-localized-image.v1")?;
     registry.register::<UiLocalizedFont>("game.ui-localized-font.v1")?;
     registry.register::<UiLocalizedTooltip>("game.ui-localized-tooltip.v1")?;

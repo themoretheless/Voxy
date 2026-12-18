@@ -46,19 +46,29 @@
 //! - `auto_repath` is retained for Unity parity as metadata only: routes are
 //!   planned and refreshed by the caller (for example
 //!   [`NavigationRuntime`](super::NavigationRuntime)), not by the follower.
-//! - `avoidance_radius` and `avoidance_priority` drive deterministic local
-//!   separation between [`NavAgentElement`] followers in the same
-//!   [`step_navigation_followers`](super::step_navigation_followers) slice.
-//!   See [`separation_displacements`] for the exact rule. `avoidance_radius`
-//!   is a runtime separation radius only: it does not inflate sampled grid
-//!   cells (use `NavGroupElement::radius` for planning) or change route costs.
+//! - `avoidance_mode` selects `positional` (default; legacy per-tick pairwise
+//!   separation, see [`separation_displacements`]) or `velocity_obstacle`
+//!   (sampled ORCA/RVO-like velocity planning; see [`NavAvoidanceMode`] and
+//!   `voxy_navigation::avoidance`). `avoidance_time_horizon` (0.5..=10 s,
+//!   default 2), `avoidance_strength` (0..=1, default 1) and
+//!   `neighbor_distance` (0.5..=32 m, default 4) configure the velocity
+//!   planner and are ignored by `positional`. `avoidance_radius` and
+//!   `avoidance_priority` drive both modes; `avoidance_radius` is a runtime
+//!   separation radius only (no grid inflation or route-cost change).
 //!
-//! Avoidance is a bounded per-tick positional separation, not full ORCA/RVO
-//! velocity planning: it uses only the current tick's predicted positions (no
-//! time-horizon velocity prediction), ignores non-follower characters and
-//! legacy followers, and relies on the normal character sweep for static
-//! geometry. Dense crowds can still stall or remain slightly overlapped because
-//! every displacement is capped to the agent's `speed * dt` travel budget.
+//! Velocity avoidance is a bounded one-tick local planner: the preferred
+//! velocity comes from the acceleration/stopping/auto-braking aware waypoint
+//! plan, up to 31 planar candidates no faster than it are scored for
+//! time-to-collision within the horizon against neighbours at their last
+//! accepted velocity. Smaller `avoidance_priority` numbers have higher
+//! priority and are never yielded to; equal priorities use `followers` slice
+//! order as a tie-break (the earlier follower holds its course). The chosen
+//! velocity is integrated through the normal character fixed step and facing.
+//! Walls are not modelled beyond waypoints and non-follower characters are
+//! ignored. Positional avoidance keeps the legacy separation between predicted
+//! tick centres (summed in slice order and capped to `speed * dt`); when modes
+//! are mixed, positional followers keep that correction while velocity-obstacle
+//! followers ignore it. Dense equal-priority crowds can still stall.
 //!
 //! Movement parameters do not change route cost, so they are intentionally
 //! absent from [`NavigationFingerprint`](super::NavigationFingerprint):
@@ -68,6 +78,13 @@
 //! [`validate_navigation_metadata`](super::validate_navigation_metadata),
 //! which also checks the same-owner requirement for active components.
 
+use super::velocity_avoidance::{
+    DEFAULT_NAV_AGENT_AVOIDANCE_STRENGTH, DEFAULT_NAV_AGENT_AVOIDANCE_TIME_HORIZON,
+    DEFAULT_NAV_AGENT_NEIGHBOR_DISTANCE, MAX_NAV_AGENT_AVOIDANCE_STRENGTH,
+    MAX_NAV_AGENT_AVOIDANCE_TIME_HORIZON, MAX_NAV_AGENT_NEIGHBOR_DISTANCE,
+    MIN_NAV_AGENT_AVOIDANCE_STRENGTH, MIN_NAV_AGENT_AVOIDANCE_TIME_HORIZON,
+    MIN_NAV_AGENT_NEIGHBOR_DISTANCE, NavAvoidanceMode,
+};
 use super::{NpcDestination, SceneNavigationError};
 use crate::{CharacterBody, PhysicsError};
 use glam::{DQuat, DVec2, DVec3};
@@ -128,6 +145,25 @@ pub struct NavAgentElement {
     /// Avoidance radius in metres (`0.1..=20`, default 0.5). Two agents
     /// separate once their planar centres are within the sum of their radii.
     pub avoidance_radius: f32,
+    /// Local avoidance algorithm (`default positional`).
+    ///
+    /// `positional` keeps the legacy per-tick separation; `velocity_obstacle`
+    /// enables sampled velocity-obstacle planning using the three fields
+    /// below.
+    pub avoidance_mode: NavAvoidanceMode,
+    /// Velocity-obstacle look-ahead in seconds (`0.5..=10`, default 2).
+    ///
+    /// Ignored by positional avoidance. Zero is rejected by [`Self::valid`].
+    pub avoidance_time_horizon: f32,
+    /// Velocity-obstacle blend in `0..=1` (default 1).
+    ///
+    /// `0` disables velocity-obstacle avoidance (the preferred velocity is
+    /// kept); `1` fully applies the selected collision-avoiding velocity.
+    /// Ignored by positional avoidance.
+    pub avoidance_strength: f32,
+    /// Velocity-obstacle neighbour search radius in metres (`0.5..=32`,
+    /// default 4). Ignored by positional avoidance.
+    pub neighbor_distance: f32,
 }
 
 impl Default for NavAgentElement {
@@ -141,6 +177,10 @@ impl Default for NavAgentElement {
             auto_repath: true,
             avoidance_priority: 50,
             avoidance_radius: 0.5,
+            avoidance_mode: NavAvoidanceMode::Positional,
+            avoidance_time_horizon: DEFAULT_NAV_AGENT_AVOIDANCE_TIME_HORIZON,
+            avoidance_strength: DEFAULT_NAV_AGENT_AVOIDANCE_STRENGTH,
+            neighbor_distance: DEFAULT_NAV_AGENT_NEIGHBOR_DISTANCE,
         }
     }
 }
@@ -161,6 +201,15 @@ impl NavAgentElement {
             && self.avoidance_radius.is_finite()
             && (MIN_NAV_AGENT_AVOIDANCE_RADIUS..=MAX_NAV_AGENT_AVOIDANCE_RADIUS)
                 .contains(&self.avoidance_radius)
+            && self.avoidance_time_horizon.is_finite()
+            && (MIN_NAV_AGENT_AVOIDANCE_TIME_HORIZON..=MAX_NAV_AGENT_AVOIDANCE_TIME_HORIZON)
+                .contains(&self.avoidance_time_horizon)
+            && self.avoidance_strength.is_finite()
+            && (MIN_NAV_AGENT_AVOIDANCE_STRENGTH..=MAX_NAV_AGENT_AVOIDANCE_STRENGTH)
+                .contains(&self.avoidance_strength)
+            && self.neighbor_distance.is_finite()
+            && (MIN_NAV_AGENT_NEIGHBOR_DISTANCE..=MAX_NAV_AGENT_NEIGHBOR_DISTANCE)
+                .contains(&self.neighbor_distance)
     }
 }
 
@@ -641,7 +690,11 @@ mod tests {
                 "auto_braking": true,
                 "auto_repath": true,
                 "avoidance_priority": 50,
-                "avoidance_radius": 0.5
+                "avoidance_radius": 0.5,
+                "avoidance_mode": "positional",
+                "avoidance_time_horizon": 2.0,
+                "avoidance_strength": 1.0,
+                "neighbor_distance": 4.0
             })
         );
         let partial: NavAgentElement = serde_json::from_value(serde_json::json!({

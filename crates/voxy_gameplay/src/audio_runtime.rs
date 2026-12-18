@@ -177,10 +177,21 @@
 //! extraction occlusion/pinna gating (both use the effective weight).
 //! `doppler_level` (0..=1, default 1) scales the derived acoustic factor as
 //! `1 + level * spatial_weight * (raw - 1)`: `0` disables Doppler (multiplier
-//! `1.0`) and `1` keeps the raw factor bit-exactly. All three fields travel in
-//! the existing `descriptor` checkpoint JSON (serde defaults on old wires);
-//! saved ITD/head-shadow/pinna/Doppler state is validated against the
-//! effective blend weight and Doppler level on restore.
+//! `1.0`) and `1` keeps the raw factor bit-exactly. These three fields travel
+//! in the existing `descriptor` checkpoint JSON (serde defaults on old wires).
+//! `spread` (0..=360 degrees, default 0) is the Unity-style stereo spread: it
+//! power-averages the equal-power azimuthal gain pair over virtual azimuths
+//! spanning `azimuth ± spread / 2` (effective lateral pan
+//! `p · sinc(spread / 2)` in radians), widening the image monotonically from
+//! the exact legacy point source at `0` to the equal-level diffuse pair at
+//! `360`. Spread is applied to the full-3D gains before the `spatial_blend`
+//! interpolation and before `pan_stereo`, is ignored on the 2D route, and
+//! composes with rolloff, cone, occlusion and elevation ILD; ITD, head-shadow,
+//! pinna cues and Doppler remain those of the actual source azimuth. The four
+//! fields travel in the existing `descriptor` checkpoint JSON (serde
+//! defaults on old wires: `0.0`, `None`, `0.0`, `1.0`); saved
+//! ITD/head-shadow/pinna/Doppler state is validated against the effective
+//! blend weight and Doppler level on restore.
 //!
 //! `game.audio-random-container.v1` playback lives in
 //! `audio_runtime/variants.rs`: a container source keeps its ordered resolved
@@ -190,7 +201,10 @@
 //! `container` state. Legacy sources without a container keep the original
 //! single-asset path bit-for-bit (`variants: None`).
 use crate::GameplayError;
-use crate::audio_scene::{AudioRange, AudioRolloffMode, validate_snapshot_mixer};
+use crate::audio_scene::{
+    AUDIO_SOURCE_SPREAD_MAX, AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode,
+    validate_snapshot_mixer,
+};
 use crate::{
     AudioCone, AudioListenerSnapshot, AudioSource, PinnaCue, SceneAudioSnapshot,
     compute_doppler_pitch_shift,
@@ -510,6 +524,7 @@ impl SceneAudioRuntime {
                     spatial: d.spatial,
                     spatial_blend: d.spatial_blend,
                     pan_stereo: d.pan_stereo,
+                    spread: d.spread,
                     near: d.near,
                     far: d.far,
                     rolloff_mode: d.rolloff_mode,
@@ -6850,6 +6865,379 @@ mod tests {
         assert_eq!(runtime.source_voice_id(owner), Some(voice));
         assert_eq!(runtime.source_time(owner), Some(advanced));
         assert_eq!(runtime.source_pan_stereo(owner), Some(1.0));
+    }
+
+    fn scalar_render(
+        position: Vec3,
+        configure: impl FnOnce(&mut AudioSource),
+        clip: &Clip,
+        frames: usize,
+    ) -> (Vec<[f32; 2]>, SceneAudioRuntime, NodeId) {
+        let (_, mut runtime, owner) = scalar_fixture(position, configure, clip.clone());
+        let mut out = vec![[0.0; 2]; frames];
+        runtime.render(&mut out);
+        (out, runtime, owner)
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers spread gain widening, power, diffuse endpoint, and spatial_blend/pan/cone/occlusion composition"
+    )]
+    fn spread_widens_stereo_image_and_composes_with_spatial_blend_pan_and_cone() {
+        let position = Vec3::new(5.0, 0.0, -5.0);
+        let clip = Clip::new(48_000, vec![[0.5, 0.5]; 48_000]).unwrap();
+        let base_gains =
+            voxy_audio::spatial_gains([0.0; 3], [1.0, 0.0, 0.0], position.to_array(), 8.0, 20.0)
+                .unwrap();
+        assert!(base_gains[0] < base_gains[1]);
+
+        // Default (serde/descriptor default) spread is 0 and stays bit-identical
+        // to the explicit legacy point-source route.
+        let (default_out, _, _) =
+            scalar_render(position, |descriptor| descriptor.near = 8.0, &clip, 1024);
+        let (zero_out, zero_runtime, zero_owner) = scalar_render(
+            position,
+            |descriptor| {
+                descriptor.near = 8.0;
+                descriptor.spread = 0.0;
+            },
+            &clip,
+            1024,
+        );
+        assert_eq!(sample_bits(&default_out), sample_bits(&zero_out));
+        for channel in 0..2 {
+            let expected = 0.5 * base_gains[channel];
+            assert!(
+                (zero_out[1023][channel] - expected).abs() < 1e-4,
+                "spread 0 channel {channel}: {:?} expected {expected}",
+                zero_out[1023]
+            );
+        }
+        let reference_itd = zero_runtime.source_itd(zero_owner);
+        let reference_shadow = zero_runtime.source_head_shadow(zero_owner);
+        let reference_cue = zero_runtime.source_pinna_cue(zero_owner);
+        let reference_lowpass = zero_runtime.source_lowpass(zero_owner);
+
+        let spreads = [0.0_f32, 90.0, 180.0, 270.0, 360.0];
+        let mut widths = Vec::new();
+        let mut powers = Vec::new();
+        for spread in spreads {
+            let (out, runtime, owner) = scalar_render(
+                position,
+                |descriptor| {
+                    descriptor.near = 8.0;
+                    descriptor.spread = spread;
+                },
+                &clip,
+                1024,
+            );
+            let steady = out[1023];
+            let expected = spread_spatial_gains(base_gains, spread);
+            for channel in 0..2 {
+                assert!(
+                    (steady[channel] - 0.5 * expected[channel]).abs() < 2e-4,
+                    "spread {spread} channel {channel}: {steady:?} expected {:?}",
+                    expected.map(|gain| 0.5 * gain)
+                );
+            }
+            let power = steady[0] * steady[0] + steady[1] * steady[1];
+            let width = (steady[1] - steady[0]).abs() / (steady[0] + steady[1]);
+            widths.push(width);
+            powers.push(power);
+            if spread != 0.0 {
+                assert_eq!(runtime.source_itd(owner), reference_itd, "spread {spread}");
+                assert_eq!(
+                    runtime.source_head_shadow(owner),
+                    reference_shadow,
+                    "spread {spread}"
+                );
+                assert_eq!(
+                    runtime.source_pinna_cue(owner),
+                    reference_cue,
+                    "spread {spread}"
+                );
+                assert_eq!(
+                    runtime.source_lowpass(owner),
+                    reference_lowpass,
+                    "spread {spread}"
+                );
+            }
+        }
+        for pair in widths.windows(2) {
+            assert!(pair[1] < pair[0], "width did not decrease: {widths:?}");
+        }
+        assert!(widths[0] > 0.4, "{widths:?}");
+        assert!(
+            widths[widths.len() - 1] < 1e-4,
+            "360 not diffuse: {widths:?}"
+        );
+        for power in &powers {
+            assert!(
+                (power - powers[0]).abs() < 1e-4,
+                "spread changed total power: {powers:?}"
+            );
+        }
+
+        // `spatial_blend: Some(0.0)` is the 2D route and ignores spread exactly.
+        let (blend_zero_out, _, _) = scalar_render(
+            position,
+            |descriptor| {
+                descriptor.near = 8.0;
+                descriptor.spatial_blend = Some(0.0);
+                descriptor.spread = 0.0;
+            },
+            &clip,
+            1024,
+        );
+        let (blend_zero_wide_out, _, _) = scalar_render(
+            position,
+            |descriptor| {
+                descriptor.near = 8.0;
+                descriptor.spatial_blend = Some(0.0);
+                descriptor.spread = 360.0;
+            },
+            &clip,
+            1024,
+        );
+        assert_eq!(
+            sample_bits(&blend_zero_out),
+            sample_bits(&blend_zero_wide_out)
+        );
+        // Partial blend: spread applies to the full-3D gains before the 3D/2D
+        // interpolation (`1 - w + w * gain`).
+        let weight = 0.5_f32;
+        for spread in [0.0_f32, 180.0, 360.0] {
+            let (out, _, _) = scalar_render(
+                position,
+                |descriptor| {
+                    descriptor.near = 8.0;
+                    descriptor.spatial_blend = Some(weight);
+                    descriptor.spread = spread;
+                },
+                &clip,
+                1024,
+            );
+            let widened = spread_spatial_gains(base_gains, spread);
+            for channel in 0..2 {
+                let expected = 0.5 * (1.0 - weight + weight * widened[channel]);
+                assert!(
+                    (out[1023][channel] - expected).abs() < 2e-4,
+                    "blend spread {spread} channel {channel}: {:?} expected {expected}",
+                    out[1023]
+                );
+            }
+        }
+        // A non-spatial source stays on the legacy 2D route for any spread.
+        let (spatial_false_zero, _, _) = scalar_render(
+            position,
+            |descriptor| {
+                descriptor.spatial = false;
+                descriptor.spread = 0.0;
+            },
+            &clip,
+            1024,
+        );
+        let (spatial_false_wide, _, _) = scalar_render(
+            position,
+            |descriptor| {
+                descriptor.spatial = false;
+                descriptor.spread = 360.0;
+            },
+            &clip,
+            1024,
+        );
+        assert_eq!(
+            sample_bits(&spatial_false_zero),
+            sample_bits(&spatial_false_wide)
+        );
+
+        // `pan_stereo` stays a final balance applied after the widened pair.
+        for (spread, pan) in [(360.0_f32, 0.5_f32), (180.0, -0.25)] {
+            let (out, _, _) = scalar_render(
+                position,
+                |descriptor| {
+                    descriptor.near = 8.0;
+                    descriptor.spread = spread;
+                    descriptor.pan_stereo = pan;
+                },
+                &clip,
+                1024,
+            );
+            let expected = pan_channel_gains(spread_spatial_gains(base_gains, spread), pan);
+            for channel in 0..2 {
+                assert!(
+                    (out[1023][channel] - 0.5 * expected[channel]).abs() < 2e-4,
+                    "pan {pan} spread {spread} channel {channel}: {:?} expected {:?}",
+                    out[1023],
+                    expected.map(|gain| 0.5 * gain)
+                );
+            }
+        }
+        let (diffuse_pan, _, _) = scalar_render(
+            position,
+            |descriptor| {
+                descriptor.near = 8.0;
+                descriptor.spread = 360.0;
+                descriptor.pan_stereo = 0.5;
+            },
+            &clip,
+            1024,
+        );
+        assert!(
+            (diffuse_pan[1023][1] - 2.0 * diffuse_pan[1023][0]).abs() < 2e-4,
+            "{:?}",
+            diffuse_pan[1023]
+        );
+
+        // Cone gain scales the spread-widened pair uniformly.
+        let (mut scene, mut runtime, owner) = scalar_fixture(
+            position,
+            |descriptor| {
+                descriptor.near = 8.0;
+                descriptor.spread = 180.0;
+            },
+            clip.clone(),
+        );
+        let cone = AudioCone {
+            inner_cone_degrees: 10.0,
+            outer_cone_degrees: 60.0,
+            outer_gain: 0.25,
+        };
+        scene.insert_component(owner, cone).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let cone_gain = runtime.source_cone_gain(owner).unwrap();
+        assert!((cone_gain - 0.25).abs() < 1e-6, "{cone_gain}");
+        let mut cone_out = vec![[0.0; 2]; 1024];
+        runtime.render(&mut cone_out);
+        let expected = spread_spatial_gains(base_gains, 180.0);
+        for channel in 0..2 {
+            let expected = 0.5 * cone_gain * expected[channel];
+            assert!(
+                (cone_out[1023][channel] - expected).abs() < 2e-4,
+                "cone channel {channel}: {:?} expected {expected}",
+                cone_out[1023]
+            );
+        }
+
+        // Occlusion gain scales the same pair uniformly (the snapshot value is
+        // injected directly so the composition does not depend on collider
+        // geometry details already covered by extraction tests).
+        let (occlusion_scene, mut occluded, occluded_owner) = scalar_fixture(
+            position,
+            |descriptor| {
+                descriptor.near = 8.0;
+                descriptor.spread = 180.0;
+            },
+            clip.clone(),
+        );
+        let mut occluded_snapshot = extract_scene_audio(&occlusion_scene, 1).unwrap();
+        assert_eq!(occluded_snapshot.sources[0].owner, occluded_owner);
+        occluded_snapshot.sources[0].occlusion_gain = 0.5;
+        occluded
+            .synchronize(&occluded_snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(occluded.source_occlusion(occluded_owner), Some(0.5));
+        let mut occluded_out = vec![[0.0; 2]; 1024];
+        occluded.render(&mut occluded_out);
+        let spread_gains = spread_spatial_gains(base_gains, 180.0);
+        for channel in 0..2 {
+            let expected = 0.5 * 0.5 * spread_gains[channel];
+            assert!(
+                (occluded_out[1023][channel] - expected).abs() < 2e-4,
+                "occlusion channel {channel}: {:?} expected {expected}",
+                occluded_out[1023]
+            );
+        }
+    }
+
+    #[test]
+    fn spread_sync_and_setter_apply_without_restart_and_validate() {
+        let position = Vec3::new(5.0, 0.0, -5.0);
+        let clip = Clip::new(48_000, vec![[0.5, 0.5]; 48_000]).unwrap();
+        let (mut scene, mut runtime, owner) =
+            scalar_fixture(position, |descriptor| descriptor.near = 8.0, clip.clone());
+        assert_eq!(runtime.source_spread(owner), Some(0.0));
+        let voice = runtime.source_voice_id(owner).unwrap();
+        let mut before = vec![[0.0; 2]; 256];
+        runtime.render(&mut before);
+        let time = runtime.source_time(owner).unwrap();
+        assert!(time > 0.0);
+        let width = |frame: [f32; 2]| (frame[1] - frame[0]).abs() / (frame[0] + frame[1]);
+        let before_width = width(before[255]);
+        assert!(before_width > 0.3, "{before_width}");
+
+        {
+            let descriptor = scene.component_mut::<AudioSource>(owner).unwrap().unwrap();
+            descriptor.spread = 180.0;
+        }
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        assert_eq!(runtime.source_spread(owner), Some(180.0));
+        assert_eq!(runtime.voice_evictions(), 0);
+        let mut widened = vec![[0.0; 2]; 256];
+        runtime.render(&mut widened);
+        let widened_width = width(widened[255]);
+        assert!(
+            widened_width < before_width - 0.05,
+            "{before_width} -> {widened_width}"
+        );
+        let time_after = runtime.source_time(owner).unwrap();
+        assert!(time_after > time);
+
+        assert!(runtime.set_source_spread(owner, 360.0).unwrap());
+        assert_eq!(runtime.source_spread(owner), Some(360.0));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        assert_eq!(runtime.source_time(owner), Some(time_after));
+        let mut diffuse = vec![[0.0; 2]; 64];
+        runtime.render(&mut diffuse);
+        let last = diffuse[63];
+        assert!((last[0] - last[1]).abs() < 1e-4, "{last:?}");
+        let time_diffuse = runtime.source_time(owner).unwrap();
+        assert!(time_diffuse > time_after);
+
+        for invalid in [
+            -0.001_f32,
+            360.001,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
+            assert!(
+                runtime.set_source_spread(owner, invalid).is_err(),
+                "spread {invalid}"
+            );
+        }
+        assert_eq!(runtime.source_spread(owner), Some(360.0));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        assert_eq!(runtime.source_time(owner), Some(time_diffuse));
+
+        // Runtime preflight rejects a nonfinite/out-of-range snapshot spread
+        // without changing the last-good source state.
+        let mut snapshot = extract_scene_audio(&scene, 1).unwrap();
+        snapshot.sources[0].descriptor.spread = 361.0;
+        assert!(
+            runtime
+                .synchronize(&snapshot, |_| Ok(clip.clone()))
+                .is_err()
+        );
+        assert_eq!(runtime.source_spread(owner), Some(360.0));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        assert_eq!(runtime.source_time(owner), Some(time_diffuse));
+
+        let mut other_scene = SceneGraph::new(2);
+        let absent = other_scene.spawn(None, Transform::default()).unwrap();
+        assert_eq!(runtime.source_spread(absent), None);
+        assert!(!runtime.set_source_spread(absent, 90.0).unwrap());
     }
 
     #[test]

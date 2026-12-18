@@ -16,7 +16,7 @@ use super::{
     AUDIO_SOURCE_DOPPLER_LEVEL_MAX, AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX,
     AUDIO_SOURCE_PAN_STEREO_MIN, AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN,
     AUDIO_SOURCE_PRIORITY_DEFAULT, AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_SPATIAL_BLEND_MAX,
-    AUDIO_SOURCE_SPATIAL_BLEND_MIN,
+    AUDIO_SOURCE_SPATIAL_BLEND_MIN, AUDIO_SOURCE_SPREAD_MAX, AUDIO_SOURCE_SPREAD_MIN,
 };
 
 /// Authored atmospheric conditions at the active listener.
@@ -241,6 +241,32 @@ pub struct AudioSource {
     /// extraction gating, which use the effective weight).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spatial_blend: Option<f32>,
+    /// Unity-style stereo spread angle in degrees, `0.0..=360.0` (default `0.0`).
+    ///
+    /// `0.0` is the exact legacy point-source pan/gain route and stays
+    /// bit-identical. Above zero the source's stereo power is distributed over
+    /// the azimuth arc `[azimuth - spread / 2, azimuth + spread / 2]`: for
+    /// equal-power gains `L² = (1 - p) / 2 · A²` and
+    /// `R² = (1 + p) / 2 · A²`, power-averaging over uniformly spaced virtual
+    /// directions yields the effective lateral pan
+    /// `p_eff = p · sinc(spread / 2)` (radians, `sinc(x) = sin(x) / x`). The
+    /// result is another equal-power pair with the same total power `A²`, so
+    /// the image widens monotonically and `360°` gives `p_eff = 0` (equal
+    /// levels, `L = R = A / √2`). It is a stereo-power approximation, not
+    /// Unity's multichannel speaker spread: it changes only per-ear gains and
+    /// never decorrelates the clip.
+    ///
+    /// Spread is read only when the effective spatial weight is above zero
+    /// (a non-spatial source or `spatial_blend: Some(0.0)` ignores it); it is
+    /// applied to the full-3D gains before the `spatial_blend` interpolation
+    /// and before `pan_stereo`. Rolloff sets the pair's amplitude, cone and
+    /// occlusion scale the widened pair uniformly, elevation ILD is applied
+    /// afterwards from the actual source azimuth, and ITD, head shadow and
+    /// pinna cues also stay those of the actual source azimuth (the centre of
+    /// the spread). Out-of-range, nonfinite and negative values are rejected
+    /// by [`Self::valid`].
+    #[serde(default)]
+    pub spread: f32,
     /// Doppler scale in `0.0..=1.0` (default `1.0`).
     ///
     /// `1.0` keeps the derived acoustic Doppler factor bit-exactly, `0.0`
@@ -286,6 +312,7 @@ impl Default for AudioSource {
             mixer_group: None,
             pan_stereo: 0.0,
             spatial_blend: None,
+            spread: 0.0,
             doppler_level: 1.0,
         }
     }
@@ -317,6 +344,8 @@ impl AudioSource {
                     && (AUDIO_SOURCE_SPATIAL_BLEND_MIN..=AUDIO_SOURCE_SPATIAL_BLEND_MAX)
                         .contains(&blend)
             })
+            && self.spread.is_finite()
+            && (AUDIO_SOURCE_SPREAD_MIN..=AUDIO_SOURCE_SPREAD_MAX).contains(&self.spread)
             && self.doppler_level.is_finite()
             && (AUDIO_SOURCE_DOPPLER_LEVEL_MIN..=AUDIO_SOURCE_DOPPLER_LEVEL_MAX)
                 .contains(&self.doppler_level)

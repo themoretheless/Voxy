@@ -290,6 +290,9 @@ impl Interface {
     pub(super) fn blur(&mut self) {
         self.activation = 0;
         self.ui.cancel_key_press();
+        // The browser host has no pointer-leave hover event; blur is the
+        // natural place to drop a hover left over from the last click.
+        self.ui.pointer_move(None);
     }
 
     pub(super) fn dispatch(
@@ -321,6 +324,7 @@ pub(super) struct Display {
     images: Vec<UiImageDraw>,
     image_textures: BTreeMap<String, Rc<SceneTexture>>,
     labels: Vec<UiTextDraw>,
+    last_transition_time: Option<f64>,
     last: Option<(
         SceneUiSnapshot,
         Option<NodeId>,
@@ -340,8 +344,21 @@ impl Display {
             images: Vec::new(),
             image_textures: BTreeMap::new(),
             labels: Vec::new(),
+            last_transition_time: None,
             last: None,
         })
+    }
+
+    /// Advance runtime button-transition fades from the browser clock. Browser
+    /// hosts have no pointer-hover/tooltip tick, so this runs per presented
+    /// frame (clamped like the editor's hover step).
+    fn advance_button_transitions(&mut self, interface: &mut Interface) {
+        let now = js_sys::Date::now();
+        let dt = self
+            .last_transition_time
+            .map_or(0.0, |last| ((now - last) / 1000.0).clamp(0.0, 0.25));
+        self.last_transition_time = Some(now);
+        interface.ui.advance_transitions(dt as f32);
     }
 
     pub(super) fn update(
@@ -352,6 +369,7 @@ impl Display {
         viewport: Vec2,
     ) -> Result<(), JsValue> {
         interface.viewport = viewport.to_array();
+        self.advance_button_transitions(interface);
         interface
             .ui
             .refresh(graph, interface.viewport)

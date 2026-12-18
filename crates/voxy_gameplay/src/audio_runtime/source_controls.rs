@@ -391,6 +391,7 @@ impl SceneAudioRuntime {
                 spatial,
                 spatial_blend: entry.descriptor.spatial_blend,
                 pan_stereo: entry.descriptor.pan_stereo,
+                spread: entry.descriptor.spread,
                 near: entry.descriptor.near,
                 far: entry.descriptor.far,
                 rolloff_mode: entry.descriptor.rolloff_mode,
@@ -454,8 +455,73 @@ impl SceneAudioRuntime {
                 spatial: entry.descriptor.spatial,
                 spatial_blend: entry.descriptor.spatial_blend,
                 pan_stereo: entry.descriptor.pan_stereo,
+                spread: entry.descriptor.spread,
                 near,
                 far,
+                rolloff_mode: entry.descriptor.rolloff_mode,
+                occlusion_gain: entry.occlusion_gain,
+                rate: self.rate,
+            })?;
+        entry.cone_gain = cone_gain;
+        entry.pinna = pinna;
+        entry.pinna_extended = pinna.is_some();
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .ramp_channel_gains(voice, channel_gains, 0)
+                .map_err(|error| error.to_string())?;
+            if self.mixer.voice_lowpass(voice) != lowpass {
+                self.mixer.set_voice_lowpass(voice, lowpass)?;
+            }
+            if self.mixer.voice_itd(voice) != Some(itd) {
+                self.mixer.set_voice_itd(voice, itd)?;
+            }
+            if self.mixer.head_shadow(voice) != Some(head_shadow) {
+                self.mixer.set_voice_head_shadow(voice, head_shadow)?;
+            }
+            let pinna_cutoff = pinna.map(|cue| cue.cutoff_hz);
+            if self.mixer.pinna(voice) != pinna_cutoff {
+                self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
+            }
+            let pinna_notch = pinna.map_or(0.0, |cue| cue.notch_depth);
+            if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
+                self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Changes the Unity-style stereo spread of one active source in degrees
+    /// (`0..=360`) and re-applies its stereo gains for the current geometry
+    /// without restarting the voice. `0` keeps the exact legacy point-source
+    /// route; positive values power-average the equal-power azimuthal gain
+    /// pair over virtual directions spanning the source azimuth `± spread / 2`,
+    /// widening the image to an equal-level diffuse pair at `360`. The
+    /// effective spatial weight, rolloff, cone, occlusion and actual-azimuth
+    /// ITD/head-shadow/pinna/low-pass cues are unchanged (a non-spatial or
+    /// `spatial_blend: Some(0.0)` source ignores spread). Returns `Ok(false)`
+    /// when the owner is absent.
+    /// # Errors
+    /// Rejects nonfinite spreads outside `0..=360` or mixer failures.
+    pub fn set_source_spread(&mut self, owner: NodeId, spread: f32) -> Result<bool, GameplayError> {
+        if !spread_valid(spread) {
+            return Err("audio source spread must be within 0..=360".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.spread = spread;
+        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
+            spatial_route(SpatialRouteInput {
+                listener: self.listener,
+                position: self.positions.get(&owner).copied(),
+                forward: entry.forward,
+                cone: entry.cone,
+                spatial: entry.descriptor.spatial,
+                spatial_blend: entry.descriptor.spatial_blend,
+                pan_stereo: entry.descriptor.pan_stereo,
+                spread,
+                near: entry.descriptor.near,
+                far: entry.descriptor.far,
                 rolloff_mode: entry.descriptor.rolloff_mode,
                 occlusion_gain: entry.occlusion_gain,
                 rate: self.rate,

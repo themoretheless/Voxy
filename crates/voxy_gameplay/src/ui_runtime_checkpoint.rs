@@ -54,6 +54,8 @@ struct Element {
         skip_serializing_if = "is_canvas_one_bits"
     )]
     group_alpha: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    button: Option<ButtonState>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +79,17 @@ impl Layout {
         };
         (layout != Self::default()).then_some(layout)
     }
+}
+/// Optional persisted `UiButtonTransition` render state. Omitted for owners
+/// without a transition so legacy checkpoints stay byte-identical.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ButtonState {
+    state: UiButtonVisualState,
+    current: [u32; 4],
+    from: [u32; 4],
+    to: [u32; 4],
+    elapsed: u32,
 }
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_zero_bits(value: &u32) -> bool {
@@ -153,6 +166,16 @@ impl SceneUiRuntime {
                 interactable: element.interactable,
                 blocks_raycasts: element.blocks_raycasts,
                 group_alpha: element.group_alpha.to_bits(),
+                button: self
+                    .button_transitions
+                    .get(&element.owner)
+                    .map(|state| ButtonState {
+                        state: state.target,
+                        current: state.current.map(f32::to_bits),
+                        from: state.from.map(f32::to_bits),
+                        to: state.to.map(f32::to_bits),
+                        elapsed: state.elapsed.to_bits(),
+                    }),
             });
         }
         let pointer = self.pointer.checkpoint();
@@ -392,6 +415,9 @@ impl SceneUiCheckpoint {
             if saved.image.as_ref().is_some_and(|image| !image.valid()) {
                 return Err("invalid UI checkpoint image".into());
             }
+            if let Some(state) = button_state_from_checkpoint(scene, owner, saved.button)? {
+                runtime.button_transitions.insert(owner, state);
+            }
             elements.push(crate::UiElementSnapshot {
                 owner,
                 descriptor: saved.descriptor.clone(),
@@ -439,8 +465,55 @@ impl SceneUiCheckpoint {
         runtime.next = self.next;
         runtime.snapshot = viewport.map(|viewport| SceneUiSnapshot { viewport, elements });
         runtime.keyboard_navigation = self.keyboard_navigation;
+        runtime.resolve_button_targets();
+        runtime.apply_button_colors();
         Ok(runtime)
     }
+}
+
+/// Validates one optional persisted `UiButtonTransition` state against the
+/// restored scene's style component and converts it back to runtime state.
+fn button_state_from_checkpoint(
+    scene: &SceneGraph,
+    owner: NodeId,
+    saved: Option<ButtonState>,
+) -> Result<Option<ButtonTransitionState>, GameplayError> {
+    let Some(saved) = saved else {
+        return Ok(None);
+    };
+    let style = scene
+        .component::<UiButtonTransition>(owner)?
+        .copied()
+        .ok_or("invalid UI checkpoint button transition")?;
+    let current = saved.current.map(f32::from_bits);
+    let from = saved.from.map(f32::from_bits);
+    let to = saved.to.map(f32::from_bits);
+    let elapsed = f32::from_bits(saved.elapsed);
+    let valid_color = |color: [f32; 4]| {
+        color
+            .iter()
+            .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+    };
+    if !style.valid()
+        || !valid_color(current)
+        || !valid_color(from)
+        || !valid_color(to)
+        || !elapsed.is_finite()
+        || elapsed < 0.0
+        || elapsed > style.fade_duration
+        || to != style.color_for(saved.state)
+    {
+        return Err("invalid UI checkpoint button transition".into());
+    }
+    Ok(Some(ButtonTransitionState {
+        style,
+        target: saved.state,
+        current,
+        from,
+        to,
+        elapsed,
+        duration: style.fade_duration,
+    }))
 }
 
 /// Immutable accepted layout, distinct from a live router's current snapshot.
@@ -484,6 +557,7 @@ impl SceneUiSnapshot {
                     interactable: element.interactable,
                     blocks_raycasts: element.blocks_raycasts,
                     group_alpha: element.group_alpha.to_bits(),
+                    button: None,
                 })
             })
             .collect::<Result<Vec<_>, GameplayError>>()?;
@@ -968,5 +1042,118 @@ mod tests {
         assert_eq!(restored_snapshot.elements[0].group_alpha, 1.0);
         assert!(restored_snapshot.elements[0].interactable);
         assert!(restored_snapshot.elements[0].blocks_raycasts);
+    }
+
+    #[test]
+    fn button_transition_state_roundtrips_and_legacy_checkpoints_default_it() {
+        use crate::ui_scene::{UiButtonTransition, UiButtonVisualState};
+
+        let style = UiButtonTransition {
+            normal_color: [0.0, 0.0, 0.0, 1.0],
+            hover_color: [1.0, 0.0, 0.0, 1.0],
+            pressed_color: [0.0, 1.0, 0.0, 1.0],
+            disabled_color: [0.0, 0.0, 1.0, 0.5],
+            fade_duration: 1.0,
+        };
+        let mut graph = SceneGraph::new(1);
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        graph
+            .insert_component(owner, element(Some("play")))
+            .unwrap();
+        graph.insert_component(owner, style).unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&graph, [100.; 2]).unwrap();
+        ui.pointer_move(Some([50.; 2]));
+        ui.update_hover(&graph, 0.25).unwrap();
+        assert!((ui.button_color(owner).unwrap()[0] - 0.25).abs() < 1e-6);
+
+        let id = ObjectId("play".into());
+        let identify = |node: NodeId| (node == owner).then(|| id.clone());
+        let resolve = |key: &ObjectId| (key == &id).then_some(owner);
+        let saved = ui.checkpoint(identify, 65536).unwrap();
+        let json = saved.to_json(65536).unwrap();
+        assert!(json.contains("\"button\":"));
+        assert!(json.contains("\"state\":\"hovered\""));
+
+        let mut restored = SceneUiCheckpoint::from_json(&json, 65536)
+            .unwrap()
+            .prepare(&graph, resolve, 2, 65536)
+            .unwrap();
+        assert_eq!(restored.snapshot(), ui.snapshot());
+        assert_eq!(
+            restored.button_visual_state(owner),
+            Some(UiButtonVisualState::Hovered)
+        );
+        assert_eq!(restored.button_color(owner), ui.button_color(owner));
+        assert_eq!(
+            restored
+                .checkpoint(identify, 65536)
+                .unwrap()
+                .to_json(65536)
+                .unwrap(),
+            json
+        );
+        // Fade progress survives restore and keeps advancing.
+        assert!(restored.advance_transitions(0.25));
+        assert!((restored.button_color(owner).unwrap()[0] - 0.5).abs() < 1e-6);
+
+        // Legacy checkpoint JSON without the optional button block still
+        // prepares and keeps the already-blended descriptor colour.
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy["elements"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("button");
+        let legacy_saved = SceneUiCheckpoint::from_json(&legacy.to_string(), 65536).unwrap();
+        let legacy_restored = legacy_saved.prepare(&graph, resolve, 2, 65536).unwrap();
+        assert_eq!(legacy_restored.snapshot(), ui.snapshot());
+        assert!(legacy_restored.button_visual_state(owner).is_none());
+        assert!(legacy_restored.button_color(owner).is_none());
+        let legacy_snapshot = legacy_restored.snapshot().unwrap().clone();
+        assert_eq!(
+            legacy_snapshot.elements[0].descriptor.color,
+            ui.snapshot().unwrap().elements[0].descriptor.color
+        );
+
+        // Malformed persisted button state is rejected before acceptance.
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["elements"][0]["button"]["elapsed"] = serde_json::json!(5.0_f32.to_bits());
+        let bad = SceneUiCheckpoint::from_json(&bad.to_string(), 65536).unwrap();
+        assert!(bad.prepare(&graph, resolve, 2, 65536).is_err());
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["elements"][0]["button"]["current"][0] = serde_json::json!((-0.5_f32).to_bits());
+        let bad = SceneUiCheckpoint::from_json(&bad.to_string(), 65536).unwrap();
+        assert!(bad.prepare(&graph, resolve, 2, 65536).is_err());
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["elements"][0]["button"]["state"] = serde_json::json!("missing");
+        assert!(SceneUiCheckpoint::from_json(&bad.to_string(), 65536).is_err());
+        // A persisted state needs its style component in the restored scene.
+        graph.remove_component::<UiButtonTransition>(owner).unwrap();
+        assert!(saved.prepare(&graph, resolve, 2, 65536).is_err());
+        graph.insert_component(owner, style).unwrap();
+
+        // The immutable snapshot checkpoint and transition-free checkpoints
+        // keep the legacy JSON shape (no optional button block).
+        let accepted = ui.snapshot().unwrap().checkpoint(identify, 100000).unwrap();
+        let accepted_json = accepted.to_json(100000).unwrap();
+        assert!(!accepted_json.contains("\"button\":"));
+        let accepted = SceneUiSnapshotCheckpoint::from_json(&accepted_json, 100000).unwrap();
+        assert_eq!(
+            accepted.prepare(&graph, resolve, 2, 100000).unwrap(),
+            *ui.snapshot().unwrap()
+        );
+        let mut plain_graph = SceneGraph::new(1);
+        let plain = plain_graph.spawn(None, Transform::default()).unwrap();
+        plain_graph
+            .insert_component(plain, element(Some("plain")))
+            .unwrap();
+        let mut plain_ui = SceneUiRuntime::new(1);
+        plain_ui.refresh(&plain_graph, [100.; 2]).unwrap();
+        let plain_json = plain_ui
+            .checkpoint(|_| Some(ObjectId("plain".into())), 65536)
+            .unwrap()
+            .to_json(65536)
+            .unwrap();
+        assert!(!plain_json.contains("\"button\""));
     }
 }

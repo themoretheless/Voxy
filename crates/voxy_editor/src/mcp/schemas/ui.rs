@@ -4,11 +4,12 @@ use super::{SchemaEntry, entry};
 use std::collections::BTreeMap;
 use voxy_gameplay::{
     LocalizationAssetEntry, LocalizationAssetTable, LocalizationEntry, LocalizationLocale,
-    LocalizationTable, UiAccessibility, UiCanvasGroup, UiControl, UiDropdown, UiDropdownOption,
-    UiImage, UiImageFillMethod, UiImageMode, UiInputHints, UiLayoutChild, UiLayoutGroup,
-    UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints,
-    UiLocalizedText, UiLocalizedTooltip, UiRole, UiScroll, UiSpriteElement, UiSpriteImage,
-    UiTabPage, UiTextAlignment, UiTextInput, UiTextScale, UiTooltip, VideoPlayerElement,
+    LocalizationTable, UiAccessibility, UiButtonTransition, UiCanvasGroup, UiControl, UiDropdown,
+    UiDropdownOption, UiImage, UiImageFillMethod, UiImageMode, UiInputHints, UiLayoutChild,
+    UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
+    UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRole, UiScroll, UiSpriteElement,
+    UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput, UiTextScale, UiTooltip,
+    VideoPlayerElement,
 };
 
 #[expect(
@@ -188,6 +189,12 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
 
 fn widget_entries() -> Vec<SchemaEntry> {
     vec![
+        entry(
+            "game.ui-button-transition.v1",
+            "ui",
+            "Unity Selectable ColorTint-like button state colours on a same-owner game.ui-element.v1: replaces the snapshot fill colour for normal/hover/pressed/disabled and linearly fades over fade_duration seconds; CanvasGroup alpha still multiplies alpha.",
+            &UiButtonTransition::default(),
+        ),
         entry(
             "game.ui-accessibility.v1",
             "ui",

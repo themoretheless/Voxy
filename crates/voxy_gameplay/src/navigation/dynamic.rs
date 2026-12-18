@@ -2553,6 +2553,10 @@ mod tests {
         agent.stopping_distance = 2.5;
         agent.avoidance_priority = 3;
         agent.avoidance_radius = 1.5;
+        agent.avoidance_mode = crate::navigation::NavAvoidanceMode::VelocityObstacle;
+        agent.avoidance_time_horizon = 7.5;
+        agent.avoidance_strength = 0.35;
+        agent.neighbor_distance = 12.0;
         let second = refresh(&mut runtime, &scene)?;
         assert_eq!(second.state, NavigationRefreshState::Unchanged);
         assert_eq!(runtime.fingerprint(), Some(fingerprint));

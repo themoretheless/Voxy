@@ -50,6 +50,15 @@ impl GameUiInput {
             voxy_player::desktop::save::LIMIT,
         )?;
         let mut admitted = runtime.snapshot().cloned();
+        // Checkpoints store the blended button-transition colour in the
+        // accepted descriptor. Re-derive the authored layout for the admitted
+        // base so the first presented extract can be admitted; `runtime_frame`
+        // merges runtime colours back through `button_color`.
+        if let Some(authored) = admitted.as_ref().and_then(|snapshot| {
+            voxy_gameplay::extract_scene_ui(&scene.graph, snapshot.viewport, 128).ok()
+        }) {
+            admitted = Some(authored);
+        }
         // Earlier VOXYSAV1 files omitted label alignment. Only recover the
         // cosmetic placement from the same restored owner. Keep the accepted
         // action, rectangle, clip, enabled state and focus untouched.
@@ -199,17 +208,7 @@ impl GameUiInput {
     }
 
     fn matches_admitted_layout(&self, admitted: &voxy_gameplay::SceneUiSnapshot) -> bool {
-        let Some(live) = self.runtime.snapshot() else {
-            return false;
-        };
-        if live == admitted {
-            return true;
-        }
-        let mut original = live.clone();
-        for e in &mut original.elements {
-            e.control_state = e.control.map(|control| (control.value, control.checked));
-        }
-        &original == admitted
+        self.runtime.snapshot_matches_layout(admitted)
     }
 
     pub(super) fn text_overlay_snapshot(&self) -> Option<voxy_gameplay::SceneUiSnapshot> {
@@ -222,14 +221,17 @@ impl GameUiInput {
 
     /// Keep the painter order of the whole admitted layout. Painting fresh text
     /// or controls above their old, translucent pixels would expose both values.
+    /// Runtime `UiButtonTransition` colours are merged from `button_color` so
+    /// hover/pressed/disabled fades are drawn without a host-side draw path.
     pub(super) fn runtime_frame(
         &self,
         presented: &voxy_gameplay::SceneUiSnapshot,
     ) -> Option<voxy_gameplay::SceneUiSnapshot> {
-        if !presented
-            .elements
-            .iter()
-            .any(|e| e.control.is_some() || e.text_input.is_some())
+        if !(self.runtime.has_button_transitions()
+            || presented
+                .elements
+                .iter()
+                .any(|e| e.control.is_some() || e.text_input.is_some()))
             || self.admitted.as_ref() != Some(presented)
             || !self.matches_admitted_layout(presented)
         {
@@ -239,6 +241,12 @@ impl GameUiInput {
         let mut snapshot = presented.clone();
         let mut changed = false;
         for element in &mut snapshot.elements {
+            if let Some(color) = self.runtime.button_color(element.owner)
+                && element.descriptor.color != color
+            {
+                element.descriptor.color = color;
+                changed = true;
+            }
             if let Some(value) = self.runtime.control_value(element.owner)
                 && element.control_state != Some(value)
             {
@@ -932,6 +940,130 @@ mod tests {
         input.update_hover(&scene, viewport).unwrap();
         assert_eq!(input.tooltip().unwrap().text, "Start game");
         assert_eq!(input.focused_owner(), None);
+    }
+
+    fn transition_button() -> (UiElement, voxy_gameplay::UiButtonTransition) {
+        let mut value = button();
+        value.color = [0.1, 0.2, 0.3, 1.0];
+        (
+            value,
+            voxy_gameplay::UiButtonTransition {
+                normal_color: [0.1, 0.2, 0.3, 1.0],
+                hover_color: [0.9, 0.1, 0.1, 1.0],
+                pressed_color: [0.1, 0.9, 0.1, 1.0],
+                disabled_color: [0.5, 0.5, 0.5, 0.5],
+                fade_duration: 0.0,
+            },
+        )
+    }
+
+    #[test]
+    fn runtime_frame_merges_button_transition_colours_and_keeps_layout_admission() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let (value, style) = transition_button();
+        scene.insert_component(owner, value).unwrap();
+        scene.insert_component(owner, style).unwrap();
+        let viewport = [100.0; 2];
+        let presented = voxy_gameplay::extract_scene_ui(&scene, viewport, 128).unwrap();
+        let mut input = GameUiInput::new();
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&presented))
+                .unwrap()
+        );
+        assert!(input.runtime_frame(&presented).is_none());
+
+        input.move_pointer(Some([50.0; 2]));
+        input.update_hover(&scene, viewport).unwrap();
+        assert!(input.matches_admitted_layout(&presented));
+        let frame = input
+            .runtime_frame(&presented)
+            .expect("hover overlay frame");
+        assert_eq!(frame.elements[0].descriptor.color, [0.9, 0.1, 0.1, 1.0]);
+        assert_eq!(frame.elements[0].rect, presented.elements[0].rect);
+        assert_eq!(frame.elements[0].owner, owner);
+        assert_eq!(
+            presented.elements[0].descriptor.color,
+            [0.1, 0.2, 0.3, 1.0],
+            "authored presentation stays untouched"
+        );
+        // Admission compares fresh authored extracts and stays true while the
+        // runtime hover colour is displayed.
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&presented))
+                .unwrap()
+        );
+        assert!(input.matches_admitted_layout(&presented));
+
+        assert_eq!(
+            input.pointer(&scene, viewport, [50.0; 2], true).unwrap(),
+            None
+        );
+        let pressed = input
+            .runtime_frame(&presented)
+            .expect("pressed overlay frame");
+        assert_eq!(pressed.elements[0].descriptor.color, [0.1, 0.9, 0.1, 1.0]);
+        let event = input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+        assert_eq!(event.unwrap().action, "start");
+        assert_eq!(
+            input.runtime_frame(&presented).unwrap().elements[0]
+                .descriptor
+                .color,
+            [0.9, 0.1, 0.1, 1.0]
+        );
+        input.move_pointer(None);
+        input.update_hover(&scene, viewport).unwrap();
+        assert!(
+            input.runtime_frame(&presented).is_none(),
+            "normal colour equals the authored colour"
+        );
+    }
+
+    #[test]
+    fn portable_restore_keeps_transition_hover_and_admits_the_authored_layout() {
+        let mut loaded = voxy_scene::SceneDocument {
+            version: voxy_scene::SceneDocument::CURRENT_VERSION,
+            objects: Vec::new(),
+        }
+        .load(&voxy_scene::ComponentRegistry::default(), 1)
+        .unwrap();
+        let node = loaded.graph.spawn(None, Transform::default()).unwrap();
+        loaded
+            .identify(node, voxy_scene::ObjectId("play".into()))
+            .unwrap();
+        let (value, style) = transition_button();
+        loaded.graph.insert_component(node, value).unwrap();
+        loaded.graph.insert_component(node, style).unwrap();
+        let scene = &loaded.graph;
+        let size = [960.0, 540.0];
+        let visible = voxy_gameplay::extract_scene_ui(scene, size, 128).unwrap();
+        let mut live = GameUiInput::portable_start(scene).unwrap();
+        assert!(live.admit_presented(scene, size, Some(&visible)).unwrap());
+        live.move_pointer(Some([480.0, 270.0]));
+        live.update_hover(scene, size).unwrap();
+        assert_eq!(
+            live.runtime_frame(&visible).unwrap().elements[0]
+                .descriptor
+                .color,
+            [0.9, 0.1, 0.1, 1.0]
+        );
+
+        let (ui, keys) = live.portable_checkpoint(&loaded.checkpoint_view()).unwrap();
+        let mut restored = GameUiInput::restore_portable(&loaded, &ui, keys).unwrap();
+        // The checkpoint descriptor carries the blended hover colour; the
+        // authored extract is still admitted after restore.
+        assert!(
+            restored
+                .admit_presented(scene, size, Some(&visible))
+                .unwrap()
+        );
+        let frame = restored
+            .runtime_frame(&visible)
+            .expect("restored hover overlay");
+        assert_eq!(frame.elements[0].descriptor.color, [0.9, 0.1, 0.1, 1.0]);
+        assert!(restored.matches_admitted_layout(&visible));
     }
 
     #[test]

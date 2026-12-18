@@ -175,6 +175,16 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.pan_stereo)
     }
 
+    /// Authored Unity-style stereo spread of one active source in degrees
+    /// (`0.0` = legacy point source, `360.0` = equal-level diffuse stereo
+    /// image), or `None` when the owner is absent.
+    #[must_use]
+    pub fn source_spread(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.spread)
+    }
+
     /// Authored optional continuous 2D↔3D spatial blend of one active source.
     /// `None` is the legacy boolean `spatial` behaviour; `Some(weight)` is the
     /// continuous blend (`0.0` = 2D, `1.0` = full 3D), only read while

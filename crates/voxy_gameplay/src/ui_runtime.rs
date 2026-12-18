@@ -1,5 +1,6 @@
 //! Scene binding for the existing platform-neutral pointer and focus routers.
 use crate::GameplayError;
+use crate::ui_scene::{UiButtonTransition, UiButtonVisualState};
 use crate::{
     SceneUiLocalizedExtras, SceneUiSnapshot, UiControl, UiControlKind, UiScroll,
     extract_scene_ui_with_localization,
@@ -81,6 +82,109 @@ struct ScrollbarDragState {
     grab: f32,
 }
 
+/// Runtime-only state for one [`UiButtonTransition`] owner. `current` is the
+/// colour blended into the accepted snapshot (before CanvasGroup alpha);
+/// `from`/`to`/`elapsed` describe the active linear fade.
+#[derive(Clone, Copy, Debug)]
+struct ButtonTransitionState {
+    style: UiButtonTransition,
+    target: UiButtonVisualState,
+    current: [f32; 4],
+    from: [f32; 4],
+    to: [f32; 4],
+    elapsed: f32,
+    duration: f32,
+}
+
+impl ButtonTransitionState {
+    fn new(style: UiButtonTransition) -> Self {
+        let normal = style.normal_color;
+        Self {
+            style,
+            target: UiButtonVisualState::Normal,
+            current: normal,
+            from: normal,
+            to: normal,
+            elapsed: 0.0,
+            duration: style.fade_duration,
+        }
+    }
+
+    /// Jumps to `state` without a fade, used on first admission.
+    fn snap_to(&mut self, state: UiButtonVisualState) {
+        let color = self.style.color_for(state);
+        self.target = state;
+        self.current = color;
+        self.from = color;
+        self.to = color;
+        self.elapsed = 0.0;
+        self.duration = self.style.fade_duration;
+    }
+
+    /// Adopts an edited style while retaining the current blended colour.
+    fn adopt_style(&mut self, style: UiButtonTransition) {
+        if self.style == style {
+            return;
+        }
+        self.style = style;
+        self.duration = style.fade_duration;
+        if self.elapsed >= self.duration {
+            self.elapsed = self.duration;
+            self.current = self.to;
+        }
+    }
+
+    /// Retargets the fade. Returns whether the rendered colour changed
+    /// immediately (true when the new target equals the current colour or the
+    /// fade duration is zero).
+    fn retarget(&mut self, target: UiButtonVisualState) -> bool {
+        let color = self.style.color_for(target);
+        if self.target == target && self.to == color {
+            return false;
+        }
+        self.target = target;
+        let duration = self.style.fade_duration;
+        if duration <= 0.0 || self.current == color {
+            self.current = color;
+            self.from = color;
+            self.to = color;
+            self.elapsed = 0.0;
+            self.duration = duration;
+            true
+        } else {
+            self.from = self.current;
+            self.to = color;
+            self.elapsed = 0.0;
+            self.duration = duration;
+            false
+        }
+    }
+
+    /// Advances the active linear fade by `dt` seconds and returns whether the
+    /// rendered colour changed.
+    fn advance(&mut self, dt: f32) -> bool {
+        if self.elapsed >= self.duration {
+            return false;
+        }
+        self.elapsed = (self.elapsed + dt).min(self.duration);
+        let t = if self.duration > 0.0 {
+            (self.elapsed / self.duration).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let next = if self.elapsed >= self.duration {
+            self.to
+        } else {
+            std::array::from_fn(|channel| {
+                self.from[channel] + (self.to[channel] - self.from[channel]) * t
+            })
+        };
+        let changed = next != self.current;
+        self.current = next;
+        changed
+    }
+}
+
 #[derive(Debug)]
 pub struct SceneUiRuntime {
     pointer: PointerRouter,
@@ -102,6 +206,7 @@ pub struct SceneUiRuntime {
     pending_control: Option<UiControlEvent>,
     hover_owner: Option<NodeId>,
     hover_elapsed: f32,
+    button_transitions: BTreeMap<NodeId, ButtonTransitionState>,
     tooltip: Option<crate::UiTooltipView>,
     localized: SceneUiLocalizedExtras,
     next: u64,
@@ -130,6 +235,7 @@ impl SceneUiRuntime {
             pending_control: None,
             hover_owner: None,
             hover_elapsed: 0.0,
+            button_transitions: BTreeMap::new(),
             tooltip: None,
             localized: SceneUiLocalizedExtras::default(),
             next: 1,
@@ -582,6 +688,68 @@ impl SceneUiRuntime {
     pub fn snapshot(&self) -> Option<&SceneUiSnapshot> {
         self.snapshot.as_ref()
     }
+    /// Current snapshot fill colour applied to a [`UiButtonTransition`] owner.
+    /// This is `descriptor.color` of the accepted snapshot element, including
+    /// any effective `UiCanvasGroup` alpha, or `None` when the owner has no
+    /// admitted transition. Hosts that merge runtime state into an authored
+    /// layout (instead of drawing `snapshot()` directly) can copy this colour.
+    #[must_use]
+    pub fn button_color(&self, owner: NodeId) -> Option<[f32; 4]> {
+        let snapshot = self.snapshot.as_ref()?;
+        let element = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)?;
+        self.button_transitions
+            .contains_key(&owner)
+            .then_some(element.descriptor.color)
+    }
+    /// Target [`UiButtonVisualState`] of a `UiButtonTransition` owner, or
+    /// `None` when the owner has no admitted transition. During a fade this is
+    /// the state being faded towards; the rendered colour is
+    /// [`Self::button_color`].
+    #[must_use]
+    pub fn button_visual_state(&self, owner: NodeId) -> Option<UiButtonVisualState> {
+        self.button_transitions
+            .get(&owner)
+            .map(|state| state.target)
+    }
+    /// Whether any admitted owner carries a `UiButtonTransition`. Lets an
+    /// authored-layout host cheaply skip building a runtime overlay frame when
+    /// there is no transition state to merge.
+    #[must_use]
+    pub fn has_button_transitions(&self) -> bool {
+        !self.button_transitions.is_empty()
+    }
+    /// Whether the accepted snapshot still matches an authored-layout snapshot
+    /// such as one from `extract_scene_ui`, ignoring runtime-mutated control
+    /// state and the fill colours driven by `UiButtonTransition`. Hosts that
+    /// compare a runtime snapshot with an eagerly extracted layout should use
+    /// this so hover/pressed colours do not invalidate input admission.
+    #[must_use]
+    pub fn snapshot_matches_layout(&self, admitted: &SceneUiSnapshot) -> bool {
+        let Some(live) = self.snapshot.as_ref() else {
+            return false;
+        };
+        if live == admitted {
+            return true;
+        }
+        let mut normalized = live.clone();
+        for element in &mut normalized.elements {
+            element.control_state = element
+                .control
+                .map(|control| (control.value, control.checked));
+            if self.button_transitions.contains_key(&element.owner)
+                && let Some(authored) = admitted
+                    .elements
+                    .iter()
+                    .find(|authored| authored.owner == element.owner)
+            {
+                element.descriptor.color = authored.descriptor.color;
+            }
+        }
+        &normalized == admitted
+    }
     /// Whether `owner` is present in the accepted snapshot and accepts UI
     /// input: authored/inherited `enabled` and every affecting `UiCanvasGroup`
     /// is interactable. Raycast-transparent groups still count as interactive
@@ -932,6 +1100,7 @@ impl SceneUiRuntime {
         self.next = next;
         self.snapshot = Some(snapshot);
         self.localized = localized;
+        self.reconcile_button_transitions(scene);
         Ok(())
     }
 
@@ -968,6 +1137,142 @@ impl SceneUiRuntime {
             })
         });
     }
+
+    /// Rebuilds runtime-only transition state after a snapshot extraction.
+    /// Existing owners keep their blended colour and fade progress; newly
+    /// visible owners snap to their resolved target (never fading in from
+    /// normal); removed owners drop their state.
+    fn reconcile_button_transitions(&mut self, scene: &SceneGraph) {
+        let owners: Vec<NodeId> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .elements
+                    .iter()
+                    .map(|element| element.owner)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let styles: BTreeMap<NodeId, UiButtonTransition> = scene
+            .components::<UiButtonTransition>()
+            .map(|(owner, style)| (owner, *style))
+            .collect();
+        let mut previous = std::mem::take(&mut self.button_transitions);
+        let mut fresh = Vec::new();
+        let mut next = BTreeMap::new();
+        for owner in owners {
+            let Some(style) = styles.get(&owner).copied() else {
+                continue;
+            };
+            if let Some(mut state) = previous.remove(&owner) {
+                state.adopt_style(style);
+                next.insert(owner, state);
+            } else {
+                fresh.push(owner);
+                next.insert(owner, ButtonTransitionState::new(style));
+            }
+        }
+        self.button_transitions = next;
+        self.resolve_button_targets();
+        for owner in fresh {
+            if let Some(state) = self.button_transitions.get_mut(&owner) {
+                let target = state.target;
+                state.snap_to(target);
+            }
+        }
+        self.apply_button_colors();
+    }
+
+    /// Resolves the target state of every transition owner from the accepted
+    /// snapshot and the current pointer/focus routers; starts fades when a
+    /// target changes. Returns whether a rendered snapshot colour changed.
+    fn resolve_button_targets(&mut self) -> bool {
+        if self.button_transitions.is_empty() {
+            return false;
+        }
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return false;
+        };
+        let pointer_captured = self.pointer.captured().filter(|_| self.pointer.held());
+        let pointer_hovered = self.pointer.hovered();
+        let focus = self.focus.checkpoint();
+        let focus_pressed = focus.pressed;
+        let focus_hovered = if self.keyboard_navigation {
+            focus.focus
+        } else {
+            None
+        };
+        let mut targets = Vec::new();
+        for element in &snapshot.elements {
+            if !self.button_transitions.contains_key(&element.owner) {
+                continue;
+            }
+            let Some(id) = self.identities.get(&element.owner).copied() else {
+                continue;
+            };
+            let target = if !element.interactive() {
+                UiButtonVisualState::Disabled
+            } else if pointer_captured == Some(id) || focus_pressed == Some(id) {
+                UiButtonVisualState::Pressed
+            } else if pointer_hovered == Some(id) || focus_hovered == Some(id) {
+                UiButtonVisualState::Hovered
+            } else {
+                UiButtonVisualState::Normal
+            };
+            targets.push((element.owner, target));
+        }
+        let mut changed = false;
+        for (owner, target) in targets {
+            if let Some(state) = self.button_transitions.get_mut(&owner) {
+                changed |= state.retarget(target);
+            }
+        }
+        if changed {
+            self.apply_button_colors();
+        }
+        changed
+    }
+
+    /// Writes each transition owner's blended colour into its snapshot copy.
+    /// Alpha is multiplied by the effective CanvasGroup alpha, matching the
+    /// extraction rule; authored scene descriptors are never touched.
+    fn apply_button_colors(&mut self) {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        for element in &mut snapshot.elements {
+            let Some(state) = self.button_transitions.get(&element.owner) else {
+                continue;
+            };
+            let mut color = state.current;
+            color[3] *= element.group_alpha;
+            element.descriptor.color = color;
+        }
+    }
+
+    /// Advances every active button transition fade by `dt` seconds, resolving
+    /// the current pointer/focus target first and reapplying the blend to the
+    /// accepted snapshot. Returns whether any snapshot colour changed.
+    ///
+    /// [`Self::update_hover`] calls this automatically. Hosts that do not use
+    /// hover/tooltip updates (for example a browser host that only calls
+    /// `refresh`) can call it once per frame with their elapsed time. Negative
+    /// or non-finite deltas are ignored.
+    pub fn advance_transitions(&mut self, dt: f32) -> bool {
+        if !dt.is_finite() || dt < 0.0 {
+            return false;
+        }
+        let mut changed = self.resolve_button_targets();
+        for state in self.button_transitions.values_mut() {
+            changed |= state.advance(dt);
+        }
+        if changed {
+            self.apply_button_colors();
+        }
+        changed
+    }
+
     /// Updates hover state and resolves a delayed tooltip view.
     /// # Errors
     /// Rejects malformed scene components.
@@ -975,6 +1280,7 @@ impl SceneUiRuntime {
         if !dt.is_finite() || dt < 0.0 {
             return Ok(());
         }
+        self.advance_transitions(dt);
         let Some(position) = self.pointer.position() else {
             self.hover_owner = None;
             self.hover_elapsed = 0.0;
@@ -1104,6 +1410,7 @@ impl SceneUiRuntime {
 
     pub fn pointer_move(&mut self, position: Option<[f32; 2]>) -> bool {
         let moved = self.pointer.move_to(position);
+        self.resolve_button_targets();
         if let Some(id) = self.dragging
             && let Some(position) = position
         {
@@ -1163,6 +1470,7 @@ impl SceneUiRuntime {
         {
             self.scroll_drag = Some((owner, self.pointer.position().unwrap_or([0.0; 2])));
         }
+        self.resolve_button_targets();
         Ok(result.consumed)
     }
 
@@ -1218,6 +1526,7 @@ impl SceneUiRuntime {
             return false;
         }
         self.focus_text_from_focus();
+        self.resolve_button_targets();
         true
     }
 
@@ -1270,6 +1579,7 @@ impl SceneUiRuntime {
             }
             _ => {}
         }
+        self.resolve_button_targets();
         (result.consumed, event)
     }
     fn control_event(&self, binding: ControlBinding) -> UiControlEvent {
@@ -1374,6 +1684,7 @@ impl SceneUiRuntime {
     pub fn traverse(&mut self, reverse: bool) {
         self.keyboard_navigation = true;
         self.focus.traverse(reverse);
+        self.resolve_button_targets();
     }
 
     /// Whether Tab entered keyboard/gamepad UI navigation mode. Spatial arrows
@@ -1397,13 +1708,15 @@ impl SceneUiRuntime {
     /// Native adapters supply one combined activation edge for Enter/Space.
     pub fn key_press(&mut self) {
         self.focus.press();
+        self.resolve_button_targets();
     }
     /// Cancel a pending press without firing a button or changing a control's value.
     pub fn cancel_key_press(&mut self) {
         self.focus.release();
+        self.resolve_button_targets();
     }
     pub fn key_release(&mut self) -> Option<UiActionEvent> {
-        match self.focus.release() {
+        let event = match self.focus.release() {
             KeyAction::Release { id, clicked: true }
                 if self
                     .bindings
@@ -1433,7 +1746,9 @@ impl SceneUiRuntime {
                 }
             }
             _ => None,
-        }
+        };
+        self.resolve_button_targets();
+        event
     }
     pub fn cancel(&mut self) {
         self.keyboard_navigation = false;
@@ -1446,6 +1761,7 @@ impl SceneUiRuntime {
         self.dragging = None;
         self.pending_control = None;
         self.pending_text = None;
+        self.resolve_button_targets();
     }
 }
 
@@ -3332,6 +3648,460 @@ mod canvas_group_runtime_tests {
         ui.pointer_move(Some([50., 50.]));
         assert!(ui.pointer_press().unwrap());
         assert_eq!(ui.pointer_release().1.unwrap().action, "below");
+    }
+}
+
+#[cfg(test)]
+mod button_transition_runtime_tests {
+    use super::*;
+    use crate::ui_scene::{UiButtonTransition, UiButtonVisualState, UiCanvasGroup};
+    use crate::{UiElement, UiImage, UiText, UiTooltip, extract_scene_ui};
+    use voxy_scene::Transform;
+
+    const NORMAL: [f32; 4] = [0.1, 0.2, 0.3, 1.0];
+    const HOVER: [f32; 4] = [0.2, 0.3, 0.4, 1.0];
+    const PRESSED: [f32; 4] = [0.3, 0.4, 0.5, 1.0];
+    const DISABLED: [f32; 4] = [0.4, 0.5, 0.6, 0.5];
+    const RAMP: UiButtonTransition = UiButtonTransition {
+        normal_color: [0.0, 0.0, 0.0, 1.0],
+        hover_color: [1.0, 0.0, 0.0, 1.0],
+        pressed_color: [0.0, 1.0, 0.0, 1.0],
+        disabled_color: [0.0, 0.0, 1.0, 1.0],
+        fade_duration: 1.0,
+    };
+
+    fn block(fade_duration: f32) -> UiButtonTransition {
+        UiButtonTransition {
+            normal_color: NORMAL,
+            hover_color: HOVER,
+            pressed_color: PRESSED,
+            disabled_color: DISABLED,
+            fade_duration,
+        }
+    }
+
+    fn button(origin: [f32; 2], size: [f32; 2], action: Option<&str>) -> UiElement {
+        UiElement {
+            origin,
+            size,
+            color: [0.7, 0.7, 0.7, 1.0],
+            layer: 0,
+            enabled: true,
+            action: action.map(str::to_owned),
+            text: None,
+        }
+    }
+
+    fn spawn(scene: &mut SceneGraph, value: UiElement, style: UiButtonTransition) -> NodeId {
+        let node = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(node, value).unwrap();
+        scene.insert_component(node, style).unwrap();
+        node
+    }
+
+    fn color(ui: &SceneUiRuntime, owner: NodeId) -> [f32; 4] {
+        ui.snapshot()
+            .unwrap()
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap()
+            .descriptor
+            .color
+    }
+
+    fn assert_color(actual: [f32; 4], expected: [f32; 4]) {
+        for channel in 0..4 {
+            assert!(
+                (actual[channel] - expected[channel]).abs() < 1e-5,
+                "channel {channel}: {actual:?} != {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pointer_hover_press_release_and_leave_choose_transition_colours() {
+        let mut scene = SceneGraph::new(2);
+        let owner = spawn(
+            &mut scene,
+            button([0.0, 0.0], [0.5, 1.0], Some("play")),
+            block(0.0),
+        );
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(color(&ui, owner), NORMAL);
+        assert_eq!(ui.button_color(owner), Some(NORMAL));
+        assert_eq!(
+            ui.button_visual_state(owner),
+            Some(UiButtonVisualState::Normal)
+        );
+
+        ui.pointer_move(Some([20.0, 50.0]));
+        assert_eq!(color(&ui, owner), HOVER);
+        assert_eq!(
+            ui.button_visual_state(owner),
+            Some(UiButtonVisualState::Hovered)
+        );
+        // The authored descriptor and a fresh extraction keep the authored colour.
+        assert_eq!(
+            scene.component::<UiElement>(owner).unwrap().unwrap().color,
+            [0.7, 0.7, 0.7, 1.0]
+        );
+        assert_eq!(
+            extract_scene_ui(&scene, [100.0; 2], 2).unwrap().elements[0]
+                .descriptor
+                .color,
+            [0.7, 0.7, 0.7, 1.0]
+        );
+
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(color(&ui, owner), PRESSED);
+        assert_eq!(
+            ui.button_visual_state(owner),
+            Some(UiButtonVisualState::Pressed)
+        );
+
+        // Pointer capture keeps pressed while dragged away; release outside
+        // cancels the click and returns to normal.
+        ui.pointer_move(Some([90.0, 90.0]));
+        assert_eq!(color(&ui, owner), PRESSED);
+        let (consumed, event) = ui.pointer_release();
+        assert!(consumed);
+        assert!(event.is_none());
+        assert_eq!(color(&ui, owner), NORMAL);
+        assert_eq!(ui.focused_owner(), Some(owner));
+
+        // A normal click still emits its action; pointer focus left behind by
+        // the press must not keep the hover colour after the pointer leaves.
+        ui.pointer_move(Some([20.0, 50.0]));
+        assert!(ui.pointer_press().unwrap());
+        let (consumed, event) = ui.pointer_release();
+        assert!(consumed);
+        assert_eq!(event.unwrap().action, "play");
+        assert_eq!(
+            ui.button_visual_state(owner),
+            Some(UiButtonVisualState::Hovered)
+        );
+        ui.pointer_move(None);
+        assert_eq!(color(&ui, owner), NORMAL);
+        assert_eq!(
+            ui.button_visual_state(owner),
+            Some(UiButtonVisualState::Normal)
+        );
+    }
+
+    #[test]
+    fn fade_interpolates_across_refresh_retarget_and_advance_transitions() {
+        let mut scene = SceneGraph::new(1);
+        let owner = spawn(
+            &mut scene,
+            button([0.0, 0.0], [1.0, 1.0], Some("fade")),
+            RAMP,
+        );
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(color(&ui, owner), [0.0, 0.0, 0.0, 1.0]);
+
+        ui.pointer_move(Some([50.0; 2]));
+        assert_eq!(
+            color(&ui, owner),
+            [0.0, 0.0, 0.0, 1.0],
+            "fade starts at current colour"
+        );
+        ui.update_hover(&scene, 0.25).unwrap();
+        assert_color(color(&ui, owner), [0.25, 0.0, 0.0, 1.0]);
+        // Refresh re-extracts authored colours and must restore fade progress.
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_color(color(&ui, owner), [0.25, 0.0, 0.0, 1.0]);
+        ui.update_hover(&scene, 0.25).unwrap();
+        assert_color(color(&ui, owner), [0.5, 0.0, 0.0, 1.0]);
+
+        // A press mid-fade retargets from the currently blended colour.
+        assert!(ui.pointer_press().unwrap());
+        assert_color(color(&ui, owner), [0.5, 0.0, 0.0, 1.0]);
+        ui.update_hover(&scene, 0.5).unwrap();
+        assert_color(color(&ui, owner), [0.25, 0.5, 0.0, 1.0]);
+        let (_, event) = ui.pointer_release();
+        assert_eq!(event.unwrap().action, "fade");
+        ui.update_hover(&scene, 1.0).unwrap();
+        assert_color(color(&ui, owner), [1.0, 0.0, 0.0, 1.0]);
+
+        ui.pointer_move(None);
+        ui.update_hover(&scene, 0.5).unwrap();
+        assert_color(color(&ui, owner), [0.5, 0.0, 0.0, 1.0]);
+        ui.update_hover(&scene, 0.5).unwrap();
+        assert_color(color(&ui, owner), [0.0, 0.0, 0.0, 1.0]);
+        ui.update_hover(&scene, 1.0).unwrap();
+        assert_color(color(&ui, owner), [0.0, 0.0, 0.0, 1.0]);
+
+        // `advance_transitions` is the host-facing time step for hosts without
+        // update_hover: it resolves the pointer target and returns change.
+        ui.pointer_move(Some([50.0; 2]));
+        assert!(ui.advance_transitions(0.5));
+        assert_color(color(&ui, owner), [0.5, 0.0, 0.0, 1.0]);
+        assert!(ui.advance_transitions(0.5));
+        assert_color(color(&ui, owner), [1.0, 0.0, 0.0, 1.0]);
+        assert!(!ui.advance_transitions(0.5));
+        assert!(!ui.advance_transitions(-0.5));
+        assert!(!ui.advance_transitions(f32::NAN));
+        assert_color(color(&ui, owner), [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn canvas_group_disabled_and_alpha_override_hover_colours() {
+        let mut scene = SceneGraph::new(3);
+        let root = scene.spawn(None, Transform::default()).unwrap();
+        let mut root_element = button([0.0, 0.0], [1.0, 1.0], None);
+        root_element.color = [0.0; 4];
+        scene.insert_component(root, root_element).unwrap();
+        let child = scene.spawn(Some(root), Transform::default()).unwrap();
+        scene
+            .insert_component(child, button([0.0, 0.0], [0.5, 0.5], Some("child")))
+            .unwrap();
+        scene.insert_component(child, block(0.0)).unwrap();
+        let group = |alpha, interactable| UiCanvasGroup {
+            alpha,
+            interactable,
+            blocks_raycasts: true,
+            ignore_parent_groups: false,
+        };
+        scene.insert_component(root, group(1.0, false)).unwrap();
+
+        let mut ui = SceneUiRuntime::new(3);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(color(&ui, child), DISABLED);
+        ui.pointer_move(Some([25.0, 25.0]));
+        assert_eq!(color(&ui, child), DISABLED);
+        assert!(ui.pointer_press().unwrap(), "disabled group still occludes");
+        assert_eq!(color(&ui, child), DISABLED);
+        ui.pointer_release();
+
+        // Re-enabling the CanvasGroup while the pointer rests on the button
+        // resolves hover immediately (zero fade) and keeps pointer focus.
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .interactable = true;
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(
+            ui.button_visual_state(child),
+            Some(UiButtonVisualState::Hovered)
+        );
+        assert_eq!(color(&ui, child), HOVER);
+
+        // Group alpha multiplies the transition alpha exactly once and is
+        // re-applied identically across refreshes.
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .alpha = 0.5;
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_color(color(&ui, child), [0.2, 0.3, 0.4, 0.5]);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_color(color(&ui, child), [0.2, 0.3, 0.4, 0.5]);
+
+        scene
+            .component_mut::<UiElement>(child)
+            .unwrap()
+            .unwrap()
+            .enabled = false;
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(
+            ui.button_visual_state(child),
+            Some(UiButtonVisualState::Disabled)
+        );
+        assert_color(color(&ui, child), [0.4, 0.5, 0.6, 0.25]);
+    }
+
+    #[test]
+    fn multiple_buttons_are_independent_and_keep_click_and_tooltip_paths() {
+        let mut scene = SceneGraph::new(4);
+        let first = spawn(
+            &mut scene,
+            button([0.0, 0.0], [0.5, 1.0], Some("first")),
+            block(0.0),
+        );
+        scene
+            .insert_component(
+                first,
+                UiTooltip {
+                    text: "First".into(),
+                    font: "interface".into(),
+                    delay: 0.5,
+                },
+            )
+            .unwrap();
+        let second = spawn(
+            &mut scene,
+            button([0.5, 0.0], [0.5, 1.0], Some("second")),
+            block(0.0),
+        );
+        let mut ui = SceneUiRuntime::new(4);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(color(&ui, first), NORMAL);
+        assert_eq!(color(&ui, second), NORMAL);
+
+        ui.pointer_move(Some([25.0, 50.0]));
+        assert_eq!(color(&ui, first), HOVER);
+        assert_eq!(color(&ui, second), NORMAL);
+        ui.update_hover(&scene, 0.25).unwrap();
+        assert!(ui.tooltip().is_none());
+        ui.update_hover(&scene, 0.3).unwrap();
+        assert_eq!(ui.tooltip().unwrap().text, "First");
+
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(color(&ui, first), PRESSED);
+        assert_eq!(color(&ui, second), NORMAL);
+        // Dragging onto the other button while held: capture stays pressed,
+        // the newly hovered button independently shows hover.
+        ui.pointer_move(Some([75.0, 50.0]));
+        assert_eq!(color(&ui, first), PRESSED);
+        assert_eq!(color(&ui, second), HOVER);
+        let (consumed, event) = ui.pointer_release();
+        assert!(consumed);
+        assert!(
+            event.is_none(),
+            "release over a different button cancels the click"
+        );
+        assert_eq!(color(&ui, first), NORMAL);
+        assert_eq!(color(&ui, second), HOVER);
+
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(color(&ui, second), PRESSED);
+        assert_eq!(color(&ui, first), NORMAL);
+        let (_, event) = ui.pointer_release();
+        assert_eq!(event.unwrap().action, "second");
+        assert_eq!(color(&ui, second), HOVER);
+        ui.pointer_move(None);
+        assert_eq!(color(&ui, second), NORMAL);
+    }
+
+    #[test]
+    fn keyboard_navigation_and_activation_choose_hover_and_pressed() {
+        let mut scene = SceneGraph::new(2);
+        let first = spawn(
+            &mut scene,
+            button([0.0, 0.0], [0.5, 1.0], Some("first")),
+            block(0.0),
+        );
+        let second = spawn(
+            &mut scene,
+            button([0.5, 0.0], [0.5, 1.0], Some("second")),
+            block(0.0),
+        );
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.traverse(false);
+        assert_eq!(ui.focused_owner(), Some(first));
+        assert_eq!(
+            ui.button_visual_state(first),
+            Some(UiButtonVisualState::Hovered)
+        );
+        assert_eq!(color(&ui, first), HOVER);
+
+        ui.key_press();
+        assert_eq!(
+            ui.button_visual_state(first),
+            Some(UiButtonVisualState::Pressed)
+        );
+        assert_eq!(color(&ui, first), PRESSED);
+        ui.cancel_key_press();
+        assert_eq!(
+            ui.button_visual_state(first),
+            Some(UiButtonVisualState::Hovered)
+        );
+        ui.key_press();
+        let event = ui.key_release();
+        assert_eq!(event.unwrap().action, "first");
+        assert_eq!(
+            ui.button_visual_state(first),
+            Some(UiButtonVisualState::Hovered)
+        );
+
+        ui.traverse(false);
+        assert_eq!(ui.focused_owner(), Some(second));
+        assert_eq!(color(&ui, first), NORMAL);
+        assert_eq!(color(&ui, second), HOVER);
+        ui.cancel();
+        assert_eq!(color(&ui, second), NORMAL);
+
+        // Pointer focus does not count as keyboard navigation highlight.
+        ui.pointer_move(Some([25.0, 50.0]));
+        assert!(ui.pointer_press().unwrap());
+        let _ = ui.pointer_release();
+        assert_eq!(ui.focused_owner(), Some(first));
+        assert_eq!(color(&ui, first), HOVER);
+        ui.pointer_move(None);
+        assert_eq!(color(&ui, first), NORMAL);
+    }
+
+    #[test]
+    fn transitions_absent_leave_snapshot_exactly_equal_to_extract() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut plain = button([0.0, 0.0], [1.0, 1.0], Some("plain"));
+        plain.text = Some(UiText {
+            font: "interface".into(),
+            content: "Plain".into(),
+            size: 16.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, plain).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiImage {
+                    texture: "ui/plain".into(),
+                    ..UiImage::default()
+                },
+            )
+            .unwrap();
+        let expected = extract_scene_ui(&scene, [100.0; 2], 4).unwrap();
+        let mut ui = SceneUiRuntime::new(4);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(ui.snapshot().unwrap(), &expected);
+        assert!(ui.button_color(owner).is_none());
+        assert!(ui.button_visual_state(owner).is_none());
+
+        ui.pointer_move(Some([50.0; 2]));
+        ui.update_hover(&scene, 0.5).unwrap();
+        assert_eq!(ui.snapshot().unwrap(), &expected);
+        assert!(ui.pointer_press().unwrap());
+        ui.update_hover(&scene, 0.5).unwrap();
+        assert_eq!(ui.snapshot().unwrap(), &expected);
+        let _ = ui.pointer_release();
+        ui.pointer_move(None);
+        ui.update_hover(&scene, 0.5).unwrap();
+        assert_eq!(ui.snapshot().unwrap(), &expected);
+    }
+
+    #[test]
+    fn snapshot_matches_layout_ignores_transition_colour_and_detects_real_changes() {
+        let mut scene = SceneGraph::new(1);
+        let owner = spawn(
+            &mut scene,
+            button([0.0, 0.0], [1.0, 1.0], Some("match")),
+            block(0.0),
+        );
+        let authored = extract_scene_ui(&scene, [100.0; 2], 2).unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_ne!(ui.snapshot().unwrap(), &authored);
+        assert!(ui.snapshot_matches_layout(&authored));
+        ui.pointer_move(Some([50.0; 2]));
+        assert_ne!(ui.snapshot().unwrap(), &authored);
+        assert!(ui.snapshot_matches_layout(&authored));
+
+        let mut changed = authored.clone();
+        changed.elements[0].descriptor.action = Some("different".into());
+        assert!(!ui.snapshot_matches_layout(&changed));
+        let mut changed = authored.clone();
+        changed.elements[0].rect[0] += 1.0;
+        assert!(!ui.snapshot_matches_layout(&changed));
+        assert!(!SceneUiRuntime::new(1).snapshot_matches_layout(&authored));
+        assert_eq!(owner, ui.snapshot().unwrap().elements[0].owner);
     }
 }
 

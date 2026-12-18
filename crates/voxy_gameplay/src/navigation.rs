@@ -1,11 +1,10 @@
 //! Sample a bounded single-floor navigation region from the scene's static collision geometry.
 use crate::{
-    BoxCollider, CharacterBody, CharacterPhysics, KinematicBody, PhysicsError, RayQuery,
-    SceneQueries, SupportQueryBudget,
+    BoxCollider, CharacterBody, KinematicBody, PhysicsError, RayQuery, SceneQueries,
+    SupportQueryBudget,
 };
-use glam::{DQuat, DVec2, DVec3, Vec3};
+use glam::{DVec2, DVec3};
 use std::collections::{BTreeMap, HashSet};
-use voxy_input::InputMap;
 use voxy_navigation::navmesh::NavBounds;
 use voxy_navigation::{Cell, HeightfieldNavGrid, NavLink, NavigationError};
 use voxy_scene::{NodeId, ObjectId, SceneGraph, SceneId};
@@ -14,10 +13,12 @@ mod agent;
 mod area;
 mod bounds;
 mod dynamic;
+mod follower_step;
 mod group;
 mod navmesh;
 mod obstacle;
 mod query;
+mod velocity_avoidance;
 #[allow(
     unused_imports,
     reason = "re-exported by voxy_gameplay for authoring and MCP schemas"
@@ -39,6 +40,7 @@ pub use dynamic::{
     MAX_DYNAMIC_ROUTES, NavigationFingerprint, NavigationRefresh, NavigationRefreshState,
     NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError, NavigationRuntimeStatus,
 };
+pub use follower_step::step_navigation_followers;
 pub use group::{
     MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN, MAX_NAV_GROUP_RADIUS,
     MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES,
@@ -46,6 +48,17 @@ pub use group::{
 };
 pub use navmesh::{NavMeshLinkElement, NavPolygonElement, NpcNavMeshDestination, SceneNavMesh};
 pub use obstacle::{MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES, NavObstacleElement};
+#[allow(
+    unused_imports,
+    reason = "re-exported by voxy_gameplay for authoring and MCP schemas"
+)]
+pub use velocity_avoidance::{
+    DEFAULT_NAV_AGENT_AVOIDANCE_STRENGTH, DEFAULT_NAV_AGENT_AVOIDANCE_TIME_HORIZON,
+    DEFAULT_NAV_AGENT_NEIGHBOR_DISTANCE, MAX_NAV_AGENT_AVOIDANCE_STRENGTH,
+    MAX_NAV_AGENT_AVOIDANCE_TIME_HORIZON, MAX_NAV_AGENT_NEIGHBOR_DISTANCE,
+    MIN_NAV_AGENT_AVOIDANCE_STRENGTH, MIN_NAV_AGENT_AVOIDANCE_TIME_HORIZON,
+    MIN_NAV_AGENT_NEIGHBOR_DISTANCE, NavAvoidanceMode,
+};
 #[allow(
     unused_imports,
     reason = "re-exported by voxy_gameplay for navigation spatial query results"
@@ -1221,7 +1234,8 @@ impl NavigationFollower {
     ///
     /// Zero for legacy followers (which move directly at `CharacterBody::speed`)
     /// and for finished agents. The value is the planned scalar speed state;
-    /// collision-limited motion can be slower.
+    /// collision-limited and velocity-avoidance-limited motion can be slower
+    /// (see [`NavigationFollower::current_velocity`]).
     #[must_use]
     pub fn current_speed(&self) -> f64 {
         self.agent.map_or(0.0, |state| state.speed)
@@ -1250,225 +1264,11 @@ fn planar_delta(target: DVec3, position: DVec3) -> DVec3 {
     DVec3::new(target.x - position.x, 0., target.z - position.z)
 }
 
-/// Advances one shared physics tick and commits all route cursors after collision resolution.
-/// Use a neutral input map for autonomous-only simulation. An input map with active
-/// player actions applies the solver's normal input in addition to the route motion.
-///
-/// Owners without a [`NavAgentElement`] keep the legacy waypoint follower: one
-/// `CharacterBody::speed * dt` step toward the current waypoint. Owners with an
-/// active element use its acceleration-limited speed state, final-goal
-/// `stopping_distance` / `auto_braking` behaviour, `angular_speed` facing and
-/// deterministic local avoidance (see [`NavAgentElement`] and the separation
-/// rule described in `navigation::agent`). Avoidance considers only agent
-/// followers in this slice and is disabled when the slice has fewer than two.
-/// Pairs are summed in `followers` slice order, so the caller's ordering is the
-/// deterministic tie-break for overlapping agents.
-///
-/// # Errors
-/// Rejects duplicate or foreign followers, inactive or detached characters,
-/// malformed agent descriptors and physics failures. Rejected physics ticks
-/// preserve route cursors and per-follower agent state.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one staged tick validates, plans acceleration/avoidance/facing and commits all followers atomically"
-)]
-pub fn step_navigation_followers(
-    physics: &mut CharacterPhysics,
-    scene: &mut SceneGraph,
-    input: &mut InputMap,
-    dt: f64,
-    followers: &mut [NavigationFollower],
-) -> Result<(), PhysicsError> {
-    if !dt.is_finite() || dt <= 0. {
-        return Err(PhysicsError::InvalidStep);
-    }
-    if followers.len() > physics.max_bodies {
-        return Err(PhysicsError::InvalidMotion);
-    }
-    let mut owners = HashSet::with_capacity(followers.len());
-    let mut positions = Vec::with_capacity(followers.len());
-    let mut orientations = Vec::with_capacity(followers.len());
-    let mut cursors = Vec::with_capacity(followers.len());
-    let mut agents = Vec::with_capacity(followers.len());
-    let mut states = Vec::with_capacity(followers.len());
-    let mut displacements = Vec::with_capacity(followers.len());
-    let mut samples = Vec::new();
-    let mut sample_of = Vec::with_capacity(followers.len());
-    for follower in followers.iter() {
-        let owner = follower.owner;
-        if follower.scene != scene.identity()
-            || !owners.insert(owner)
-            || !scene.active_in_hierarchy(owner)?
-        {
-            return Err(PhysicsError::InvalidMotion);
-        }
-        let body = scene
-            .component::<CharacterBody>(owner)?
-            .ok_or(PhysicsError::InvalidMotion)?;
-        let (position, orientation) = match physics.accepted_pose(scene, owner)? {
-            Some(pose) => (pose.physical_center, pose.physical_rotation),
-            None => {
-                let rotation = scene.local(owner)?.rotation;
-                (
-                    crate::character_world::translation(scene, owner)?.as_dvec3(),
-                    DQuat::from_array(rotation.to_array().map(f64::from)).normalize(),
-                )
-            }
-        };
-        positions.push(position);
-        orientations.push(orientation);
-        let mut cursor = follower.cursor_at(follower.next, position);
-        let agent = scene
-            .component::<NavAgentElement>(owner)
-            .map_err(PhysicsError::from)?
-            .copied();
-        let mut displacement = None;
-        let mut state = None;
-        let mut sample_index = None;
-        if let Some(agent) = agent {
-            if !agent.valid() {
-                return Err(PhysicsError::InvalidMotion);
-            }
-            let step = agent::plan_agent_step(
-                position,
-                &follower.waypoints,
-                cursor,
-                follower.tolerance,
-                &agent,
-                follower.agent.unwrap_or_default(),
-                dt,
-            );
-            cursor = step.next;
-            displacement = step.displacement;
-            state = Some(step.state);
-            sample_index = Some(samples.len());
-            let predicted = displacement.unwrap_or(DVec3::ZERO);
-            samples.push(agent::AvoidanceSample {
-                position: [position.x + predicted.x, position.z + predicted.z],
-                priority: agent.avoidance_priority,
-                radius: f64::from(agent.avoidance_radius),
-            });
-        } else if let Some(target) = follower.waypoints.get(cursor) {
-            let max_distance = body.speed * dt;
-            if !max_distance.is_finite() || max_distance < 0. {
-                return Err(PhysicsError::InvalidMotion);
-            }
-            displacement = Some(planar_delta(*target, position).clamp_length_max(max_distance));
-        }
-        agents.push(agent);
-        states.push(state);
-        displacements.push(displacement);
-        sample_of.push(sample_index);
-        cursors.push(cursor);
-    }
-
-    let separation = agent::separation_displacements(&samples);
-    for (index, sample_index) in sample_of.iter().enumerate() {
-        let (Some(sample_index), Some(displacement), Some(agent)) =
-            (sample_index, displacements[index], agents[index])
-        else {
-            continue;
-        };
-        let separation = separation[*sample_index];
-        if separation == [0.0, 0.0] {
-            continue;
-        }
-        let max_step = f64::from(agent.speed) * dt;
-        let combined = DVec3::new(
-            displacement.x + separation[0],
-            0.0,
-            displacement.z + separation[1],
-        );
-        displacements[index] = Some(combined.clamp_length_max(max_step));
-    }
-
-    let mut rotations = vec![Vec3::ZERO; followers.len()];
-    let mut any_rotation = false;
-    for index in 0..followers.len() {
-        let (Some(agent), Some(displacement)) = (agents[index], displacements[index]) else {
-            continue;
-        };
-        if agent.angular_speed <= 0.0 {
-            continue;
-        }
-        let direction = DVec2::new(displacement.x, displacement.z);
-        if direction.length_squared() <= 1e-18 {
-            continue;
-        }
-        if scene
-            .component::<crate::AngularMotion>(followers[index].owner)
-            .map_err(PhysicsError::from)?
-            .is_some()
-        {
-            continue;
-        }
-        let angular = agent::facing_angular_displacement(
-            orientations[index],
-            direction,
-            agent.angular_speed,
-            dt,
-        );
-        if angular != DVec3::ZERO {
-            rotations[index] = angular.as_vec3();
-            any_rotation = true;
-        }
-    }
-
-    if any_rotation {
-        let motions: Vec<crate::CharacterMotion> = (0..followers.len())
-            .filter_map(|index| {
-                displacements[index].map(|displacement| crate::CharacterMotion {
-                    owner: followers[index].owner,
-                    displacement: displacement.as_vec3(),
-                    angular_displacement: rotations[index],
-                })
-            })
-            .collect();
-        physics.fixed_step_with_rigid_motion(scene, input, dt, &motions)?;
-    } else {
-        let motions: Vec<(NodeId, Vec3)> = (0..followers.len())
-            .filter_map(|index| {
-                displacements[index]
-                    .map(|displacement| (followers[index].owner, displacement.as_vec3()))
-            })
-            .collect();
-        physics.fixed_step_with_motion(scene, input, dt, &motions)?;
-    }
-
-    for (index, follower) in followers.iter_mut().enumerate() {
-        let position_after = physics
-            .states
-            .get(&follower.owner)
-            .map_or(positions[index], |body| {
-                crate::precise_center(body.state.body)
-            });
-        let mut next = follower.cursor_at(cursors[index], position_after);
-        let state = if let (Some(agent), Some(mut state)) = (agents[index], states[index]) {
-            if next + 1 == follower.waypoints.len()
-                && planar_delta(follower.waypoints[next], position_after).length()
-                    <= f64::from(agent.stopping_distance) + follower.tolerance
-            {
-                next = follower.waypoints.len();
-            }
-            if next == follower.waypoints.len() {
-                None
-            } else {
-                let delta = planar_delta(position_after, positions[index]);
-                state.velocity = [delta.x / dt, delta.z / dt];
-                Some(state)
-            }
-        } else {
-            None
-        };
-        follower.next = next;
-        follower.agent = state;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CharacterPhysics;
+    use glam::Vec3;
     use voxy_scene::Transform;
 
     fn spawn_test_collider(

@@ -38,6 +38,55 @@ pub(super) fn pan_channel_gains(gains: [f32; 2], pan_stereo: f32) -> [f32; 2] {
     [gains[0] * left, gains[1] * right]
 }
 
+/// Whether a Unity-style source spread angle in degrees is finite and within
+/// the authored `0..=360` bounds.
+pub(super) fn spread_valid(spread_degrees: f32) -> bool {
+    spread_degrees.is_finite()
+        && (AUDIO_SOURCE_SPREAD_MIN..=AUDIO_SOURCE_SPREAD_MAX).contains(&spread_degrees)
+}
+
+/// Widens equal-power stereo gains by a Unity-style source spread angle.
+///
+/// The authored `spread_degrees` (`0..=360`) is treated as a uniform arc of
+/// virtual source azimuths around the actual source azimuth: offsets
+/// `phi ∈ [-spread / 2, +spread / 2]`. For the equal-power pair
+/// `L² = (1 - p) / 2 · A²` and `R² = (1 + p) / 2 · A²` (`p` the signed lateral
+/// pan), averaging per-ear power over that arc gives
+/// `p_eff = p · sinc(spread / 2)` with `sinc(x) = sin(x) / x` in radians. The
+/// returned pair is the equal-power pair for `p_eff` at the same amplitude:
+/// `L' = A·sqrt((1 - p_eff) / 2)`, `R' = A·sqrt((1 + p_eff) / 2)`.
+///
+/// Total power `L'² + R'² = A²` matches the input, and the left/right power
+/// asymmetry shrinks monotonically from `p` at `0°` to `0` at `360°`, where
+/// both ears receive the equal-level diffuse pair `A / sqrt(2)`. `0` returns
+/// the input bit-exactly (the legacy point-source route); nonfinite or
+/// nonpositive spreads are an identity, and a zero-power pair stays zero.
+/// Out-of-range spreads are clamped defensively; extraction and synchronisation
+/// reject them through [`AudioSource::valid`].
+pub(super) fn spread_spatial_gains(gains: [f32; 2], spread_degrees: f32) -> [f32; 2] {
+    if !spread_degrees.is_finite() || spread_degrees <= 0.0 {
+        return gains;
+    }
+    let power = f64::from(gains[0]).powi(2) + f64::from(gains[1]).powi(2);
+    if !power.is_finite() || power <= 0.0 {
+        return gains;
+    }
+    let spread = spread_degrees.clamp(0.0, 360.0);
+    let coherence = if spread >= 360.0 {
+        0.0
+    } else {
+        let half_radians = f64::from(spread) * std::f64::consts::PI / 360.0;
+        half_radians.sin() / half_radians
+    };
+    let lateral = (f64::from(gains[1]).powi(2) - f64::from(gains[0]).powi(2)) / power;
+    let widened = lateral * coherence;
+    let amplitude = power.sqrt();
+    let left = ((1.0 - widened) * 0.5).max(0.0).sqrt() * amplitude;
+    let right = ((1.0 + widened) * 0.5).max(0.0).sqrt() * amplitude;
+    let finite = |value: f64| value.clamp(0.0, f64::from(f32::MAX)) as f32;
+    [finite(left), finite(right)]
+}
+
 /// Scales the raw acoustic Doppler multiplier by the authored `doppler_level`
 /// and the effective spatial weight: `1 + level * weight * (raw - 1)`.
 ///
@@ -153,7 +202,13 @@ pub(super) fn derive_velocity(old: [f32; 3], new: [f32; 3], elapsed_seconds: f64
 /// cutoff, scale ITD, head-shadow strength and pinna notch/elevation cues by
 /// weight, and move the pinna cutoff logarithmically toward
 /// [`voxy_audio::PINNA_MAX_CUTOFF_HZ`]. `pan_stereo` is then applied to the
-/// routed gains, so it composes with all spatial cues.
+/// routed gains, so it composes with all spatial cues. `spread` (degrees,
+/// `0..=360`) power-averages the equal-power azimuthal gain pair over virtual
+/// directions spanning the source azimuth `± spread / 2` before the cone,
+/// occlusion, elevation ILD and `spatial_blend` stages; `0` is the exact
+/// legacy route, while `360` yields an equal-level diffuse pair. ITD,
+/// head-shadow strength and pinna cues stay those of the actual source
+/// azimuth.
 #[derive(Clone, Copy)]
 pub(super) struct SpatialRouteInput {
     pub(super) listener: Option<AudioListenerSnapshot>,
@@ -167,6 +222,9 @@ pub(super) struct SpatialRouteInput {
     pub(super) spatial_blend: Option<f32>,
     /// Final authored stereo balance applied to the routed per-ear gains.
     pub(super) pan_stereo: f32,
+    /// Unity-style spread angle in degrees (`0..=360`); zero is the exact
+    /// legacy point-source stereo route.
+    pub(super) spread: f32,
     pub(super) near: f32,
     pub(super) far: f32,
     pub(super) rolloff_mode: AudioRolloffMode,
@@ -218,6 +276,7 @@ pub(super) fn spatial_route(
         spatial,
         spatial_blend,
         pan_stereo,
+        spread,
         near,
         far,
         rolloff_mode,
@@ -262,6 +321,10 @@ pub(super) fn spatial_route(
         _ => 1.0,
     };
     let gains = rolloff_spatial_gains(&listener, position, near, far, rolloff_mode)?;
+    // Spread is a power-domain stereo widening applied to the equal-power
+    // azimuthal pair before any uniform (distance, cone, occlusion), spectral
+    // or interaural cue; `spread == 0` returns `gains` bit-exactly.
+    let gains = spread_spatial_gains(gains, spread);
     let mut gains = [
         gains[0] * cone_gain * occlusion_gain,
         gains[1] * cone_gain * occlusion_gain,
@@ -358,4 +421,84 @@ pub(super) fn validate_snapshot_reverb(
         return Err("invalid audio reverb settings".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spread_zero_is_bit_exact_and_validation_bounds_are_closed() {
+        for gains in [
+            [0.0_f32, 1.0],
+            [1.0, 0.0],
+            [0.382_683_43, 0.923_879_5],
+            [0.0, 0.0],
+            [0.5, 0.5],
+        ] {
+            assert_eq!(
+                spread_spatial_gains(gains, 0.0).map(f32::to_bits),
+                gains.map(f32::to_bits)
+            );
+            for inert in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -5.0] {
+                assert_eq!(
+                    spread_spatial_gains(gains, inert).map(f32::to_bits),
+                    gains.map(f32::to_bits)
+                );
+            }
+        }
+        assert_eq!(spread_spatial_gains([0.0, 0.0], 180.0), [0.0, 0.0]);
+        for spread in [0.0, 90.0, 180.0, 360.0] {
+            assert!(spread_valid(spread), "spread {spread}");
+        }
+        for spread in [-0.001, 360.001, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(!spread_valid(spread), "spread {spread}");
+        }
+    }
+
+    #[test]
+    fn spread_widens_equal_power_to_the_diffuse_pair() {
+        let base = [0.0_f32, 1.0];
+        let mut previous_width = 1.0_f32;
+        let mut previous_asymmetry = 1.0_f32;
+        for spread in [0.0, 45.0, 90.0, 180.0, 270.0, 360.0] {
+            let [left, right] = spread_spatial_gains(base, spread);
+            assert!(left.is_finite() && right.is_finite());
+            assert!(left >= 0.0 && right >= 0.0);
+            let power = left * left + right * right;
+            assert!((power - 1.0).abs() < 1e-6, "spread {spread}: power {power}");
+            let width = (right - left) / (right + left);
+            assert!(
+                width <= previous_width + 1e-6,
+                "spread {spread}: width {width}"
+            );
+            let asymmetry = (right * right - left * left) / power;
+            assert!(
+                asymmetry <= previous_asymmetry + 1e-6,
+                "spread {spread}: asymmetry {asymmetry}"
+            );
+            previous_width = width;
+            previous_asymmetry = asymmetry;
+        }
+        let [left, right] = spread_spatial_gains(base, 360.0);
+        assert!((left - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert!((right - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert!((left - right).abs() < 1e-6);
+        // A centred equal-power pair has no pan asymmetry to widen.
+        let centred = [0.5_f32, 0.5];
+        for spread in [0.0, 90.0, 180.0, 360.0] {
+            let widened = spread_spatial_gains(centred, spread);
+            assert!(
+                (widened[0] - 0.5).abs() < 1e-6,
+                "spread {spread}: {widened:?}"
+            );
+            assert!(
+                (widened[1] - 0.5).abs() < 1e-6,
+                "spread {spread}: {widened:?}"
+            );
+        }
+        // Nonfinite/extreme inputs never yield nonfinite output.
+        let huge = spread_spatial_gains([f32::MAX, f32::MAX], 180.0);
+        assert!(huge.iter().all(|value| value.is_finite()));
+    }
 }

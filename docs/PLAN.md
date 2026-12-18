@@ -1716,6 +1716,13 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   видео — `VideoEventKind`/`VideoPlayerEvent` log и state getters. MCP каталог
   108 схем; подробности —
   [unity-parity-round-10-2026-12-18.md](unity-parity-round-10-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 11: навигация —
+  sampled velocity-obstacle local avoidance (`NavAvoidanceMode`, horizon/
+  strength/neighbor distance, 31 candidates) для NavAgent; UI —
+  `UiButtonTransition` (normal/hover/pressed/disabled color fade, editor/web
+  wiring, checkpoint); аудио — `AudioSource.spread` (stereo power-spread).
+  MCP каталог 109 схем; подробности —
+  [unity-parity-round-11-2026-12-18.md](unity-parity-round-11-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

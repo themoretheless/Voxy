@@ -46,16 +46,23 @@
 //! Authored [`AudioSource`] parity fields (`pitch` 0.01..=3, `mute`,
 //! `rolloff_mode` Legacy/Linear/Logarithmic, `priority` 0..=256, effect-filter
 //! `bypass`, `pan_stereo` -1..=1, `spatial_blend` optional 0..=1,
-//! `doppler_level` 0..=1) and [`AudioListener`] `volume` (0..=1) / `pause`
+//! `spread` 0..=360, `doppler_level` 0..=1) and [`AudioListener`] `volume`
+//! (0..=1) / `pause`
 //! travel in the descriptor and snapshot with serde defaults preserving legacy
 //! scenes (`pitch 1`, `mute false`, `Legacy` rolloff, `priority 128`,
-//! `bypass false`, `pan_stereo 0`, `spatial_blend None`, `doppler_level 1`,
+//! `bypass false`, `pan_stereo 0`, `spatial_blend None`, `spread 0`,
+//! `doppler_level 1`,
 //! listener `volume 1`, `pause false`). `spatial_blend` is an opt-in continuous
 //! 2D↔3D weight: `None` keeps the legacy boolean `spatial` semantics
 //! bit-exactly, while `Some(b)` (with `spatial == true`) blends the spatial
 //! route by `b`. Snapshot pinna/occlusion geometry is derived only for an
 //! effective weight above zero, so `spatial_blend: Some(0.0)` extracts like a
-//! non-spatial source.
+//! non-spatial source. `spread` is a stereo-power approximation of Unity's
+//! 3D source spread: zero is the exact legacy pan/gain route, while positive
+//! angles power-average the equal-power stereo pair over virtual azimuths
+//! spanning the authored arc (widening toward equal levels at 360°); it is
+//! ignored on the 2D route and leaves the actual-azimuth ITD, head shadow and
+//! pinna cues unchanged.
 //!
 //! `game.audio-random-container.v1` (`AudioRandomContainerElement`) on the same
 //! owner as an `AudioSource` supplies `1..=32` unique clip-variant asset keys
@@ -345,6 +352,11 @@ pub const AUDIO_SOURCE_PAN_STEREO_MAX: f32 = 1.0;
 pub const AUDIO_SOURCE_SPATIAL_BLEND_MIN: f32 = 0.0;
 /// Upper bound (inclusive) of an authored [`AudioSource::spatial_blend`] weight.
 pub const AUDIO_SOURCE_SPATIAL_BLEND_MAX: f32 = 1.0;
+/// Minimum authored [`AudioSource::spread`] in degrees (`0.0` = point source).
+pub const AUDIO_SOURCE_SPREAD_MIN: f32 = 0.0;
+/// Maximum authored [`AudioSource::spread`] in degrees (`360.0` = equal-level
+/// diffuse stereo image).
+pub const AUDIO_SOURCE_SPREAD_MAX: f32 = 360.0;
 /// Minimum authored [`AudioSource::doppler_level`] (`0.0` = Doppler disabled).
 pub const AUDIO_SOURCE_DOPPLER_LEVEL_MIN: f32 = 0.0;
 /// Maximum authored [`AudioSource::doppler_level`] (`1.0` = full acoustic shift).
@@ -4617,6 +4629,70 @@ mod tests {
                 "pan {pan} blend {blend:?} level {level}"
             );
         }
+        scene.insert_component(owner, descriptor).unwrap();
+        assert!(extract_scene_audio(&scene, 1).is_ok());
+    }
+
+    #[test]
+    fn audio_source_spread_defaults_validates_serializes_and_extracts() {
+        let legacy: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":true,"near":1.0,"far":10.0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.spread, 0.0);
+        assert!(legacy.valid());
+        assert_eq!(AudioSource::default().spread, 0.0);
+        let default_json = serde_json::to_value(AudioSource::default()).unwrap();
+        assert_eq!(default_json["spread"], serde_json::json!(0.0));
+        assert_eq!(AUDIO_SOURCE_SPREAD_MIN, 0.0);
+        assert_eq!(AUDIO_SOURCE_SPREAD_MAX, 360.0);
+
+        let mut source = legacy.clone();
+        for spread in [0.0, 45.0, 180.0, 360.0] {
+            source.spread = spread;
+            assert!(source.valid(), "spread {spread}");
+        }
+        for spread in [-0.001, 360.001, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            source.spread = spread;
+            assert!(!source.valid(), "spread {spread}");
+        }
+        source.spread = 180.0;
+        assert!(serde_json::from_str::<AudioSource>(r#"{"asset":"a","spread":"wide"}"#).is_err());
+        let json = serde_json::to_string(&source).unwrap();
+        assert!(json.contains(r#""spread":180.0"#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<AudioSource>(&json).unwrap().spread,
+            180.0
+        );
+
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, 2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let mut descriptor = audio_source(true);
+        descriptor.spread = 270.0;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].descriptor.spread, 270.0);
+        assert_eq!(snapshot.sources[0].descriptor, descriptor);
+        let encoded = serde_json::to_string(&snapshot.sources[0].descriptor).unwrap();
+        assert!(encoded.contains(r#""spread":270.0"#), "{encoded}");
+        for bad in [-1.0, 360.5, f32::NAN, f32::INFINITY] {
+            descriptor.spread = bad;
+            scene.insert_component(owner, descriptor.clone()).unwrap();
+            assert!(extract_scene_audio(&scene, 1).is_err(), "spread {bad}");
+        }
+        descriptor.spread = 0.0;
         scene.insert_component(owner, descriptor).unwrap();
         assert!(extract_scene_audio(&scene, 1).is_ok());
     }

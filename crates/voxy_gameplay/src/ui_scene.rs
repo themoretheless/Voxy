@@ -248,6 +248,8 @@ impl UiElement {
 
 mod overlay;
 pub use overlay::{append_focus_ring, control_overlay_rects};
+pub mod button_style;
+pub use button_style::{UI_BUTTON_TRANSITION_SCHEMA, UiButtonTransition, UiButtonVisualState};
 mod image;
 #[allow(unused_imports)]
 pub use image::{
@@ -713,6 +715,11 @@ fn collect_ui_descriptors(
     for (owner, tooltip) in scene.components::<UiTooltip>() {
         if !tooltip.valid() || !descriptors.elements.contains_key(&owner) {
             return Err("invalid game.ui-tooltip.v1 descriptor".into());
+        }
+    }
+    for (owner, transition) in scene.components::<UiButtonTransition>() {
+        if !transition.valid() || !descriptors.elements.contains_key(&owner) {
+            return Err(format!("invalid {UI_BUTTON_TRANSITION_SCHEMA} descriptor").into());
         }
     }
     for (owner, control) in scene.components::<UiControl>() {

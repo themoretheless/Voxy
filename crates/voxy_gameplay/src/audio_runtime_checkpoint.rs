@@ -120,12 +120,15 @@
 //! components themselves are scene-owned: the next `synchronize` re-derives
 //! them (identical settings are a state-preserving no-op, changed settings
 //! retune the restored voice).
-//! Scalar AudioSource parity fields (`pan_stereo`, `spatial_blend`,
+//! Scalar AudioSource parity fields (`pan_stereo`, `spatial_blend`, `spread`,
 //! `doppler_level`) travel inside the existing `descriptor` JSON with serde
 //! defaults: legacy wires missing them restore the legacy values (`0.0`,
-//! `None`, `1.0`) and `spatial_blend: None` is omitted when serialized, so
-//! legacy no-blend wires remain byte-compatible. Restored blended voice state
-//! is validated against `descriptor.spatial_weight()`: nonzero saved ITD,
+//! `None`, `0.0`, `1.0`) and `spatial_blend: None` is omitted when serialized,
+//! so legacy no-blend wires remain byte-compatible. `spread` only changes the
+//! saved per-ear channel gains; ITD, head-shadow, pinna and Doppler values do
+//! not depend on it, so it is validated through `AudioSource::valid()` but
+//! does not alter the blend-weight consistency checks. Restored blended voice
+//! state is validated against `descriptor.spatial_weight()`: nonzero saved ITD,
 //! head-shadow strength and pinna cues must match the geometry-derived values
 //! scaled by the effective blend weight (pinna cutoff blended logarithmically,
 //! notch/elevation cues linearly; legacy weight 1.0 keeps the historical
@@ -4299,6 +4302,7 @@ mod tests {
             reverb_send: 1.0,
             pan_stereo: -0.3,
             spatial_blend: Some(0.5),
+            spread: 180.0,
             doppler_level: 0.5,
             ..Default::default()
         };
@@ -4371,6 +4375,7 @@ mod tests {
         let json = saved.to_json(65_536).unwrap();
         assert!(json.contains("\"pan_stereo\":-0.3"), "{json}");
         assert!(json.contains("\"spatial_blend\":0.5"), "{json}");
+        assert!(json.contains("\"spread\":180.0"), "{json}");
         assert!(json.contains("\"doppler_level\":0.5"), "{json}");
 
         let mut target = SceneGraph::new(2);
@@ -4404,6 +4409,7 @@ mod tests {
         assert_eq!(restored.source_pan_stereo(fresh_owner), Some(-0.3));
         assert_eq!(restored.source_spatial_blend(fresh_owner), Some(Some(0.5)));
         assert_eq!(restored.source_spatial_weight(fresh_owner), Some(0.5));
+        assert_eq!(restored.source_spread(fresh_owner), Some(180.0));
         assert_eq!(restored.source_doppler_level(fresh_owner), Some(0.5));
         assert_eq!(restored.source_itd(fresh_owner), Some(itd));
         assert_eq!(restored.source_head_shadow(fresh_owner), Some(shadow));
@@ -4459,6 +4465,9 @@ mod tests {
         });
         tamper(&|descriptor| {
             descriptor["pan_stereo"] = serde_json::json!(1.5);
+        });
+        tamper(&|descriptor| {
+            descriptor["spread"] = serde_json::json!(361.0);
         });
     }
 
@@ -4519,11 +4528,13 @@ mod tests {
         let json = saved.to_json(65_536).unwrap();
         assert!(!json.contains("\"spatial_blend\""), "{json}");
         assert!(json.contains("\"pan_stereo\":0.0"), "{json}");
+        assert!(json.contains("\"spread\":0.0"), "{json}");
         assert!(json.contains("\"doppler_level\":1.0"), "{json}");
         // Strip the new fields to emulate a pre-scalar legacy wire.
         let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
         let source = legacy["sources"][0]["descriptor"].as_object_mut().unwrap();
         source.remove("pan_stereo");
+        source.remove("spread");
         source.remove("doppler_level");
         let legacy_json = serde_json::to_string(&legacy).unwrap();
         let mut target = SceneGraph::new(2);
@@ -4556,6 +4567,7 @@ mod tests {
             .unwrap();
         assert_eq!(restored.source_pan_stereo(fresh_owner), Some(0.0));
         assert_eq!(restored.source_spatial_blend(fresh_owner), Some(None));
+        assert_eq!(restored.source_spread(fresh_owner), Some(0.0));
         assert_eq!(restored.source_doppler_level(fresh_owner), Some(1.0));
         assert_eq!(restored.source_itd(fresh_owner), original.source_itd(owner));
         assert_eq!(
