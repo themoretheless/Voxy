@@ -61,7 +61,7 @@ pub(crate) fn profiler_navigation_layout(
     })
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfilerSnapshot {
     pub frames_recorded: u64,
@@ -312,6 +312,8 @@ mod tests {
             route_count: 1,
             grid_count: 1,
             has_navmesh: true,
+            navmesh_is_baked: false,
+            bake_metadata: None,
             preserved_routes: 1,
             frozen_routes: 0,
             recomputed_routes: 0,

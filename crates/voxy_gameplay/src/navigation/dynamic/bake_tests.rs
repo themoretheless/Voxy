@@ -7,8 +7,8 @@
 
 use super::*;
 use crate::navigation::{
-    NavGroupElement, NavObstacleElement, NavPolygonElement, NavigationFollower,
-    SceneNavigationSettings,
+    NavGroupElement, NavMeshBakeElement, NavObstacleElement, NavPolygonElement, NavigationFollower,
+    SceneNavigationSettings, prepare_npc_routes_with_resolver,
 };
 use crate::{CharacterPhysics, player_input};
 use glam::{DVec2, Vec3};
@@ -1033,6 +1033,205 @@ fn from_scene_with_bake_errors_leave_the_caller_budget_unchanged() -> TestResult
         ))
     ));
     assert_eq!(tiny.remaining(), 1);
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test covers dispatch, explicit parity, legacy exactness, conflicts and group override"
+)]
+#[test]
+fn from_scene_with_active_bake_dispatches_on_component_and_legacy_stays_exact() -> TestResult {
+    let mut scene = SceneGraph::new(32);
+    spawn_floor(&mut scene, 0.0, 10.0, 0.0, 4.0)?;
+    let owner = spawn_navmesh_owner(
+        &mut scene,
+        [1.5, FLOOR_TOP + 0.1, 1.5],
+        [8.5, FLOOR_TOP + 0.1, 1.5],
+    )?;
+    let settings = bake_settings(10, 4);
+    let bake_node = scene.spawn(None, Transform::default())?;
+    scene.insert_component(bake_node, NavMeshBakeElement::new(navigation(10, 4)))?;
+
+    let mut budget = SupportQueryBudget::new(65_536)?;
+    let mut auto = NavigationRuntime::from_scene_with_active_bake(&scene, |_| None, &mut budget)?;
+    assert!(auto.navmesh_is_baked());
+    assert!(auto.status().navmesh_is_baked);
+    assert!(auto.bake_metadata().is_some());
+    assert_eq!(auto.bake_settings(), Some(settings));
+    // No route component was authored yet, so adoption stages the destination
+    // and the first refresh plans the baked route.
+    assert_eq!(auto.route_count(), 0);
+    let generated = refresh(&mut auto, &scene)?;
+    assert_eq!(generated.recomputed_routes, 1);
+    assert_eq!(auto.route_count(), 1);
+    let route = auto.route(owner).expect("baked route").waypoints.clone();
+    assert_waypoint(route.first(), [1.5, f64::from(FLOOR_TOP), 1.5]);
+    assert_waypoint(route.last(), [8.5, f64::from(FLOOR_TOP), 1.5]);
+
+    // Explicit from_scene_with_bake with the same settings matches the dispatch.
+    let mut explicit =
+        NavigationRuntime::from_scene_with_bake(&scene, |_| None, &mut budget, settings, None)?;
+    let explicit_refresh = refresh(&mut explicit, &scene)?;
+    assert_eq!(explicit_refresh.recomputed_routes, 1);
+    assert_eq!(explicit.routes(), auto.routes());
+    assert_eq!(explicit.bake_metadata(), auto.bake_metadata());
+
+    // No active component: dispatch is exactly the legacy from_scene path.
+    let mut legacy_scene = SceneGraph::new(32);
+    spawn_floor(&mut legacy_scene, 0.0, 10.0, 0.0, 4.0)?;
+    let grid_owner = spawn_owner(&mut legacy_scene, [1.5, FLOOR_TOP, 1.5])?;
+    legacy_scene.insert_component(
+        grid_owner,
+        NpcDestination {
+            origin: [0.0, 0.0],
+            cells: [10, 4],
+            cell_size: 1.0,
+            floor_y: [-0.1, 0.2],
+            max_step_height: 0.05,
+            max_slope_tan: 0.6,
+            min_clearance: 0.4,
+            goal: [8.5, 1.5],
+            group: None,
+            area_filter: None,
+            cost_overrides: BTreeMap::new(),
+        },
+    )?;
+    let mut legacy = NavigationRuntime::from_scene(&legacy_scene, |_| None, &mut budget)?;
+    let mut auto_legacy =
+        NavigationRuntime::from_scene_with_active_bake(&legacy_scene, |_| None, &mut budget)?;
+    let legacy_refresh = refresh(&mut legacy, &legacy_scene)?;
+    let auto_refresh = refresh(&mut auto_legacy, &legacy_scene)?;
+    assert_eq!(legacy_refresh.recomputed_routes, 1);
+    assert_eq!(auto_refresh, legacy_refresh);
+    assert!(!auto_legacy.navmesh_is_baked());
+    assert_eq!(auto_legacy.bake_settings(), None);
+    assert_eq!(auto_legacy.routes(), legacy.routes());
+    assert_eq!(auto_legacy.fingerprint(), legacy.fingerprint());
+    assert_eq!(auto_legacy.revision(), legacy.revision());
+
+    // An inactive element never bakes; the dispatch still equals legacy from_scene.
+    let inactive = legacy_scene.spawn(None, Transform::default())?;
+    legacy_scene.insert_component(inactive, NavMeshBakeElement::new(navigation(10, 4)))?;
+    legacy_scene.set_active(inactive, false)?;
+    let mut inactive_runtime =
+        NavigationRuntime::from_scene_with_active_bake(&legacy_scene, |_| None, &mut budget)?;
+    let inactive_refresh = refresh(&mut inactive_runtime, &legacy_scene)?;
+    assert_eq!(inactive_refresh, legacy_refresh);
+    assert!(!inactive_runtime.navmesh_is_baked());
+    assert_eq!(inactive_runtime.bake_settings(), None);
+    assert_eq!(inactive_runtime.routes(), legacy.routes());
+
+    // Multiple active elements reject before publication and leave the budget alone.
+    let second = scene.spawn(None, Transform::default())?;
+    scene.insert_component(second, NavMeshBakeElement::new(navigation(10, 4)))?;
+    let before = budget.remaining();
+    assert!(matches!(
+        NavigationRuntime::from_scene_with_active_bake(&scene, |_| None, &mut budget),
+        Err(NavigationRuntimeError::Scene(
+            SceneNavigationError::ConflictingNavMeshBake
+        ))
+    ));
+    assert_eq!(budget.remaining(), before);
+    scene.remove_component::<NavMeshBakeElement>(second)?;
+
+    let mut invalid = NavMeshBakeElement::new(navigation(10, 4));
+    invalid.agent_radius = 0.0;
+    scene.insert_component(bake_node, invalid)?;
+    assert!(matches!(
+        NavigationRuntime::from_scene_with_active_bake(&scene, |_| None, &mut budget),
+        Err(NavigationRuntimeError::Scene(
+            SceneNavigationError::AuthoredNavMeshBake
+        ))
+    ));
+
+    let mut grouped = NavMeshBakeElement::new(navigation(10, 4));
+    grouped.agent_group = Some("crowd".into());
+    scene.insert_component(bake_node, grouped)?;
+    assert!(matches!(
+        NavigationRuntime::from_scene_with_active_bake(&scene, |_| None, &mut budget),
+        Err(NavigationRuntimeError::Scene(
+            SceneNavigationError::UnknownNavGroup
+        ))
+    ));
+    let group_node = scene.spawn(None, Transform::default())?;
+    let group = NavGroupElement {
+        name: "crowd".into(),
+        ..Default::default()
+    };
+    scene.insert_component(group_node, group)?;
+    let auto_grouped =
+        NavigationRuntime::from_scene_with_active_bake(&scene, |_| None, &mut budget)?;
+    assert_eq!(auto_grouped.bake_group(), Some("crowd"));
+    assert_eq!(
+        auto_grouped
+            .bake_metadata()
+            .and_then(|metadata| metadata.agent_group.as_deref()),
+        Some("crowd")
+    );
+    assert!(auto_grouped.navmesh_is_baked());
+    Ok(())
+}
+
+#[test]
+fn prepare_npc_routes_uses_active_bake_and_ignores_authored_polygons() -> TestResult {
+    let mut scene = SceneGraph::new(32);
+    spawn_floor(&mut scene, 0.0, 10.0, 0.0, 4.0)?;
+    let owner = spawn_navmesh_owner(
+        &mut scene,
+        [1.5, FLOOR_TOP + 0.1, 1.5],
+        [8.5, FLOOR_TOP + 0.1, 1.5],
+    )?;
+    // Authored polygon covers only the start cell, so the authored mesh cannot
+    // reach the goal.
+    let polygon = scene.spawn(None, Transform::default())?;
+    scene.insert_component(
+        polygon,
+        NavPolygonElement {
+            vertices: vec![
+                [0.0, FLOOR_TOP, 0.0],
+                [1.0, FLOOR_TOP, 0.0],
+                [1.0, FLOOR_TOP, 1.0],
+                [0.0, FLOOR_TOP, 1.0],
+            ],
+        },
+    )?;
+    let mut budget = SupportQueryBudget::new(65_536)?;
+    assert!(
+        prepare_npc_routes_with_resolver(&scene, 128, &mut budget, |_| None).is_err(),
+        "authored polygon cannot reach the goal"
+    );
+
+    let bake_node = scene.spawn(None, Transform::default())?;
+    scene.insert_component(bake_node, NavMeshBakeElement::new(navigation(10, 4)))?;
+    let mut budget = SupportQueryBudget::new(65_536)?;
+    let routes = prepare_npc_routes_with_resolver(&scene, 128, &mut budget, |_| None)?;
+    assert_eq!(routes.len(), 1);
+    let (route_owner, route) = &routes[0];
+    assert_eq!(*route_owner, owner);
+    assert!(route.waypoints.len() >= 2);
+    assert_waypoint(route.waypoints.first(), [1.5, f64::from(FLOOR_TOP), 1.5]);
+    assert_waypoint(route.waypoints.last(), [8.5, f64::from(FLOOR_TOP), 1.5]);
+
+    // A prepared route installed in the scene is adopted unchanged by the
+    // runtime, exactly like the host Play startup flow.
+    scene.insert_component(owner, route.clone())?;
+    let mut budget = SupportQueryBudget::new(65_536)?;
+    let mut runtime =
+        NavigationRuntime::from_scene_with_active_bake(&scene, |_| None, &mut budget)?;
+    assert_eq!(runtime.route(owner), Some(route));
+    assert!(runtime.navmesh_is_baked());
+    assert_eq!(runtime.revision(), 0);
+    let unchanged = refresh(&mut runtime, &scene)?;
+    assert_eq!(unchanged.state, NavigationRefreshState::Unchanged);
+
+    // With only bake settings and no navmesh destination, route preparation
+    // does not bake and never reports an empty-bake error.
+    let mut empty = SceneGraph::new(8);
+    let node = empty.spawn(None, Transform::default())?;
+    empty.insert_component(node, NavMeshBakeElement::new(navigation(4, 4)))?;
+    let mut budget = SupportQueryBudget::new(65_536)?;
+    assert!(prepare_npc_routes_with_resolver(&empty, 128, &mut budget, |_| None)?.is_empty());
     Ok(())
 }
 

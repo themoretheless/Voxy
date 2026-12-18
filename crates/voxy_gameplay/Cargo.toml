@@ -21,7 +21,7 @@ voxy_ui = { path = "../voxy_ui" }
 voxy_world = { path = "../voxy_world" }
 voxy_text = { path = "../voxy_text" }
 physics = { path = "../physics" }
-glam.workspace = true
+glam = { workspace = true, features = ["serde"] }
 libm.workspace = true
 accesskit.workspace = true
 serde.workspace = true

@@ -2242,6 +2242,12 @@ fn npc_navigation_replay(plan_destination: bool) -> Result<(), Box<dyn std::erro
     editor.save_authoring()?;
     let authored = editor.authoring_document()?;
     editor.toggle_play()?;
+    let authored_diagnostics = editor
+        .play_navigation_diagnostics()
+        .ok_or("missing Play navigation diagnostics")?;
+    assert!(!authored_diagnostics.has_navmesh);
+    assert!(!authored_diagnostics.navmesh_is_baked);
+    assert!(authored_diagnostics.bake_metadata.is_none());
     let mut trace = Vec::new();
     for _ in 0..90 {
         editor.advance_game(1. / 60.)?;
@@ -2444,6 +2450,13 @@ fn authored_polygon_navmesh_plans_and_replays_after_packaging()
     editor.save_authoring()?;
     let authored = editor.authoring_document()?;
     editor.toggle_play()?;
+    let authored_diagnostics = editor
+        .play_navigation_diagnostics()
+        .ok_or("missing Play navigation diagnostics")?;
+    assert!(authored_diagnostics.has_navmesh);
+    assert!(!authored_diagnostics.navmesh_is_baked);
+    assert!(authored_diagnostics.bake_metadata.is_none());
+    assert!(authored_diagnostics.route_count >= 1);
     let mut trace = Vec::new();
     for _ in 0..90 {
         editor.advance_game(1. / 60.)?;

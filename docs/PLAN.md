@@ -1898,6 +1898,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   и актуализация status-документа (раунды 36–41, 8198 tests / 119 schemas,
   приоритетные незакрытые пункты). Подробности —
   [unity-parity-round-42-2026-12-19.md](unity-parity-round-42-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 43: навигация —
+  `NavMeshBakeElement` (`game.nav-mesh-bake.v1`) + editor/native/web opt-in
+  `from_scene_with_active_bake`, baked Play/overlay/diagnostics/checkpoint;
+  MCP каталог 120 схем; подробности —
+  [unity-parity-round-43-2026-12-19.md](unity-parity-round-43-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

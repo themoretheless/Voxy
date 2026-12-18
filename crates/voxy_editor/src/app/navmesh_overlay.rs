@@ -11,9 +11,9 @@ use crate::{App, Graphics};
 use glam::{Mat4, Vec3};
 use std::collections::BTreeMap;
 use voxy_gameplay::{
-    CharacterBody, CharacterPhysics, NavBoundsElement, NavLinkElement, NavMeshLinkElement,
-    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, SceneNavMesh,
-    SceneNavigationGrid, SupportQueryBudget, validate_authoring_game_descriptors,
+    CharacterBody, CharacterPhysics, NavBoundsElement, NavLinkElement, NavMeshBakeElement,
+    NavMeshLinkElement, NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute,
+    SceneNavMesh, SceneNavigationGrid, SupportQueryBudget, validate_authoring_game_descriptors,
     validate_authoring_navmesh,
 };
 use voxy_render::{SceneError, SceneMesh, SceneRenderer, SceneVertex};
@@ -213,40 +213,71 @@ pub(crate) fn build(
             _ => None,
         }
     };
+    // An active `game.nav-mesh-bake.v1` replaces the authored polygon mesh
+    // with the collider-derived baked mesh; authored polygons and navmesh links
+    // are ignored while baking, matching route preparation and the runtime.
+    // Invalid or failed bakes fall back to the authored debug view.
+    let baked_mesh = active_bake_mesh(graph);
     let mut polygons = Vec::new();
     let mut polygon_by_node = BTreeMap::new();
-    for (node, polygon) in graph.active_components::<NavPolygonElement>() {
-        if polygons.len() >= MAX_OVERLAY_POLYGONS {
-            skipped += 1;
-            continue;
+    if let Some(mesh) = &baked_mesh {
+        let total = mesh.polygon_count();
+        if total > MAX_OVERLAY_POLYGONS {
+            skipped += total - MAX_OVERLAY_POLYGONS;
         }
-        if !polygon.valid() {
-            skipped += 1;
-            continue;
+        for index in 0..total.min(MAX_OVERLAY_POLYGONS) {
+            let Some(source) = mesh.polygon_vertices(index) else {
+                skipped += 1;
+                continue;
+            };
+            let vertices: Vec<[f32; 3]> =
+                source.iter().map(|vertex| builder.lift(*vertex)).collect();
+            let Some(centroid) = centroid(&vertices) else {
+                skipped += 1;
+                continue;
+            };
+            let normal = polygon_normal(&vertices);
+            polygons.push(PolygonVisual {
+                vertices,
+                centroid,
+                normal,
+            });
         }
-        let clipped = match &clip_bounds {
-            Some(bounds) => match bounds.clip_polygon(&polygon.vertices) {
-                Some(vertices) => Some(vertices),
-                None => {
-                    skipped += 1;
-                    continue;
-                }
-            },
-            None => None,
-        };
-        let source = clipped.as_deref().unwrap_or(&polygon.vertices);
-        let vertices: Vec<[f32; 3]> = source.iter().map(|vertex| builder.lift(*vertex)).collect();
-        let Some(centroid) = centroid(&vertices) else {
-            skipped += 1;
-            continue;
-        };
-        let normal = polygon_normal(&vertices);
-        polygon_by_node.insert(node, polygons.len());
-        polygons.push(PolygonVisual {
-            vertices,
-            centroid,
-            normal,
-        });
+    } else {
+        for (node, polygon) in graph.active_components::<NavPolygonElement>() {
+            if polygons.len() >= MAX_OVERLAY_POLYGONS {
+                skipped += 1;
+                continue;
+            }
+            if !polygon.valid() {
+                skipped += 1;
+                continue;
+            }
+            let clipped = match &clip_bounds {
+                Some(bounds) => match bounds.clip_polygon(&polygon.vertices) {
+                    Some(vertices) => Some(vertices),
+                    None => {
+                        skipped += 1;
+                        continue;
+                    }
+                },
+                None => None,
+            };
+            let source = clipped.as_deref().unwrap_or(&polygon.vertices);
+            let vertices: Vec<[f32; 3]> =
+                source.iter().map(|vertex| builder.lift(*vertex)).collect();
+            let Some(centroid) = centroid(&vertices) else {
+                skipped += 1;
+                continue;
+            };
+            let normal = polygon_normal(&vertices);
+            polygon_by_node.insert(node, polygons.len());
+            polygons.push(PolygonVisual {
+                vertices,
+                centroid,
+                normal,
+            });
+        }
     }
     for polygon in &polygons {
         if !builder.push_fill(&polygon.vertices, POLYGON_FILL_COLOR) {
@@ -267,37 +298,39 @@ pub(crate) fn build(
 
     let mut link_count = 0_usize;
     let mut unresolved_links = 0_usize;
-    for (_, link) in graph.active_components::<NavMeshLinkElement>() {
-        if link_count >= MAX_OVERLAY_LINKS {
-            skipped += 1;
-            continue;
+    if baked_mesh.is_none() {
+        for (_, link) in graph.active_components::<NavMeshLinkElement>() {
+            if link_count >= MAX_OVERLAY_LINKS {
+                skipped += 1;
+                continue;
+            }
+            if !link.valid() {
+                skipped += 1;
+                continue;
+            }
+            link_count += 1;
+            let from = resolve(&link.from)
+                .and_then(|node| polygon_by_node.get(&node))
+                .map(|index| polygons[*index].centroid);
+            let to = resolve(&link.to)
+                .and_then(|node| polygon_by_node.get(&node))
+                .map(|index| polygons[*index].centroid);
+            let midpoint = builder.lift(link.midpoint);
+            let color = if link.bidirectional {
+                LINK_BIDIRECTIONAL_COLOR
+            } else {
+                LINK_DIRECTED_COLOR
+            };
+            unresolved_links += usize::from(emit_link(
+                &mut builder,
+                LinkEnds { from, to },
+                midpoint,
+                link.cost,
+                link.bidirectional,
+                color,
+                style,
+            ));
         }
-        if !link.valid() {
-            skipped += 1;
-            continue;
-        }
-        link_count += 1;
-        let from = resolve(&link.from)
-            .and_then(|node| polygon_by_node.get(&node))
-            .map(|index| polygons[*index].centroid);
-        let to = resolve(&link.to)
-            .and_then(|node| polygon_by_node.get(&node))
-            .map(|index| polygons[*index].centroid);
-        let midpoint = builder.lift(link.midpoint);
-        let color = if link.bidirectional {
-            LINK_BIDIRECTIONAL_COLOR
-        } else {
-            LINK_DIRECTED_COLOR
-        };
-        unresolved_links += usize::from(emit_link(
-            &mut builder,
-            LinkEnds { from, to },
-            midpoint,
-            link.cost,
-            link.bidirectional,
-            color,
-            style,
-        ));
     }
 
     let mut grid_link_count = 0_usize;
@@ -611,6 +644,41 @@ fn emit_grid_visual(
     diagnostics
 }
 
+/// Builds the active auto-baked navmesh for overlay display and route preview.
+///
+/// Uses the same bounded query budget and collider capacity as authoring
+/// validation (`validate_authoring_navmesh`); a missing/invalid bake descriptor
+/// or failed bake yields `None` and the overlay falls back to authored geometry.
+fn active_bake_mesh(graph: &SceneGraph) -> Option<SceneNavMesh> {
+    let element = NavMeshBakeElement::active(graph).ok().flatten()?;
+    let mut budget = SupportQueryBudget::new(OVERLAY_GRID_QUERY_BUDGET).ok()?;
+    element
+        .bake_mesh(graph, OVERLAY_VALIDATION_CAPACITY, &mut budget)
+        .ok()
+}
+
+/// Projects `point` vertically onto a baked mesh surface, mirroring the
+/// runtime's baked endpoint contract (authored meshes keep the on-plane rule).
+fn snap_baked_overlay_endpoint(
+    mesh: &SceneNavMesh,
+    point: [f32; 3],
+    area_filter: Option<&[String]>,
+) -> Option<[f32; 3]> {
+    let max_distance = mesh.bake_metadata()?.agent_height;
+    if !point.iter().all(|value| value.is_finite()) || !max_distance.is_finite() {
+        return None;
+    }
+    let first = mesh.sample_position_filtered(point, max_distance, area_filter)?;
+    let second = mesh.sample_position_filtered(
+        [point[0], first.position[1] as f32, point[2]],
+        max_distance,
+        area_filter,
+    )?;
+    let horizontal = (second.position[0] - f64::from(point[0])).abs() <= 1e-3
+        && (second.position[2] - f64::from(point[2])).abs() <= 1e-3;
+    horizontal.then_some([point[0], second.position[1] as f32, point[2]])
+}
+
 fn selected_route(
     graph: &SceneGraph,
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
@@ -648,20 +716,35 @@ fn selected_route(
         {
             return Some(unavailable_route());
         }
-        let Some(mesh) = SceneNavMesh::build(graph, resolve).ok() else {
+        let mesh = active_bake_mesh(graph).or_else(|| SceneNavMesh::build(graph, resolve).ok());
+        let Some(mesh) = mesh else {
             return Some(unavailable_route());
         };
         let Ok(world) = graph.world_matrix(owner) else {
             return Some(unavailable_route());
         };
-        let start = world.w_axis.truncate().to_array();
+        let mut start = world.w_axis.truncate().to_array();
         if !start.iter().all(|value| value.is_finite()) {
             return Some(unavailable_route());
+        }
+        let mut goal = destination.goal;
+        if mesh.is_baked() {
+            // Baked polygons sit on the sampled floor while owners are
+            // body-centred; snap both endpoints like runtime route planning.
+            let filter = destination.area_filter.as_deref();
+            let Some(snapped_start) = snap_baked_overlay_endpoint(&mesh, start, filter) else {
+                return Some(unavailable_route());
+            };
+            let Some(snapped_goal) = snap_baked_overlay_endpoint(&mesh, goal, filter) else {
+                return Some(unavailable_route());
+            };
+            start = snapped_start;
+            goal = snapped_goal;
         }
         return Some(
             match mesh.find_path_with_overrides(
                 start,
-                destination.goal,
+                goal,
                 SceneNavMesh::MAX_EXPANDED,
                 destination.area_filter.as_deref(),
                 &destination.cost_overrides,
@@ -1181,7 +1264,8 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
     use voxy_gameplay::{
-        BoxCollider, CharacterBody, NavLinkElement, NpcDestination, NpcNavMeshDestination, NpcRoute,
+        BoxCollider, CharacterBody, NavLinkElement, NavMeshBakeElement, NpcDestination,
+        NpcNavMeshDestination, NpcRoute, SceneNavigationSettings,
     };
     use voxy_scene::Transform;
     use winit::keyboard::KeyCode;
@@ -3422,5 +3506,85 @@ mod tests {
         app.stop_workers().unwrap();
         assert!(pollster::block_on(scope.pop()).is_none());
         drop(app);
+    }
+
+    #[test]
+    fn baked_navmesh_element_draws_baked_polygons_and_previews_baked_route() {
+        let mut fixture = Fixture::new(32);
+        let floor = fixture.spawn("floor", [5.0, -0.15, 2.0]);
+        fixture
+            .scene
+            .insert_component(
+                floor,
+                BoxCollider {
+                    half_extents: [5.0, 0.25, 2.0],
+                },
+            )
+            .unwrap();
+        let npc = fixture.spawn("npc", [1.5, 0.2, 1.5]);
+        fixture
+            .scene
+            .insert_component(
+                npc,
+                CharacterBody {
+                    half_extents: [0.1; 3],
+                    speed: 3.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        fixture
+            .scene
+            .insert_component(
+                npc,
+                NpcNavMeshDestination {
+                    goal: [8.5, 0.2, 1.5],
+                    area_filter: None,
+                    cost_overrides: Default::default(),
+                },
+            )
+            .unwrap();
+        let bake = fixture.spawn("bake", [0.0; 3]);
+        fixture
+            .scene
+            .insert_component(
+                bake,
+                NavMeshBakeElement::new(SceneNavigationSettings {
+                    origin: glam::DVec2::ZERO,
+                    width: 10,
+                    depth: 4,
+                    cell_size: 1.0,
+                    floor_y: [-0.1, 0.2],
+                    max_step_height: 0.05,
+                    max_slope_tan: 0.6,
+                    min_clearance: 0.4,
+                }),
+            )
+            .unwrap();
+
+        let overlay = fixture.build(Some(npc), NavMeshOverlayStyle::default());
+        assert!(
+            overlay.polygon_count >= 1,
+            "baked navmesh polygons must be drawn"
+        );
+        assert_eq!(overlay.link_count, 0);
+        let route = overlay.route.expect("baked route preview");
+        assert_eq!(route.status, NavMeshRouteStatus::Planned);
+        assert!(route.waypoints.len() >= 2);
+        let last = route.waypoints.last().unwrap();
+        assert!((last[0] - 8.5).abs() < 1e-3, "{last:?}");
+        assert!((last[1] - 0.1).abs() < 1e-3, "{last:?}");
+        let mesh = overlay.mesh.expect("overlay mesh");
+        assert_finite(&mesh);
+        assert!(count_color(&mesh, POLYGON_FILL_COLOR) >= 4);
+
+        // Authored polygons are ignored while a bake element is active.
+        let authored = fixture.spawn("authored", [0.0; 3]);
+        fixture
+            .scene
+            .insert_component(authored, quad(0.0, 1.0, 0.0, 1.0, 5.0))
+            .unwrap();
+        let baked_again = fixture.build(None, NavMeshOverlayStyle::default());
+        assert_eq!(baked_again.polygon_count, overlay.polygon_count);
     }
 }

@@ -62,8 +62,8 @@ pub use group::{
 use link::validate_grid_link_descriptors;
 pub use link::{MAX_NAV_LINK_WIDTH, MIN_NAV_LINK_WIDTH, NavLinkElement};
 pub use navmesh::{
-    NavMeshBakeMetadata, NavMeshBakeSettings, NavMeshLinkElement, NavPolygonElement,
-    NpcNavMeshDestination, SceneNavMesh,
+    NavMeshBakeElement, NavMeshBakeMetadata, NavMeshBakeSettings, NavMeshLinkElement,
+    NavPolygonElement, NpcNavMeshDestination, SceneNavMesh,
 };
 pub use obstacle::{MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES, NavObstacleElement};
 use region::prune_small_walkable_regions;
@@ -89,7 +89,8 @@ pub use voxy_navigation::query::{
     NavRaycastHit, NavSample,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SceneNavigationSettings {
     /// Lower X/Z corner of the sampled rectangle.
     pub origin: DVec2,
@@ -137,9 +138,10 @@ fn agent_radius_cells(
 
 /// Validates scene-wide navigation metadata: [`NavGroupElement`] descriptors,
 /// [`NavAreaElement`] descriptors, [`NavBoundsElement`] descriptors,
-/// [`NavObstacleElement`] descriptors, [`NavAgentElement`] descriptors, the
-/// single-active-bounds policy and every `NpcDestination::group`, destination
-/// `area_filter` and per-query `cost_overrides` reference.
+/// [`NavObstacleElement`] descriptors, [`NavAgentElement`] descriptors,
+/// [`NavMeshBakeElement`] descriptors, the single-active-bounds policy, the
+/// at-most-one-active bake-element policy and every `NpcDestination::group`,
+/// destination `area_filter` and per-query `cost_overrides` reference.
 ///
 /// Navigation planning and dynamic refresh call this implicitly. Authoring
 /// validators can call it directly to reject malformed groups/bounds/obstacles
@@ -154,10 +156,12 @@ fn agent_radius_cells(
 /// Rejects invalid/duplicate/over-limit groups, areas or active obstacles,
 /// invalid or conflicting bounds, unknown or inactive group/area references,
 /// malformed filters and invalid cost overrides, malformed agent descriptors,
-/// over-limit active agents and active agents without a same-owner
-/// `CharacterBody` + `NpcDestination`.
+/// over-limit active agents, active agents without a same-owner
+/// `CharacterBody` + `NpcDestination`, invalid/conflicting bake descriptors and
+/// unknown bake groups.
 pub fn validate_navigation_metadata(scene: &SceneGraph) -> Result<(), SceneNavigationError> {
     area::validate_descriptors(scene)?;
+    navmesh::bake_element::validate_descriptors(scene)?;
     group::validate_descriptors(scene)?;
     bounds::validate_descriptors(scene)?;
     obstacle::validate_descriptors(scene)?;
@@ -209,6 +213,10 @@ pub enum SceneNavigationError {
     AuthoredNavBounds,
     #[error("conflicting game.nav-bounds.v1 descriptors")]
     ConflictingNavBounds,
+    #[error("invalid game.nav-mesh-bake.v1 descriptor")]
+    AuthoredNavMeshBake,
+    #[error("conflicting game.nav-mesh-bake.v1 descriptors")]
+    ConflictingNavMeshBake,
     #[error("invalid game.nav-area.v1 descriptor")]
     AuthoredNavArea,
     #[error("invalid navigation area filter")]
@@ -1078,10 +1086,24 @@ fn build_linked_grid(
 /// must have a [`CharacterBody`], must not already carry an authored [`NpcRoute`]
 /// and must not also carry [`NpcDestination`]. Polygon routes start at the
 /// owner's current world translation.
+///
+/// When the scene has an active [`NavMeshBakeElement`], its settings and
+/// optional agent group drive [`SceneNavMesh::bake`] /
+/// [`SceneNavMesh::bake_with_group`] for the polygon routes instead of authored
+/// polygon/link components (which are then ignored, matching
+/// [`NavigationRuntime::from_scene_with_bake`]).
+/// Without an active bake element the legacy authored-[`SceneNavMesh::build`]
+/// path is byte-for-byte unchanged. The staged budget is only committed after
+/// every route is planned.
 /// # Errors
 /// Rejects conflicting authored routes, unresolved or inactive navmesh links,
 /// invalid descriptors, invalid/duplicate/over-capacity authored grid links,
-/// unreachable goals and exhausted budgets.
+/// unreachable goals, invalid bake descriptors/conflicts, missing bake groups,
+/// empty/over-capacity bakes and exhausted budgets.
+#[expect(
+    clippy::too_many_lines,
+    reason = "grid, baked/authored navmesh and both destination families share one atomic staged pass"
+)]
 pub fn prepare_npc_routes_with_resolver(
     scene: &SceneGraph,
     collider_capacity: usize,
@@ -1091,16 +1113,25 @@ pub fn prepare_npc_routes_with_resolver(
     navmesh::validate_descriptors(scene)?;
     agent::validate_descriptors(scene)?;
     let active_bounds = bounds::active(scene)?;
-    let mesh = if scene
-        .active_components::<NavPolygonElement>()
+    let active_bake = NavMeshBakeElement::active(scene)?;
+    let has_navmesh_destination = scene
+        .active_components::<NpcNavMeshDestination>()
         .next()
-        .is_some()
+        .is_some();
+    let mut staged = *budget;
+    let mesh = if let Some(element) = &active_bake {
+        if has_navmesh_destination {
+            Some(element.bake_mesh(scene, collider_capacity, &mut staged)?)
+        } else {
+            None
+        }
+    } else if has_navmesh_destination
         || scene
-            .active_components::<NavMeshLinkElement>()
+            .active_components::<NavPolygonElement>()
             .next()
             .is_some()
         || scene
-            .active_components::<NpcNavMeshDestination>()
+            .active_components::<NavMeshLinkElement>()
             .next()
             .is_some()
     {
@@ -1108,7 +1139,6 @@ pub fn prepare_npc_routes_with_resolver(
     } else {
         None
     };
-    let mut staged = *budget;
     let mut routes = Vec::new();
     let mut grids: Vec<SceneNavigationGrid> = Vec::new();
     for (owner, destination) in scene.active_components::<NpcDestination>() {
@@ -1163,9 +1193,30 @@ pub fn prepare_npc_routes_with_resolver(
                 return Err(PhysicsError::InvalidMotion.into());
             }
             let position = crate::character_world::translation(scene, owner)?;
+            let mut start = position.to_array();
+            let mut goal = destination.goal;
+            if mesh.is_baked() {
+                // Match the runtime's baked endpoint contract: project both
+                // endpoints vertically onto the sampled floor within one
+                // effective agent height. Authored meshes keep the legacy
+                // on-plane endpoint requirement unchanged.
+                let filter = destination.area_filter.as_deref();
+                let Some(snapped_start) = dynamic::snap_baked_endpoint(mesh, start, filter) else {
+                    return Err(SceneNavigationError::Navigation(
+                        NavigationError::Unreachable,
+                    ));
+                };
+                let Some(snapped_goal) = dynamic::snap_baked_endpoint(mesh, goal, filter) else {
+                    return Err(SceneNavigationError::Navigation(
+                        NavigationError::Unreachable,
+                    ));
+                };
+                start = snapped_start;
+                goal = snapped_goal;
+            }
             let waypoints = mesh.waypoints_with_overrides(
-                position.to_array(),
-                destination.goal,
+                start,
+                goal,
                 SceneNavMesh::MAX_EXPANDED,
                 destination.area_filter.as_deref(),
                 &destination.cost_overrides,

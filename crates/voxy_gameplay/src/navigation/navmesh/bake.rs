@@ -150,7 +150,8 @@ impl NavMeshBakeSettings {
 }
 
 /// Resolved settings and geometry summary of an auto-baked [`SceneNavMesh`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NavMeshBakeMetadata {
     /// Effective sampled-grid settings after group overrides and headroom.
     pub navigation: SceneNavigationSettings,

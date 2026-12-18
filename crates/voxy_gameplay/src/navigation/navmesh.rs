@@ -13,7 +13,9 @@ use voxy_navigation::navmesh::{NavBounds, NavMesh, NavMeshLink, NavPath, NavPoly
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
 
 mod bake;
+pub(super) mod bake_element;
 pub use bake::{NavMeshBakeMetadata, NavMeshBakeSettings};
+pub use bake_element::NavMeshBakeElement;
 
 /// Shared coordinate bound with the route and character solver (`+-1e6`).
 const MAX_COORDINATE: f32 = 1_000_000.0;
@@ -251,6 +253,16 @@ impl SceneNavMesh {
     #[must_use]
     pub fn polygon_count(&self) -> usize {
         self.polygon_count
+    }
+
+    /// World-space vertices of published polygon `index`, if in range.
+    ///
+    /// The order matches [`Self::polygon_area`] and [`Self::polygon_cost`], and
+    /// the vertices are the final (bounds-clipped or baked) polygon geometry
+    /// stored in the core navmesh. Intended for debug overlays and inspection.
+    #[must_use]
+    pub fn polygon_vertices(&self, index: usize) -> Option<&[[f32; 3]]> {
+        self.mesh.polygon_vertices(index)
     }
 
     /// Number of resolved explicit links in the published mesh.

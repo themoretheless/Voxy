@@ -1083,6 +1083,8 @@ mod navigation_tests {
         assert_eq!(initial.route_count, 1);
         assert_eq!(initial.grid_count, 1);
         assert!(!initial.has_navmesh);
+        assert!(!initial.navmesh_is_baked);
+        assert!(initial.bake_metadata.is_none());
         assert_eq!(initial.rejected_refreshes, 0);
         let initial_snapshot = app
             .capture_profiler_snapshot()
@@ -1949,6 +1951,264 @@ mod navigation_tests {
         );
         app.toggle_play()?;
         app.stop_workers()?;
+        Ok(())
+    }
+
+    fn bake_component() -> Value {
+        json!({
+            "navigation": {
+                "origin": [0.0, 0.0],
+                "width": 10,
+                "depth": 4,
+                "cell_size": 1.0,
+                "floor_y": [-0.1, 0.2],
+                "max_step_height": 0.05,
+                "max_slope_tan": 0.6,
+                "min_clearance": 0.4
+            },
+            "agent_radius": 0.5,
+            "agent_height": 2.0,
+            "max_polygons": 256
+        })
+    }
+
+    fn bake_scene() -> Value {
+        json!({
+            "version": 1,
+            "objects": [
+                {
+                    "id": "floor",
+                    "parent": null,
+                    "name": "Floor",
+                    "active": true,
+                    "translation": [5.0, -0.15, 2.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "components": { "game.box.v1": { "half_extents": [5.0, 0.25, 2.0] } }
+                },
+                {
+                    "id": "npc",
+                    "parent": null,
+                    "name": "NPC",
+                    "active": true,
+                    "translation": [1.5, 0.2, 1.5],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "components": {
+                        "game.character.v1": {
+                            "half_extents": [0.1, 0.1, 0.1],
+                            "speed": 3.0,
+                            "gravity": -9.8,
+                            "jump_speed": 3.0
+                        },
+                        "game.npc-nav-mesh-destination.v1": { "goal": [8.5, 0.2, 1.5] }
+                    }
+                },
+                {
+                    "id": "bake",
+                    "parent": null,
+                    "name": "Bake",
+                    "active": true,
+                    "translation": [0.0, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "components": { "game.nav-mesh-bake.v1": bake_component() }
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn play_navigation_auto_bakes_and_routes_navmesh_destination()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(&temp, "baked", &bake_scene())?;
+        let (mut app, npc) = start(&project)?;
+        let initial = app
+            .play_navigation_diagnostics()
+            .ok_or("missing Play navigation diagnostics")?;
+        assert!(initial.has_navmesh);
+        assert!(initial.navmesh_is_baked);
+        assert_eq!(initial.grid_count, 0);
+        assert_eq!(initial.route_count, 1);
+        let metadata = initial
+            .bake_metadata
+            .as_ref()
+            .ok_or("missing bake metadata")?;
+        assert_eq!(metadata.agent_radius, 0.5);
+        assert_eq!(metadata.agent_height, 2.0);
+        assert_eq!(metadata.max_polygons, 256);
+        assert_eq!(metadata.agent_group, None);
+        assert!(metadata.polygon_count >= 1);
+        assert!(
+            initial
+                .summary_rows()
+                .iter()
+                .any(|(label, _)| *label == "Baked")
+        );
+        let json = serde_json::to_value(&initial)?;
+        assert_eq!(json["navmeshIsBaked"], true);
+        assert_eq!(json["bakeMetadata"]["polygonCount"], metadata.polygon_count);
+        let initial_route = route(&app, npc)?;
+        assert!(initial_route.len() >= 2, "{initial_route:?}");
+        assert!((initial_route[0][0] - 1.5).abs() < 0.05);
+        assert!((initial_route.last().unwrap()[0] - 8.5).abs() < 1e-3);
+        let snapshot = app
+            .capture_profiler_snapshot()
+            .navigation
+            .ok_or("missing profiler navigation diagnostics")?;
+        assert!(snapshot.navmesh_is_baked);
+        assert_eq!(
+            snapshot.bake_metadata.as_ref().map(|m| m.polygon_count),
+            Some(metadata.polygon_count)
+        );
+
+        advance(&mut app, 2)?;
+        let steady = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(steady.last_state, Some(NavigationRefreshState::Unchanged));
+        assert_eq!(steady.revision, 0);
+        assert!(steady.navmesh_is_baked);
+        assert_eq!(route(&app, npc)?, initial_route);
+
+        let reached = advance_until(&mut app, npc, |point| point.x > 8.35, 240)?;
+        assert!((reached.x - 8.5).abs() < 0.2, "{reached:?}");
+        let finished = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics after route completion")?;
+        assert!(finished.navmesh_is_baked);
+        assert_eq!(finished.route_count, 1);
+
+        app.toggle_play()?;
+        assert!(app.play_navigation_diagnostics().is_none());
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_navigation_ignores_inactive_bake_and_keeps_legacy_grid_runtime()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let mut scene = nav_scene(
+            [5, 1],
+            [4.5, 0.5],
+            [0.5, 0.1, 0.5],
+            [2.5, -0.25, 0.5],
+            [2.5, 0.25, 0.5],
+        );
+        scene["objects"]
+            .as_array_mut()
+            .ok_or("objects array")?
+            .push(json!({
+                "id": "bake",
+                "parent": null,
+                "name": "Bake",
+                "active": false,
+                "translation": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0],
+                "components": { "game.nav-mesh-bake.v1": bake_component() }
+            }));
+        let project = project_with_scene(&temp, "inactive-bake", &scene)?;
+        let (mut app, npc) = start(&project)?;
+        let diagnostics = app
+            .play_navigation_diagnostics()
+            .ok_or("missing Play navigation diagnostics")?;
+        assert!(!diagnostics.has_navmesh);
+        assert!(!diagnostics.navmesh_is_baked);
+        assert!(diagnostics.bake_metadata.is_none());
+        assert_eq!(diagnostics.grid_count, 1);
+        assert_eq!(diagnostics.route_count, 1);
+        assert!(!route(&app, npc)?.is_empty());
+        advance(&mut app, 1)?;
+        assert!(
+            app.play_navigation_diagnostics()
+                .is_some_and(|d| !d.navmesh_is_baked)
+        );
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_navigation_rejects_invalid_and_conflicting_bake_elements()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let cases: [(&str, Value, &str); 4] = [
+            (
+                "invalid-field",
+                json!({ "agent_radius": 0.0 }),
+                "invalid game.nav-mesh-bake.v1 descriptor",
+            ),
+            (
+                "missing-group",
+                json!({ "agent_group": "missing" }),
+                "unknown navigation group",
+            ),
+            (
+                "conflicting",
+                json!({ "duplicate": true }),
+                "conflicting game.nav-mesh-bake.v1 descriptors",
+            ),
+            (
+                "inactive-invalid-field",
+                json!({ "active": false, "agent_height": 99.0 }),
+                "invalid game.nav-mesh-bake.v1 descriptor",
+            ),
+        ];
+        for (name, change, expected) in cases {
+            let temp = Temp::new();
+            let mut scene = bake_scene();
+            let objects = scene["objects"].as_array_mut().ok_or("objects array")?;
+            let index = objects
+                .iter()
+                .position(|object| object["id"] == "bake")
+                .ok_or("bake object")?;
+            if change.get("duplicate").is_some() {
+                let mut duplicate = objects[index].clone();
+                duplicate["id"] = json!("bake-2");
+                objects.push(duplicate);
+            } else {
+                let bake = &mut objects[index];
+                if let Some(active) = change.get("active") {
+                    bake["active"] = active.clone();
+                }
+                let component = bake["components"]["game.nav-mesh-bake.v1"]
+                    .as_object_mut()
+                    .ok_or("bake component object")?;
+                for (key, value) in change
+                    .as_object()
+                    .ok_or("change object")?
+                    .iter()
+                    .filter(|(key, _)| !matches!(key.as_str(), "active" | "duplicate"))
+                {
+                    component.insert(key.clone(), value.clone());
+                }
+            }
+            let project = project_with_scene(&temp, name, &scene)?;
+            match App::from_project(&project) {
+                Ok(mut app) => {
+                    let error = app
+                        .toggle_play()
+                        .expect_err("invalid bake configuration must reject Play start");
+                    let message = error.to_string();
+                    assert!(
+                        message.contains(expected),
+                        "{name}: expected {expected:?}, got {message:?}"
+                    );
+                    assert!(app.play_navigation_diagnostics().is_none());
+                    assert!(app.play.playing.is_none());
+                    app.stop_workers()?;
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    assert!(
+                        message.contains(expected),
+                        "{name}: expected {expected:?}, got {message:?}"
+                    );
+                }
+            }
+        }
         Ok(())
     }
 }

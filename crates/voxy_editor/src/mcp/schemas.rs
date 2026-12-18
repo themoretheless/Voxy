@@ -3,6 +3,7 @@ mod rigid;
 mod scene;
 mod ui;
 
+use glam::DVec2;
 use serde::Serialize;
 use serde_json::{Value, json};
 use voxy_gameplay::{
@@ -12,9 +13,9 @@ use voxy_gameplay::{
     AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb,
     AudioRolloffMode, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
     FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
-    NavAgentElement, NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement,
-    NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
-    RigidPointForce, RigidPointLoads, UiElement,
+    NavAgentElement, NavAreaElement, NavMeshBakeElement, NavMeshLinkElement, NavObstacleElement,
+    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint,
+    PhysicsJointKind, RigidPointForce, RigidPointLoads, SceneNavigationSettings, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -337,6 +338,27 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.nav-mesh-bake.v1",
+            "navigation",
+            "Scene-scoped opt-in for auto-baked polygon navigation: one active component bakes the navmesh from static colliders using its sampled region/floor band, agent radius 0.05..10 m (default 0.5), agent height 0.5..10 m (default 2.0, also sampled headroom), polygon budget 1..256 (default 256) and an optional active NavGroup name whose agent profile overrides the agent fields; inactive/no component keeps legacy authored routing, and a second active component is rejected.",
+            &NavMeshBakeElement {
+                navigation: SceneNavigationSettings {
+                    origin: DVec2::new(-2.0, -2.0),
+                    width: 8,
+                    depth: 8,
+                    cell_size: 0.5,
+                    floor_y: [-0.5, 1.0],
+                    max_step_height: 0.3,
+                    max_slope_tan: 1.0,
+                    min_clearance: 0.4,
+                },
+                agent_radius: 0.5,
+                agent_height: 2.0,
+                max_polygons: 256,
+                agent_group: None,
+            },
+        ),
+        entry(
             "game.nav-area.v1",
             "navigation",
             "Named world-space axis-aligned navigation area with a traversal cost multiplier.",
@@ -560,7 +582,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 119);
+        assert_eq!(schemas.len(), 120);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

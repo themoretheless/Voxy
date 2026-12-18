@@ -176,13 +176,13 @@ pub use navigation::{
     MIN_NAV_GROUP_REGION_AREA, MIN_NAV_GROUP_SLOPE_DEGREES, MIN_NAV_GROUP_TILE_SIZE,
     MIN_NAV_GROUP_VOXEL_SIZE, MIN_NAV_LINK_WIDTH, NavAgentElement, NavAreaElement,
     NavAvoidanceMode, NavBoundsElement, NavClosestEdge, NavGroupElement, NavLinkElement,
-    NavMeshBakeMetadata, NavMeshBakeSettings, NavMeshLinkElement, NavObstacleElement, NavPathQuery,
-    NavPathStatus, NavPolygonElement, NavRaycastHit, NavSample, NavigationFingerprint,
-    NavigationFollower, NavigationRefresh, NavigationRefreshState, NavigationRouteUpdate,
-    NavigationRuntime, NavigationRuntimeError, NavigationRuntimeStatus, NpcDestination,
-    NpcNavMeshDestination, NpcRoute, SceneNavMesh, SceneNavigationError, SceneNavigationGrid,
-    SceneNavigationSettings, prepare_npc_routes, prepare_npc_routes_with_resolver,
-    step_navigation_followers, validate_navigation_metadata,
+    NavMeshBakeElement, NavMeshBakeMetadata, NavMeshBakeSettings, NavMeshLinkElement,
+    NavObstacleElement, NavPathQuery, NavPathStatus, NavPolygonElement, NavRaycastHit, NavSample,
+    NavigationFingerprint, NavigationFollower, NavigationRefresh, NavigationRefreshState,
+    NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError, NavigationRuntimeStatus,
+    NpcDestination, NpcNavMeshDestination, NpcRoute, SceneNavMesh, SceneNavigationError,
+    SceneNavigationGrid, SceneNavigationSettings, prepare_npc_routes,
+    prepare_npc_routes_with_resolver, step_navigation_followers, validate_navigation_metadata,
 };
 pub use particles_3d::{
     MAX_COLLISION_EVENTS, MAX_EXTERNAL_FORCE_VOLUMES, MAX_PARTICLE_LIGHTS,
@@ -553,6 +553,7 @@ pub fn register_routes_and_triggers(registry: &mut ComponentRegistry) -> Result<
         },
     )?;
     registry.register::<NpcNavMeshDestination>("game.npc-nav-mesh-destination.v1")?;
+    registry.register::<NavMeshBakeElement>("game.nav-mesh-bake.v1")?;
     registry.register::<NavGroupElement>("game.nav-group.v1")?;
     registry.register::<NavBoundsElement>("game.nav-bounds.v1")?;
     registry.register::<NavAreaElement>("game.nav-area.v1")?;
@@ -751,30 +752,46 @@ pub fn validate_game_descriptors_with_liquid_runtime(
 /// Mirrors route-preparation admission: scenes with no active polygon, link or
 /// destination components are left untouched, while active navmesh data is
 /// resolved through `resolve` and must form a valid mesh.
+///
+/// With one active `game.nav-mesh-bake.v1` the authored polygon/link mesh is
+/// ignored (matching route preparation and the runtime) and the auto-baked mesh
+/// is validated instead whenever an active `NpcNavMeshDestination` needs it.
+/// No active bake element keeps the exact legacy authored-mesh validation.
 /// # Errors
 /// Rejects malformed descriptors, missing/non-polygon/inactive link targets,
-/// duplicate links and empty active geometry when active navmesh data exists.
+/// duplicate links, invalid/conflicting bake descriptors, unknown bake groups,
+/// empty/over-capacity baked geometry and empty active authored geometry.
 pub fn validate_authoring_navmesh(
     scene: &SceneGraph,
     resolve: impl Fn(&voxy_scene::ObjectId) -> Option<voxy_scene::NodeId>,
 ) -> Result<(), SceneNavigationError> {
     navigation::validate_navigation_metadata(scene)?;
-    if scene
-        .active_components::<NavPolygonElement>()
+    let has_destination = scene
+        .active_components::<NpcNavMeshDestination>()
         .next()
-        .is_none()
+        .is_some();
+    if let Some(element) = NavMeshBakeElement::active(scene)? {
+        // No navmesh destination means there is nothing to route, so an
+        // all-blocked region is not an authoring error (round-40 semantics).
+        if !has_destination {
+            return Ok(());
+        }
+        let mut budget = SupportQueryBudget::new(65_536)?;
+        element.bake_mesh(scene, 128, &mut budget).map(|_| ())
+    } else if !has_destination
+        && scene
+            .active_components::<NavPolygonElement>()
+            .next()
+            .is_none()
         && scene
             .active_components::<NavMeshLinkElement>()
             .next()
             .is_none()
-        && scene
-            .active_components::<NpcNavMeshDestination>()
-            .next()
-            .is_none()
     {
-        return Ok(());
+        Ok(())
+    } else {
+        SceneNavMesh::build(scene, resolve).map(|_| ())
     }
-    SceneNavMesh::build(scene, resolve).map(|_| ())
 }
 
 fn validate_physics_3d_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {

@@ -689,6 +689,8 @@ mod tests {
             route_count: 1,
             grid_count: 1,
             has_navmesh: false,
+            navmesh_is_baked: false,
+            bake_metadata: None,
             preserved_routes: 0,
             frozen_routes: 0,
             recomputed_routes: 1,

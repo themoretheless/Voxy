@@ -51,10 +51,10 @@
 //! same rules as route preparation.
 
 use super::{
-    NavMeshBakeMetadata, NavMeshBakeSettings, NavMeshLinkElement, NavPolygonElement,
-    NpcDestination, NpcNavMeshDestination, NpcRoute, ResolvedGridSettings, SceneNavMesh,
-    SceneNavigationError, SceneNavigationGrid, SupportQueryBudget, area, bounds, cached_grid,
-    navmesh,
+    NavMeshBakeElement, NavMeshBakeMetadata, NavMeshBakeSettings, NavMeshLinkElement,
+    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, ResolvedGridSettings,
+    SceneNavMesh, SceneNavigationError, SceneNavigationGrid, SupportQueryBudget, area, bounds,
+    cached_grid, navmesh,
 };
 use crate::{CharacterBody, PhysicsError};
 use glam::DVec3;
@@ -534,6 +534,40 @@ impl NavigationRuntime {
             resolve,
             budget,
         )
+    }
+
+    /// Constructs a runtime from an authored scene, opting into auto-baked
+    /// polygon routing when the scene has an active [`NavMeshBakeElement`].
+    ///
+    /// Scenes without an active bake element use the exact legacy
+    /// [`Self::from_scene`] path. Scenes with one call
+    /// [`Self::from_scene_with_bake`] with the element's settings and optional
+    /// active [`NavGroupElement`](super::NavGroupElement) name. Invalid or
+    /// multiple active bake elements and missing groups fail before any state is
+    /// published and leave `budget` unchanged.
+    ///
+    /// This is the shared host entry point for editor Play, standalone
+    /// start/checkpoint restore and browser startup.
+    /// # Errors
+    /// Same as [`Self::from_scene`] / [`Self::from_scene_with_bake`], plus
+    /// [`SceneNavigationError::AuthoredNavMeshBake`],
+    /// [`SceneNavigationError::ConflictingNavMeshBake`] and
+    /// [`SceneNavigationError::UnknownNavGroup`] from the active element.
+    pub fn from_scene_with_active_bake(
+        scene: &SceneGraph,
+        resolve: impl Fn(&ObjectId) -> Option<NodeId>,
+        budget: &mut SupportQueryBudget,
+    ) -> Result<Self, NavigationRuntimeError> {
+        match NavMeshBakeElement::active(scene)? {
+            Some(element) => Self::from_scene_with_bake(
+                scene,
+                resolve,
+                budget,
+                element.settings(),
+                element.agent_group,
+            ),
+            None => Self::from_scene(scene, resolve, budget),
+        }
     }
 
     fn from_scene_configured(
@@ -1197,7 +1231,7 @@ fn plan_navmesh_route(
 /// height so a floating or off-mesh endpoint still fails as unreachable.
 /// A second sample at the found elevation removes the horizontal drift
 /// [`SceneNavMesh::sample_position`] has on tilted ramp polygons.
-fn snap_baked_endpoint(
+pub(super) fn snap_baked_endpoint(
     mesh: &SceneNavMesh,
     point: [f32; 3],
     area_filter: Option<&[String]>,

@@ -553,7 +553,9 @@ impl ProjectGame {
             .map_err(error)?;
         voxy_gameplay::validate_and_prepare_routes(&mut loaded).map_err(error)?;
         let mut navigation_budget = SupportQueryBudget::new(65_536).map_err(error)?;
-        let navigation = NavigationRuntime::from_scene(
+        // One active `game.nav-mesh-bake.v1` opts this scene into auto-baked
+        // polygon routing; scenes without one keep the legacy from_scene path.
+        let navigation = NavigationRuntime::from_scene_with_active_bake(
             &loaded.graph,
             |id| loaded.resolve(id),
             &mut navigation_budget,
@@ -825,6 +827,8 @@ impl ProjectGame {
             "route_count": status.route_count,
             "grid_count": status.grid_count,
             "has_navmesh": status.has_navmesh,
+            "navmesh_is_baked": status.navmesh_is_baked,
+            "bake_metadata": status.bake_metadata,
             "preserved_routes": status.preserved_routes,
             "recomputed_routes": status.recomputed_routes,
             "removed_routes": status.removed_routes,

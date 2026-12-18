@@ -242,7 +242,7 @@ fn prepare(
     super::super::loader::models::ModelResources::check_slot(&authored, &loaded)?;
     project.loaded = loaded;
     let mut navigation_budget = SupportQueryBudget::new(65_536)?;
-    let navigation = NavigationRuntime::from_scene(
+    let navigation = NavigationRuntime::from_scene_with_active_bake(
         &project.loaded.graph,
         |id| project.loaded.resolve(id),
         &mut navigation_budget,

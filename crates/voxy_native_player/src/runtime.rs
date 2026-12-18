@@ -496,7 +496,7 @@ impl StandaloneRuntime {
             .map_err(|e| e.to_string())?;
         validate_and_prepare_routes(&mut project.loaded)?;
         let mut navigation_budget = SupportQueryBudget::new(65_536).map_err(|e| e.to_string())?;
-        let navigation = NavigationRuntime::from_scene(
+        let navigation = NavigationRuntime::from_scene_with_active_bake(
             &project.loaded.graph,
             |id| project.loaded.resolve(id),
             &mut navigation_budget,
@@ -2907,5 +2907,187 @@ mod tests {
             }
         }
         assert_eq!(offset(&runtime), 720.0);
+    }
+
+    fn baked_reference_project(registry: &ComponentRegistry) -> LoadedPlayerProject {
+        let target =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let mut project =
+            LoadedPlayerProject::open(&target, registry).expect("open reference-3d-action");
+        let scout = project
+            .loaded
+            .resolve(&voxy_scene::ObjectId("arena-scout".into()))
+            .expect("arena-scout node");
+        project
+            .loaded
+            .graph
+            .remove_component::<voxy_gameplay::NpcDestination>(scout)
+            .unwrap();
+        project
+            .loaded
+            .graph
+            .insert_component(
+                scout,
+                voxy_gameplay::NpcNavMeshDestination {
+                    goal: [3.0, 0.5, 3.0],
+                    area_filter: None,
+                    cost_overrides: Default::default(),
+                },
+            )
+            .unwrap();
+        let bake = project
+            .loaded
+            .graph
+            .spawn(None, voxy_scene::Transform::default())
+            .unwrap();
+        project
+            .loaded
+            .identify(bake, voxy_scene::ObjectId("nav-mesh-bake".into()))
+            .unwrap();
+        project
+            .loaded
+            .graph
+            .insert_component(
+                bake,
+                voxy_gameplay::NavMeshBakeElement {
+                    navigation: voxy_gameplay::SceneNavigationSettings {
+                        origin: glam::DVec2::new(0.75, 2.75),
+                        width: 5,
+                        depth: 3,
+                        cell_size: 0.5,
+                        floor_y: [-0.1, 0.15],
+                        max_step_height: 0.05,
+                        max_slope_tan: 0.6,
+                        min_clearance: 0.4,
+                    },
+                    agent_radius: 0.5,
+                    agent_height: 2.0,
+                    max_polygons: 256,
+                    agent_group: None,
+                },
+            )
+            .unwrap();
+        project
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "standalone start and checkpoint restore compare baked status, routes and progress"
+    )]
+    #[test]
+    fn standalone_auto_bakes_navmesh_component_and_checkpoint_restores_baked_routes() {
+        let registry = crate::loader::build_player_registry().unwrap();
+        let mut runtime =
+            StandaloneRuntime::start(registry.clone(), baked_reference_project(&registry), true)
+                .unwrap();
+        let status = runtime.navigation_status();
+        assert!(status.navmesh_is_baked);
+        assert!(status.bake_metadata.is_some());
+        assert_eq!(status.route_count, 1);
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .active_components::<voxy_gameplay::NpcNavMeshDestination>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("baked navmesh destination");
+        let route = runtime
+            .project
+            .loaded
+            .graph
+            .component::<voxy_gameplay::NpcRoute>(owner)
+            .unwrap()
+            .expect("baked route")
+            .clone();
+        assert!(route.waypoints().len() >= 2);
+        let last = *route.waypoints().last().unwrap();
+        assert!((last[0] - 3.0).abs() < 1e-3, "{last:?}");
+        assert!(last[1].abs() < 1e-3, "{last:?}");
+
+        let viewport = Vec2::new(960., 540.);
+        for _ in 0..12 {
+            runtime.advance(FIXED_DT, viewport, None).unwrap();
+        }
+        let progressed = runtime
+            .project
+            .loaded
+            .graph
+            .local(owner)
+            .unwrap()
+            .translation;
+        assert!(
+            progressed.x > 1.0,
+            "baked route must move the scout from x=1.0: {progressed:?}"
+        );
+
+        let bytes = runtime.save_bytes().unwrap();
+        let mut restored =
+            StandaloneRuntime::load_bytes(&bytes, baked_reference_project(&registry), registry)
+                .unwrap();
+        let restored_status = restored.navigation_status();
+        assert!(restored_status.navmesh_is_baked);
+        assert!(restored_status.bake_metadata.is_some());
+        assert_eq!(
+            restored_status.route_count,
+            runtime.navigation_status().route_count
+        );
+        let restored_owner = restored
+            .project
+            .loaded
+            .graph
+            .active_components::<voxy_gameplay::NpcNavMeshDestination>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("restored baked navmesh destination");
+        assert_eq!(
+            restored
+                .project
+                .loaded
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(restored_owner)
+                .unwrap()
+                .expect("restored baked route"),
+            &route
+        );
+        assert_eq!(
+            restored
+                .project
+                .loaded
+                .graph
+                .local(restored_owner)
+                .unwrap()
+                .translation,
+            progressed
+        );
+
+        for _ in 0..12 {
+            runtime.advance(FIXED_DT, viewport, None).unwrap();
+            restored.advance(FIXED_DT, viewport, None).unwrap();
+        }
+        let original_position = runtime
+            .project
+            .loaded
+            .graph
+            .local(owner)
+            .unwrap()
+            .translation;
+        let restored_position = restored
+            .project
+            .loaded
+            .graph
+            .local(restored_owner)
+            .unwrap()
+            .translation;
+        assert!(
+            (original_position - restored_position).length() < 1e-4,
+            "restored baked route diverged: {original_position:?} vs {restored_position:?}"
+        );
+        for status in [runtime.navigation_status(), restored.navigation_status()] {
+            assert!(status.navmesh_is_baked);
+            assert!(status.bake_metadata.is_some());
+            assert_eq!(status.rejected_refreshes, 0);
+            assert_eq!(status.route_count, 1);
+        }
     }
 }

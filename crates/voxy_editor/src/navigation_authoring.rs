@@ -39,8 +39,29 @@ pub(crate) fn schema_field_label<'a>(schema: &str, path: &'a str) -> Option<&'a 
         "game.nav-area.v1" => nav_area_field_label(path),
         "game.nav-obstacle.v1" => nav_obstacle_field_label(path),
         "game.nav-agent.v1" => nav_agent_field_label(path),
+        "game.nav-mesh-bake.v1" => nav_mesh_bake_field_label(path),
         _ => None,
     }
+}
+
+fn nav_mesh_bake_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/navigation/origin/0" => "Region origin X",
+        "/navigation/origin/1" => "Region origin Z",
+        "/navigation/width" => "Cells along X",
+        "/navigation/depth" => "Cells along Z",
+        "/navigation/cell_size" => "Voxel size (m)",
+        "/navigation/floor_y/0" => "Lowest floor Y",
+        "/navigation/floor_y/1" => "Highest floor Y",
+        "/navigation/max_step_height" => "Max step (m)",
+        "/navigation/max_slope_tan" => "Max slope tangent",
+        "/navigation/min_clearance" => "Headroom (m)",
+        "/agent_radius" => "Agent radius (m)",
+        "/agent_height" => "Agent height (m)",
+        "/max_polygons" => "Max polygons",
+        "/agent_group" => "Agent group",
+        _ => return None,
+    })
 }
 
 fn nav_agent_field_label(path: &str) -> Option<&'static str> {
@@ -388,6 +409,39 @@ mod tests {
         }
         for path in ["/unknown", "/ledge_drop_height/x", "/tile_size/0"] {
             assert_eq!(schema_field_label("game.nav-group.v1", path), None);
+        }
+    }
+
+    #[test]
+    fn nav_mesh_bake_labels_cover_every_editable_field() {
+        for (path, label) in [
+            ("/navigation/origin/0", "Region origin X"),
+            ("/navigation/origin/1", "Region origin Z"),
+            ("/navigation/width", "Cells along X"),
+            ("/navigation/depth", "Cells along Z"),
+            ("/navigation/cell_size", "Voxel size (m)"),
+            ("/navigation/floor_y/0", "Lowest floor Y"),
+            ("/navigation/floor_y/1", "Highest floor Y"),
+            ("/navigation/max_step_height", "Max step (m)"),
+            ("/navigation/max_slope_tan", "Max slope tangent"),
+            ("/navigation/min_clearance", "Headroom (m)"),
+            ("/agent_radius", "Agent radius (m)"),
+            ("/agent_height", "Agent height (m)"),
+            ("/max_polygons", "Max polygons"),
+            ("/agent_group", "Agent group"),
+        ] {
+            assert_eq!(
+                schema_field_label("game.nav-mesh-bake.v1", path),
+                Some(label)
+            );
+        }
+        for path in [
+            "/unknown",
+            "/navigation",
+            "/navigation/origin/2",
+            "/agent_radius/0",
+        ] {
+            assert_eq!(schema_field_label("game.nav-mesh-bake.v1", path), None);
         }
     }
 }

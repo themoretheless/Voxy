@@ -1,8 +1,8 @@
 //! Dynamic navigation state owned by the editor Play session.
 use serde::{Deserialize, Serialize};
 use voxy_gameplay::{
-    CharacterPhysics, NavAgentElement, NavigationFollower, NavigationRefreshState,
-    NavigationRuntime, NpcRoute, SupportQueryBudget,
+    CharacterPhysics, NavAgentElement, NavMeshBakeMetadata, NavigationFollower,
+    NavigationRefreshState, NavigationRuntime, NpcRoute, SupportQueryBudget,
 };
 use voxy_player::desktop::save::{NavigationFollowerCheckpoint, validate_navigation_followers};
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
@@ -11,7 +11,7 @@ use voxy_scene::{NodeId, ObjectId, SceneGraph};
 const NAVIGATION_QUERY_BUDGET: usize = 65_536;
 
 /// Play-facing snapshot of the dynamic navigation runtime and its last refresh.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayNavigationDiagnostics {
     /// Last successfully rebuilt navigation revision.
@@ -25,6 +25,14 @@ pub struct PlayNavigationDiagnostics {
     pub route_count: usize,
     pub grid_count: usize,
     pub has_navmesh: bool,
+    /// Whether the last published polygon navmesh was auto-baked from an active
+    /// `game.nav-mesh-bake.v1` component.
+    #[serde(default)]
+    pub navmesh_is_baked: bool,
+    /// Resolved settings and geometry summary of the last published auto-baked
+    /// navmesh (`None` for authored meshes or no navmesh).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bake_metadata: Option<NavMeshBakeMetadata>,
     pub preserved_routes: usize,
     /// Routes held byte-for-byte by `NavAgentElement::auto_repath == false`.
     ///
@@ -81,6 +89,18 @@ impl PlayNavigationDiagnostics {
             ("Removed", self.removed_routes.to_string()),
             ("Unreach", self.unreachable_routes.to_string()),
         ];
+        if self.navmesh_is_baked {
+            let detail = self.bake_metadata.as_ref().map_or_else(
+                || "yes".to_owned(),
+                |metadata| {
+                    format!(
+                        "{} polys · {} cells",
+                        metadata.polygon_count, metadata.walkable_cells
+                    )
+                },
+            );
+            rows.push(("Baked", detail));
+        }
         if self.frozen_routes > 0 {
             rows.push(("Frozen", self.frozen_routes.to_string()));
         }
@@ -138,7 +158,9 @@ impl PlayNavigation {
         resolve: impl Fn(&ObjectId) -> Option<NodeId>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut budget = SupportQueryBudget::new(NAVIGATION_QUERY_BUDGET)?;
-        let runtime = NavigationRuntime::from_scene(scene, resolve, &mut budget)?;
+        // Scenes with one active `game.nav-mesh-bake.v1` opt into baked polygon
+        // routing; scenes without one take the exact legacy `from_scene` path.
+        let runtime = NavigationRuntime::from_scene_with_active_bake(scene, resolve, &mut budget)?;
         self.followers = Self::agent_followers(scene, runtime.routes())?;
         self.runtime = Some(runtime);
         self.last_state = None;
@@ -354,6 +376,8 @@ impl PlayNavigation {
             route_count: status.route_count,
             grid_count: status.grid_count,
             has_navmesh: status.has_navmesh,
+            navmesh_is_baked: status.navmesh_is_baked,
+            bake_metadata: status.bake_metadata,
             preserved_routes: status.preserved_routes,
             frozen_routes: status.frozen_routes,
             recomputed_routes: status.recomputed_routes,
@@ -419,6 +443,8 @@ mod tests {
             route_count: 1,
             grid_count: 1,
             has_navmesh: false,
+            navmesh_is_baked: false,
+            bake_metadata: None,
             preserved_routes: 1,
             frozen_routes: 0,
             recomputed_routes: 0,
@@ -439,6 +465,8 @@ mod tests {
         assert_eq!(json["lastState"], "rebuilt");
         assert_eq!(json["preservedRoutes"], 1);
         assert_eq!(json["refreshAttempts"], 9);
+        assert_eq!(json["navmeshIsBaked"], false);
+        assert!(json.get("bakeMetadata").is_none());
         let decoded: PlayNavigationDiagnostics = serde_json::from_value(json).unwrap();
         assert_eq!(decoded, rebuilt);
 
@@ -459,5 +487,179 @@ mod tests {
         let error = &rows[7].1;
         assert_eq!(error.chars().count(), 28);
         assert!(error.ends_with('…'));
+    }
+
+    fn baked_scene() -> (SceneGraph, NodeId) {
+        use glam::{DVec2, Vec3};
+        use voxy_gameplay::{
+            BoxCollider, CharacterBody, NavMeshBakeElement, NpcNavMeshDestination,
+            SceneNavigationSettings,
+        };
+        use voxy_scene::Transform;
+        let mut graph = SceneGraph::new(16);
+        let floor = graph.spawn(None, Transform::default()).unwrap();
+        graph
+            .insert_component(
+                floor,
+                BoxCollider {
+                    half_extents: [5.0, 0.25, 2.0],
+                },
+            )
+            .unwrap();
+        graph
+            .set_local(
+                floor,
+                Transform {
+                    translation: Vec3::new(5.0, -0.15, 2.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let owner = graph
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(1.5, 0.2, 1.5),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        graph
+            .insert_component(
+                owner,
+                CharacterBody {
+                    half_extents: [0.1; 3],
+                    speed: 3.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        graph
+            .insert_component(
+                owner,
+                NpcNavMeshDestination {
+                    goal: [8.5, 0.2, 1.5],
+                    area_filter: None,
+                    cost_overrides: Default::default(),
+                },
+            )
+            .unwrap();
+        let bake = graph.spawn(None, Transform::default()).unwrap();
+        graph
+            .insert_component(
+                bake,
+                NavMeshBakeElement::new(SceneNavigationSettings {
+                    origin: DVec2::ZERO,
+                    width: 10,
+                    depth: 4,
+                    cell_size: 1.0,
+                    floor_y: [-0.1, 0.2],
+                    max_step_height: 0.05,
+                    max_slope_tan: 0.6,
+                    min_clearance: 0.4,
+                }),
+            )
+            .unwrap();
+        (graph, owner)
+    }
+
+    #[test]
+    fn adopt_auto_bakes_active_component_and_routes_navmesh_destination() {
+        let (mut graph, owner) = baked_scene();
+        let mut nav = PlayNavigation::default();
+        nav.adopt(&graph, |_| None).unwrap();
+        let diagnostics = nav.diagnostics().unwrap();
+        assert!(diagnostics.has_navmesh);
+        assert!(diagnostics.navmesh_is_baked);
+        let metadata = diagnostics.bake_metadata.as_ref().expect("bake metadata");
+        assert_eq!(metadata.agent_radius, 0.5);
+        assert_eq!(metadata.agent_height, 2.0);
+        assert_eq!(metadata.max_polygons, 256);
+        assert_eq!(metadata.agent_group, None);
+        assert!(metadata.polygon_count >= 1);
+        assert_eq!(diagnostics.route_count, 0);
+        assert!(
+            diagnostics
+                .summary_rows()
+                .iter()
+                .any(|(label, _)| *label == "Baked")
+        );
+
+        assert!(nav.refresh(&mut graph, |_| None, None).unwrap());
+        let diagnostics = nav.diagnostics().unwrap();
+        assert_eq!(diagnostics.revision, 1);
+        assert_eq!(
+            diagnostics.last_state,
+            Some(NavigationRefreshState::Rebuilt)
+        );
+        assert_eq!(diagnostics.route_count, 1);
+        assert!(diagnostics.navmesh_is_baked);
+        let route = graph
+            .component::<NpcRoute>(owner)
+            .unwrap()
+            .expect("baked route applied to Play scene");
+        assert!(route.waypoints().len() >= 2);
+        let last = route.waypoints().last().unwrap();
+        assert!((last[0] - 8.5).abs() < 1e-3, "{last:?}");
+        assert!((last[1] - 0.1).abs() < 1e-3, "{last:?}");
+        let json = serde_json::to_value(&diagnostics).unwrap();
+        assert_eq!(json["navmeshIsBaked"], true);
+        assert_eq!(json["bakeMetadata"]["polygonCount"], metadata.polygon_count);
+
+        // A steady refresh keeps both the runtime and its bake configuration.
+        assert!(!nav.refresh(&mut graph, |_| None, None).unwrap());
+        let steady = nav.diagnostics().unwrap();
+        assert_eq!(steady.last_state, Some(NavigationRefreshState::Unchanged));
+        assert_eq!(steady.revision, 1);
+        assert!(steady.navmesh_is_baked);
+    }
+
+    #[test]
+    fn adopt_without_bake_component_keeps_legacy_authored_polygon_runtime() {
+        use voxy_gameplay::{NavPolygonElement, NpcNavMeshDestination};
+        use voxy_scene::Transform;
+        let (mut graph, owner) = baked_scene();
+        let bake_node = graph
+            .active_components::<voxy_gameplay::NavMeshBakeElement>()
+            .next()
+            .map(|(node, _)| node)
+            .expect("bake node");
+        graph
+            .remove_component::<voxy_gameplay::NavMeshBakeElement>(bake_node)
+            .unwrap();
+        let polygon = graph.spawn(None, Transform::default()).unwrap();
+        graph
+            .insert_component(
+                polygon,
+                NavPolygonElement {
+                    vertices: vec![
+                        [0.0, 0.1, 0.0],
+                        [10.0, 0.1, 0.0],
+                        [10.0, 0.1, 4.0],
+                        [0.0, 0.1, 4.0],
+                    ],
+                },
+            )
+            .unwrap();
+        // The authored mesh requires endpoints on the polygon plane.
+        let mut local = graph.local(owner).unwrap();
+        local.translation.y = 0.1;
+        graph.set_local(owner, local).unwrap();
+        let mut destination = graph
+            .component::<NpcNavMeshDestination>(owner)
+            .unwrap()
+            .unwrap()
+            .clone();
+        destination.goal = [8.5, 0.1, 1.5];
+        graph.insert_component(owner, destination).unwrap();
+
+        let mut nav = PlayNavigation::default();
+        nav.adopt(&graph, |_| None).unwrap();
+        let diagnostics = nav.diagnostics().unwrap();
+        assert!(diagnostics.has_navmesh);
+        assert!(!diagnostics.navmesh_is_baked);
+        assert!(diagnostics.bake_metadata.is_none());
+        assert!(nav.refresh(&mut graph, |_| None, None).unwrap());
+        assert_eq!(nav.diagnostics().unwrap().route_count, 1);
     }
 }

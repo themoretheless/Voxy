@@ -358,6 +358,14 @@ impl NavMesh {
         self.polygons.len()
     }
 
+    /// World-space vertices of polygon `index`, if in range.
+    #[must_use]
+    pub fn polygon_vertices(&self, index: usize) -> Option<&[[f32; 3]]> {
+        self.polygons
+            .get(index)
+            .map(|polygon| polygon.vertices.as_slice())
+    }
+
     #[must_use]
     pub fn link_count(&self) -> usize {
         self.links.len()

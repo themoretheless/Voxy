@@ -4351,4 +4351,235 @@ pub(crate) mod tests {
         );
         Ok(())
     }
+
+    fn navigation_bake_fixture(registry: &ComponentRegistry) -> Result<PreparedPlaySession, Error> {
+        let document = voxy_scene::SceneDocument::from_json(
+            &serde_json::json!({
+                "version": 1,
+                "objects": [
+                    {
+                        "id": "floor", "parent": null, "name": "floor", "active": true,
+                        "translation": [2.5, -0.25, 0.5], "rotation": [0, 0, 0, 1],
+                        "scale": [1, 1, 1],
+                        "components": { "game.box.v1": { "half_extents": [2.5, 0.25, 0.5] } }
+                    },
+                    {
+                        "id": "body", "parent": null, "name": "body", "active": true,
+                        "translation": [0.5, 0.1, 0.5], "rotation": [0, 0, 0, 1],
+                        "scale": [1, 1, 1],
+                        "components": {
+                            "game.character.v1": {
+                                "half_extents": [0.1, 0.1, 0.1], "speed": 2.0,
+                                "gravity": -9.8, "jump_speed": 3.0
+                            },
+                            "game.npc-nav-mesh-destination.v1": { "goal": [4.5, 0.1, 0.5] }
+                        }
+                    },
+                    {
+                        "id": "bake", "parent": null, "name": "bake", "active": true,
+                        "translation": [0, 0, 0], "rotation": [0, 0, 0, 1],
+                        "scale": [1, 1, 1],
+                        "components": {
+                            "game.nav-mesh-bake.v1": {
+                                "navigation": {
+                                    "origin": [0.0, 0.0], "width": 5, "depth": 1,
+                                    "cell_size": 1.0, "floor_y": [-0.1, 0.2],
+                                    "max_step_height": 0.02, "max_slope_tan": 0.6,
+                                    "min_clearance": 0.4
+                                }
+                            }
+                        }
+                    }
+                ]
+            })
+            .to_string(),
+        )?;
+        let mut scene = document.load(registry, 16)?;
+        let routes = voxy_gameplay::prepare_npc_routes_with_resolver(
+            &scene.graph,
+            128,
+            &mut voxy_gameplay::SupportQueryBudget::new(65_536)?,
+            |_| None,
+        )?;
+        for (owner, route) in routes {
+            scene.graph.insert_component(owner, route)?;
+        }
+        let bindings: Vec<_> = scene
+            .graph
+            .nodes()
+            .filter_map(|(node, _, _)| scene.identity(node).cloned().map(|id| (id, node)))
+            .collect();
+        let resolve = |id: &ObjectId| {
+            bindings
+                .iter()
+                .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+        };
+        let mut navigation = crate::play_session::PlayNavigation::default();
+        navigation.adopt(&scene.graph, resolve)?;
+        let play = PlaySession {
+            playing: Some(document),
+            simulation_time: Instant::now(),
+            triggers: None,
+            simulation: Some(SceneSimulation::new(
+                &scene.graph,
+                limits().core.simulation,
+            )?),
+            animations: Default::default(),
+            angular_motion: Some(voxy_gameplay::AngularMotionBatch::new(&scene.graph, 8)?),
+            simulation_ticks: 0,
+            follow_camera: None,
+            liquid_optics: Vec::new(),
+            liquid: None,
+            physics: Some(CharacterPhysics::new(&scene.graph, 8, 8).with_depenetration(true)),
+            physics_2d: None,
+            animation_2d: None,
+            video: None,
+            particles: None,
+            decals: None,
+            physics_3d: None,
+            player_input: voxy_gameplay::player_input()?,
+            key_map: super::default_key_map(),
+            ui_actions: None,
+            navigation,
+        };
+        Ok(PreparedPlaySession {
+            scene,
+            play,
+            camera: ViewportCamera::default(),
+        })
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "baked checkpoint roundtrip compares restore, progress and post-restore rebake parity"
+    )]
+    #[test]
+    fn play_checkpoint_restores_baked_navigation_runtime_and_retains_bake() -> Result<(), Error> {
+        let (registry, behaviors, ui) = codecs();
+        let mut original = navigation_bake_fixture(&registry)?;
+        let initial = original
+            .play
+            .navigation
+            .diagnostics()
+            .expect("baked diagnostics");
+        assert!(initial.navmesh_is_baked);
+        assert!(initial.bake_metadata.is_some());
+        assert_eq!(initial.route_count, 1);
+        assert_eq!(initial.grid_count, 0);
+        for _ in 0..12 {
+            advance_navigation(&mut original, 1. / 60.)?;
+        }
+        let owner = original.scene.resolve(&ObjectId("body".into())).unwrap();
+        let route = original
+            .scene
+            .graph
+            .component::<voxy_gameplay::NpcRoute>(owner)?
+            .expect("baked route")
+            .clone();
+        let progressed = original.scene.graph.local(owner)?.translation;
+        assert!(
+            progressed.x > 0.5,
+            "baked route did not advance: {progressed:?}"
+        );
+
+        let (json, mut restored) =
+            navigation_checkpoint_roundtrip(&original, &registry, &behaviors, &ui, "baked-nav")?;
+        assert!(json.contains("game.nav-mesh-bake.v1"));
+        assert!(
+            restored
+                .scene
+                .graph
+                .active_components::<voxy_gameplay::NavMeshBakeElement>()
+                .next()
+                .is_some(),
+            "restored graph must keep the bake element"
+        );
+        let restored_diagnostics = restored
+            .play
+            .navigation
+            .diagnostics()
+            .expect("restored baked diagnostics");
+        assert!(restored_diagnostics.navmesh_is_baked);
+        assert!(restored_diagnostics.bake_metadata.is_some());
+        assert_eq!(restored_diagnostics.route_count, 1);
+        assert_eq!(restored_diagnostics.last_state, None);
+        let restored_owner = restored.scene.resolve(&ObjectId("body".into())).unwrap();
+        assert_eq!(
+            restored
+                .scene
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(restored_owner)?
+                .expect("restored route"),
+            &route
+        );
+        assert_eq!(
+            restored.scene.graph.local(restored_owner)?.translation,
+            progressed
+        );
+
+        for _ in 0..12 {
+            advance_navigation(&mut original, 1. / 60.)?;
+            advance_navigation(&mut restored, 1. / 60.)?;
+        }
+        let original_position = original.scene.graph.local(owner)?.translation;
+        let restored_position = restored.scene.graph.local(restored_owner)?.translation;
+        assert!((original_position - restored_position).length() < 1e-4);
+        for game in [&original, &restored] {
+            let diagnostics = game.play.navigation.diagnostics().expect("diagnostics");
+            assert!(diagnostics.navmesh_is_baked);
+            assert_eq!(
+                diagnostics.last_state,
+                Some(voxy_gameplay::NavigationRefreshState::Unchanged)
+            );
+            assert_eq!(diagnostics.revision, 0);
+        }
+
+        // A static collider edit re-bakes; it must not fall back to authored routing.
+        for game in [&mut original, &mut restored] {
+            let obstacle = game.scene.graph.spawn(
+                None,
+                Transform {
+                    translation: glam::Vec3::new(2.5, 5.0, 0.5),
+                    ..Default::default()
+                },
+            )?;
+            game.scene.graph.insert_component(
+                obstacle,
+                voxy_gameplay::BoxCollider {
+                    half_extents: [0.2, 0.2, 0.2],
+                },
+            )?;
+        }
+        advance_navigation(&mut original, 1. / 60.)?;
+        advance_navigation(&mut restored, 1. / 60.)?;
+        for game in [&original, &restored] {
+            let diagnostics = game
+                .play
+                .navigation
+                .diagnostics()
+                .expect("bake retained diagnostics");
+            assert_eq!(
+                diagnostics.last_state,
+                Some(voxy_gameplay::NavigationRefreshState::Rebuilt)
+            );
+            assert_eq!(diagnostics.revision, 1);
+            assert!(diagnostics.navmesh_is_baked);
+            assert!(diagnostics.bake_metadata.is_some());
+            assert_eq!(diagnostics.rejected_refreshes, 0);
+            assert_eq!(diagnostics.route_count, 1);
+        }
+        assert_eq!(
+            original
+                .scene
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(owner)?
+                .expect("rebuilt route"),
+            restored
+                .scene
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(restored_owner)?
+                .expect("rebuilt route")
+        );
+        Ok(())
+    }
 }
