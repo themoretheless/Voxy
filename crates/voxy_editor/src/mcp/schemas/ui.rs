@@ -270,12 +270,13 @@ fn widget_entries() -> Vec<SchemaEntry> {
         entry(
             "game.ui-scroll.v1",
             "ui",
-            "Scroll offset and zoom applied to UI descendants. Optional opt-in drag inertia (inertia, default false) keeps coasting after a pointer drag release; deceleration_rate (0..=1, default 0.135) is the Unity ScrollRect per-second velocity multiplier.",
+            "Scroll offset and zoom applied to UI descendants. Optional opt-in drag inertia (inertia, default false) keeps coasting after a pointer drag release; deceleration_rate (0..=1, default 0.135) is the Unity ScrollRect per-second velocity multiplier. elasticity (0..=1, default 0) opts into Unity ScrollRect elastic overscroll: drag/wheel excess beyond content bounds maps to boundary + excess * elasticity (capped at 100 logical px) and springs back to the exact bound; 0 keeps legacy clamping.",
             &UiScroll {
                 offset: [0.; 2],
                 zoom: 1.,
                 inertia: true,
                 deceleration_rate: 0.5,
+                elasticity: 0.5,
             },
         ),
         entry(

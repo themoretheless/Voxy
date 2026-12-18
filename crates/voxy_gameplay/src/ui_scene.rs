@@ -279,7 +279,7 @@ pub use rich_text::{
 mod scroll;
 mod text_input;
 mod text_spacing;
-pub use scroll::{UI_SCROLL_DEFAULT_DECELERATION_RATE, UiScroll};
+pub use scroll::{UI_SCROLL_DEFAULT_DECELERATION_RATE, UI_SCROLL_MAX_OVERSCROLL, UiScroll};
 pub use text_effects::{
     MAX_UI_TEXT_OUTLINE_DISTANCE, MAX_UI_TEXT_SHADOW_OFFSET, MIN_UI_TEXT_OUTLINE_DISTANCE,
     UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UiTextEffectPass,
@@ -3636,9 +3636,10 @@ mod text_input_schema_tests {
     }
 
     #[test]
-    fn ui_scroll_inertia_fields_default_and_validate_with_legacy_json_unchanged() {
+    fn ui_scroll_inertia_and_elasticity_fields_default_and_validate_with_legacy_json_unchanged() {
         let legacy: UiScroll = serde_json::from_str(r#"{"offset":[1.0,2.0],"zoom":1.5}"#).unwrap();
         assert!(!legacy.inertia);
+        assert_eq!(legacy.elasticity, 0.0);
         assert_eq!(
             legacy.deceleration_rate,
             UI_SCROLL_DEFAULT_DECELERATION_RATE
@@ -3660,9 +3661,21 @@ mod text_input_schema_tests {
             serde_json::from_str(r#"{"inertia":true,"deceleration_rate":0.5}"#).unwrap();
         assert!(enabled.inertia);
         assert_eq!(enabled.deceleration_rate, 0.5);
+        assert_eq!(enabled.elasticity, 0.0);
         assert_eq!(enabled.offset, [0.0; 2]);
         assert_eq!(enabled.zoom, 1.0);
         assert!(enabled.valid());
+        let elastic: UiScroll = serde_json::from_str(r#"{"elasticity":0.25}"#).unwrap();
+        assert_eq!(elastic.elasticity, 0.25);
+        assert_eq!(
+            serde_json::to_value(elastic).unwrap(),
+            serde_json::json!({
+                "offset": [0.0, 0.0],
+                "zoom": 1.0,
+                "elasticity": 0.25
+            }),
+            "non-default elasticity serializes; offset/zoom keep their legacy shape"
+        );
         for rate in [0.0, 0.135, 1.0] {
             let scroll = UiScroll {
                 deceleration_rate: rate,
@@ -3676,6 +3689,20 @@ mod text_input_schema_tests {
                 ..enabled
             };
             assert!(!scroll.valid(), "deceleration_rate={rate} must be rejected");
+        }
+        for elasticity in [0.0, 0.25, 1.0] {
+            let scroll = UiScroll {
+                elasticity,
+                ..enabled
+            };
+            assert!(scroll.valid(), "elasticity={elasticity} must be valid");
+        }
+        for elasticity in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
+            let scroll = UiScroll {
+                elasticity,
+                ..enabled
+            };
+            assert!(!scroll.valid(), "elasticity={elasticity} must be rejected");
         }
     }
 }

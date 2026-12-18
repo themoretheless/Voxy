@@ -14,6 +14,7 @@ mod helpers;
 mod lifecycle;
 mod lifetime_speed;
 mod lights;
+mod mesh_renderer;
 mod module_step;
 mod modules;
 mod playback;
@@ -39,11 +40,17 @@ pub use external_forces::ParticleExternalForceElement;
 use helpers::*;
 pub use lifecycle::ParticleBurst3D;
 pub use lights::{MAX_PARTICLE_LIGHTS, ParticleLight3D};
+pub use mesh_renderer::{
+    MAX_PARTICLE_MESH_RENDERERS, MAX_PARTICLE_MESH_TRIANGLES, MAX_PARTICLE_MESH_VERTEX_LENGTH,
+    MAX_PARTICLE_MESH_VERTICES, MIN_PARTICLE_MESH_TRIANGLE_AREA, MIN_PARTICLE_MESH_VERTICES,
+    ParticleMesh3D, ParticleMeshRenderer3D, validate_particle_mesh_renderers,
+};
 use module_step::ParticleBase3D;
 pub use modules::{ParticleModule3D, ParticleModuleSpace3D};
 pub use playback::ParticlePlayState;
 pub use render_geometry::{
-    MAX_STRETCHED_BILLBOARD_LENGTH, ParticleRenderQuad, particle_render_quad,
+    MAX_STRETCHED_BILLBOARD_LENGTH, ParticleRenderQuad, particle_render_color,
+    particle_render_quad, project_particle_point,
 };
 pub use renderer::{
     MAX_PARTICLE_RENDERERS, ParticleRenderMode3D, ParticleRenderer3D, ParticleSortMode3D,
@@ -463,6 +470,9 @@ struct EmitterState {
     emitter: ParticleEmitter3D,
     /// Same-owner `game.particle-renderer-3d.v1`, or the legacy billboard.
     renderer: ParticleRenderer3D,
+    /// Same-owner `game.particle-mesh-renderer-3d.v1`, if authored. Kept for
+    /// the live particles of a retired emitter, like `renderer`.
+    mesh: Option<ParticleMesh3D>,
     accumulator: f32,
     /// Seconds since this emitter became active (including start delays).
     clock: f64,
@@ -487,6 +497,7 @@ impl EmitterState {
             local_world: world,
             emitter,
             renderer: ParticleRenderer3D::default(),
+            mesh: None,
             accumulator: 0.0,
             clock: 0.0,
             last_origin: world.w_axis.truncate(),
@@ -578,6 +589,7 @@ impl ParticleSystem {
         }
         validate_particle_external_forces(scene)?;
         validate_particle_renderers(scene)?;
+        validate_particle_mesh_renderers(scene)?;
         validate_particle_emitter_links(
             scene
                 .active_components::<ParticleEmitter3D>()
@@ -598,6 +610,7 @@ impl ParticleSystem {
             }
             let mut state = EmitterState::new(owner, next_emitter_id, world, emitter.clone());
             state.renderer = renderer::renderer_for(scene, owner)?;
+            state.mesh = mesh_renderer::mesh_template_for(scene, owner)?;
             emitters.push(state);
             next_emitter_id = next_emitter_id
                 .checked_add(1)
@@ -647,9 +660,14 @@ impl ParticleSystem {
     /// # Errors
     /// Rejects invalid descriptors, nonfinite transforms, more than 64 emitters
     /// or an invalid/over-budget `game.particle-external-force.v1` volume set.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emitter reconciliation keeps renderer/mesh/template tracking in one ordered pass"
+    )]
     pub fn sync(&mut self, scene: &SceneGraph) -> Result<(), GameplayError> {
         validate_particle_external_forces(scene)?;
         validate_particle_renderers(scene)?;
+        validate_particle_mesh_renderers(scene)?;
         validate_particle_emitter_links(
             scene
                 .active_components::<ParticleEmitter3D>()
@@ -669,6 +687,7 @@ impl ParticleSystem {
                 return Err("invalid particle emitter transform".into());
             }
             let renderer = renderer::renderer_for(scene, owner)?;
+            let mesh = mesh_renderer::mesh_template_for(scene, owner)?;
             seen.insert(owner);
             if let Some(state) = self.emitters.iter_mut().find(|state| state.owner == owner) {
                 let was_active = state.active;
@@ -678,6 +697,7 @@ impl ParticleSystem {
                 let space_changed = state.emitter.simulation_space != emitter.simulation_space;
                 state.emitter = emitter.clone();
                 state.renderer = renderer;
+                state.mesh = mesh;
                 let activation_allowed = !state.playback_blocks_activation();
                 if space_changed {
                     // Rebasing the local frame at the current transform avoids
@@ -713,6 +733,7 @@ impl ParticleSystem {
                     .ok_or("particle emitter identity exhausted")?;
                 let mut state = EmitterState::new(owner, id, world, emitter.clone());
                 state.renderer = renderer;
+                state.mesh = mesh;
                 self.emitters.push(state);
                 active_count += 1;
                 if emitter.prewarm {

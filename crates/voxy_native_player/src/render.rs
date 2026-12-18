@@ -1040,7 +1040,10 @@ fn particle_sprites(
 }
 
 /// Mode-aware sprite list for the live system. All-billboard particles stay in
-/// exactly the legacy far-to-near order and geometry.
+/// exactly the legacy far-to-near order and geometry. Particles whose emitter
+/// carries a `game.particle-mesh-renderer-3d.v1` template are skipped: the
+/// native host does not render mesh particles in this slice, and treating them
+/// as billboards would be wrong. The editor viewport owns the mesh overlay.
 fn particle_sprites_for_system(
     system: &voxy_gameplay::ParticleSystem,
     view_projection: Mat4,
@@ -1051,6 +1054,7 @@ fn particle_sprites_for_system(
             .particles()
             .iter()
             .enumerate()
+            .filter(|(index, _)| !system.particle_is_mesh(*index))
             .map(|(index, particle)| {
                 (
                     index,
@@ -3759,5 +3763,57 @@ mod particle_render_mode_tests {
         assert_eq!(sprites.len(), 2);
         assert!((sprites[0].rect[2] - 24.0).abs() < 1.0e-3);
         assert!((sprites[1].rect[2] - 4.0).abs() < 1.0e-3);
+    }
+
+    fn mesh_template() -> voxy_gameplay::ParticleMeshRenderer3D {
+        voxy_gameplay::ParticleMeshRenderer3D {
+            vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
+            triangles: vec![[0, 1, 2]],
+            uvs: None,
+        }
+    }
+
+    #[test]
+    fn native_particle_sprites_skip_mesh_renderer_emitters() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":10.0,"initial_burst":1}"#,
+        )
+        .unwrap();
+        let mut scene = SceneGraph::new(8);
+        let mesh_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(mesh_owner, emitter.clone()).unwrap();
+        scene.insert_component(mesh_owner, mesh_template()).unwrap();
+        let mesh_only = voxy_gameplay::ParticleSystem::build(&scene, 8).unwrap();
+        assert!(mesh_only.has_mesh_particles());
+        assert!(
+            particle_sprites_for_system(&mesh_only, front_vp(), viewport).is_empty(),
+            "mesh particles never take the native billboard path"
+        );
+        // The legacy slice-only helper is untouched and still projects a quad.
+        assert_eq!(
+            particle_sprites(mesh_only.particles(), front_vp(), viewport).len(),
+            1
+        );
+
+        // A billboard emitter in the same system keeps rendering normally.
+        let billboard_owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(1.5, 0.0, 0.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(billboard_owner, emitter).unwrap();
+        let mixed = voxy_gameplay::ParticleSystem::build(&scene, 8).unwrap();
+        let sprites = particle_sprites_for_system(&mixed, front_vp(), viewport);
+        assert_eq!(sprites.len(), 1);
+        assert!(
+            (sprites[0].rect[2] - 10.0).abs() < 0.05,
+            "{:?}",
+            sprites[0].rect
+        );
     }
 }

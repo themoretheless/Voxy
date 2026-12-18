@@ -584,6 +584,12 @@ fn particle_quad_batches(
     }
     let mut keyed = Vec::with_capacity(particles.len());
     for (index, particle) in particles.particles().iter().enumerate() {
+        // Mesh-renderer emitters are skipped by the billboard/quad overlay
+        // (native mesh rendering is not wired in this slice; the editor owns
+        // the mesh overlay). The particle's trails still take the trail path.
+        if particles.particle_is_mesh(index) {
+            continue;
+        }
         let renderer = particles.particle_renderer(index).unwrap_or_default();
         let Some((depth, quad)) =
             particle_billboard_for(particle, renderer, view_projection, viewport)
@@ -1551,5 +1557,75 @@ mod tests {
         };
         assert!((span(&batches[0]) - 24.0).abs() < 1.0e-3);
         assert!((span(&batches[1]) - 4.0).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn native_textured_quad_batches_skip_mesh_renderer_particles() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":10.0,"initial_burst":1,"texture":"fx/sprite"}"#,
+        )
+        .unwrap();
+        // Textured billboard at z 0.2 and a textured mesh emitter at z 0.
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        for (z, mesh) in [(0.2_f32, false), (0.0_f32, true)] {
+            let owner = scene
+                .spawn(
+                    None,
+                    voxy_scene::Transform {
+                        translation: Vec3::new(0.0, 0.0, z),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, emitter.clone()).unwrap();
+            if mesh {
+                scene
+                    .insert_component(
+                        owner,
+                        voxy_gameplay::ParticleMeshRenderer3D {
+                            vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
+                            triangles: vec![[0, 1, 2]],
+                            uvs: None,
+                        },
+                    )
+                    .unwrap();
+            }
+        }
+        let system = voxy_gameplay::ParticleSystem::build(&scene, 16).unwrap();
+        assert!(system.has_textured_particles());
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("billboard particle still takes the textured path");
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/sprite"));
+        assert_eq!(batches[0].mesh.vertices().len(), 4);
+        assert_eq!(batches[0].mesh.indices().len(), 6);
+
+        // A mesh-only textured emitter does not enter the textured billboard
+        // path at all (its texture must not switch the host to the quad path).
+        let mut mesh_scene = voxy_scene::SceneGraph::new(8);
+        let owner = mesh_scene
+            .spawn(None, voxy_scene::Transform::default())
+            .unwrap();
+        mesh_scene.insert_component(owner, emitter).unwrap();
+        mesh_scene
+            .insert_component(
+                owner,
+                voxy_gameplay::ParticleMeshRenderer3D {
+                    vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
+                    triangles: vec![[0, 1, 2]],
+                    uvs: None,
+                },
+            )
+            .unwrap();
+        let mesh_only = voxy_gameplay::ParticleSystem::build(&mesh_scene, 8).unwrap();
+        assert!(mesh_only.has_mesh_particles());
+        assert!(!mesh_only.has_textured_particles());
+        assert!(
+            particle_quad_batches(&mesh_only, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none()
+        );
     }
 }

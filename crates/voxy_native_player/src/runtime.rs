@@ -2707,6 +2707,7 @@ mod tests {
                     zoom: 1.0,
                     inertia: true,
                     deceleration_rate: 0.135,
+                    elasticity: 0.0,
                 },
             )
             .unwrap();
@@ -2743,5 +2744,168 @@ mod tests {
             .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
             .unwrap();
         assert!(offset(&runtime) > coasted);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one native session covers drag and wheel overscroll plus springback ticks"
+    )]
+    fn native_tick_springs_back_after_elastic_overscroll() {
+        let target =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut runtime = StandaloneRuntime::start(registry, project, false).unwrap();
+        let viewport = [1280.0, 720.0];
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .spawn(None, voxy_scene::Transform::default())
+            .unwrap();
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0, 1.0],
+                    color: [0.0; 4],
+                    layer: i16::MAX,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                    inertia: false,
+                    deceleration_rate: 0.135,
+                    elasticity: 0.25,
+                },
+            )
+            .unwrap();
+        let content = runtime
+            .project
+            .loaded
+            .graph
+            .spawn(Some(owner), voxy_scene::Transform::default())
+            .unwrap();
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                content,
+                voxy_gameplay::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0, 2.0],
+                    color: [0.0; 4],
+                    layer: i16::MAX,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                content,
+                voxy_gameplay::UiCanvasGroup {
+                    blocks_raycasts: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let offset = |runtime: &StandaloneRuntime| {
+            runtime
+                .project
+                .loaded
+                .graph
+                .component::<voxy_gameplay::UiScroll>(owner)
+                .unwrap()
+                .unwrap()
+                .offset[1]
+        };
+        let press = [200.0, 400.0];
+        let drag = [200.0, -500.0];
+        assert!(runtime.ui_pointer_press_at(press, viewport).unwrap());
+        assert!(runtime.ui_drag_at(drag, viewport).unwrap());
+        // 900 px up: 180 px beyond the 720 px content bound at elasticity .25
+        // -> 720 + 180 * 0.25 = 765.
+        assert_eq!(offset(&runtime), 765.0);
+        let _ = runtime.ui_pointer_release_at(drag, viewport).unwrap();
+
+        // The next native tick springs the overscrolled offset toward 720.
+        runtime
+            .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
+            .unwrap();
+        let springing = offset(&runtime);
+        assert!(
+            springing > 720.0 && springing < 765.0,
+            "springing={springing}"
+        );
+        let mut steps = 1_u32;
+        loop {
+            let before = offset(&runtime);
+            runtime
+                .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
+                .unwrap();
+            let after = offset(&runtime);
+            if after == before {
+                break;
+            }
+            steps += 1;
+            assert!(
+                after <= before + 1e-4 && after >= 720.0,
+                "spring must approach the bound monotonically: {before} -> {after}"
+            );
+            assert!(steps < 120, "spring must settle");
+        }
+        assert!(steps >= 3, "springback must run over several native ticks");
+        assert_eq!(offset(&runtime), 720.0);
+        runtime
+            .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
+            .unwrap();
+        assert_eq!(offset(&runtime), 720.0);
+
+        // Wheel overscroll through the same native tick path also springs back.
+        assert!(
+            runtime
+                .scroll_ui_at([200.0, 400.0], viewport, [0.0, 100.0])
+                .unwrap()
+        );
+        assert_eq!(offset(&runtime), 745.0);
+        runtime
+            .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
+            .unwrap();
+        let wheel_spring = offset(&runtime);
+        assert!(
+            wheel_spring > 720.0 && wheel_spring < 745.0,
+            "wheel_spring={wheel_spring}"
+        );
+        for _ in 0..120 {
+            runtime
+                .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
+                .unwrap();
+            if offset(&runtime) == 720.0 {
+                break;
+            }
+        }
+        assert_eq!(offset(&runtime), 720.0);
     }
 }

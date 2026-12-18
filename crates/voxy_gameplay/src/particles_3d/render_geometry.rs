@@ -170,13 +170,28 @@ fn particle_size_color(particle: &Particle3D, renderer: &ParticleRenderer3D) -> 
         size = MIN_BILLBOARD_SIZE;
     }
     size = size.max(MIN_QUAD_EXTENT);
+    let color = particle_render_color(particle);
+    (size, color)
+}
+
+/// Interpolated, lifetime-faded particle colour shared by every host path.
+///
+/// The RGB channels interpolate `color -> end_color` by
+/// `progress = age / lifetime` (clamped), and alpha applies the legacy
+/// `(1 - progress)` fade in exactly that operation order. The editor mesh
+/// particle path writes this colour into every vertex of a template; billboard
+/// and trail geometry keep using it through `particle_size_color` /
+/// `particle_trail_strip_quads` bit-for-bit.
+#[must_use]
+pub fn particle_render_color(particle: &Particle3D) -> [f32; 4] {
+    let progress = (particle.age / particle.lifetime).clamp(0.0, 1.0);
     let mut color = particle.color;
     for channel in 0..3 {
         color[channel] += (particle.end_color[channel] - particle.color[channel]) * progress;
     }
     color[3] = (particle.color[3] + (particle.end_color[3] - particle.color[3]) * progress)
         * (1.0 - progress);
-    (size, color)
+    color
 }
 
 /// Stretched billboard; `None` means "fall back to the regular billboard".
@@ -361,6 +376,15 @@ fn pixels_per_world_unit(
 
 /// Clip-tested world-space projection to logical screen pixels plus `ndc.z`.
 /// Points behind the camera, non-finite or outside `[-1, 1]^3` are rejected.
+#[must_use]
+pub fn project_particle_point(
+    point: [f32; 3],
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Option<(Vec2, f32)> {
+    project_point(point, view_projection, viewport)
+}
+
 fn project_point(point: [f32; 3], view_projection: Mat4, viewport: Vec2) -> Option<(Vec2, f32)> {
     let clip = view_projection * Vec4::new(point[0], point[1], point[2], 1.0);
     if !clip.is_finite() || clip.w <= 0.0 {

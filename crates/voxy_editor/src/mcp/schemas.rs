@@ -556,7 +556,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 115);
+        assert_eq!(schemas.len(), 116);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -877,18 +877,22 @@ mod tests {
     }
 
     #[test]
-    fn ui_scroll_schema_documents_inertia_with_legacy_defaults() {
+    fn ui_scroll_schema_documents_inertia_and_elasticity_with_legacy_defaults() {
         let schema = find_schema("game.ui-scroll.v1").expect("ui scroll schema");
         assert_eq!(schema.category, "ui");
         assert_eq!(schema.sample["inertia"], json!(true));
         assert_eq!(schema.sample["deceleration_rate"], json!(0.5));
+        assert_eq!(schema.sample["elasticity"], json!(0.5));
         assert!(schema.summary.contains("inertia"));
         assert!(schema.summary.contains("deceleration_rate"));
+        assert!(schema.summary.contains("elasticity"));
+        assert!(schema.summary.contains("100 logical px"));
         let roundtrip: voxy_gameplay::UiScroll =
             serde_json::from_value(schema.sample.clone()).unwrap();
         assert!(roundtrip.valid());
         assert!(roundtrip.inertia);
         assert_eq!(roundtrip.deceleration_rate, 0.5);
+        assert_eq!(roundtrip.elasticity, 0.5);
 
         // Legacy payloads without the opt-in fields keep the instant-stop
         // behavior and serialize back unchanged.
@@ -907,9 +911,22 @@ mod tests {
             legacy.deceleration_rate,
             voxy_gameplay::UI_SCROLL_DEFAULT_DECELERATION_RATE
         );
+        assert_eq!(legacy.elasticity, 0.0);
         assert_eq!(
             serde_json::to_string(&legacy).unwrap(),
             r#"{"offset":[1.0,2.0],"zoom":1.5}"#
+        );
+        let elastic: voxy_gameplay::UiScroll =
+            serde_json::from_str(r#"{"elasticity":0.25}"#).unwrap();
+        assert_eq!(elastic.elasticity, 0.25);
+        assert_eq!(
+            serde_json::to_string(&elastic).unwrap(),
+            r#"{"offset":[0.0,0.0],"zoom":1.0,"elasticity":0.25}"#
+        );
+        assert_eq!(
+            voxy_gameplay::UI_SCROLL_MAX_OVERSCROLL,
+            100.0,
+            "schema summary documents the 100 logical px overscroll cap"
         );
         let mut invalid = schema.sample.clone();
         invalid["deceleration_rate"] = json!(1.5);
@@ -918,6 +935,23 @@ mod tests {
                 .unwrap()
                 .valid()
         );
+        for elasticity in [-0.01, 1.01] {
+            let mut invalid = schema.sample.clone();
+            invalid["elasticity"] = json!(elasticity);
+            assert!(
+                !serde_json::from_value::<voxy_gameplay::UiScroll>(invalid)
+                    .unwrap()
+                    .valid(),
+                "elasticity={elasticity} must be rejected"
+            );
+        }
+        for elasticity in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let invalid = voxy_gameplay::UiScroll {
+                elasticity,
+                ..Default::default()
+            };
+            assert!(!invalid.valid(), "elasticity={elasticity} must be rejected");
+        }
     }
 
     #[test]

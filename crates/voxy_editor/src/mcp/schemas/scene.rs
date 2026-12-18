@@ -385,6 +385,16 @@ fn effects() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.particle-mesh-renderer-3d.v1",
+            "effects",
+            "Optional mesh-template ParticleRenderer on a same-owner ParticleEmitter3D (ParticleRenderer3D optional; its sort_mode/sorting_fudge still order the mesh particles, billboard modes are ignored). vertices 3..=64 finite points with |v| <= 100 in template units; triangles 1..=128 index triples into vertices, each with area > 1e-6; optional uvs with one finite [u, v] per vertex. Template units are scaled by particle.size, rotated counter-clockwise around +Z by the particle rotation radians and translated to the particle position. Editor viewport paints flat unlit depth-sorted vertex-colour triangles (uv [0,0], no lighting/normals or mesh texture); native/web skip mesh particles in their billboard paths.",
+            &voxy_gameplay::ParticleMeshRenderer3D {
+                vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
+                triangles: vec![[0, 1, 2]],
+                uvs: Some(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
+            },
+        ),
+        entry(
             "game.particle-external-force.v1",
             "effects",
             "World-space constant force volume for ParticleModule3D::ExternalForces: ParticleFieldShape3D volume at node world translation + world-axis offset (rotation/scale ignored), force acceleration ±10000, enabled.",

@@ -1833,6 +1833,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   control indicators, caret/selection overlay и focus ring. MCP каталог 115
   схем (без изменений); подробности —
   [unity-parity-round-30-2026-12-18.md](unity-parity-round-30-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 31: частицы —
+  `ParticleMeshRenderer3D` (mesh templates, runtime transforms, editor
+  triangle rendering, native/web skip); UI — `UiScroll.elasticity` (overscroll
+  resistance, critically damped springback, inertia interplay). MCP каталог 116
+  схем; подробности —
+  [unity-parity-round-31-2026-12-18.md](unity-parity-round-31-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

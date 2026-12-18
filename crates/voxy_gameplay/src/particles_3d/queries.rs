@@ -50,15 +50,18 @@ impl ParticleSystem {
         self.emitter_for_particle(index)?.texture.as_deref()
     }
 
-    /// Whether any live particle's emitter carries a texture. Hosts use this
-    /// as the cheap switch between the new textured billboard path and the
-    /// legacy untextured path (whose geometry is left bit-for-bit unchanged).
+    /// Whether any live particle's emitter carries a billboard texture. Hosts
+    /// use this as the cheap switch between the new textured billboard path
+    /// and the legacy untextured path (whose geometry is left bit-for-bit
+    /// unchanged). Mesh-renderer emitters are excluded: their particles never
+    /// produce billboards, so a texture authored on a mesh emitter must not
+    /// switch the host to the textured billboard path.
     #[must_use]
     pub fn has_textured_particles(&self) -> bool {
         let textured: std::collections::BTreeSet<u32> = self
             .emitters
             .iter()
-            .filter(|state| state.emitter.texture.is_some())
+            .filter(|state| state.mesh.is_none() && state.emitter.texture.is_some())
             .map(|state| state.id)
             .collect();
         !textured.is_empty()

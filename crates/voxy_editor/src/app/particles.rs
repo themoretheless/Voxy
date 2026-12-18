@@ -96,6 +96,9 @@ pub(crate) fn build_mesh_for_system(
 ) -> Result<Option<SceneMesh>, EditorError> {
     let mut keyed = Vec::with_capacity(system.len());
     for (index, particle) in system.particles().iter().enumerate() {
+        if system.particle_is_mesh(index) {
+            continue;
+        }
         let renderer = system.particle_renderer(index).unwrap_or_default();
         if let Some(quad) = particle_quad(particle, renderer, view_projection, viewport) {
             keyed.push((
@@ -232,6 +235,9 @@ pub(crate) fn build_textured_batches(
     }
     let mut keyed = Vec::with_capacity(system.particles().len());
     for (index, particle) in system.particles().iter().enumerate() {
+        if system.particle_is_mesh(index) {
+            continue;
+        }
         let renderer = system.particle_renderer(index).unwrap_or_default();
         let Some((depth, rect, color, rotation)) =
             particle_quad(particle, renderer, view_projection, viewport)
@@ -312,7 +318,33 @@ pub(crate) fn build_textured_trail_batches(
 /// [`build_textured_batches`] follow, or a legacy untextured billboard mesh
 /// when only trails are textured. A `None` key resolves through the
 /// viewport's white fallback.
+///
+/// Mesh-renderer emitters are skipped by the billboard/trail-sprite paths and
+/// their triangles are appended last as one extra `texture: None` batch (see
+/// [`super::particle_mesh::build_mesh_particles`]): the sprite batches stay
+/// exactly as before and the mesh geometry paints on top of them. A system
+/// without mesh particles takes the same path and returns the same bytes as
+/// before the mesh slice.
 pub(crate) fn build_overlay_batches(
+    system: &ParticleSystem,
+    trails: &[ParticleTrailStrip3D],
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Result<Vec<ParticleSpriteBatch>, EditorError> {
+    let mut batches = sprite_overlay_batches(system, trails, view_projection, viewport)?;
+    if let Some(mesh) =
+        super::particle_mesh::build_mesh_particles(system, view_projection, viewport)?
+    {
+        batches.push(ParticleSpriteBatch {
+            texture: None,
+            mesh,
+        });
+    }
+    Ok(batches)
+}
+
+/// Trail and billboard sprite batches in painter order (the pre-mesh overlay).
+fn sprite_overlay_batches(
     system: &ParticleSystem,
     trails: &[ParticleTrailStrip3D],
     view_projection: Mat4,

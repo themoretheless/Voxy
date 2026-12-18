@@ -184,21 +184,24 @@ pub use navigation::{
     step_navigation_followers, validate_navigation_metadata,
 };
 pub use particles_3d::{
-    MAX_COLLISION_EVENTS, MAX_EXTERNAL_FORCE_VOLUMES, MAX_PARTICLE_LIGHTS, MAX_PARTICLE_RENDERERS,
-    MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
-    MAX_PARTICLE_TEXTURE_TILES, MAX_STRETCHED_BILLBOARD_LENGTH, MAX_TRIGGER_EVENTS,
+    MAX_COLLISION_EVENTS, MAX_EXTERNAL_FORCE_VOLUMES, MAX_PARTICLE_LIGHTS,
+    MAX_PARTICLE_MESH_RENDERERS, MAX_PARTICLE_MESH_TRIANGLES, MAX_PARTICLE_MESH_VERTEX_LENGTH,
+    MAX_PARTICLE_MESH_VERTICES, MAX_PARTICLE_RENDERERS, MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND,
+    MAX_PARTICLE_TEXTURE_KEY_BYTES, MAX_PARTICLE_TEXTURE_TILES, MAX_STRETCHED_BILLBOARD_LENGTH,
+    MAX_TRIGGER_EVENTS, MIN_PARTICLE_MESH_TRIANGLE_AREA, MIN_PARTICLE_MESH_VERTICES,
     MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND, Particle3D, ParticleBurst3D, ParticleCollisionEvent3D,
     ParticleCurve3D, ParticleCurveKey3D, ParticleCustomData3D, ParticleEmitParams3D,
     ParticleEmitter3D, ParticleExternalForceElement, ParticleFieldShape3D, ParticleGradient3D,
-    ParticleGradientKey3D, ParticleLight3D, ParticleModule3D, ParticleModuleSpace3D,
-    ParticlePlayState, ParticleRenderMode3D, ParticleRenderQuad, ParticleRenderer3D,
-    ParticleShape3D, ParticleSimulationSpace3D, ParticleSortItem, ParticleSortMode3D,
-    ParticleSubEmitter3D, ParticleSystem, ParticleTextureSheet3D, ParticleTrail3D,
-    ParticleTrailQuad3D, ParticleTrailStrip3D, ParticleTrailTexture3D, ParticleTrailTextureMode,
-    ParticleTrailVertex3D, ParticleTriggerEvent3D, ParticleTriggerKind3D,
-    WORLD_COLLISION_QUERY_BUDGET, particle_render_quad, particle_trail_strip_quads,
-    sort_particle_items, sort_particles, validate_particle_external_forces,
-    validate_particle_renderers,
+    ParticleGradientKey3D, ParticleLight3D, ParticleMesh3D, ParticleMeshRenderer3D,
+    ParticleModule3D, ParticleModuleSpace3D, ParticlePlayState, ParticleRenderMode3D,
+    ParticleRenderQuad, ParticleRenderer3D, ParticleShape3D, ParticleSimulationSpace3D,
+    ParticleSortItem, ParticleSortMode3D, ParticleSubEmitter3D, ParticleSystem,
+    ParticleTextureSheet3D, ParticleTrail3D, ParticleTrailQuad3D, ParticleTrailStrip3D,
+    ParticleTrailTexture3D, ParticleTrailTextureMode, ParticleTrailVertex3D,
+    ParticleTriggerEvent3D, ParticleTriggerKind3D, WORLD_COLLISION_QUERY_BUDGET,
+    particle_render_color, particle_render_quad, particle_trail_strip_quads,
+    project_particle_point, sort_particle_items, sort_particles, validate_particle_external_forces,
+    validate_particle_mesh_renderers, validate_particle_renderers,
 };
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
@@ -294,20 +297,21 @@ pub use ui_scene::{
     UI_IMAGE_SCHEMA, UI_RICH_TEXT_BOLD_OFFSET, UI_RICH_TEXT_MAX_THICKNESS,
     UI_RICH_TEXT_MIN_THICKNESS, UI_RICH_TEXT_MIN_UNDERLINE_OFFSET, UI_RICH_TEXT_SCHEMA,
     UI_RICH_TEXT_THICKNESS_RATIO, UI_RICH_TEXT_UNDERLINE_RATIO,
-    UI_SCROLL_DEFAULT_DECELERATION_RATE, UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA,
-    UI_SPRITE_TRANSITION_SCHEMA, UI_TEXT_INPUT_PASSWORD_MASK, UI_TEXT_OUTLINE_DIRECTIONS,
-    UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UI_TEXT_SPACING_SCHEMA, UiAccessibility,
-    UiAccessibilityNode, UiButtonTransition, UiButtonVisualState, UiCanvasGroup, UiControl,
-    UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot, UiImage,
-    UiImageAspectFit, UiImageFillMethod, UiImageMode, UiImagePatch, UiRichText,
-    UiRichTextDecoration, UiRichTextDecorationKind, UiRichTextSpan, UiRichTextStyle, UiRole,
-    UiScroll, UiSpriteElement, UiSpriteImage, UiSpriteTransition, UiTabPage, UiText, UiTextAlign,
-    UiTextAlignment, UiTextEffectPass, UiTextInput, UiTextInputContentType, UiTextOutline,
-    UiTextScale, UiTextShadow, UiTextSpacing, UiTextVAlign, UiTooltip, UiTooltipView,
-    append_focus_ring, control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
-    parse_ui_rich_text, resolve_all_scene_ui_localized_font_keys,
-    resolve_all_scene_ui_localized_image_keys, rich_text_spans_valid, rich_text_tag_len,
-    rich_text_valid, ui_image_patches, ui_rich_text_thickness, ui_rich_text_underline_offset,
+    UI_SCROLL_DEFAULT_DECELERATION_RATE, UI_SCROLL_MAX_OVERSCROLL, UI_SPRITE_IMAGE_SCHEMA,
+    UI_SPRITE_SCHEMA, UI_SPRITE_TRANSITION_SCHEMA, UI_TEXT_INPUT_PASSWORD_MASK,
+    UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA,
+    UI_TEXT_SPACING_SCHEMA, UiAccessibility, UiAccessibilityNode, UiButtonTransition,
+    UiButtonVisualState, UiCanvasGroup, UiControl, UiControlKind, UiDropdown, UiDropdownOption,
+    UiElement, UiElementSnapshot, UiImage, UiImageAspectFit, UiImageFillMethod, UiImageMode,
+    UiImagePatch, UiRichText, UiRichTextDecoration, UiRichTextDecorationKind, UiRichTextSpan,
+    UiRichTextStyle, UiRole, UiScroll, UiSpriteElement, UiSpriteImage, UiSpriteTransition,
+    UiTabPage, UiText, UiTextAlign, UiTextAlignment, UiTextEffectPass, UiTextInput,
+    UiTextInputContentType, UiTextOutline, UiTextScale, UiTextShadow, UiTextSpacing, UiTextVAlign,
+    UiTooltip, UiTooltipView, append_focus_ring, control_overlay_rects, extract_scene_ui,
+    extract_scene_ui_with_localization, parse_ui_rich_text,
+    resolve_all_scene_ui_localized_font_keys, resolve_all_scene_ui_localized_image_keys,
+    rich_text_spans_valid, rich_text_tag_len, rich_text_valid, ui_image_patches,
+    ui_rich_text_thickness, ui_rich_text_underline_offset,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -640,6 +644,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Docum
     registry.register::<UiLayoutChild>("game.ui-layout-child.v1")?;
     registry.register::<ParticleEmitter3D>("game.particle-emitter-3d.v1")?;
     registry.register::<ParticleRenderer3D>("game.particle-renderer-3d.v1")?;
+    registry.register::<ParticleMeshRenderer3D>("game.particle-mesh-renderer-3d.v1")?;
     registry.register::<ParticleExternalForceElement>("game.particle-external-force.v1")?;
     registry.register::<Decal3D>("game.decal-3d.v1")?;
     registry.register::<TriggerDecal3D>("game.trigger-decal-3d.v1")?;
@@ -873,6 +878,7 @@ fn validate_common_game_descriptors(
     }
     validate_particle_external_forces(scene)?;
     validate_particle_renderers(scene)?;
+    validate_particle_mesh_renderers(scene)?;
     if scene
         .components::<Decal3D>()
         .any(|(_, decal)| !decal.valid())

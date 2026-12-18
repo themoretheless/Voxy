@@ -16,7 +16,7 @@ use sprite_transitions::SpriteTransitionState;
 mod caret;
 mod scroll_inertia;
 pub use caret::TextCaretLayout;
-use scroll_inertia::ScrollDragState;
+use scroll_inertia::{ScrollDragState, ScrollMotionState};
 
 // Image-sequence video players are a sibling feature of the UI runtime. The
 // crate root re-exports this module's public items (see `lib.rs`).
@@ -105,7 +105,7 @@ pub struct SceneUiRuntime {
     snapshot: Option<SceneUiSnapshot>,
     dragging: Option<WidgetId>,
     scroll_drag: Option<ScrollDragState>,
-    scroll_inertia: BTreeMap<NodeId, [f32; 2]>,
+    scroll_motion: BTreeMap<NodeId, ScrollMotionState>,
     scrollbar_drag: Option<ScrollbarDragState>,
     pending_control: Option<UiControlEvent>,
     hover_owner: Option<NodeId>,
@@ -139,7 +139,7 @@ impl SceneUiRuntime {
             snapshot: None,
             dragging: None,
             scroll_drag: None,
-            scroll_inertia: BTreeMap::new(),
+            scroll_motion: BTreeMap::new(),
             scrollbar_drag: None,
             pending_control: None,
             hover_owner: None,
@@ -223,28 +223,6 @@ impl SceneUiRuntime {
             offset[0].clamp(-10_000.0, 10_000.0),
             offset[1].clamp(-10_000.0, 10_000.0),
         ]
-    }
-
-    /// Changes a visible container's offset by logical pixels.
-    /// Positive deltas reveal content to the right and below.
-    /// # Errors
-    /// Rejects malformed scroll components.
-    pub fn scroll_at(
-        &mut self,
-        scene: &mut SceneGraph,
-        cursor: [f32; 2],
-        delta: [f32; 2],
-    ) -> Result<bool, GameplayError> {
-        self.cancel_scroll_inertia();
-        if !cursor.iter().all(|value| value.is_finite())
-            || !delta.iter().all(|value| value.is_finite())
-        {
-            return Ok(false);
-        }
-        let Some(owner) = self.scroll_owner_at(cursor) else {
-            return Ok(false);
-        };
-        self.scroll_owner(scene, owner, delta)
     }
 
     /// Sets an explicit `UiScroll` owner's offset without pointer input. A

@@ -53,6 +53,11 @@ pub(crate) fn register_project_particles(
 ) -> Result<(), voxy_scene::DocumentError> {
     registry.register::<voxy_gameplay::ParticleEmitter3D>("game.particle-emitter-3d.v1")?;
     registry.register::<ParticleRenderer3D>("game.particle-renderer-3d.v1")?;
+    // The browser host does not render mesh particles yet, but it must still
+    // load and validate scenes that author the component (and then skip those
+    // particles in its billboard paths instead of drawing wrong billboards).
+    registry
+        .register::<voxy_gameplay::ParticleMeshRenderer3D>("game.particle-mesh-renderer-3d.v1")?;
     registry.register::<voxy_gameplay::ParticleExternalForceElement>(
         "game.particle-external-force.v1",
     )?;
@@ -139,6 +144,9 @@ pub(crate) fn billboards(
 /// Mode-aware sprite list for the live system: every live particle resolves
 /// its emitter's renderer (same-owner `game.particle-renderer-3d.v1`). With no
 /// renderers authored this is exactly [`billboards`] over the same particles.
+/// Particles whose emitter carries a `game.particle-mesh-renderer-3d.v1`
+/// template are skipped: the browser host does not render mesh particles in
+/// this slice, and drawing them as billboards would be wrong.
 fn billboards_for_system(
     system: &ParticleSystem,
     view_projection: Mat4,
@@ -146,6 +154,9 @@ fn billboards_for_system(
 ) -> Vec<UiQuad> {
     let mut keyed = Vec::with_capacity(system.len());
     for (index, particle) in system.particles().iter().enumerate() {
+        if system.particle_is_mesh(index) {
+            continue;
+        }
         let renderer = system.particle_renderer(index).unwrap_or_default();
         if let Some((depth, quad)) = billboard_for(particle, renderer, view_projection, viewport) {
             keyed.push((
@@ -295,6 +306,12 @@ fn textured_batches(
     }
     let mut keyed = Vec::with_capacity(system.len());
     for (index, particle) in system.particles().iter().enumerate() {
+        // Mesh-renderer emitters are skipped by the billboard/quad overlay
+        // (browser mesh rendering is not wired in this slice; the editor owns
+        // the mesh overlay).
+        if system.particle_is_mesh(index) {
+            continue;
+        }
         let renderer = system.particle_renderer(index).unwrap_or_default();
         let Some((depth, quad)) = billboard_for(particle, renderer, view_projection, viewport)
         else {
@@ -1546,6 +1563,10 @@ mod tests {
         assert!(names.contains(&"game.particle-emitter-3d.v1"), "{names:?}");
         assert!(names.contains(&"game.particle-renderer-3d.v1"), "{names:?}");
         assert!(
+            names.contains(&"game.particle-mesh-renderer-3d.v1"),
+            "{names:?}"
+        );
+        assert!(
             names.contains(&"game.particle-external-force.v1"),
             "{names:?}"
         );
@@ -1838,5 +1859,77 @@ mod tests {
         };
         assert!((span(&batches[0]) - 24.0).abs() < 1.0e-3);
         assert!((span(&batches[1]) - 4.0).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn web_billboard_paths_skip_mesh_renderer_particles() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let emitter: ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":10.0,"initial_burst":1,"texture":"fx/sprite"}"#,
+        )
+        .unwrap();
+        let template = voxy_gameplay::ParticleMeshRenderer3D {
+            vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
+            triangles: vec![[0, 1, 2]],
+            uvs: None,
+        };
+        // Mesh emitter (index 0) at the origin, textured billboard emitter
+        // (index 1) at x = 0.5 (inside the identity clip volume -> x 75 px).
+        let mut scene = SceneGraph::new(8);
+        let mesh_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(mesh_owner, emitter.clone()).unwrap();
+        scene
+            .insert_component(mesh_owner, template.clone())
+            .unwrap();
+        let billboard_owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.5, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(billboard_owner, emitter.clone())
+            .unwrap();
+        let system = ParticleSystem::build(&scene, 16).unwrap();
+        assert!(system.has_mesh_particles());
+        assert!(system.has_textured_particles());
+        let quads = billboards_for_system(&system, Mat4::IDENTITY, viewport);
+        assert_eq!(quads.len(), 1, "only the billboard particle is a quad");
+        assert!(
+            (quads[0].rect[2] - 10.0).abs() < 1.0e-4,
+            "{:?}",
+            quads[0].rect
+        );
+        let batches = textured_batches(&system, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/sprite"));
+        assert_eq!(batches[0].mesh.vertices().len(), 4);
+        let overlay = overlay_batches(&system, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(overlay.len(), 1);
+        assert_eq!(overlay[0].texture.as_deref(), Some("fx/sprite"));
+
+        // A mesh-only textured emitter does not enter the billboard/quad paths
+        // at all, so its particles are absent rather than wrong billboards.
+        let mut mesh_scene = SceneGraph::new(4);
+        let owner = mesh_scene.spawn(None, Transform::default()).unwrap();
+        mesh_scene.insert_component(owner, emitter).unwrap();
+        mesh_scene.insert_component(owner, template).unwrap();
+        let mesh_only = ParticleSystem::build(&mesh_scene, 8).unwrap();
+        assert!(mesh_only.has_mesh_particles());
+        assert!(!mesh_only.has_textured_particles());
+        assert!(billboards_for_system(&mesh_only, Mat4::IDENTITY, viewport).is_empty());
+        assert!(
+            textured_batches(&mesh_only, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            overlay_batches(&mesh_only, &[], Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

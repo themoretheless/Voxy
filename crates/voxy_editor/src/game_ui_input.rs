@@ -2786,6 +2786,7 @@ mod tests {
                     zoom: 1.0,
                     inertia: true,
                     deceleration_rate: 0.135,
+                    elasticity: 0.0,
                 },
             )
             .unwrap();
@@ -2859,6 +2860,151 @@ mod tests {
             .offset[1];
         assert!(later > coasted, "coasted={coasted}, later={later}");
     }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one editor session covers drag and wheel overscroll plus springback ticks"
+    )]
+    fn play_tick_springs_back_after_elastic_overscroll() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0, 1.0],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                    inertia: false,
+                    deceleration_rate: 0.135,
+                    elasticity: 0.25,
+                },
+            )
+            .unwrap();
+        let content = scene.spawn(Some(owner), Transform::default()).unwrap();
+        scene
+            .insert_component(
+                content,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0, 2.0],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                content,
+                voxy_gameplay::UiCanvasGroup {
+                    blocks_raycasts: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let offset = |scene: &SceneGraph| {
+            scene
+                .component::<voxy_gameplay::UiScroll>(owner)
+                .unwrap()
+                .unwrap()
+                .offset
+        };
+        let mut input = GameUiInput::new();
+        assert!(
+            input
+                .pointer(&scene, viewport, [50.0, 70.0], true)
+                .unwrap()
+                .is_none()
+        );
+        assert!(input.scroll_drag_active());
+        // 200 px up: 100 px beyond the 100 px content bound at elasticity .25
+        // -> 100 + 100 * 0.25 = 125.
+        input.drag(&mut scene, viewport, [50.0, -130.0]).unwrap();
+        assert_eq!(offset(&scene), [0.0, 125.0]);
+        assert!(input.scroll_drag_active());
+        input
+            .pointer(&scene, viewport, [50.0, -130.0], false)
+            .unwrap();
+        assert!(!input.scroll_drag_active());
+
+        // The next Play tick springs the overscrolled offset toward the bound.
+        input
+            .advance_replay(&mut scene, Some([100, 100]), 0.05)
+            .unwrap();
+        let springing = offset(&scene)[1];
+        assert!(
+            springing > 100.0 && springing < 125.0,
+            "springing={springing}"
+        );
+        let mut steps = 1_u32;
+        loop {
+            let before = offset(&scene)[1];
+            input
+                .advance_replay(&mut scene, Some([100, 100]), 0.05)
+                .unwrap();
+            let after = offset(&scene)[1];
+            if after == before {
+                break;
+            }
+            steps += 1;
+            assert!(
+                after <= before + 1e-4 && after >= 100.0,
+                "spring must approach the bound monotonically: {before} -> {after}"
+            );
+            assert!(steps < 100, "spring must settle");
+        }
+        assert!(steps >= 3, "springback must run over several Play ticks");
+        assert_eq!(offset(&scene), [0.0, 100.0]);
+        input
+            .advance_replay(&mut scene, Some([100, 100]), 0.05)
+            .unwrap();
+        assert_eq!(offset(&scene), [0.0, 100.0]);
+
+        // Wheel overscroll through the same host method also springs back on
+        // subsequent Play ticks.
+        assert!(
+            input
+                .scroll(&mut scene, viewport, [50.0, 50.0], [0.0, 100.0])
+                .unwrap()
+        );
+        assert_eq!(offset(&scene), [0.0, 125.0]);
+        input
+            .advance_replay(&mut scene, Some([100, 100]), 0.05)
+            .unwrap();
+        let wheel_spring = offset(&scene)[1];
+        assert!(
+            wheel_spring > 100.0 && wheel_spring < 125.0,
+            "wheel_spring={wheel_spring}"
+        );
+        for _ in 0..100 {
+            input
+                .advance_replay(&mut scene, Some([100, 100]), 0.05)
+                .unwrap();
+            if offset(&scene) == [0.0, 100.0] {
+                break;
+            }
+        }
+        assert_eq!(offset(&scene), [0.0, 100.0]);
+    }
+
     fn content_type_field(
         kind: voxy_gameplay::UiTextInputContentType,
         text: &str,

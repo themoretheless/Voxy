@@ -20,6 +20,7 @@ mod app {
     pub(crate) mod model_relink;
     pub(crate) mod model_reload;
     mod navmesh_overlay;
+    pub(crate) mod particle_mesh;
     pub(crate) mod particles;
     mod picking_drag;
     mod play_debug;
