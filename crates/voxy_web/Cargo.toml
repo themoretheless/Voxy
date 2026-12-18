@@ -39,8 +39,10 @@ serde_json.workspace = true
 voxy_animation = { path = "../voxy_animation" }
 voxy_gameplay = { path = "../voxy_gameplay" }
 voxy_model = { path = "../voxy_model" }
+voxy_player = { path = "../voxy_player" }
 voxy_render = { path = "../voxy_render" }
 voxy_scene = { path = "../voxy_scene" }
+voxy_text = { path = "../voxy_text" }
 
 [lints]
 workspace = true

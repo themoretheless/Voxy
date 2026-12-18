@@ -24,6 +24,7 @@ mod clip_transition;
 mod decal;
 mod frame;
 mod game_ui;
+mod keyboard_host;
 mod model_upload;
 mod navigation;
 mod pointer_host;
@@ -32,6 +33,7 @@ mod root_motion;
 mod shadows;
 mod simulation;
 mod sound;
+mod ui_status;
 use model_upload::{ProjectLod, load_model, prepare_cpu_morph, prepare_skinned_lod, select_lod};
 use retarget::RetargetPlayback;
 

@@ -206,6 +206,76 @@ impl WebEngine {
             .key(code, pressed, shift)
     }
 
+    /// Routes one DOM `KeyboardEvent` edge through scene-UI keyboard handling:
+    /// focused text editing, Tab traversal, spatial focus navigation, slider
+    /// adjustment, Enter/Space activation and Escape cancellation. Returns
+    /// whether scene UI consumed the edge; the page calls `preventDefault()`
+    /// and skips gameplay key dispatch only then. `modifiers` is the page's
+    /// bit set (Ctrl=1, Shift=2, Alt=4, Meta=8); `repeat` is
+    /// `KeyboardEvent.repeat`. Missing games return `false` so a key event
+    /// racing a load or graphics recovery cannot throw.
+    ///
+    /// # Errors
+    /// Rejects invalid UI state or action dispatch failures.
+    pub fn project_game_ui_key(
+        &mut self,
+        code: &str,
+        key: &str,
+        modifiers: u8,
+        repeat: bool,
+        pressed: bool,
+    ) -> Result<bool, JsValue> {
+        let Some(game) = self.project_game.as_mut() else {
+            return Ok(false);
+        };
+        game.ui_key(code, key, modifiers, repeat, pressed)
+    }
+
+    /// Focused text field's selected text for the page's `copy` event.
+    pub fn project_game_ui_copy(&self) -> Option<String> {
+        self.project_game.as_ref()?.ui_copy()
+    }
+
+    /// Cuts and returns the focused text field's selection for the page's
+    /// `cut` event. Read-only fields and empty selections return no value.
+    ///
+    /// # Errors
+    /// Rejects a malformed scene while keeping the field unchanged.
+    pub fn project_game_ui_cut(&mut self) -> Result<Option<String>, JsValue> {
+        let Some(game) = self.project_game.as_mut() else {
+            return Ok(None);
+        };
+        game.ui_cut()
+    }
+
+    /// Pastes clipboard text into the focused text field for the page's
+    /// `paste` event. Returns whether a text field owned the paste.
+    pub fn project_game_ui_paste(&mut self, text: &str) -> bool {
+        self.project_game
+            .as_mut()
+            .is_some_and(|game| game.ui_paste(text))
+    }
+
+    /// Inserts committed IME text into the focused text field; returns whether
+    /// a text field owned the composition commit.
+    pub fn project_game_ui_ime(&mut self, text: &str) -> bool {
+        self.project_game
+            .as_mut()
+            .is_some_and(|game| game.ui_ime(text))
+    }
+
+    /// Scene-UI state diagnostics (focus, text editing, controls, dropdowns,
+    /// scroll offsets) as JSON for E2E and host qualification.
+    ///
+    /// # Errors
+    /// Rejects a missing project game or a serialization failure.
+    pub fn project_game_ui_status(&self) -> Result<String, JsValue> {
+        self.project_game
+            .as_ref()
+            .ok_or_else(|| error("no project game"))?
+            .ui_status()
+    }
+
     /// Dispatch a complete primary click in the most recently rendered viewport.
     /// # Errors
     /// Rejects invalid coordinates and missing games.

@@ -9,6 +9,9 @@ mod browser;
 #[path = "project_game/decal_cpu.rs"]
 mod decal_cpu;
 #[cfg(any(target_arch = "wasm32", test))]
+#[path = "project_game/keyboard_input.rs"]
+mod keyboard_input;
+#[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/particle_cpu.rs"]
 mod particle_cpu;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -19,6 +22,9 @@ mod project_game;
 #[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/startup_locale.rs"]
 mod startup_locale;
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "project_game/text_overlay.rs"]
+mod text_overlay;
 
 #[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/ui_codecs.rs"]

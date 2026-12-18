@@ -1,14 +1,16 @@
 //! Bounded UI and scene-switch state. GPU resources are rebuilt after device loss.
 use super::{Gpu, error};
+use crate::text_overlay::CaretLayout;
 use glam::{Mat4, Vec2};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use voxy_assets::{AssetId, AssetLocations, ResourcePackage};
 use voxy_gameplay::{
     MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES,
-    MAX_DECAL_TEXTURES, SceneFonts, SceneUiRuntime, SceneUiSnapshot, TextCaretLayout,
-    UiActionEvent, UiActionHandlers, UiTooltipView, append_focus_ring, load_scene_fonts,
-    prepare_ui_text_at_cursor, resolve_all_scene_ui_localized_image_keys,
+    MAX_DECAL_TEXTURES, PreparedUiText, SceneFonts, SceneUiRuntime, SceneUiSnapshot,
+    TextCaretLayout, UiActionEvent, UiActionHandlers, UiTooltipView, append_focus_ring,
+    control_overlay_rects, load_scene_fonts, prepare_ui_text_at_cursor,
+    resolve_all_scene_ui_localized_image_keys,
 };
 use voxy_player::{
     parse_scene_load_action, register_builtin_ui_handlers, replay::Key, scene_input,
@@ -20,6 +22,8 @@ use voxy_render::{
 };
 use voxy_scene::{NodeId, SceneGraph, SceneSimulation};
 use wasm_bindgen::JsValue;
+
+mod keyboard;
 
 const UI_IMAGE_SCHEMA: &str = "game.ui-image.v1";
 const UI_SPRITE_SCHEMA: &str = "game.ui-sprite.v1";
@@ -269,9 +273,9 @@ fn click_caret_layout(
 
 #[derive(Debug)]
 pub(super) struct Interface {
-    ui: SceneUiRuntime,
+    pub(super) ui: SceneUiRuntime,
     handlers: UiActionHandlers,
-    activation: u8,
+    pub(super) activation: u8,
     pub(super) pending: Option<String>,
     fonts: SceneFonts,
     image_assets: BTreeMap<String, ImageAsset>,
@@ -530,12 +534,13 @@ enum UiTextLayer {
 }
 
 /// Everything that determines the last uploaded HUD draw: the accepted
-/// snapshot, focused caret state, touch legend mode and the resolved hover
-/// tooltip (a separate overlay, not part of the snapshot).
+/// snapshot, focused caret state, display selection, touch legend mode and the
+/// resolved hover tooltip (a separate overlay, not part of the snapshot).
 type UploadKey = (
     SceneUiSnapshot,
     Option<NodeId>,
     Option<(NodeId, usize)>,
+    Option<(usize, usize)>,
     bool,
     Option<UiTooltipView>,
 );
@@ -611,6 +616,10 @@ impl Display {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "HUD update keeps the cache key, overlay rects, image/text upload and state commit in one painter-ordered pass"
+    )]
     pub(super) fn update(
         &mut self,
         gpu: Gpu<'_>,
@@ -653,24 +662,55 @@ impl Display {
         // The focused caret selects the shaped window for an overflowing
         // editable field, so it is part of the display cache key: moving the
         // caret inside an already-focused field must re-prepare and re-upload
-        // the label just like click layout preparation does.
+        // the label just like click layout preparation does. The display
+        // selection is part of the key too: select-all or a word selection can
+        // change the highlight without changing the caret byte.
         let cursor = interface.ui.focused_text_display_cursor();
+        let selection =
+            cursor.and_then(|(owner, _)| interface.ui.text_input_display_selection(owner));
         let tooltip = interface.ui.tooltip().cloned();
-        if let Some((previous, owner, previous_cursor, touch, previous_tooltip)) = &self.last
+        if let Some((previous, owner, previous_cursor, previous_selection, touch, previous_tooltip)) =
+            &self.last
             && *touch == interface.touch_buttons
             && previous == &snapshot
             && *owner == focus
             && *previous_cursor == cursor
+            && *previous_selection == selection
             && *previous_tooltip == tooltip
         {
             return Ok(());
         }
+        // Touch-button input hints rewrite labels; prepare the display snapshot
+        // once so the caret metrics and the uploaded glyph runs agree.
+        let mut display = std::borrow::Cow::Borrowed(&snapshot);
+        if interface.touch_buttons {
+            display.to_mut().apply_input_hints_with_extras(
+                graph,
+                interface.ui.localized_extras(),
+                voxy_gameplay::UiHintSource::TouchButtons,
+            );
+        }
+        let prepared = prepare_ui_text_at_cursor(&display, |id| interface.fonts.get(id), cursor)
+            .map_err(error)?;
+        let caret = cursor
+            .and_then(|(owner, _)| prepared.iter().find(|label| label.owner == owner))
+            .map(CaretLayout::new);
         let mut rects = Vec::new();
         for element in &snapshot.elements {
-            if let Some(clip) = element.clip
-                && element.descriptor.color[3] > 0.
-            {
-                rects.push((clip, element.descriptor.color));
+            if let Some(clip) = element.clip {
+                if element.descriptor.color[3] > 0. {
+                    rects.push((clip, element.descriptor.color));
+                }
+                // Checkbox/radio/slider/progress/dropdown/tab-bar indicators
+                // follow their element's panel in native painter order.
+                if let (Some(control), Some(state)) = (element.control, element.control_state) {
+                    rects.extend(control_overlay_rects(
+                        control,
+                        state,
+                        element.indicator_clip(clip),
+                        element.enabled,
+                    ));
+                }
             }
         }
         if let Some(owner) = focus
@@ -678,6 +718,11 @@ impl Display {
             && let Some(clip) = item.clip
         {
             append_focus_ring(&mut rects, clip);
+        }
+        // The caret and selection highlight paint after the focus ring and
+        // before the scrollbars, matching the native overlay rect order.
+        if let Some(caret) = &caret {
+            caret.append(&mut rects, &interface.ui);
         }
         // Overflowing scroll containers expose the runtime's scrollbar tracks
         // (and thumb positions) in the same top-of-HUD painter order as native.
@@ -696,9 +741,16 @@ impl Display {
             let geometry = gpu.renderer.upload_mesh(gpu.device, &mesh).map_err(error)?;
             images.push(UiImageDraw { texture, geometry });
         }
-        let labels = upload_ui_text_labels(gpu, graph, interface, &snapshot, cursor, viewport)?;
+        let labels = upload_ui_text_labels(gpu, &display, &prepared, viewport)?;
         let tooltip_layers = upload_ui_tooltip(gpu, interface, tooltip.as_ref(), viewport)?;
-        self.last = Some((snapshot, focus, cursor, interface.touch_buttons, tooltip));
+        self.last = Some((
+            snapshot,
+            focus,
+            cursor,
+            selection,
+            interface.touch_buttons,
+            tooltip,
+        ));
         self.panels = panels;
         self.images = images;
         self.labels = labels;
@@ -773,31 +825,20 @@ impl Display {
     }
 }
 
-/// Shapes and uploads every visible label pass: shadow, four outline
-/// neighbours, then the main glyphs (main-pass rich-text colour + faux-bold
-/// copies), clipped and coloured like the main text. Underline/strikethrough
-/// quads follow their label's main pass, before the next label.
+/// Shapes and uploads every visible label pass from the already prepared
+/// display snapshot: shadow, four outline neighbours, then the main glyphs
+/// (main-pass rich-text colour + faux-bold copies), clipped and coloured like
+/// the main text. Underline/strikethrough quads follow their label's main pass,
+/// before the next label.
 fn upload_ui_text_labels(
     gpu: Gpu<'_>,
-    graph: &SceneGraph,
-    interface: &Interface,
-    snapshot: &SceneUiSnapshot,
-    cursor: Option<(NodeId, usize)>,
+    display: &SceneUiSnapshot,
+    prepared: &[PreparedUiText],
     viewport: Vec2,
 ) -> Result<Vec<UiTextLayer>, JsValue> {
     let mut labels = Vec::new();
     let mut bytes = 32 * 1024 * 1024_usize;
-    let mut display = std::borrow::Cow::Borrowed(snapshot);
-    if interface.touch_buttons {
-        display.to_mut().apply_input_hints_with_extras(
-            graph,
-            interface.ui.localized_extras(),
-            voxy_gameplay::UiHintSource::TouchButtons,
-        );
-    }
-    for label in
-        prepare_ui_text_at_cursor(&display, |id| interface.fonts.get(id), cursor).map_err(error)?
-    {
+    for label in prepared {
         let element = display
             .elements
             .iter()
@@ -821,14 +862,14 @@ fn upload_ui_text_labels(
                 clip: label.clip,
                 viewport,
             };
-            let glyphs = ui_text_pass_glyphs(&label, element, pass_index, pass_count);
+            let glyphs = ui_text_pass_glyphs(label, element, pass_index, pass_count);
             if let Some(draw) = upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs)
                 .map_err(error)?
             {
                 labels.push(UiTextLayer::Text(draw));
             }
         }
-        let decorations = element.rich_text_decorations(&label);
+        let decorations = element.rich_text_decorations(label);
         if !decorations.is_empty() {
             let rects: Vec<([f32; 4], [f32; 4])> = decorations
                 .iter()

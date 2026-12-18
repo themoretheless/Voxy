@@ -4544,6 +4544,7 @@ dependencies = [
  "voxy_render",
  "voxy_runtime",
  "voxy_scene",
+ "voxy_text",
  "voxy_world",
  "wasm-bindgen",
  "wasm-bindgen-futures",

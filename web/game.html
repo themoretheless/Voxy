@@ -170,6 +170,7 @@
     });
     let previous = null;
     let gameFocused = false;
+    let composing = false;        // IME composition owns the keyboard while true
     let gamepadAvailable = typeof navigator.getGamepads === "function";
     let selectedPad = null;
     let padNeedsNeutral = true;
@@ -213,6 +214,7 @@
       uiPointer = null;
       canceledPointer = null;
       suppressClick = false;
+      composing = false;
       clearTimeout(suppressClickTimer);
       suppressClickTimer = 0;
       engine.set_project_game_focus(false);
@@ -483,15 +485,37 @@
     });
 
     const uiCodes = new Set(["Tab", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
+    // `modifiers` bit set shared with `keyboard_input.rs`: Ctrl=1, Shift=2,
+    // Alt=4, Meta=8.
+    function keyModifiers(event) {
+      return (event.ctrlKey ? 1 : 0) | (event.shiftKey ? 2 : 0)
+        | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0);
+    }
+    // DOM keyboard edges go to scene UI first: focused text editing (typing,
+    // Backspace/Delete, caret/word movement, selection, Ctrl/Cmd editing and
+    // clipboard chords), Tab traversal, spatial navigation, slider adjust,
+    // Enter/Space activation and Escape cancellation. Only an edge the UI
+    // consumed prevents the browser default, so page shortcuts and WASD
+    // gameplay keep working when no scene UI owns the key.
     function dispatchKey(event) {
       const code = event.code;
       if (event.target !== canvas || gameName === null || recovering) return;
-      if (code === "Escape" && event.type === "keydown") {
+      // IME composition edges belong to the input method; committed text
+      // arrives through `compositionend` below.
+      if (composing || event.isComposing || event.keyCode === 229) return;
+      const pressed = event.type === "keydown";
+      if (engine.project_game_ui_key(code, event.key, keyModifiers(event),
+            event.repeat, pressed)) {
+        event.preventDefault();
+        return;
+      }
+      // Escape with no scene-UI state keeps the page's existing "leave the
+      // canvas" behavior (focus the package picker, which resets game input).
+      if (code === "Escape" && pressed) {
         input.focus({preventScroll: true});
         return;
       }
       if (!controls.has(code) && !uiCodes.has(code)) return;
-      const pressed = event.type === "keydown";
       if (pressed && (event.altKey || event.ctrlKey || event.metaKey)) return;
       if (event.repeat) {
         if (keys.has(code)) event.preventDefault();
@@ -506,6 +530,57 @@
 
     document.addEventListener("keydown", dispatchKey);
     document.addEventListener("keyup", dispatchKey);
+
+    // Clipboard events carry `clipboardData` only on the browser's own copy/
+    // cut/paste dispatch, so the keyboard router leaves Ctrl/Cmd+C/X/V to the
+    // browser and these listeners exchange text with the focused field.
+    function publishClipboard(event, text) {
+      if (event.clipboardData) {
+        event.clipboardData.setData("text/plain", text);
+      } else {
+        void navigator.clipboard?.writeText(text).catch(() => {});
+      }
+      event.preventDefault();
+    }
+    document.addEventListener("copy", event => {
+      if (event.target !== canvas || gameName === null || recovering) return;
+      const text = engine.project_game_ui_copy();
+      if (text === null || text === undefined) return;
+      publishClipboard(event, text);
+    });
+    document.addEventListener("cut", event => {
+      if (event.target !== canvas || gameName === null || recovering) return;
+      let text;
+      try {
+        text = engine.project_game_ui_cut();
+      } catch {
+        return;
+      }
+      if (text === null || text === undefined) return;
+      publishClipboard(event, text);
+    });
+    document.addEventListener("paste", event => {
+      if (event.target !== canvas || gameName === null || recovering) return;
+      if (event.clipboardData) {
+        if (engine.project_game_ui_paste(event.clipboardData.getData("text/plain") ?? "")) {
+          event.preventDefault();
+        }
+      } else if (navigator.clipboard?.readText) {
+        void navigator.clipboard.readText().then(text => {
+          if (gameName !== null && !recovering) engine.project_game_ui_paste(text ?? "");
+        }).catch(() => {});
+      }
+    });
+    // IME composition: committed text is content-filtered like typed text.
+    document.addEventListener("compositionstart", event => {
+      if (event.target === canvas) composing = true;
+    });
+    document.addEventListener("compositionend", event => {
+      if (event.target !== canvas) return;
+      composing = false;
+      if (gameName === null || recovering) return;
+      engine.project_game_ui_ime(event.data ?? "");
+    });
     document.addEventListener("focusin", syncFocus);
     document.addEventListener("focusout", event => {
       if (event.target === canvas && !recovering) resetInput();
