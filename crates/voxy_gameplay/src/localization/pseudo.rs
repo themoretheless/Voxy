@@ -4,10 +4,11 @@
 //! letters to accented or lookalike characters and leaves digits, punctuation,
 //! whitespace and non-ASCII text unchanged. Format placeholders and directive
 //! syntax (see [`super::format_localized_text_for_locale`]) are preserved: `{name}`
-//! placeholders, `plural`/`select` category keys and `number`, `date`/`time`/
-//! `datetime` and `currency` patterns or codes are never transformed, while
-//! the literal text inside `plural`/`select` choice bodies is pseudo-localized
-//! recursively so every branch stays eligible.
+//! placeholders, `plural`/`ordinal`/`selectordinal`/`select` category keys and
+//! `number`, `date`/`time`/`datetime` and `currency` patterns or codes are
+//! never transformed, while the literal text inside `plural`/`ordinal`/`select`
+//! choice bodies is pseudo-localized recursively so every branch stays
+//! eligible. An authored `selectordinal` keyword is preserved as written.
 //! Recognised UI rich-text tags (`<color=...>`, `</color>`, `<u>`/`</u>`,
 //! `<s>`/`</s>`, `<b>`/`</b>`, see
 //! `game.ui-rich-text.v1`) are preserved verbatim for the same reason, so the
@@ -38,8 +39,9 @@ const PSEUDO_WRAP_BYTES: usize = 2;
 ///
 /// Format syntax stays valid: `{name}` placeholders, `number` directives,
 /// `date`/`time`/`datetime` patterns and `currency` codes are copied verbatim,
-/// while literal text inside `plural`/`select` choice bodies is pseudo-localized
-/// recursively. Pass the result to
+/// while literal text inside `plural`/`ordinal`/`select` choice bodies is
+/// pseudo-localized recursively and the directive keyword is preserved. Pass
+/// the result to
 /// [`super::format_localized_text_for_locale`] with the original arguments to render
 /// it; argument values are never transformed.
 ///
@@ -133,7 +135,7 @@ fn push_mapped(text: &str, out: &mut String, budget: usize) -> bool {
 }
 
 /// Pseudo-localizes `text` as a format template fragment without adding outer
-/// brackets. `depth` bounds nested `plural`/`select` choice recursion.
+/// brackets. `depth` bounds nested `plural`/`ordinal`/`select` choice recursion.
 fn push_fragment(text: &str, out: &mut String, budget: usize, depth: usize) -> bool {
     let bytes = text.as_bytes();
     let mut index = 0_usize;
@@ -229,13 +231,19 @@ fn push_fragment(text: &str, out: &mut String, budget: usize, depth: usize) -> b
     true
 }
 
-/// Rebuilds a `plural`/`select` directive with pseudo-localized choice bodies.
+/// Rebuilds a `plural`/`ordinal`/`select` directive with pseudo-localized
+/// choice bodies. The authored `ordinal`/`selectordinal` keyword is preserved.
 /// Returns `None` for directives that must stay verbatim (`number`, date/time
 /// and currency) or when the template is already at the formatter's nesting
 /// limit.
 fn transform_directive(directive: Directive<'_>, depth: usize) -> Option<String> {
     let (name, kind, choices) = match directive {
         Directive::Plural { name, choices } => (name, "plural", choices),
+        Directive::Ordinal {
+            name,
+            choices,
+            keyword,
+        } => (name, keyword, choices),
         Directive::Select { name, choices } => (name, "select", choices),
         Directive::Number { .. } | Directive::DateTime { .. } | Directive::Currency { .. } => {
             return None;
@@ -422,14 +430,74 @@ mod tests {
             "{{",
             "}}",
             "{a:plural,one=",
+            "{a:ordinal,one=",
             "{a:select,x=}",
             "{{name",
             "{a:plural,one={b:select,x=y|z=w}}",
+            "{a:ordinal,one={b:selectordinal,x=y|z=w}}",
         ] {
             let output = pseudo_localize_text(malformed);
             assert!(output.len() <= MAX_LOCALIZATION_TEXT_BYTES, "{malformed}");
             assert_eq!(output, pseudo_localize_text(malformed));
             let _ = super::super::format_localized_text_for_locale(&output, &BTreeMap::new(), None);
         }
+    }
+
+    #[test]
+    fn ordinal_directives_preserve_their_keyword_and_pseudo_choice_bodies() {
+        let ordinal = pseudo_localize_text("{n:ordinal,one={n}st|two={n}nd|few={n}rd|other={n}th}");
+        assert_eq!(
+            ordinal,
+            "[{n:ordinal,one={n}šţ|two={n}ñď|few={n}ŕď|other={n}ţĥ}]"
+        );
+        let args = BTreeMap::from([("n".to_owned(), "22".to_owned())]);
+        assert_eq!(
+            super::super::format_localized_text_for_locale(&ordinal, &args, Some("en")),
+            "[22ñď]"
+        );
+
+        // The `selectordinal` alias is preserved as authored, including its
+        // recursively pseudo-localized choice bodies.
+        let alias = pseudo_localize_text("{n:selectordinal,one={n}st|other={n}th}");
+        assert_eq!(alias, "[{n:selectordinal,one={n}šţ|other={n}ţĥ}]");
+        let args = BTreeMap::from([("n".to_owned(), "1".to_owned())]);
+        assert_eq!(
+            super::super::format_localized_text_for_locale(&alias, &args, Some("en")),
+            "[1šţ]"
+        );
+
+        let nested = pseudo_localize_text(
+            "{gender:select,male={n:ordinal,one=He came {n}st|other=He came {n}th}|other=They came {n}th}",
+        );
+        assert_eq!(
+            nested,
+            "[{gender:select,male={n:ordinal,one=Ĥé çáɱé {n}šţ|other=Ĥé çáɱé {n}ţĥ}|other=Ţĥéý çáɱé {n}ţĥ}]"
+        );
+        let args = BTreeMap::from([
+            ("gender".to_owned(), "male".to_owned()),
+            ("n".to_owned(), "21".to_owned()),
+        ]);
+        assert_eq!(
+            super::super::format_localized_text_for_locale(&nested, &args, Some("en")),
+            "[Ĥé çáɱé 21šţ]"
+        );
+
+        // Ordinal choice bodies containing plural directives are transformed
+        // recursively too (the ordinal keyword stays verbatim).
+        let plural_inside = pseudo_localize_text(
+            "{n:ordinal,one={count:plural,one=one apple|other={count} apples}|other={count:plural,one=other apple|other={count} apples}}",
+        );
+        assert_eq!(
+            plural_inside,
+            "[{n:ordinal,one={count:plural,one=öñé áƥƥļé|other={count} áƥƥļéš}|other={count:plural,one=öţĥéŕ áƥƥļé|other={count} áƥƥļéš}}]"
+        );
+        let args = BTreeMap::from([
+            ("n".to_owned(), "1".to_owned()),
+            ("count".to_owned(), "2".to_owned()),
+        ]);
+        assert_eq!(
+            super::super::format_localized_text_for_locale(&plural_inside, &args, Some("en")),
+            "[2 áƥƥļéš]"
+        );
     }
 }

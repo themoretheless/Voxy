@@ -774,7 +774,7 @@ impl StandaloneRuntime {
         let runs = voxy_gameplay::prepare_ui_text_at_cursor(
             &snapshot,
             |id| self.display_font(id),
-            self.ui.focused_text_cursor(),
+            self.ui.focused_text_display_cursor(),
         )
         .ok()?;
         let label = runs.iter().find(|label| label.owner == owner)?;
@@ -1922,7 +1922,7 @@ mod tests {
         let runs = voxy_gameplay::prepare_ui_text_at_cursor(
             &snapshot,
             |id| runtime.display_font(id),
-            runtime.ui.focused_text_cursor(),
+            runtime.ui.focused_text_display_cursor(),
         )
         .unwrap();
         let label = runs.iter().find(|label| label.owner == owner).unwrap();
@@ -1967,7 +1967,7 @@ mod tests {
         let runs = voxy_gameplay::prepare_ui_text_at_cursor(
             &snapshot,
             |id| runtime.display_font(id),
-            runtime.ui.focused_text_cursor(),
+            runtime.ui.focused_text_display_cursor(),
         )
         .unwrap();
         let label = runs.iter().find(|label| label.owner == owner).unwrap();
@@ -2043,7 +2043,7 @@ mod tests {
         let runs = voxy_gameplay::prepare_ui_text_at_cursor(
             &snapshot,
             |id| runtime.display_font(id),
-            runtime.ui.focused_text_cursor(),
+            runtime.ui.focused_text_display_cursor(),
         )
         .unwrap();
         let label = runs.iter().find(|label| label.owner == owner).unwrap();
@@ -2107,7 +2107,7 @@ mod tests {
         let runs = voxy_gameplay::prepare_ui_text_at_cursor(
             &snapshot,
             |id| runtime.display_font(id),
-            runtime.ui.focused_text_cursor(),
+            runtime.ui.focused_text_display_cursor(),
         )
         .unwrap();
         let label = runs.iter().find(|label| label.owner == owner).unwrap();
@@ -2171,7 +2171,7 @@ mod tests {
         let prepared = voxy_gameplay::prepare_ui_text_at_cursor(
             &snapshot,
             |id| runtime.display_font(id),
-            runtime.ui.focused_text_cursor(),
+            runtime.ui.focused_text_display_cursor(),
         )
         .unwrap();
         let shared =

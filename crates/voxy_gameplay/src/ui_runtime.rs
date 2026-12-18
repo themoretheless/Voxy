@@ -1186,19 +1186,23 @@ impl SceneUiRuntime {
     }
 
     fn clicked_text_caret(&self, owner: NodeId, click_x: f32) -> Option<usize> {
-        let text = self.text_inputs.get(&owner)?.text();
-        if let Some(layout) = self.text_caret_layouts.get(&owner)
-            && let Some(byte) = layout.caret_byte(click_x, text)
+        // Caret layouts are prepared from the painted (possibly masked) text;
+        // map the display boundary back to the raw runtime byte offset.
+        let text = self.text_input_display_value(owner)?;
+        let display_byte = if let Some(layout) = self.text_caret_layouts.get(&owner)
+            && let Some(byte) = layout.caret_byte(click_x, &text)
         {
-            return Some(byte);
-        }
-        let element = self
-            .snapshot
-            .as_ref()?
-            .elements
-            .iter()
-            .find(|element| element.owner == owner)?;
-        caret::fallback_caret_byte(element, text, click_x)
+            byte
+        } else {
+            let element = self
+                .snapshot
+                .as_ref()?
+                .elements
+                .iter()
+                .find(|element| element.owner == owner)?;
+            caret::fallback_caret_byte(element, &text, click_x)?
+        };
+        self.text_input_raw_cursor(owner, display_byte)
     }
 
     /// Moves keyboard focus to a known UI owner. Used by accessibility Focus
@@ -4785,6 +4789,7 @@ mod text_input_runtime_tests {
                     placeholder: placeholder.map(str::to_owned),
                     read_only,
                     placeholder_color: [0.25, 0.5, 0.75, 0.5],
+                    content_type: crate::UiTextInputContentType::Standard,
                 },
             )
             .unwrap();
@@ -4797,7 +4802,7 @@ mod text_input_runtime_tests {
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&scene, VIEWPORT).unwrap();
         assert!(ui.text_input_placeholder_active(owner));
-        assert_eq!(ui.text_input_display(owner), Some("Enter name"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("Enter name"));
         assert_eq!(ui.text_value(owner), Some(""));
         let snapshot = ui.snapshot_with_text().unwrap();
         let element = &snapshot.elements[0];
@@ -4826,7 +4831,7 @@ mod text_input_runtime_tests {
 
         ui.focus_text(Some(owner));
         assert!(!ui.text_input_placeholder_active(owner));
-        assert_eq!(ui.text_input_display(owner), Some(""));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some(""));
         let focused = ui.snapshot_with_text().unwrap();
         assert!(!focused.elements[0].text_input_placeholder_active);
         assert_eq!(
@@ -4845,7 +4850,7 @@ mod text_input_runtime_tests {
 
         ui.insert_text("Ada").unwrap();
         ui.focus_text(None);
-        assert_eq!(ui.text_input_display(owner), Some("Ada"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("Ada"));
         assert!(!ui.text_input_placeholder_active(owner));
         assert_eq!(
             ui.snapshot_with_text().unwrap().elements[0]
@@ -4863,7 +4868,7 @@ mod text_input_runtime_tests {
         assert!(!ui.text_input_placeholder_active(owner));
         ui.focus_text(None);
         assert!(ui.text_input_placeholder_active(owner));
-        assert_eq!(ui.text_input_display(owner), Some("Enter name"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("Enter name"));
     }
 
     #[test]
@@ -4872,7 +4877,7 @@ mod text_input_runtime_tests {
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&scene, VIEWPORT).unwrap();
         assert!(!ui.text_input_placeholder_active(owner));
-        assert_eq!(ui.text_input_display(owner), Some("Pilot"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("Pilot"));
         assert_eq!(
             ui.snapshot_with_text().unwrap().elements[0]
                 .descriptor
@@ -4893,7 +4898,7 @@ mod text_input_runtime_tests {
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&empty, VIEWPORT).unwrap();
         assert!(!ui.text_input_placeholder_active(owner));
-        assert_eq!(ui.text_input_display(owner), Some(""));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some(""));
         assert_eq!(
             ui.snapshot_with_text().unwrap().elements[0]
                 .descriptor
@@ -4908,7 +4913,7 @@ mod text_input_runtime_tests {
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&none, VIEWPORT).unwrap();
         assert!(!ui.text_input_placeholder_active(owner));
-        assert_eq!(ui.text_input_display(owner), Some(""));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some(""));
     }
 
     #[test]
@@ -5022,7 +5027,7 @@ mod text_input_runtime_tests {
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&scene, VIEWPORT).unwrap();
         assert!(ui.text_input_placeholder_active(owner));
-        assert_eq!(ui.text_input_display(owner), Some("Locked hint"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("Locked hint"));
         ui.focus_text(Some(owner));
         assert!(!ui.text_input_placeholder_active(owner));
         assert!(ui.insert_text("x").unwrap().is_none());
@@ -5045,7 +5050,10 @@ mod text_input_runtime_tests {
         let restored = loaded.prepare(&scene, |_| Some(owner), 1, 100_000).unwrap();
         assert_eq!(restored.snapshot(), ui.snapshot());
         assert!(restored.text_input_placeholder_active(owner));
-        assert_eq!(restored.text_input_display(owner), Some("Enter name"));
+        assert_eq!(
+            restored.text_input_display(owner).as_deref(),
+            Some("Enter name")
+        );
         assert_eq!(restored.text_input_read_only(owner), Some(true));
         // Placeholder state is derived, not a separate stored flag.
         assert!(!json.contains("placeholder_active"));

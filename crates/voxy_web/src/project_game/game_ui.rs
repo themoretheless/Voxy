@@ -248,8 +248,12 @@ fn click_caret_layout(
         .iter()
         .find(|element| element.owner == owner)?;
     element.text_input.as_ref()?;
-    let runs =
-        prepare_ui_text_at_cursor(&snapshot, |id| fonts.get(id), ui.focused_text_cursor()).ok()?;
+    let runs = prepare_ui_text_at_cursor(
+        &snapshot,
+        |id| fonts.get(id),
+        ui.focused_text_display_cursor(),
+    )
+    .ok()?;
     scene_input::caret_layout_from_prepared(ui, position, &runs)
 }
 
@@ -640,7 +644,7 @@ impl Display {
         // editable field, so it is part of the display cache key: moving the
         // caret inside an already-focused field must re-prepare and re-upload
         // the label just like click layout preparation does.
-        let cursor = interface.ui.focused_text_cursor();
+        let cursor = interface.ui.focused_text_display_cursor();
         let tooltip = interface.ui.tooltip().cloned();
         if let Some((previous, owner, previous_cursor, touch, previous_tooltip)) = &self.last
             && *touch == interface.touch_buttons

@@ -261,3 +261,82 @@ fn a_field_spanning_multiple_runs_retains_its_utf8_selection_direction_and_id() 
         Some(&range(pos(first, 0), pos(first, 0)))
     );
 }
+
+#[test]
+fn password_accessibility_value_is_masked_and_selection_maps_back_to_raw_bytes() {
+    use accesskit::{TextPosition, TextSelection};
+    use voxy_gameplay::UiTextInputContentType;
+    let mut scene = SceneGraph::new(1);
+    let owner = scene.spawn(None, Transform::default()).unwrap();
+    scene
+        .insert_component(
+            owner,
+            UiElement {
+                origin: [0.; 2],
+                size: [1.; 2],
+                color: [1.; 4],
+                layer: 0,
+                enabled: true,
+                action: None,
+                text: Some(UiText {
+                    font: "interface".into(),
+                    content: "a猫b".into(),
+                    size: 16.,
+                    color: [1.; 4],
+                }),
+            },
+        )
+        .unwrap();
+    scene
+        .insert_component(
+            owner,
+            UiTextInput {
+                text: "a猫b".into(),
+                max_bytes: 32,
+                content_type: UiTextInputContentType::Password,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut ui = SceneUiRuntime::new(1);
+    ui.refresh(&scene, [320., 200.]).unwrap();
+    ui.focus_text(Some(owner));
+    assert!(ui.set_text_selection(owner, 1, 4));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let tree = state.tree.as_ref().unwrap();
+    let (field, node) = &tree.nodes[1];
+    let field = *field;
+    assert_eq!(node.value(), Some("***"));
+    assert_eq!(
+        tree.nodes[2].1.value(),
+        Some("***"),
+        "the accessibility text run is masked"
+    );
+    assert_eq!(tree.nodes[2].1.character_lengths(), &[1, 1, 1]);
+    let run = node.children()[0];
+    let pos = |character_index| TextPosition {
+        node: run,
+        character_index,
+    };
+    let range = |anchor, focus| TextSelection { anchor, focus };
+    // Raw selection is bytes 1..4 ("猫"); the display selection is chars 1..2.
+    assert_eq!(
+        node.text_selection(),
+        Some(&range(pos(1), pos(2))),
+        "selection offsets follow the masked display text"
+    );
+    // A client selecting the first two mask characters selects the raw
+    // scalars they stand for.
+    state.enqueue(ActionRequest {
+        action: Action::SetTextSelection,
+        data: Some(ActionData::SetTextSelection(range(pos(0), pos(2)))),
+        ..click(field)
+    });
+    let selection = state.take_actions().pop().unwrap().selection.unwrap();
+    assert!(selection.apply(&mut ui, owner));
+    assert_eq!(ui.text_selection(owner), Some((0, 4)));
+    assert_eq!(ui.text_cursor(owner), Some(4));
+    assert_eq!(ui.copy_text().as_deref(), Some("a猫"));
+    assert_eq!(ui.text_value(owner), Some("a猫b"));
+}

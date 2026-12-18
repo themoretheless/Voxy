@@ -178,7 +178,8 @@ impl<'a> Layout<'a> {
             {
                 overlay = fonts.prepare_snapshot(
                     &self.snapshot,
-                    self.input.and_then(SceneUiRuntime::focused_text_cursor),
+                    self.input
+                        .and_then(SceneUiRuntime::focused_text_display_cursor),
                 )?;
                 &overlay
             } else {

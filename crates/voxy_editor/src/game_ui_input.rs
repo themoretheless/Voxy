@@ -206,8 +206,8 @@ impl GameUiInput {
             return None;
         }
         Some((
-            self.runtime.text_cursor(owner)?,
-            self.runtime.text_selection(owner),
+            self.runtime.text_input_display_cursor(owner)?,
+            self.runtime.text_input_display_selection(owner),
         ))
     }
 
@@ -265,6 +265,13 @@ impl GameUiInput {
                 }) {
                     element.descriptor.text.clone_from(&updated.descriptor.text);
                     element.text_input_placeholder_active = updated.text_input_placeholder_active;
+                    // Display text is masked for password fields; the raw
+                    // runtime value still travels in `text_input.text`.
+                    if let (Some(field), Some(source)) =
+                        (&mut element.text_input, &updated.text_input)
+                    {
+                        field.text.clone_from(&source.text);
+                    }
                     changed = true;
                 }
                 changed |= self.runtime.text_focus() == Some(element.owner);
@@ -618,14 +625,23 @@ impl GameUiInput {
             return Ok(());
         };
         let current = self.runtime.text_value(owner).unwrap_or("");
-        let replaced = self
+        let cursor = self.runtime.text_cursor(owner).unwrap_or(current.len());
+        let range = self
             .runtime
             .text_selection(owner)
-            .map_or(0, |(start, end)| end.saturating_sub(start));
+            .unwrap_or((cursor, cursor));
+        // Content types filter before the byte budget is measured, so text
+        // that is mostly rejected (e.g. "a1b2c3" into an integer field with a
+        // three-byte limit) is admitted when its filtered subset fits. A
+        // rejected-only payload is a silent no-op, never a budget error.
+        let filtered = descriptor.filter_insert(current, range, text);
+        if filtered.is_empty() {
+            return Ok(());
+        }
         let required = current
             .len()
-            .saturating_sub(replaced)
-            .saturating_add(text.len());
+            .saturating_sub(range.1.saturating_sub(range.0))
+            .saturating_add(filtered.len());
         if required > descriptor.max_bytes {
             return Err(format!(
                 "text input exceeds the focused UI field budget ({required} UTF-8 bytes needed, {} allowed)",
@@ -2456,6 +2472,7 @@ mod tests {
                     placeholder: Some("Enter callsign".into()),
                     read_only: false,
                     placeholder_color,
+                    content_type: voxy_gameplay::UiTextInputContentType::Standard,
                 },
             )
             .unwrap();
@@ -2505,7 +2522,7 @@ mod tests {
         let labels = voxy_gameplay::prepare_ui_text_at_cursor(
             &focused,
             |_| Some(&font),
-            input.runtime.focused_text_cursor(),
+            input.runtime.focused_text_display_cursor(),
         )
         .unwrap();
         let draws = crate::ui_draw::build(&focused, &labels).unwrap();
@@ -2645,6 +2662,209 @@ mod tests {
             .unwrap()
             .offset[1];
         assert!(later > coasted, "coasted={coasted}, later={later}");
+    }
+    fn content_type_field(
+        kind: voxy_gameplay::UiTextInputContentType,
+        text: &str,
+        max_bytes: usize,
+    ) -> (SceneGraph, NodeId, GameUiInput, [f32; 2]) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes,
+                    content_type: kind,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let mut input = GameUiInput::new();
+        input.pointer(&scene, viewport, [50.0; 2], true).unwrap();
+        input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+        (scene, owner, input, viewport)
+    }
+
+    #[test]
+    fn integer_content_type_filters_editor_typing_ime_and_clipboard_paste() {
+        use voxy_gameplay::UiTextInputContentType;
+        let (scene, owner, mut input, viewport) =
+            content_type_field(UiTextInputContentType::IntegerNumber, "", 8);
+        // A rejected key is consumed without changing text or reporting an error.
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Pressed,
+                    Some("a"),
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some(""));
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::Digit1,
+                    ElementState::Pressed,
+                    Some("1"),
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("1"));
+        // IME text is filtered as one insertion.
+        assert!(input.ime(&scene, viewport, "a2b").unwrap());
+        assert_eq!(input.runtime.text_value(owner), Some("12"));
+        // Ctrl+V clipboard filtering goes through the editor pre-check.
+        let mut clipboard = String::from("x-3");
+        assert!(
+            input
+                .text_key_with_clipboard(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyV,
+                    ElementState::Pressed,
+                    None,
+                    true,
+                    false,
+                    &mut clipboard,
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("123"));
+
+        // Raw clipboard text over max_bytes is admitted when its filtered
+        // subset fits; the stored raw value still respects max_bytes.
+        let (scene, owner, mut input, viewport) =
+            content_type_field(UiTextInputContentType::IntegerNumber, "", 3);
+        let mut clipboard = String::from("a1b2c3");
+        input
+            .text_key_with_clipboard(
+                &scene,
+                viewport,
+                KeyCode::KeyV,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(input.runtime.text_value(owner), Some("123"));
+        let mut clipboard = String::from("4");
+        assert!(
+            input
+                .text_key_with_clipboard(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyV,
+                    ElementState::Pressed,
+                    None,
+                    true,
+                    false,
+                    &mut clipboard,
+                )
+                .is_err(),
+            "filtered over-budget paste must still be rejected"
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("123"));
+        // Rejected-only paste is a silent no-op rather than a budget error.
+        let mut clipboard = String::from("q");
+        assert!(
+            input
+                .text_key_with_clipboard(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyV,
+                    ElementState::Pressed,
+                    None,
+                    true,
+                    false,
+                    &mut clipboard,
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("123"));
+    }
+
+    #[test]
+    fn password_content_type_editor_frame_is_masked_before_and_after_typing() {
+        use voxy_gameplay::UiTextInputContentType;
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut element = button();
+        element.text = Some(voxy_gameplay::UiText {
+            font: "interface".into(),
+            content: "secret".into(),
+            size: 20.0,
+            color: [1.0, 0.9, 0.8, 1.0],
+        });
+        scene.insert_component(owner, element).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "secret".into(),
+                    max_bytes: 32,
+                    content_type: UiTextInputContentType::Password,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let presented = voxy_gameplay::extract_scene_ui(&scene, viewport, 128).unwrap();
+        let mut input = GameUiInput::new();
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&presented))
+                .unwrap()
+        );
+        input.update_hover(&mut scene, viewport).unwrap();
+        // The authored snapshot holds plain text, but the runtime frame paints
+        // the mask even though runtime raw text equals authored text.
+        let frame = input.runtime_frame(&presented).expect("password frame");
+        assert_eq!(
+            frame.elements[0].descriptor.text.as_ref().unwrap().content,
+            "******"
+        );
+        assert_eq!(
+            frame.elements[0].text_input.as_ref().unwrap().text,
+            "secret"
+        );
+        input.pointer(&scene, viewport, [50.0; 2], true).unwrap();
+        input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+        assert!(input.runtime.set_text_selection(owner, 6, 6));
+        assert!(input.ime(&scene, viewport, "猫").unwrap());
+        let frame = input
+            .runtime_frame(&presented)
+            .expect("typed password frame");
+        assert_eq!(
+            frame.elements[0].descriptor.text.as_ref().unwrap().content,
+            "*******"
+        );
+        assert_eq!(
+            frame.elements[0].text_input.as_ref().unwrap().text,
+            "secret猫",
+            "runtime frame keeps the raw runtime value in text_input.text"
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("secret猫"));
+        let overlay = input.text_overlay_snapshot().expect("password overlay");
+        assert_eq!(
+            overlay.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "*******"
+        );
     }
 }
 

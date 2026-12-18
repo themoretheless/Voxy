@@ -1,9 +1,16 @@
-//! Editable UI text input descriptor with placeholder and read-only state.
+//! Editable UI text input descriptor with placeholder, content validation and read-only state.
 
 use super::*;
 
 /// Default tint for a placeholder shown by an empty, unfocused text field.
 pub const DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR: [f32; 4] = [0.6, 0.6, 0.6, 0.8];
+/// ASCII scalar painted in place of every runtime character of a
+/// `content_type = "password"` field. ASCII `*` is available in the host UI
+/// fonts (unlike a bullet glyph), so masked values never depend on a fallback
+/// face. One mask scalar is emitted per raw Unicode scalar: the scalar count
+/// (and therefore caret character offsets) stays unchanged.
+pub const UI_TEXT_INPUT_PASSWORD_MASK: char = '*';
+
 fn default_ui_text_input_placeholder_color() -> [f32; 4] {
     DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR
 }
@@ -15,6 +22,176 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// Unity `InputField.contentType` parity, which also selects the equivalent
+/// `characterValidation` filter for runtime edits.
+///
+/// A content type never rewrites authored text or values restored from a
+/// checkpoint: it filters characters entering through typing, IME, paste and
+/// accessibility replacement. Deletion, undo and redo are unaffected.
+/// `password` accepts arbitrary non-control text like `standard`, but masks
+/// its display and accessibility value; the raw value stays in runtime state,
+/// events, clipboard and `text_value`/`text_input.text`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiTextInputContentType {
+    /// No content filtering and no mask (legacy behavior).
+    #[default]
+    Standard,
+    /// Arbitrary non-control text, painted/accessible as one `*` per scalar.
+    Password,
+    /// ASCII digits with an optional single leading `-`.
+    IntegerNumber,
+    /// ASCII digits with an optional leading `-` and at most one `.`; commas
+    /// are normalized to `.` on input.
+    DecimalNumber,
+    /// Unicode letters and digits.
+    Alphanumeric,
+    /// Unicode letters/digits plus space, `-`, `_`, `.` and `'`.
+    Name,
+    /// Basic ASCII local/domain set: letters, digits, `.`, `_`, `%`, `+`,
+    /// `-` and at most one `@`. Complete address validity is not required.
+    EmailAddress,
+}
+
+impl UiTextInputContentType {
+    /// Whether this is the legacy default `standard` value (skipped in JSON).
+    #[must_use]
+    pub fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+
+    /// Text painted for a value of this content type and exposed to
+    /// accessibility clients. Password content becomes one
+    /// [`UI_TEXT_INPUT_PASSWORD_MASK`] scalar per raw Unicode scalar; every
+    /// other content type displays the raw value unchanged.
+    #[must_use]
+    pub fn display_text(self, text: &str) -> String {
+        if self == Self::Password {
+            text.chars().map(|_| UI_TEXT_INPUT_PASSWORD_MASK).collect()
+        } else {
+            text.to_owned()
+        }
+    }
+
+    /// Filter a replacement of the UTF-8 byte `range` in `current` by `value`.
+    ///
+    /// `range` is the selection being replaced, or `(cursor, cursor)` for a
+    /// plain insertion. The return value is the subset of `value` accepted at
+    /// that position: `','` is normalized to `'.'` in decimal fields. An empty
+    /// result for a non-empty `value` means every character was rejected and
+    /// the caller must leave the field (and its selection) untouched. Existing
+    /// characters are never rewritten. When the surviving value already has an
+    /// invalid numeric shape (authored or from before this content type was
+    /// set), only the incoming character class is filtered so the field stays
+    /// editable.
+    #[must_use]
+    pub fn filter_insert(self, current: &str, range: (usize, usize), value: &str) -> String {
+        match self {
+            Self::Standard | Self::Password => value.to_owned(),
+            Self::Alphanumeric => value.chars().filter(|c| c.is_alphanumeric()).collect(),
+            Self::Name => value
+                .chars()
+                .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '\''))
+                .collect(),
+            Self::EmailAddress => filter_email_insert(current, range, value),
+            Self::IntegerNumber => filter_numeric_insert(current, range, value, false),
+            Self::DecimalNumber => filter_numeric_insert(current, range, value, true),
+        }
+    }
+}
+
+/// Split `current` around `range`, clamping non-boundary positions to the
+/// nearest valid boundaries so a malformed caller range can never panic.
+fn split_at_range(current: &str, range: (usize, usize)) -> (&str, &str) {
+    let mut start = range.0.min(current.len());
+    while start > 0 && !current.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = range.1.max(start).min(current.len());
+    while end < current.len() && !current.is_char_boundary(end) {
+        end += 1;
+    }
+    (&current[..start], &current[end..])
+}
+
+/// Whether `text` is a complete integer (`-?[0-9]+`, or the intermediate `-`)
+/// or decimal (`-?[0-9]*(\.[0-9]*)?`) shape.
+fn numeric_shape_valid(text: &str, decimal: bool) -> bool {
+    let Some(body) = text.strip_prefix('-') else {
+        let body = text;
+        return numeric_body_valid(body, decimal);
+    };
+    if body.contains('-') {
+        return false;
+    }
+    numeric_body_valid(body, decimal)
+}
+
+fn numeric_body_valid(body: &str, decimal: bool) -> bool {
+    let mut separators = 0_u8;
+    for ch in body.chars() {
+        if ch.is_ascii_digit() {
+            continue;
+        }
+        if decimal && matches!(ch, '.' | ',') && separators == 0 {
+            separators = 1;
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+fn filter_numeric_insert(
+    current: &str,
+    range: (usize, usize),
+    value: &str,
+    decimal: bool,
+) -> String {
+    let (prefix, suffix) = split_at_range(current, range);
+    let base_is_valid = numeric_shape_valid(&format!("{prefix}{suffix}"), decimal);
+    let mut accepted = String::new();
+    for ch in value.chars() {
+        let ch = if decimal && ch == ',' { '.' } else { ch };
+        let allowed = ch.is_ascii_digit() || ch == '-' || (decimal && ch == '.');
+        if !allowed {
+            continue;
+        }
+        if base_is_valid {
+            let candidate = format!("{prefix}{accepted}{ch}{suffix}");
+            if !numeric_shape_valid(&candidate, decimal) {
+                continue;
+            }
+        }
+        accepted.push(ch);
+    }
+    accepted
+}
+
+fn filter_email_insert(current: &str, range: (usize, usize), value: &str) -> String {
+    let (prefix, suffix) = split_at_range(current, range);
+    let mut at_count = prefix
+        .chars()
+        .chain(suffix.chars())
+        .filter(|c| *c == '@')
+        .count();
+    let mut accepted = String::new();
+    for ch in value.chars() {
+        let allowed = ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '%' | '+' | '-' | '@');
+        if !allowed {
+            continue;
+        }
+        if ch == '@' {
+            if at_count >= 1 {
+                continue;
+            }
+            at_count += 1;
+        }
+        accepted.push(ch);
+    }
+    accepted
+}
+
 /// Editable text attached to a UI element. The component is the authored
 /// initial value; `SceneUiRuntime` owns cursor/selection state.
 ///
@@ -22,8 +199,10 @@ fn is_false(value: &bool) -> bool {
 /// while the runtime value is empty and the field is not focused, and is
 /// never part of the runtime value or a `UiTextEvent`. `read_only` blocks
 /// every runtime edit path while keeping focus, caret movement, selection and
-/// copy usable. The legacy shape (`{"text": ..., "max_bytes": ...}`)
-/// serializes unchanged because new default fields are skipped.
+/// copy usable. `content_type` filters runtime edits and (for `password`)
+/// masks display/accessibility while keeping the raw value in runtime state.
+/// The legacy shape (`{"text": ..., "max_bytes": ...}`) serializes unchanged
+/// because new default fields are skipped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiTextInput {
@@ -38,6 +217,8 @@ pub struct UiTextInput {
         skip_serializing_if = "is_default_ui_text_input_placeholder_color"
     )]
     pub placeholder_color: [f32; 4],
+    #[serde(default, skip_serializing_if = "UiTextInputContentType::is_standard")]
+    pub content_type: UiTextInputContentType,
 }
 
 impl Default for UiTextInput {
@@ -48,6 +229,7 @@ impl Default for UiTextInput {
             placeholder: None,
             read_only: false,
             placeholder_color: DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR,
+            content_type: UiTextInputContentType::Standard,
         }
     }
 }
@@ -63,5 +245,338 @@ impl UiTextInput {
                 placeholder.len() <= self.max_bytes && !placeholder.chars().any(char::is_control)
             })
             && color_valid(self.placeholder_color)
+    }
+
+    /// Filter a replacement of the UTF-8 byte `range` in `current` for this
+    /// descriptor's content type. See [`UiTextInputContentType::filter_insert`].
+    #[must_use]
+    pub fn filter_insert(&self, current: &str, range: (usize, usize), value: &str) -> String {
+        self.content_type.filter_insert(current, range, value)
+    }
+
+    /// Whether this descriptor masks its runtime value for display and
+    /// accessibility (`content_type = "password"`).
+    #[must_use]
+    pub fn masks_text(&self) -> bool {
+        self.content_type == UiTextInputContentType::Password
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filtered(
+        kind: UiTextInputContentType,
+        current: &str,
+        range: (usize, usize),
+        value: &str,
+    ) -> String {
+        kind.filter_insert(current, range, value)
+    }
+
+    /// Apply the accepted subset of `value` at `range`, mirroring what the
+    /// runtime does with a filtered insertion.
+    fn applied(
+        kind: UiTextInputContentType,
+        current: &str,
+        range: (usize, usize),
+        value: &str,
+    ) -> String {
+        let (prefix, suffix) = split_at_range(current, range);
+        format!(
+            "{prefix}{}{suffix}",
+            kind.filter_insert(current, range, value)
+        )
+    }
+
+    #[test]
+    fn content_type_serde_is_snake_case_validated_and_skips_only_default() {
+        for (name, expected) in [
+            ("standard", UiTextInputContentType::Standard),
+            ("password", UiTextInputContentType::Password),
+            ("integer_number", UiTextInputContentType::IntegerNumber),
+            ("decimal_number", UiTextInputContentType::DecimalNumber),
+            ("alphanumeric", UiTextInputContentType::Alphanumeric),
+            ("name", UiTextInputContentType::Name),
+            ("email_address", UiTextInputContentType::EmailAddress),
+        ] {
+            let parsed: UiTextInputContentType =
+                serde_json::from_str(&format!("\"{name}\"")).unwrap();
+            assert_eq!(parsed, expected, "{name}");
+            assert_eq!(
+                serde_json::to_string(&expected).unwrap(),
+                format!("\"{name}\"")
+            );
+        }
+        for invalid in [
+            "\"Standard\"",
+            "\"integerNumber\"",
+            "\"custom\"",
+            "\"pin\"",
+            "1",
+        ] {
+            assert!(
+                serde_json::from_str::<UiTextInputContentType>(invalid).is_err(),
+                "{invalid} must be rejected"
+            );
+        }
+        assert_eq!(
+            UiTextInputContentType::default(),
+            UiTextInputContentType::Standard
+        );
+
+        let legacy: UiTextInput = serde_json::from_str(r#"{"text":"AB","max_bytes":64}"#).unwrap();
+        assert_eq!(legacy.content_type, UiTextInputContentType::Standard);
+        assert_eq!(
+            serde_json::to_string(&legacy).unwrap(),
+            r#"{"text":"AB","max_bytes":64}"#
+        );
+        let explicit: UiTextInput =
+            serde_json::from_str(r#"{"text":"AB","max_bytes":64,"content_type":"standard"}"#)
+                .unwrap();
+        assert_eq!(explicit, legacy);
+        assert_eq!(
+            serde_json::to_string(&explicit).unwrap(),
+            r#"{"text":"AB","max_bytes":64}"#,
+            "explicit standard normalizes back to the legacy shape"
+        );
+
+        let password: UiTextInput =
+            serde_json::from_str(r#"{"text":"secret","max_bytes":64,"content_type":"password"}"#)
+                .unwrap();
+        assert_eq!(password.content_type, UiTextInputContentType::Password);
+        assert!(password.masks_text());
+        assert_eq!(
+            serde_json::to_value(&password).unwrap()["content_type"],
+            serde_json::json!("password")
+        );
+        let back: UiTextInput =
+            serde_json::from_value(serde_json::to_value(&password).unwrap()).unwrap();
+        assert_eq!(back, password);
+        assert!(
+            serde_json::from_str::<UiTextInput>(
+                r#"{"text":"x","max_bytes":8,"content_type":"integerNumber"}"#
+            )
+            .is_err(),
+            "unknown content_type variants must fail deserialization"
+        );
+    }
+
+    #[test]
+    fn standard_and_password_filter_keep_all_characters() {
+        for kind in [
+            UiTextInputContentType::Standard,
+            UiTextInputContentType::Password,
+        ] {
+            let value = "Ab 12-_.'@ 猫!";
+            assert_eq!(filtered(kind, "", (0, 0), value), value);
+            assert_eq!(filtered(kind, "old", (0, 3), value), value);
+        }
+    }
+
+    #[test]
+    fn integer_filter_keeps_optional_single_leading_minus_and_ascii_digits() {
+        let kind = UiTextInputContentType::IntegerNumber;
+        assert_eq!(filtered(kind, "", (0, 0), "12"), "12");
+        assert_eq!(filtered(kind, "", (0, 0), "a1b2c3"), "123");
+        assert_eq!(filtered(kind, "", (0, 0), " -12 "), "-12");
+        assert_eq!(filtered(kind, "", (0, 0), "--5"), "-5");
+        assert_eq!(filtered(kind, "", (0, 0), "+7"), "7");
+        assert_eq!(filtered(kind, "", (0, 0), "1.5"), "15");
+        assert_eq!(
+            filtered(kind, "", (0, 0), "١٢٣"),
+            "",
+            "only ASCII digits are accepted"
+        );
+        // The minus is only accepted at the start of the resulting value.
+        assert_eq!(
+            filtered(kind, "12", (2, 2), "-"),
+            "",
+            "trailing minus rejected"
+        );
+        assert_eq!(
+            filtered(kind, "12", (1, 1), "-"),
+            "",
+            "middle minus rejected"
+        );
+        assert_eq!(
+            filtered(kind, "12", (0, 0), "-"),
+            "-",
+            "leading minus accepted"
+        );
+        assert_eq!(filtered(kind, "-12", (4, 4), "-"), "", "single minus only");
+        assert_eq!(
+            filtered(kind, "-12", (0, 0), "3"),
+            "",
+            "digit before leading minus rejected"
+        );
+        assert_eq!(applied(kind, "12", (0, 1), "-"), "-2");
+        assert_eq!(
+            filtered(kind, "12", (1, 2), "-"),
+            "",
+            "rejected-only leaves the field for the runtime to keep untouched"
+        );
+        assert_eq!(applied(kind, "12", (0, 2), "-"), "-");
+        assert_eq!(applied(kind, "12", (2, 2), "-"), "12");
+        assert_eq!(applied(kind, "12", (0, 0), "-"), "-12");
+    }
+
+    #[test]
+    fn decimal_filter_accepts_one_separator_and_normalizes_comma() {
+        let kind = UiTextInputContentType::DecimalNumber;
+        assert_eq!(filtered(kind, "", (0, 0), "12.5"), "12.5");
+        assert_eq!(filtered(kind, "", (0, 0), "12,5"), "12.5");
+        assert_eq!(filtered(kind, "", (0, 0), "1.2.3"), "1.23");
+        assert_eq!(filtered(kind, "", (0, 0), "1,2,3"), "1.23");
+        assert_eq!(filtered(kind, "", (0, 0), "-.5"), "-.5");
+        assert_eq!(filtered(kind, "", (0, 0), "5."), "5.");
+        assert_eq!(filtered(kind, "", (0, 0), "abc-.5xyz"), "-.5");
+        assert_eq!(filtered(kind, "", (0, 0), "--1"), "-1");
+        assert_eq!(filtered(kind, "", (0, 0), "+1"), "1");
+        assert_eq!(
+            filtered(kind, "1.5", (3, 3), "."),
+            "",
+            "second separator rejected"
+        );
+        assert_eq!(
+            filtered(kind, "1.5", (3, 3), ","),
+            "",
+            "comma also counts as a separator"
+        );
+        assert_eq!(
+            applied(kind, "1.5", (1, 1), "9"),
+            "19.5",
+            "digits allowed around separator"
+        );
+        assert_eq!(applied(kind, "1.5", (2, 3), "2"), "1.2");
+        assert_eq!(applied(kind, "1.5", (1, 2), "."), "1.5");
+        assert_eq!(applied(kind, "1.5", (1, 2), "2"), "125");
+        assert_eq!(
+            filtered(kind, "1,5", (3, 3), "."),
+            "",
+            "authored comma counts as separator"
+        );
+    }
+
+    #[test]
+    fn alphanumeric_and_name_filter_character_classes() {
+        assert_eq!(
+            filtered(
+                UiTextInputContentType::Alphanumeric,
+                "",
+                (0, 0),
+                "a1-_ 猫!?"
+            ),
+            "a1猫"
+        );
+        assert_eq!(
+            filtered(UiTextInputContentType::Alphanumeric, "", (0, 0), "Å9ß猫"),
+            "Å9ß猫"
+        );
+        assert_eq!(
+            filtered(
+                UiTextInputContentType::Name,
+                "",
+                (0, 0),
+                "O'Neil-Jones 3.0_猫!@"
+            ),
+            "O'Neil-Jones 3.0_猫"
+        );
+        assert_eq!(
+            filtered(UiTextInputContentType::Name, "", (0, 0), "a\tb\nc"),
+            "abc"
+        );
+    }
+
+    #[test]
+    fn email_filter_allows_basic_characters_and_at_most_one_at_sign() {
+        let kind = UiTextInputContentType::EmailAddress;
+        assert_eq!(filtered(kind, "", (0, 0), "a@b.com"), "a@b.com");
+        assert_eq!(filtered(kind, "", (0, 0), "A_1%+@x-y.z"), "A_1%+@x-y.z");
+        assert_eq!(filtered(kind, "", (0, 0), "a@@b.com"), "a@b.com");
+        assert_eq!(filtered(kind, "", (0, 0), "a@b@c"), "a@bc");
+        assert_eq!(filtered(kind, "", (0, 0), "a b@c"), "ab@c");
+        assert_eq!(filtered(kind, "", (0, 0), "a@b.com!"), "a@b.com");
+        assert_eq!(filtered(kind, "", (0, 0), "a,b"), "ab");
+        assert_eq!(
+            filtered(kind, "a@b", (0, 0), "@"),
+            "",
+            "existing @ blocks a new one"
+        );
+        assert_eq!(
+            filtered(kind, "a@b", (1, 2), "@"),
+            "@",
+            "replacing the @ allows another"
+        );
+        assert_eq!(filtered(kind, "a@b", (0, 0), "x"), "x");
+        assert_eq!(
+            filtered(kind, "", (0, 0), "猫@例"),
+            "@",
+            "email set is ASCII"
+        );
+    }
+
+    #[test]
+    fn rejected_only_values_are_empty_and_never_rewrite_existing_text() {
+        assert_eq!(
+            filtered(UiTextInputContentType::IntegerNumber, "12", (2, 2), "abc"),
+            ""
+        );
+        assert_eq!(
+            filtered(UiTextInputContentType::DecimalNumber, "1.5", (3, 3), ".."),
+            ""
+        );
+        assert_eq!(
+            filtered(UiTextInputContentType::EmailAddress, "a@b", (0, 0), "@@"),
+            ""
+        );
+        assert_eq!(
+            filtered(UiTextInputContentType::Name, "Ada", (0, 0), "!"),
+            ""
+        );
+        // A malformed pre-existing numeric shape only class-filters incoming
+        // characters, so authored legacy text is preserved and stays editable.
+        assert_eq!(
+            filtered(UiTextInputContentType::IntegerNumber, "12a", (3, 3), "3x"),
+            "3"
+        );
+        assert_eq!(
+            filtered(UiTextInputContentType::DecimalNumber, "1.2.3", (5, 5), "4."),
+            "4."
+        );
+    }
+
+    #[test]
+    fn filter_range_is_clamped_to_utf8_boundaries() {
+        let kind = UiTextInputContentType::IntegerNumber;
+        assert_eq!(
+            applied(kind, "1猫2", (2, 2), "3"),
+            "132",
+            "mid-scalar start clamps left and end clamps right"
+        );
+        assert_eq!(applied(kind, "1猫2", (3, 3), "3"), "132");
+        assert_eq!(applied(kind, "1猫2", (1, 2), "3"), "132");
+        assert_eq!(applied(kind, "1猫2", (99, 99), "3"), "1猫23");
+        assert_eq!(filtered(kind, "1猫2", (2, 2), "x"), "");
+    }
+
+    #[test]
+    fn display_text_masks_each_scalar_for_password_only() {
+        assert_eq!(
+            UiTextInputContentType::Password.display_text("a猫😊"),
+            "***"
+        );
+        assert_eq!(UiTextInputContentType::Password.display_text(""), "");
+        for kind in [
+            UiTextInputContentType::Standard,
+            UiTextInputContentType::IntegerNumber,
+            UiTextInputContentType::DecimalNumber,
+            UiTextInputContentType::Alphanumeric,
+            UiTextInputContentType::Name,
+            UiTextInputContentType::EmailAddress,
+        ] {
+            assert_eq!(kind.display_text("a猫😊 1"), "a猫😊 1");
+        }
     }
 }

@@ -8,8 +8,9 @@ use voxy_gameplay::{
     UiDropdownOption, UiImage, UiImageAspectFit, UiImageFillMethod, UiImageMode, UiInputHints,
     UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
     UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRichText, UiRole, UiScroll,
-    UiSpriteElement, UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput, UiTextOutline,
-    UiTextScale, UiTextShadow, UiTextSpacing, UiTooltip, VideoAspectRatio, VideoPlayerElement,
+    UiSpriteElement, UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput,
+    UiTextInputContentType, UiTextOutline, UiTextScale, UiTextShadow, UiTextSpacing, UiTooltip,
+    VideoAspectRatio, VideoPlayerElement,
 };
 
 #[expect(
@@ -240,13 +241,14 @@ fn widget_entries() -> Vec<SchemaEntry> {
         entry(
             "game.ui-text-input.v1",
             "ui",
-            "Single-line editable field. Attach to an element with text and a valid font. Optional placeholder (<= max_bytes, control-free, not localized) is painted in placeholder_color (default [0.6, 0.6, 0.6, 0.8]) while the runtime value is empty and the field is unfocused; read_only (default false) blocks inserts, deletes, paste, cut, undo/redo and accessibility value replacement while keeping focus, caret movement, selection and copy.",
+            "Single-line editable field. Attach to an element with text and a valid font. Optional placeholder (<= max_bytes, control-free, not localized) is painted in placeholder_color (default [0.6, 0.6, 0.6, 0.8]) while the runtime value is empty and the field is unfocused; read_only (default false) blocks inserts, deletes, paste, cut, undo/redo and accessibility value replacement while keeping focus, caret movement, selection and copy. content_type (default standard) selects Unity InputField content/character-validation parity: standard, password (display and accessibility mask each raw scalar as *, raw value preserved), integer_number (ASCII digits and optional single leading -), decimal_number (one . or , normalized to ., optional leading -), alphanumeric (Unicode letters/digits), name (letters/digits, space, - _ . '), email_address (ASCII local/domain characters with at most one @). Typing, IME, paste and value replacement accept the filtered subset; rejected-only edits are silent no-ops while deletion, undo and redo are unchanged.",
             &UiTextInput {
                 text: String::new(),
                 max_bytes: 256,
-                placeholder: Some("Enter callsign".into()),
+                placeholder: Some("Enter amount".into()),
                 read_only: false,
                 placeholder_color: [0.72, 0.76, 0.82, 0.65],
+                content_type: UiTextInputContentType::IntegerNumber,
             },
         ),
         entry(

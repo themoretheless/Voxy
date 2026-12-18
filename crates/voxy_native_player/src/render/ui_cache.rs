@@ -41,7 +41,7 @@ impl Labels {
             viewport,
             snapshot,
             controls,
-            cursor: runtime.ui.focused_text_cursor(),
+            cursor: runtime.ui.focused_text_display_cursor(),
             tooltip,
         })
     }
@@ -693,7 +693,7 @@ mod tests {
             let labels = voxy_gameplay::prepare_ui_text_at_cursor(
                 &snapshot,
                 |id| runtime.ui_fonts.get(id),
-                ui.focused_text_cursor(),
+                ui.focused_text_display_cursor(),
             )
             .unwrap();
             text_overlay::CaretLayout::new(
@@ -774,6 +774,7 @@ mod tests {
                         placeholder: Some("Enter name".into()),
                         read_only: false,
                         placeholder_color,
+                        content_type: voxy_gameplay::UiTextInputContentType::Standard,
                     },
                 )
                 .unwrap();
@@ -794,7 +795,10 @@ mod tests {
         let text = element.descriptor.text.as_ref().unwrap();
         assert_eq!(text.content, "Enter name");
         assert_eq!(text.color, placeholder_color);
-        assert_eq!(runtime.ui.text_input_display(owner), Some("Enter name"));
+        assert_eq!(
+            runtime.ui.text_input_display(owner).as_deref(),
+            Some("Enter name")
+        );
         assert_eq!(
             element.text_effect_passes().last().unwrap().color,
             placeholder_color
@@ -833,7 +837,7 @@ mod tests {
             .unwrap();
         assert!(!element.text_input_placeholder_active);
         assert_eq!(element.descriptor.text.as_ref().unwrap().content, "");
-        assert_eq!(runtime.ui.text_input_display(owner), Some(""));
+        assert_eq!(runtime.ui.text_input_display(owner).as_deref(), Some(""));
         let runs = voxy_gameplay::prepare_ui_text_at_cursor(
             &focused.snapshot,
             |id| runtime.ui_fonts.get(id),

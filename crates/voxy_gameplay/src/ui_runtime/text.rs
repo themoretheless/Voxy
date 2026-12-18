@@ -1,5 +1,6 @@
 //! Per-owner field state, selection, focus and text overlays.
 use super::{GameplayError, NodeId, SceneUiRuntime, SceneUiSnapshot, TextCursorMove, UiTextEvent};
+use crate::UiTextInputContentType;
 
 impl SceneUiRuntime {
     fn text_input_descriptor(&self, owner: NodeId) -> Option<&crate::UiTextInput> {
@@ -10,6 +11,31 @@ impl SceneUiRuntime {
             .find(|element| element.owner == owner)?
             .text_input
             .as_ref()
+    }
+
+    fn text_input_content_type(&self, owner: NodeId) -> UiTextInputContentType {
+        self.text_input_descriptor(owner)
+            .map_or(UiTextInputContentType::Standard, |input| input.content_type)
+    }
+
+    /// Display value without placeholder substitution: password content is
+    /// masked one `*` per raw scalar, every other content type stays raw.
+    fn masked_text(&self, owner: NodeId, text: &str) -> String {
+        self.text_input_content_type(owner).display_text(text)
+    }
+
+    /// Raw byte offset mapped into the display text. Password masking replaces
+    /// each raw scalar with a one-byte `*`, so the offset becomes the scalar
+    /// count before the caret; all other content types keep raw byte offsets.
+    fn display_offset(&self, owner: NodeId, raw: &str, raw_byte: usize) -> usize {
+        if self.text_input_content_type(owner) != UiTextInputContentType::Password {
+            return raw_byte;
+        }
+        let mut byte = raw_byte.min(raw.len());
+        while byte > 0 && !raw.is_char_boundary(byte) {
+            byte -= 1;
+        }
+        raw[..byte].chars().count()
     }
 
     /// Placeholder policy shared by snapshots, overlays and display accessors:
@@ -34,15 +60,76 @@ impl SceneUiRuntime {
     }
 
     /// Text a host should paint for `owner`: the placeholder while it is
-    /// active, otherwise the current runtime value.
+    /// active, otherwise the current runtime value shaped for display
+    /// (password fields replace every raw scalar with [`crate::UI_TEXT_INPUT_PASSWORD_MASK`]).
+    /// The placeholder is never masked. Use [`Self::text_value`] for the raw
+    /// runtime value or [`Self::text_input_display_value`] to skip placeholder
+    /// substitution.
     #[must_use]
-    pub fn text_input_display(&self, owner: NodeId) -> Option<&str> {
+    pub fn text_input_display(&self, owner: NodeId) -> Option<String> {
         let input = self.text_inputs.get(&owner)?;
         if self.placeholder_visible(owner, input.text()) {
-            self.text_input_descriptor(owner)?.placeholder.as_deref()
+            self.text_input_descriptor(owner)?.placeholder.clone()
         } else {
-            Some(input.text())
+            Some(self.masked_text(owner, input.text()))
         }
+    }
+
+    /// Runtime value shaped for display and accessibility without placeholder
+    /// substitution: password content is masked, all other content is raw.
+    /// The raw value remains in [`Self::text_value`], events, clipboard,
+    /// cursor/selection byte offsets and `text_input.text` of display snapshots.
+    #[must_use]
+    pub fn text_input_display_value(&self, owner: NodeId) -> Option<String> {
+        let input = self.text_inputs.get(&owner)?;
+        Some(self.masked_text(owner, input.text()))
+    }
+
+    /// Current caret of `owner` as a UTF-8 byte offset into the display text
+    /// returned by [`Self::text_input_display`]. For non-password fields this
+    /// equals [`Self::text_cursor`]; for password fields the masked display
+    /// has one `*` per raw scalar.
+    #[must_use]
+    pub fn text_input_display_cursor(&self, owner: NodeId) -> Option<usize> {
+        let input = self.text_inputs.get(&owner)?;
+        Some(self.display_offset(owner, input.text(), input.cursor()))
+    }
+
+    /// Selection of `owner` as UTF-8 byte offsets into its display text.
+    #[must_use]
+    pub fn text_input_display_selection(&self, owner: NodeId) -> Option<(usize, usize)> {
+        let input = self.text_inputs.get(&owner)?;
+        let (start, end) = input.selection()?;
+        Some((
+            self.display_offset(owner, input.text(), start),
+            self.display_offset(owner, input.text(), end),
+        ))
+    }
+
+    /// Focused field's caret as a display-text byte offset. Hosts pass this
+    /// to `prepare_ui_text_at_cursor`; [`Self::focused_text_cursor`] stays raw.
+    #[must_use]
+    pub fn focused_text_display_cursor(&self) -> Option<(NodeId, usize)> {
+        let owner = self.text_focus?;
+        Some((owner, self.text_input_display_cursor(owner)?))
+    }
+
+    /// Convert a display-text byte offset back to a raw runtime byte offset
+    /// (caret hit-testing and accessibility selections use raw state).
+    #[must_use]
+    pub fn text_input_raw_cursor(&self, owner: NodeId, display_byte: usize) -> Option<usize> {
+        let input = self.text_inputs.get(&owner)?;
+        let raw = input.text();
+        if self.text_input_content_type(owner) != UiTextInputContentType::Password {
+            return (display_byte <= raw.len() && raw.is_char_boundary(display_byte))
+                .then_some(display_byte);
+        }
+        let chars = raw.chars().count();
+        let count = display_byte.min(chars);
+        raw.char_indices()
+            .nth(count)
+            .map(|(byte, _)| byte)
+            .or_else(|| (count == chars).then_some(raw.len()))
     }
 
     /// Authored read-only flag of a tracked field. Read-only fields still
@@ -96,6 +183,8 @@ impl SceneUiRuntime {
             let placeholder_active = self.placeholder_visible(element.owner, text.text());
             element.text_input_placeholder_active = placeholder_active;
             if let Some(field) = &mut element.text_input {
+                // `text_input.text` keeps the raw runtime value; only the
+                // painted label (and accessibility text_content) is masked.
                 text.text().clone_into(&mut field.text);
             }
             let Some(label) = element.descriptor.text.as_mut() else {
@@ -111,7 +200,8 @@ impl SceneUiRuntime {
                     label.color = input.placeholder_color;
                 }
             } else {
-                text.text().clone_into(&mut label.content);
+                self.masked_text(element.owner, text.text())
+                    .clone_into(&mut label.content);
             }
         }
         Some(snapshot)
@@ -130,14 +220,25 @@ impl SceneUiRuntime {
             let Some(runtime) = self.text_inputs.get(&element.owner) else {
                 return false;
             };
-            element.text_input.is_some()
-                && (runtime.text() != authored.content
-                    || self.placeholder_visible(element.owner, runtime.text()))
+            if element.text_input.is_none() {
+                return false;
+            }
+            let placeholder_active = self.placeholder_visible(element.owner, runtime.text());
+            // Compare the display text, not the raw runtime value: a password
+            // field whose runtime text equals authored text still needs its
+            // masked label painted over the authored snapshot.
+            self.masked_text(element.owner, runtime.text()) != authored.content
+                || placeholder_active
         });
         for element in &mut snapshot.elements {
             let text = self.text_inputs.get(&element.owner)?;
             let placeholder_active = self.placeholder_visible(element.owner, text.text());
             element.text_input_placeholder_active = placeholder_active;
+            if let Some(field) = &mut element.text_input {
+                // The overlay paints masked display text but keeps the raw
+                // runtime value in `text_input.text`, like snapshot_with_text.
+                text.text().clone_into(&mut field.text);
+            }
             let label = element.descriptor.text.as_mut()?;
             if placeholder_active {
                 if let Some(input) = &element.text_input {
@@ -149,7 +250,8 @@ impl SceneUiRuntime {
                     label.color = input.placeholder_color;
                 }
             } else {
-                text.text().clone_into(&mut label.content);
+                self.masked_text(element.owner, text.text())
+                    .clone_into(&mut label.content);
             }
             element.control = None;
             element.control_state = None;
@@ -186,7 +288,10 @@ impl SceneUiRuntime {
     }
 
     /// Replaces an editable field's text from an accessibility client.
-    /// Read-only fields ignore the request (`Ok(None)`) and keep their value.
+    /// The replacement is filtered by the field's `content_type`; a non-empty
+    /// value whose characters are all rejected is a silent no-op (`Ok(None)`)
+    /// that keeps the current value, while an empty value still clears the
+    /// field. Read-only fields ignore the request (`Ok(None)`).
     /// # Errors
     /// Rejects unknown owners, over-budget text or disabled inputs.
     pub fn replace_text(
@@ -197,14 +302,19 @@ impl SceneUiRuntime {
         if self.text_input_read_only(owner) == Some(true) {
             return Ok(None);
         }
+        let content_type = self.text_input_content_type(owner);
         let Some(input) = self.text_inputs.get_mut(&owner) else {
             return Err("unknown UI text input".into());
         };
         if !input.enabled() || value.chars().any(char::is_control) {
             return Err("invalid UI text input".into());
         }
+        let filtered = content_type.filter_insert(input.text(), (0, input.text().len()), value);
+        if !value.is_empty() && filtered.is_empty() {
+            return Ok(None);
+        }
         input
-            .set_text(value.to_owned())
+            .set_text(filtered)
             .map_err(|_| GameplayError::Message("invalid UI text input".into()))?;
         let event = UiTextEvent {
             owner,
@@ -231,7 +341,10 @@ impl SceneUiRuntime {
     }
 
     /// Replaces the selection of a particular input, leaving other focus and text intact.
-    /// Read-only fields return `Ok(None)` without changing text or selection.
+    /// The value is filtered by the field's `content_type` before insertion.
+    /// A rejected-only value is a no-op that keeps the selection and publishes
+    /// no event; an empty value deletes the selection as before. Read-only
+    /// fields return `Ok(None)` without changing text or selection.
     /// # Errors
     /// Rejects invalid insertions without partially changing the field.
     pub fn replace_selected_text(
@@ -242,6 +355,7 @@ impl SceneUiRuntime {
         if self.text_input_read_only(owner) == Some(true) {
             return Ok(None);
         }
+        let content_type = self.text_input_content_type(owner);
         let Some(input) = self.text_inputs.get_mut(&owner) else {
             return Ok(None);
         };
@@ -251,7 +365,14 @@ impl SceneUiRuntime {
         let changed = if value.is_empty() {
             input.selection().is_some() && input.backspace()
         } else {
-            input.insert(value).map_err(|error| error.to_string())?
+            let range = input
+                .selection()
+                .unwrap_or((input.cursor(), input.cursor()));
+            let filtered = content_type.filter_insert(input.text(), range, value);
+            if filtered.is_empty() {
+                return Ok(None);
+            }
+            input.insert(&filtered).map_err(|error| error.to_string())?
         };
         Ok(changed.then(|| self.text_event(owner)))
     }
@@ -419,5 +540,649 @@ impl SceneUiRuntime {
             cursor: input.cursor(),
             selection: input.selection(),
         }
+    }
+}
+
+#[cfg(test)]
+mod content_type_tests {
+    use super::*;
+    use crate::ui_scene::tests::element;
+    use crate::{
+        DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, SceneUiCheckpoint, TextCaretLayout, UiText,
+        UiTextInput, UiTextInputContentType, extract_scene_ui,
+    };
+    use voxy_scene::{ObjectId, SceneGraph, Transform};
+
+    const VIEWPORT: [f32; 2] = [200.0, 100.0];
+
+    fn field_scene(
+        kind: UiTextInputContentType,
+        text: &str,
+        max_bytes: usize,
+        placeholder: Option<&str>,
+        read_only: bool,
+    ) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut ui = element(None);
+        ui.origin = [0.0, 0.0];
+        ui.size = [1.0, 1.0];
+        ui.text = Some(UiText {
+            font: "interface".into(),
+            content: text.into(),
+            size: 20.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, ui).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes,
+                    placeholder: placeholder.map(str::to_owned),
+                    read_only,
+                    content_type: kind,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    fn runtime_for(
+        kind: UiTextInputContentType,
+        text: &str,
+        max_bytes: usize,
+    ) -> (SceneGraph, NodeId, SceneUiRuntime) {
+        let (scene, owner) = field_scene(kind, text, max_bytes, None, false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        (scene, owner, ui)
+    }
+
+    #[test]
+    fn content_type_filters_typing_paste_ime_and_accessibility_replacement() {
+        let (_scene, owner, mut ui) = runtime_for(UiTextInputContentType::IntegerNumber, "", 32);
+        let event = ui.insert_text("a1b2").unwrap().unwrap();
+        assert_eq!(event.text, "12");
+        assert!(
+            ui.take_text_event().is_none(),
+            "typing returns its event directly without queueing it"
+        );
+        // A rejected-only edit publishes no event and changes nothing.
+        assert!(ui.insert_text("x").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("12"));
+        assert!(ui.paste_text("x").unwrap().is_none());
+        assert!(ui.take_text_event().is_none());
+        // Paste accepts the filtered subset; the minus cannot move past the lead.
+        let event = ui.paste_text("-3x").unwrap().unwrap();
+        assert_eq!(event.text, "123");
+        assert_eq!(ui.take_text_event(), Some(event));
+        // Selection replacement also filters (IME/replace_selected path).
+        ui.select_all_text();
+        let event = ui.replace_selected_text(owner, "4.5").unwrap().unwrap();
+        assert_eq!(event.text, "45");
+        // Accessibility full replacement filters too and queues its event.
+        let event = ui.replace_text(owner, " 7a ").unwrap().unwrap();
+        assert_eq!(event.text, "7");
+        assert_eq!(ui.take_text_event(), Some(event));
+        assert!(ui.replace_text(owner, "abc").unwrap().is_none());
+        assert!(ui.take_text_event().is_none());
+        assert_eq!(ui.text_value(owner), Some("7"));
+        // An empty replacement still clears the field.
+        let event = ui.replace_text(owner, "").unwrap().unwrap();
+        assert_eq!(event.text, "");
+        assert_eq!(event.cursor, 0);
+    }
+
+    #[test]
+    fn runtime_filter_matches_each_content_type() {
+        let (_s, owner, mut ui) = runtime_for(UiTextInputContentType::Alphanumeric, "", 64);
+        assert_eq!(ui.insert_text("a1-_ 猫!?").unwrap().unwrap().text, "a1猫");
+        assert!(ui.insert_text("!").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("a1猫"));
+
+        let (_s, owner, mut ui) = runtime_for(UiTextInputContentType::Name, "", 64);
+        assert_eq!(
+            ui.insert_text("O'Neil-Jones 3.0_猫!@")
+                .unwrap()
+                .unwrap()
+                .text,
+            "O'Neil-Jones 3.0_猫"
+        );
+        assert!(ui.insert_text("@").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("O'Neil-Jones 3.0_猫"));
+
+        let (_s, owner, mut ui) = runtime_for(UiTextInputContentType::EmailAddress, "", 64);
+        assert_eq!(ui.insert_text("a@@b.c ").unwrap().unwrap().text, "a@b.c");
+        assert!(ui.insert_text("@").unwrap().is_none());
+        let event = ui.replace_text(owner, "x y@z").unwrap().unwrap();
+        assert_eq!(event.text, "xy@z");
+        assert_eq!(ui.text_value(owner), Some("xy@z"));
+
+        let (_s, owner, mut ui) = runtime_for(UiTextInputContentType::DecimalNumber, "", 64);
+        assert_eq!(ui.insert_text("12,5").unwrap().unwrap().text, "12.5");
+        assert_eq!(ui.paste_text(".6").unwrap().unwrap().text, "12.56");
+        assert_eq!(ui.text_value(owner), Some("12.56"));
+
+        let (_s, owner, mut ui) = runtime_for(UiTextInputContentType::Standard, "", 64);
+        assert_eq!(
+            ui.insert_text("a1-_ 猫!@").unwrap().unwrap().text,
+            "a1-_ 猫!@"
+        );
+        assert_eq!(ui.text_value(owner), Some("a1-_ 猫!@"));
+
+        let (_s, owner, mut ui) = runtime_for(UiTextInputContentType::Password, "", 64);
+        assert_eq!(
+            ui.insert_text("a1-_ 猫!@").unwrap().unwrap().text,
+            "a1-_ 猫!@"
+        );
+        assert_eq!(ui.text_value(owner), Some("a1-_ 猫!@"));
+    }
+
+    #[test]
+    fn rejected_only_edit_keeps_selection_and_undo_redo_are_unaffected() {
+        let (_scene, owner, mut ui) = runtime_for(UiTextInputContentType::IntegerNumber, "12", 16);
+        ui.select_all_text();
+        assert_eq!(ui.text_selection(owner), Some((0, 2)));
+        assert!(ui.replace_selected_text(owner, "abc").unwrap().is_none());
+        assert!(ui.take_text_event().is_none());
+        assert_eq!(ui.text_value(owner), Some("12"));
+        assert_eq!(ui.text_selection(owner), Some((0, 2)));
+
+        let event = ui.insert_text("-").unwrap().unwrap();
+        assert_eq!(event.text, "-");
+        assert_eq!(event.cursor, 1);
+        assert_eq!(event.selection, None);
+        let undone = ui.undo_text().unwrap();
+        assert_eq!(undone.text, "12");
+        assert_eq!(undone.selection, Some((0, 2)));
+        let redone = ui.redo_text().unwrap();
+        assert_eq!(redone.text, "-");
+        // Deletion is not filtered: removing the minus leaves an empty value.
+        ui.set_text_selection(owner, 1, 1);
+        assert_eq!(ui.backspace_text().unwrap().text, "");
+        assert_eq!(ui.undo_text().unwrap().text, "-");
+        assert_eq!(ui.text_value(owner), Some("-"));
+        // Deleting the minus and other deletion paths remain available too.
+        ui.set_text_selection(owner, 1, 1);
+        assert!(
+            ui.insert_text("-").unwrap().is_none(),
+            "second minus rejected"
+        );
+        ui.set_text_selection(owner, 1, 1);
+        assert_eq!(ui.backspace_text().unwrap().text, "");
+        assert_eq!(ui.undo_text().unwrap().text, "-");
+        assert_eq!(ui.delete_text(), None, "nothing after the minus");
+        assert_eq!(ui.text_value(owner), Some("-"));
+        assert!(ui.undo_text().is_some());
+        assert_eq!(ui.text_value(owner), Some("12"));
+        assert!(ui.undo_text().is_none(), "history is fully unwound");
+    }
+
+    #[test]
+    fn filtered_byte_budget_applies_to_the_stored_raw_value() {
+        // Raw paste is over budget but its filtered subset fits: accept it.
+        let (_scene, owner, mut ui) = runtime_for(UiTextInputContentType::IntegerNumber, "", 3);
+        let event = ui.paste_text("a1b2c3").unwrap().unwrap();
+        assert_eq!(event.text, "123");
+        assert_eq!(ui.text_value(owner), Some("123"));
+        // Filtered result over budget is still rejected without partial writes.
+        assert!(ui.paste_text("4").is_err());
+        assert_eq!(ui.text_value(owner), Some("123"));
+        assert!(ui.insert_text("x").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("123"));
+        assert!(ui.replace_text(owner, "a1234b").is_err());
+        assert_eq!(ui.text_value(owner), Some("123"));
+        let event = ui.replace_text(owner, "a12b").unwrap().unwrap();
+        assert_eq!(event.text, "12");
+
+        // Password masking does not bypass the raw byte budget: "ab猫" is five
+        // UTF-8 bytes even though its masked display is three characters.
+        let (_scene, owner, mut ui) = runtime_for(UiTextInputContentType::Password, "", 4);
+        assert!(ui.insert_text("ab猫").is_err());
+        assert_eq!(ui.text_value(owner), Some(""));
+        assert_eq!(ui.insert_text("ab").unwrap().unwrap().text, "ab");
+        assert!(ui.insert_text("猫").is_err());
+        assert_eq!(ui.text_value(owner), Some("ab"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("**"));
+        assert_eq!(ui.insert_text("c").unwrap().unwrap().text, "abc");
+        assert_eq!(ui.insert_text("d").unwrap().unwrap().text, "abcd");
+        assert!(ui.insert_text("e").is_err());
+        assert_eq!(ui.text_value(owner), Some("abcd"));
+
+        // Decimal replacement filters before checking the byte budget.
+        let (_scene, owner, mut ui) = runtime_for(UiTextInputContentType::DecimalNumber, "", 4);
+        let event = ui.paste_text("1.2.3").unwrap().unwrap();
+        assert_eq!(event.text, "1.23");
+        assert_eq!(ui.text_value(owner), Some("1.23"));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test covers password mask, standard text, overlay and placeholder policy"
+    )]
+    fn password_display_masks_snapshot_and_keeps_placeholder_unmasked() {
+        let (scene, owner) = field_scene(
+            UiTextInputContentType::Password,
+            "S3cr3t猫",
+            32,
+            Some("Enter password"),
+            false,
+        );
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert_eq!(ui.text_value(owner), Some("S3cr3t猫"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("*******"));
+        assert_eq!(
+            ui.text_input_display_value(owner).as_deref(),
+            Some("*******")
+        );
+        assert!(!ui.text_input_placeholder_active(owner));
+        let snapshot = ui.snapshot_with_text().unwrap();
+        let element = &snapshot.elements[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "*******");
+        assert_eq!(
+            element.text_input.as_ref().unwrap().text,
+            "S3cr3t猫",
+            "snapshot text_input.text keeps the raw runtime value"
+        );
+        assert_eq!(
+            element.text_input.as_ref().unwrap().content_type,
+            UiTextInputContentType::Password
+        );
+        assert!(!element.text_input_placeholder_active);
+        // The overlay must be painted even though runtime text equals the
+        // authored text: its display text differs because of masking.
+        let overlay = ui.text_overlay_snapshot().unwrap();
+        assert_eq!(overlay.elements.len(), 1);
+        assert_eq!(
+            overlay.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "*******"
+        );
+        assert_eq!(
+            overlay.elements[0].text_input.as_ref().unwrap().text,
+            "S3cr3t猫"
+        );
+
+        // Non-password fields keep displaying their raw runtime value.
+        let (standard_scene, standard_owner) = field_scene(
+            UiTextInputContentType::Standard,
+            "S3cr3t猫",
+            32,
+            None,
+            false,
+        );
+        let mut standard_ui = SceneUiRuntime::new(1);
+        standard_ui.refresh(&standard_scene, VIEWPORT).unwrap();
+        assert_eq!(
+            standard_ui.text_input_display(standard_owner).as_deref(),
+            Some("S3cr3t猫")
+        );
+        assert_eq!(
+            standard_ui.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "S3cr3t猫"
+        );
+
+        // Placeholder logic is unchanged: an empty unfocused password field
+        // paints its literal placeholder (never masked), focusing hides it.
+        let (empty_scene, empty_owner) = field_scene(
+            UiTextInputContentType::Password,
+            "",
+            32,
+            Some("Enter password"),
+            false,
+        );
+        let mut empty_ui = SceneUiRuntime::new(1);
+        empty_ui.refresh(&empty_scene, VIEWPORT).unwrap();
+        assert!(empty_ui.text_input_placeholder_active(empty_owner));
+        assert_eq!(
+            empty_ui.text_input_display(empty_owner).as_deref(),
+            Some("Enter password")
+        );
+        let placeholder_snapshot = empty_ui.snapshot_with_text().unwrap();
+        assert!(placeholder_snapshot.elements[0].text_input_placeholder_active);
+        let label = placeholder_snapshot.elements[0]
+            .descriptor
+            .text
+            .as_ref()
+            .unwrap();
+        assert_eq!(label.content, "Enter password");
+        assert_eq!(label.color, DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR);
+        assert_eq!(
+            placeholder_snapshot.elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .text,
+            ""
+        );
+        empty_ui.focus_text(Some(empty_owner));
+        assert_eq!(
+            empty_ui.text_input_display(empty_owner).as_deref(),
+            Some("")
+        );
+        empty_ui.insert_text("ab").unwrap();
+        assert_eq!(
+            empty_ui.text_input_display(empty_owner).as_deref(),
+            Some("**")
+        );
+        assert_eq!(empty_ui.text_value(empty_owner), Some("ab"));
+        empty_ui.focus_text(None);
+        assert_eq!(
+            empty_ui.text_input_display(empty_owner).as_deref(),
+            Some("**")
+        );
+        assert_eq!(
+            empty_ui.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "**"
+        );
+    }
+
+    #[test]
+    fn password_raw_value_events_copy_and_history_stay_raw() {
+        let (_scene, owner, mut ui) = runtime_for(UiTextInputContentType::Password, "S3cr3t猫", 32);
+        ui.set_text_selection(owner, 0, 2);
+        assert_eq!(ui.copy_text().as_deref(), Some("S3"));
+        let (cut, event) = ui.cut_text().unwrap().unwrap();
+        assert_eq!(cut, "S3");
+        assert_eq!(event.text, "cr3t猫");
+        assert_eq!(ui.text_value(owner), Some("cr3t猫"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("*****"));
+        let event = ui.insert_text("ab").unwrap().unwrap();
+        assert_eq!(event.text, "abcr3t猫");
+        assert_eq!(event.cursor, 2);
+        assert_eq!(event.selection, None);
+        ui.select_all_text();
+        assert_eq!(ui.copy_text().as_deref(), Some("abcr3t猫"));
+        assert_eq!(ui.undo_text().unwrap().text, "cr3t猫");
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("*****"));
+    }
+
+    #[test]
+    fn password_display_cursors_map_raw_byte_offsets() {
+        let (scene, owner) = field_scene(UiTextInputContentType::Password, "a猫b", 32, None, false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        assert_eq!(ui.text_cursor(owner), Some(5));
+        assert_eq!(ui.focused_text_cursor(), Some((owner, 5)));
+        assert_eq!(ui.text_input_display_cursor(owner), Some(3));
+        assert_eq!(ui.text_input_display_selection(owner), None);
+        assert!(ui.set_text_selection(owner, 1, 4));
+        assert_eq!(ui.text_selection(owner), Some((1, 4)));
+        assert_eq!(ui.text_cursor(owner), Some(4));
+        assert_eq!(ui.focused_text_cursor(), Some((owner, 4)));
+        assert_eq!(ui.text_input_display_cursor(owner), Some(2));
+        assert_eq!(ui.text_input_display_selection(owner), Some((1, 2)));
+        assert_eq!(ui.focused_text_display_cursor(), Some((owner, 2)));
+        assert_eq!(ui.text_input_raw_cursor(owner, 1), Some(1));
+        assert_eq!(ui.text_input_raw_cursor(owner, 2), Some(4));
+        assert_eq!(ui.text_input_raw_cursor(owner, 3), Some(5));
+        assert_eq!(ui.text_input_raw_cursor(owner, 99), Some(5));
+
+        let (_scene, owner, ui) = runtime_for(UiTextInputContentType::Standard, "a猫b", 32);
+        assert_eq!(ui.focused_text_display_cursor(), Some((owner, 5)));
+        assert_eq!(ui.text_input_display_selection(owner), None);
+        assert_eq!(ui.text_input_raw_cursor(owner, 4), Some(4));
+        assert_eq!(ui.text_input_raw_cursor(owner, 2), None);
+    }
+
+    #[test]
+    fn clicked_text_caret_maps_masked_display_boundaries_to_raw_bytes() {
+        let (_scene, owner, mut ui) = runtime_for(UiTextInputContentType::Password, "a猫b", 32);
+        // Fallback logical layout reads the masked display text.
+        assert_eq!(ui.clicked_text_caret(owner, 0.0), Some(0));
+        assert_eq!(ui.clicked_text_caret(owner, 200.0), Some(5));
+        // Published glyph boundaries are display byte offsets and map back.
+        ui.set_text_caret_layout(
+            owner,
+            TextCaretLayout {
+                origin_x: 0.0,
+                advance: 30.0,
+                clip: [0.0, 0.0, 200.0, 100.0],
+                boundaries: vec![(0, 0.0), (1, 10.0), (2, 20.0), (3, 30.0)],
+                text_len: 3,
+            },
+        );
+        assert_eq!(ui.clicked_text_caret(owner, 9.0), Some(1));
+        assert_eq!(ui.clicked_text_caret(owner, 19.0), Some(4));
+        assert_eq!(ui.clicked_text_caret(owner, 30.0), Some(5));
+
+        // Standard fields keep the legacy raw byte mapping.
+        let (_s, standard, mut standard_ui) =
+            runtime_for(UiTextInputContentType::Standard, "a猫b", 32);
+        standard_ui.set_text_caret_layout(
+            standard,
+            TextCaretLayout {
+                origin_x: 0.0,
+                advance: 50.0,
+                clip: [0.0, 0.0, 200.0, 100.0],
+                boundaries: vec![(0, 0.0), (1, 10.0), (4, 20.0), (5, 30.0)],
+                text_len: 5,
+            },
+        );
+        assert_eq!(standard_ui.clicked_text_caret(standard, 19.0), Some(4));
+        assert_eq!(standard_ui.clicked_text_caret(standard, 30.0), Some(5));
+    }
+
+    #[test]
+    fn password_accessibility_value_is_masked_and_standard_is_raw() {
+        let (scene, owner) = field_scene(
+            UiTextInputContentType::Password,
+            "S3cr3t猫",
+            32,
+            None,
+            false,
+        );
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        let snapshot = ui.snapshot_with_text().unwrap();
+        let tree = snapshot.accessibility_tree();
+        let field = tree.iter().find(|node| node.owner == owner).unwrap();
+        assert_eq!(field.label, "");
+        assert_eq!(field.text_content.as_deref(), Some("*******"));
+        let update = snapshot.accesskit_tree_update();
+        assert!(
+            update
+                .nodes
+                .iter()
+                .any(|(_, node)| node.value() == Some("*******")),
+            "AccessKit value must be masked"
+        );
+        assert!(
+            update
+                .nodes
+                .iter()
+                .all(|(_, node)| node.value().is_none_or(|value| !value.contains("S3"))),
+            "raw password text must never reach the accessibility tree"
+        );
+        // Extraction (authored snapshot) masks the same way.
+        let extracted = extract_scene_ui(&scene, VIEWPORT, 1).unwrap();
+        assert_eq!(
+            extracted.accessibility_tree()[0].text_content.as_deref(),
+            Some("*******")
+        );
+        // Placeholder is still not exposed as the editable value.
+        let (empty_scene, _empty_owner) = field_scene(
+            UiTextInputContentType::Password,
+            "",
+            32,
+            Some("Enter password"),
+            false,
+        );
+        let mut empty_ui = SceneUiRuntime::new(1);
+        empty_ui.refresh(&empty_scene, VIEWPORT).unwrap();
+        assert_eq!(
+            empty_ui.snapshot_with_text().unwrap().accessibility_tree()[0]
+                .text_content
+                .as_deref(),
+            Some("")
+        );
+
+        let (_s, _standard, standard_ui) =
+            runtime_for(UiTextInputContentType::Standard, "S3cr3t猫", 32);
+        assert_eq!(
+            standard_ui
+                .snapshot_with_text()
+                .unwrap()
+                .accessibility_tree()[0]
+                .text_content
+                .as_deref(),
+            Some("S3cr3t猫")
+        );
+    }
+
+    #[test]
+    fn checkpoint_roundtrip_preserves_content_type_and_masks_restored_password() {
+        let (scene, owner) = field_scene(
+            UiTextInputContentType::Password,
+            "pw",
+            32,
+            Some("Enter password"),
+            false,
+        );
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        ui.insert_text("猫").unwrap();
+        assert_eq!(ui.text_value(owner), Some("pw猫"));
+        let id = ObjectId("field".into());
+        let saved = ui.checkpoint(|_| Some(id.clone()), 100_000).unwrap();
+        let json = saved.to_json(100_000).unwrap();
+        assert!(json.contains(r#""content_type":"password""#), "{json}");
+        let loaded = SceneUiCheckpoint::from_json(&json, 100_000).unwrap();
+        let restored = loaded.prepare(&scene, |_| Some(owner), 1, 100_000).unwrap();
+        assert_eq!(restored.snapshot(), ui.snapshot());
+        assert_eq!(restored.text_value(owner), Some("pw猫"));
+        assert_eq!(restored.text_input_display(owner).as_deref(), Some("***"));
+        assert_eq!(
+            restored.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "***"
+        );
+        assert_eq!(
+            restored.snapshot().unwrap().elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .content_type,
+            UiTextInputContentType::Password
+        );
+
+        // Standard checkpoints stay legacy-shaped and restore the default.
+        let (standard_scene, standard_owner) =
+            field_scene(UiTextInputContentType::Standard, "plain", 32, None, false);
+        let mut standard_ui = SceneUiRuntime::new(1);
+        standard_ui.refresh(&standard_scene, VIEWPORT).unwrap();
+        let saved = standard_ui
+            .checkpoint(|_| Some(id.clone()), 100_000)
+            .unwrap();
+        let json = saved.to_json(100_000).unwrap();
+        assert!(!json.contains("content_type"), "{json}");
+        let loaded = SceneUiCheckpoint::from_json(&json, 100_000).unwrap();
+        let restored = loaded
+            .prepare(&standard_scene, |_| Some(standard_owner), 1, 100_000)
+            .unwrap();
+        assert_eq!(restored.text_value(standard_owner), Some("plain"));
+        assert_eq!(
+            restored.snapshot().unwrap().elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .content_type,
+            UiTextInputContentType::Standard
+        );
+    }
+
+    #[test]
+    fn read_only_content_type_field_still_masks_and_blocks_every_edit() {
+        let (scene, owner) = field_scene(UiTextInputContentType::Password, "pw", 16, None, true);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        assert!(ui.insert_text("x").unwrap().is_none());
+        assert!(ui.replace_selected_text(owner, "x").unwrap().is_none());
+        assert!(ui.replace_text(owner, "abc").unwrap().is_none());
+        assert!(ui.paste_text("x").unwrap().is_none());
+        assert!(ui.cut_text().unwrap().is_none());
+        assert!(ui.backspace_text().is_none());
+        assert!(ui.undo_text().is_none());
+        assert_eq!(ui.text_value(owner), Some("pw"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("**"));
+        assert_eq!(
+            ui.snapshot_with_text().unwrap().accessibility_tree()[0]
+                .text_content
+                .as_deref(),
+            Some("**")
+        );
+        // Focus, selection and copy remain available and stay raw.
+        assert!(ui.set_text_selection(owner, 0, 1));
+        assert_eq!(ui.copy_text().as_deref(), Some("p"));
+        assert_eq!(ui.text_selection(owner), Some((0, 1)));
+        assert_eq!(ui.text_input_display_selection(owner), Some((0, 1)));
+    }
+
+    #[test]
+    fn content_type_refresh_does_not_rewrite_existing_text_and_filters_new_edits() {
+        let (mut scene, owner) =
+            field_scene(UiTextInputContentType::Standard, "a1!", 16, None, false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        assert_eq!(ui.insert_text("b").unwrap().unwrap().text, "a1!b");
+        scene
+            .component_mut::<UiTextInput>(owner)
+            .unwrap()
+            .unwrap()
+            .content_type = UiTextInputContentType::Alphanumeric;
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        assert_eq!(
+            ui.text_value(owner),
+            Some("a1!b"),
+            "switching content_type never retroactively rewrites stored text"
+        );
+        assert!(ui.insert_text("@").unwrap().is_none());
+        assert_eq!(ui.insert_text("2").unwrap().unwrap().text, "a1!b2");
+        scene
+            .component_mut::<UiTextInput>(owner)
+            .unwrap()
+            .unwrap()
+            .content_type = UiTextInputContentType::Password;
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert_eq!(ui.text_value(owner), Some("a1!b2"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("*****"));
+        assert_eq!(
+            ui.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "*****"
+        );
     }
 }

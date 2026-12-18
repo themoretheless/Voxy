@@ -2190,6 +2190,7 @@ mod tests {
                     placeholder: Some("greeting".into()),
                     read_only: false,
                     placeholder_color: [0.5, 0.5, 0.5, 1.0],
+                    content_type: crate::UiTextInputContentType::Standard,
                 },
             )
             .unwrap();
@@ -2206,13 +2207,13 @@ mod tests {
         let mut ui = crate::SceneUiRuntime::new(8);
         ui.refresh(&scene, [800.0, 600.0]).unwrap();
         assert_eq!(ui.text_value(owner), Some("Typed"));
-        assert_eq!(ui.text_input_display(owner), Some("Typed"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("Typed"));
         ui.focus_text(Some(owner));
         ui.select_all_text();
         ui.backspace_text().unwrap();
         ui.focus_text(None);
         // Placeholder is display-only authored text and is never localized.
-        assert_eq!(ui.text_input_display(owner), Some("greeting"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("greeting"));
         assert!(ui.text_input_placeholder_active(owner));
         let display = ui.snapshot_with_text().unwrap();
         assert_eq!(

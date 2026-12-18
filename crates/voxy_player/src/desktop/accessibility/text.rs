@@ -20,10 +20,24 @@ pub struct Selection {
 }
 
 impl Selection {
-    /// Ignore a range held across an intervening edit.
+    /// Ignore a range held across an intervening edit. Selection offsets are
+    /// byte offsets into the published accessibility value: for password
+    /// fields that value is the masked display text, so map the range back to
+    /// raw runtime bytes before applying it.
     pub fn apply(&self, ui: &mut SceneUiRuntime, owner: Owner) -> bool {
-        ui.text_value(owner) == Some(&self.text)
-            && ui.set_text_selection(owner, self.anchor, self.focus)
+        if ui.text_value(owner) == Some(self.text.as_ref()) {
+            return ui.set_text_selection(owner, self.anchor, self.focus);
+        }
+        if ui.text_input_display_value(owner).as_deref() != Some(self.text.as_ref()) {
+            return false;
+        }
+        let (Some(anchor), Some(focus)) = (
+            ui.text_input_raw_cursor(owner, self.anchor),
+            ui.text_input_raw_cursor(owner, self.focus),
+        ) else {
+            return false;
+        };
+        ui.set_text_selection(owner, anchor, focus)
     }
 }
 
@@ -63,7 +77,9 @@ impl Target {
         runtime: Option<&SceneUiRuntime>,
         children: &mut Vec<(NodeId, Node)>,
     ) {
-        if let Some(value) = runtime.and_then(|ui| ui.text_value(owner)) {
+        if let Some(value) = runtime.and_then(|ui| ui.text_input_display_value(owner)) {
+            // The published value is the display value (password fields are
+            // masked, one `*` per raw scalar); it never leaks raw password text.
             node.set_value(value);
         }
         let text = node.value().unwrap_or_default();
@@ -98,10 +114,10 @@ impl Target {
             children.push((id, run));
         }
         let cursor = runtime
-            .and_then(|ui| ui.text_cursor(owner))
+            .and_then(|ui| ui.text_input_display_cursor(owner))
             .unwrap_or(text.len());
         let anchor = runtime
-            .and_then(|ui| ui.text_selection(owner))
+            .and_then(|ui| ui.text_input_display_selection(owner))
             .map_or(cursor, |(a, b)| if a == cursor { b } else { a });
         let pos = |index| self.position(bytes.binary_search(&index).unwrap_or(bytes.len() - 1));
         node.set_text_selection(TextSelection {

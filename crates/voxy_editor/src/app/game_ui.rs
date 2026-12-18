@@ -433,7 +433,7 @@ impl App {
             &snapshot,
             self.game_ui_input
                 .accessibility_runtime()
-                .focused_text_cursor(),
+                .focused_text_display_cursor(),
         ) {
             Ok(runs) => runs,
             Err(error) => {
@@ -705,7 +705,12 @@ impl App {
             let runtime = self.game_ui_input.accessibility_runtime();
             let (owner, enabled) = runtime.pointer_target(cursor)?;
             let snapshot = runtime.snapshot_with_text()?;
-            (owner, enabled, snapshot, runtime.focused_text_cursor())
+            (
+                owner,
+                enabled,
+                snapshot,
+                runtime.focused_text_display_cursor(),
+            )
         };
         if !enabled {
             return None;

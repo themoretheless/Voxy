@@ -50,7 +50,7 @@ impl CaretLayout {
         ui: &voxy_gameplay::SceneUiRuntime,
     ) {
         let owner = self.owner;
-        let Some((focus, cursor)) = ui.focused_text_cursor() else {
+        let Some((focus, cursor)) = ui.focused_text_display_cursor() else {
             return;
         };
         if focus != owner {
@@ -78,7 +78,7 @@ impl CaretLayout {
         if caret_x >= clip[0] {
             rects.push(([caret_x, base_y, 2.0, height], [0.95, 0.97, 1.0, 0.95]));
         }
-        if let Some((start, end)) = ui.text_selection(owner) {
+        if let Some((start, end)) = ui.text_input_display_selection(owner) {
             let x0 = (base_x + glyph_x(start)).clamp(clip[0], right);
             let x1 = (base_x + glyph_x(end)).clamp(clip[0], right);
             if (x1 - x0).abs() > 0.0 {

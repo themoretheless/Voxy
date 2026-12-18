@@ -62,7 +62,7 @@ impl SceneUiSnapshot {
                             element
                                 .text_input
                                 .as_ref()
-                                .map(|input| input.text.clone())
+                                .map(|input| input.content_type.display_text(&input.text))
                                 .or_else(|| {
                                     element
                                         .descriptor

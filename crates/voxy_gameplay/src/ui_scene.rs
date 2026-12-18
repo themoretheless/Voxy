@@ -283,7 +283,10 @@ pub use text_effects::{
     UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UiTextEffectPass,
     UiTextOutline, UiTextShadow,
 };
-pub use text_input::{DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, UiTextInput};
+pub use text_input::{
+    DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, UI_TEXT_INPUT_PASSWORD_MASK, UiTextInput,
+    UiTextInputContentType,
+};
 pub use text_spacing::{
     MAX_UI_TEXT_CHARACTER_SPACING, MAX_UI_TEXT_LINE_SPACING, MIN_UI_TEXT_CHARACTER_SPACING,
     MIN_UI_TEXT_LINE_SPACING, UI_TEXT_SPACING_SCHEMA, UiTextSpacing,
@@ -3585,6 +3588,7 @@ mod text_input_schema_tests {
             placeholder: Some("Callsign".into()),
             read_only: true,
             placeholder_color: [0.25, 0.5, 0.75, 1.0],
+            content_type: UiTextInputContentType::Standard,
         });
         let snapshot = extract_scene_ui(&scene, [100.0; 2], 1).unwrap();
         let element = snapshot

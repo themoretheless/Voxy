@@ -716,12 +716,14 @@ mod tests {
     }
 
     #[test]
-    fn ui_text_input_schema_documents_placeholder_and_read_only_with_legacy_defaults() {
+    fn ui_text_input_schema_documents_placeholder_read_only_and_content_type_with_legacy_defaults()
+    {
         let schema = find_schema("game.ui-text-input.v1").expect("text input schema");
         assert_eq!(schema.category, "ui");
         assert_eq!(schema.sample["text"], json!(""));
         assert_eq!(schema.sample["max_bytes"], json!(256));
-        assert_eq!(schema.sample["placeholder"], json!("Enter callsign"));
+        assert_eq!(schema.sample["placeholder"], json!("Enter amount"));
+        assert_eq!(schema.sample["content_type"], json!("integer_number"));
         let placeholder_color = schema.sample["placeholder_color"].as_array().unwrap();
         assert_eq!(placeholder_color.len(), 4);
         for (value, expected) in placeholder_color.iter().zip([0.72, 0.76, 0.82, 0.65]) {
@@ -736,18 +738,49 @@ mod tests {
         );
         assert!(schema.summary.contains("placeholder"));
         assert!(schema.summary.contains("read_only"));
+        assert!(schema.summary.contains("content_type"));
+        for content_type in [
+            "standard",
+            "password",
+            "integer_number",
+            "decimal_number",
+            "alphanumeric",
+            "email_address",
+        ] {
+            assert!(
+                schema.summary.contains(content_type),
+                "summary must document content_type {content_type}"
+            );
+        }
         let legacy: voxy_gameplay::UiTextInput =
             serde_json::from_str(r#"{"text":"Pilot","max_bytes":64}"#).unwrap();
         assert!(legacy.valid());
+        assert_eq!(
+            legacy.content_type,
+            voxy_gameplay::UiTextInputContentType::Standard
+        );
         assert_eq!(
             serde_json::to_string(&legacy).unwrap(),
             r#"{"text":"Pilot","max_bytes":64}"#
         );
         let roundtrip: voxy_gameplay::UiTextInput =
             serde_json::from_value(schema.sample.clone()).unwrap();
-        assert_eq!(roundtrip.placeholder.as_deref(), Some("Enter callsign"));
+        assert_eq!(roundtrip.placeholder.as_deref(), Some("Enter amount"));
+        assert_eq!(
+            roundtrip.content_type,
+            voxy_gameplay::UiTextInputContentType::IntegerNumber
+        );
         assert!(!roundtrip.read_only);
         assert_eq!(roundtrip.placeholder_color, [0.72, 0.76, 0.82, 0.65]);
+        assert!(
+            serde_json::from_value::<voxy_gameplay::UiTextInput>(json!({
+                "text": "",
+                "max_bytes": 16,
+                "content_type": "not_a_content_type"
+            }))
+            .is_err(),
+            "invalid content_type is rejected by the serde codec"
+        );
     }
 
     #[test]

@@ -3,9 +3,9 @@
 //! A table is authored scene data. Extraction resolves a copy of the text for
 //! display; the scene's authored [`crate::UiElement`] text remains the visible
 //! fallback when a key is missing or no table is active. Templates support the
-//! legacy `{name}` substitution plus the bounded `plural`, `select`, `number`,
-//! `date`/`time`/`datetime` and `currency` directives documented on
-//! [`format_localized_text_for_locale`].
+//! legacy `{name}` substitution plus the bounded `plural`, `ordinal`/
+//! `selectordinal`, `select`, `number`, `date`/`time`/`datetime` and `currency`
+//! directives documented on [`format_localized_text_for_locale`].
 //!
 //! [`LocalizationAssetTable`] applies the same locale rules to mapping
 //! localization keys to asset keys: UI image textures, UI font names and audio
@@ -33,28 +33,45 @@ use voxy_scene::{LoadedScene, NodeId, SceneGraph};
 
 mod events;
 mod format;
+mod plural;
 mod pseudo;
 use events::adopt_locale_selector_identity;
 pub use events::{
     LocalizationChange, switch_loaded_scene_locale_for_tag_event, switch_scene_locale_event,
     switch_scene_locale_for_tag_event,
 };
-pub use format::PluralCategory;
 pub use format::{
     MAX_LOCALIZATION_DATE_PATTERN_BYTES, default_currency_code, format_localized_text,
     format_localized_text_for_locale,
 };
+pub use plural::PluralCategory;
 pub use pseudo::pseudo_localize_text;
 
-/// Maximum number of nested plural/select expansions.
+/// Maximum number of nested plural/ordinal/select expansions.
 pub const MAX_LOCALIZATION_FORMAT_DEPTH: usize = format::MAX_LOCALIZATION_FORMAT_DEPTH;
 /// Hard cap for one formatted string, aligned with the scene UI text budget.
 pub const MAX_LOCALIZATION_FORMATTED_BYTES: usize = format::MAX_LOCALIZATION_FORMATTED_BYTES;
 
 /// Returns the CLDR cardinal plural category for a finite numeric value.
+///
+/// See the `localization::plural` module documentation for the covered
+/// languages, the regional `pt-PT` override and the decimal operand rules.
+/// Unknown languages use the generic one/other fallback; non-finite values
+/// return [`PluralCategory::Other`].
 #[must_use]
 pub fn cardinal_plural_category(locale: &str, value: f64) -> PluralCategory {
-    format::cardinal_plural_category(locale, value)
+    plural::cardinal_plural_category(locale, value)
+}
+
+/// Returns the CLDR ordinal plural category for a finite numeric value.
+///
+/// Negative values use their absolute value. Languages without an ordinal rule
+/// (including `ru`) return [`PluralCategory::Other`], as do non-finite
+/// values. See the `localization::plural` module documentation for the
+/// covered languages and their CLDR ordinal categories.
+#[must_use]
+pub fn ordinal_plural_category(locale: &str, value: f64) -> PluralCategory {
+    plural::ordinal_plural_category(locale, value)
 }
 
 pub const LOCALIZATION_TABLE_SCHEMA: &str = "game.localization-table.v1";
@@ -3023,6 +3040,10 @@ mod tests {
         format_localized_text_for_locale(template, &format_args(&[("count", count)]), locale)
     }
 
+    fn ordinal(template: &str, locale: &str, n: &str) -> String {
+        format_localized_text_for_locale(template, &format_args(&[("n", n)]), Some(locale))
+    }
+
     #[test]
     fn plural_directive_matches_cldr_cardinal_rules_for_en_ru_pl_cs_ar() {
         let en = "{count:plural,one=one item|other={count} items}";
@@ -3113,11 +3134,14 @@ mod tests {
             assert_eq!(plural(arabic, Some("ar"), count), expected, "ar {count}");
         }
 
-        // Region subtags use the language's rules; unsupported languages fall
-        // back to the generic one/other rule.
+        // Region subtags use the language's rules; `ja` is other-only per
+        // CLDR, and languages without an explicit rule still fall back to the
+        // generic one/other rule.
         assert_eq!(plural(categories, Some("RU-ru"), "22"), "few");
         assert_eq!(plural(categories, Some("ja"), "2"), "other");
-        assert_eq!(plural(categories, Some("ja"), "1"), "one");
+        assert_eq!(plural(categories, Some("ja"), "1"), "other");
+        assert_eq!(plural(categories, Some("tlh"), "1"), "one");
+        assert_eq!(plural(categories, Some("tlh"), "2"), "other");
         assert_eq!(cardinal_plural_category("ru", 22.0), PluralCategory::Few);
         assert_eq!(cardinal_plural_category("ar", 2.0), PluralCategory::Two);
         assert_eq!(cardinal_plural_category("pl", 12.0), PluralCategory::Many);
@@ -3154,6 +3178,372 @@ mod tests {
         assert_eq!(
             plural(no_other, Some("en"), "word"),
             "{count:plural,one=one}"
+        );
+    }
+
+    #[test]
+    fn plural_directive_covers_expanded_cldr_language_families() {
+        let categories = "{count:plural,zero=zero|one=one|two=two|few=few|many=many|other=other}";
+        for (locale, count, expected) in [
+            ("fr", "0", "one"),
+            ("fr", "2", "other"),
+            ("fr", "1000000", "many"),
+            ("es", "1", "one"),
+            ("it", "1", "one"),
+            ("pt", "0", "one"),
+            ("pt-BR", "1", "one"),
+            ("pt-PT", "0", "other"),
+            ("pt-PT", "1", "one"),
+            ("nl", "1", "one"),
+            ("sv", "1", "one"),
+            ("da", "1", "one"),
+            ("no", "1", "one"),
+            ("nb", "1", "one"),
+            ("nn", "1", "one"),
+            ("fi", "1", "one"),
+            ("et", "1", "one"),
+            ("hu", "1", "one"),
+            ("tr", "1", "one"),
+            ("el", "1", "one"),
+            ("he", "2", "two"),
+            ("hi", "0", "one"),
+            ("vi", "0", "other"),
+            ("vi", "1", "other"),
+            ("id", "1", "other"),
+            ("ms", "1", "other"),
+            ("ja", "1", "other"),
+            ("zh", "1", "other"),
+            ("ko", "1", "other"),
+            ("th", "1", "other"),
+            ("fa", "0", "one"),
+            ("ro", "0", "few"),
+            ("ro", "101", "few"),
+            ("ro", "20", "other"),
+            ("bg", "1", "one"),
+            ("hr", "2", "few"),
+            ("sr", "22", "few"),
+            ("bs", "21", "one"),
+            ("lt", "1", "one"),
+            ("lt", "2", "few"),
+            ("lv", "11", "zero"),
+            ("lv", "21", "one"),
+            ("sl", "2", "two"),
+            ("sl", "3", "few"),
+            ("cy", "6", "many"),
+            ("cy", "0", "zero"),
+            // Unknown languages keep the generic one/other fallback.
+            ("tlh", "1", "one"),
+            ("tlh", "0", "other"),
+        ] {
+            assert_eq!(
+                plural(categories, Some(locale), count),
+                expected,
+                "{locale} {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn plural_directive_decimal_operands_use_authored_digits() {
+        let categories = "{count:plural,zero=zero|one=one|two=two|few=few|many=many|other=other}";
+        for (locale, count, expected) in [
+            ("en", "1.0", "other"),
+            ("en", "1", "one"),
+            ("fr", "1.5", "one"),
+            ("it", "1.0", "other"),
+            ("pt", "0.5", "one"),
+            ("pt-PT", "0.5", "other"),
+            ("da", "0.5", "one"),
+            ("da", "0.0", "other"),
+            ("he", "0.5", "one"),
+            ("he", "1.0", "other"),
+            ("ro", "1.0", "few"),
+            ("ro", "1", "one"),
+            ("hr", "1.1", "one"),
+            ("hr", "1.2", "few"),
+            ("hr", "1.11", "other"),
+            ("lt", "1.5", "many"),
+            ("lv", "1.11", "zero"),
+            ("lv", "1.1", "one"),
+            ("sl", "1.5", "few"),
+            ("cs", "1.5", "many"),
+        ] {
+            assert_eq!(
+                plural(categories, Some(locale), count),
+                expected,
+                "{locale} {count}"
+            );
+        }
+        // Scientific notation without an authored decimal part still derives
+        // fraction operands from the numeric value.
+        assert_eq!(plural(categories, Some("en"), "1e-3"), "other");
+        assert_eq!(plural(categories, Some("lt"), "1e-3"), "many");
+    }
+
+    #[test]
+    fn ordinal_directive_matches_cldr_rules_and_aliases() {
+        let categories = "{n:ordinal,zero=zero|one=one|two=two|few=few|many=many|other=other}";
+        for (locale, n, expected) in [
+            ("en", "1", "one"),
+            ("en", "2", "two"),
+            ("en", "3", "few"),
+            ("en", "4", "other"),
+            ("en", "11", "other"),
+            ("en", "12", "other"),
+            ("en", "13", "other"),
+            ("en", "21", "one"),
+            ("en", "101", "one"),
+            ("en", "111", "other"),
+            ("fr", "1", "one"),
+            ("fr", "2", "other"),
+            ("es", "1", "other"),
+            ("es", "3", "other"),
+            ("it", "8", "many"),
+            ("sv", "2", "one"),
+            ("sv", "11", "other"),
+            ("hu", "5", "one"),
+            ("hi", "2", "two"),
+            ("ms", "1", "one"),
+            ("vi", "1", "one"),
+            ("ro", "1", "one"),
+            ("bg", "3", "other"),
+            ("uk", "23", "few"),
+            ("be", "3", "few"),
+            ("cy", "0", "zero"),
+            ("cy", "6", "many"),
+            ("ru", "1", "other"),
+            ("tlh", "1", "other"),
+        ] {
+            assert_eq!(
+                ordinal(categories, locale, n),
+                expected,
+                "ordinal {locale} {n}"
+            );
+        }
+
+        let suffixes = "{n:ordinal,one={n}st|two={n}nd|few={n}rd|other={n}th}";
+        for (n, expected) in [
+            ("1", "1st"),
+            ("2", "2nd"),
+            ("3", "3rd"),
+            ("4", "4th"),
+            ("11", "11th"),
+            ("12", "12th"),
+            ("13", "13th"),
+            ("21", "21st"),
+            ("22", "22nd"),
+            ("23", "23rd"),
+            ("101", "101st"),
+            ("111", "111th"),
+        ] {
+            assert_eq!(ordinal(suffixes, "en", n), expected, "suffix {n}");
+        }
+
+        let alias = "{n:selectordinal,one=one|two=two|few=few|other=other}";
+        for (n, expected) in [
+            ("1", "one"),
+            ("2", "two"),
+            ("3", "few"),
+            ("4", "other"),
+            ("21", "one"),
+        ] {
+            assert_eq!(ordinal(alias, "en", n), expected, "selectordinal {n}");
+        }
+        assert_eq!(
+            ordinal("{n:selectordinal,zero=zero|other=other}", "cy", "0"),
+            "zero"
+        );
+    }
+
+    #[test]
+    fn ordinal_directive_invalid_negative_and_decimal_arguments_fall_back() {
+        let template = "{n:ordinal,one=one|two=two|few=few|other=other}";
+        for invalid in ["word", "", "NaN", "inf", "-inf"] {
+            assert_eq!(ordinal(template, "en", invalid), "other", "{invalid}");
+        }
+        assert_eq!(ordinal(template, "en", "-1"), "one");
+        assert_eq!(ordinal(template, "en", "-2"), "two");
+        assert_eq!(ordinal(template, "en", "-3"), "few");
+        assert_eq!(ordinal(template, "en", "-4"), "other");
+        assert_eq!(ordinal(template, "en", "-11"), "other");
+        assert_eq!(ordinal(template, "en", "-21"), "one");
+        assert_eq!(ordinal(template, "en", "1.0"), "one");
+        assert_eq!(ordinal(template, "en", "1.5"), "other");
+        assert_eq!(ordinal(template, "en", "2.0"), "two");
+        assert_eq!(ordinal(template, "en", "3.0"), "few");
+        assert_eq!(ordinal(template, "en", "11.0"), "other");
+        assert_eq!(ordinal(template, "fr", "1.0"), "one");
+        assert_eq!(ordinal(template, "fr", "1.5"), "other");
+        assert_eq!(ordinal(template, "bg", "1.5"), "other");
+        assert_eq!(ordinal(template, "es", "1.0"), "other");
+
+        // A missing argument leaves the whole placeholder literal.
+        assert_eq!(
+            format_localized_text_for_locale(template, &BTreeMap::new(), Some("en")),
+            template
+        );
+        // A missing selected category falls back to `other`, then to literal.
+        assert_eq!(ordinal("{n:ordinal,other=other}", "en", "1"), "other");
+        assert_eq!(
+            ordinal("{n:ordinal,one=one}", "en", "2"),
+            "{n:ordinal,one=one}"
+        );
+        assert_eq!(
+            ordinal("{n:ordinal,one=one}", "en", "word"),
+            "{n:ordinal,one=one}"
+        );
+        assert_eq!(
+            ordinal("{n:ordinal,one=one|other=other}", "en", "word"),
+            "other"
+        );
+
+        for malformed in [
+            "{n:ordinal}",
+            "{n:ordinal,}",
+            "{n:ordinal,one}",
+            "{n:ordinal,,|x}",
+            "{n:ordinal,=x|other=y}",
+            "{:ordinal,other=x}",
+            "{n:ordinal,one=x",
+            "{n:selectordinal,other=x",
+        ] {
+            assert_eq!(
+                format_localized_text_for_locale(
+                    malformed,
+                    &format_args(&[("n", "1")]),
+                    Some("en")
+                ),
+                malformed,
+                "{malformed}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_select_plural_and_ordinal_choices_work_together() {
+        let template = "{gender:select,male={count:plural,one=His {n:ordinal,one={n}st|two={n}nd|few={n}rd|other={n}th} win|other=His {count} wins}|other={count:plural,one=Her {n:ordinal,one={n}st|other={n}th} prize|other=Her {count} prizes}}";
+        for (arguments, expected) in [
+            (
+                format_args(&[("gender", "male"), ("count", "1"), ("n", "2")]),
+                "His 2nd win",
+            ),
+            (
+                format_args(&[("gender", "male"), ("count", "2"), ("n", "1")]),
+                "His 2 wins",
+            ),
+            (
+                format_args(&[("gender", "other"), ("count", "1"), ("n", "21")]),
+                "Her 21st prize",
+            ),
+            (
+                format_args(&[("gender", "other"), ("count", "3"), ("n", "4")]),
+                "Her 3 prizes",
+            ),
+        ] {
+            assert_eq!(
+                format_localized_text_for_locale(template, &arguments, Some("en")),
+                expected
+            );
+        }
+
+        // The reverse nesting (plural inside an ordinal body) also resolves.
+        let reverse = "{n:ordinal,one={count:plural,one=one apple|other={count} apples}|other={count:plural,one=other apple|other={count} apples}}";
+        for (n, count, expected) in [
+            ("1", "1", "one apple"),
+            ("1", "2", "2 apples"),
+            ("2", "1", "other apple"),
+            ("2", "2", "2 apples"),
+        ] {
+            assert_eq!(
+                format_localized_text_for_locale(
+                    reverse,
+                    &format_args(&[("n", n), ("count", count)]),
+                    Some("en")
+                ),
+                expected,
+                "{n} {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn ordinal_escapes_and_depth_limit_match_plural_rules() {
+        for (n, expected) in [
+            ("1", "{1}st"),
+            ("2", "{2}th"),
+            ("21", "{21}st"),
+            ("22", "{22}th"),
+        ] {
+            assert_eq!(
+                ordinal("{n:ordinal,one={{{n}}}st|other={{{n}}}th}", "en", n),
+                expected,
+                "{n}"
+            );
+        }
+        assert_eq!(
+            ordinal("{n:ordinal,one={{literal}}|other={{literal}}s}", "en", "1"),
+            "{literal}"
+        );
+
+        let mut deep = String::new();
+        for _ in 0..12 {
+            deep.push_str("{n:ordinal,one=");
+        }
+        deep.push_str("leaf");
+        for _ in 0..12 {
+            deep.push('}');
+        }
+        let result =
+            format_localized_text_for_locale(&deep, &format_args(&[("n", "1")]), Some("en"));
+        assert!(result.contains("leaf"));
+        assert_eq!(result.matches("leaf").count(), 1);
+        assert_eq!(result.matches("{n:ordinal").count(), 4);
+        assert!(result.len() < deep.len());
+    }
+
+    #[test]
+    fn ordinal_directive_uses_the_locale_that_supplied_the_translation() {
+        let mut table = table();
+        table.entries.push(entry(
+            "placement",
+            &[
+                (
+                    "en",
+                    "{n:ordinal,one={n}st|two={n}nd|few={n}rd|other={n}th}",
+                ),
+                ("fr", "{n:ordinal,one={n}er|other={n}e}"),
+                ("ru", "{n:ordinal,one={n}st|other={n}th}"),
+            ],
+        ));
+        let french = LocalizationLocale {
+            locale: "fr".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            table.format_localized_for("placement", Some(&french), &format_args(&[("n", "1")])),
+            Some("1er".to_owned())
+        );
+        assert_eq!(
+            table.format_localized_for("placement", Some(&french), &format_args(&[("n", "2")])),
+            Some("2e".to_owned())
+        );
+        let russian = LocalizationLocale {
+            locale: "ru".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            table.format_localized_for("placement", Some(&russian), &format_args(&[("n", "2")])),
+            Some("2th".to_owned())
+        );
+        // German is absent from the table; the French translation is supplied
+        // by fallback, so French ordinal rules apply rather than English ones.
+        let german = LocalizationLocale {
+            locale: "de".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            table.format_localized_for("placement", Some(&german), &format_args(&[("n", "2")])),
+            Some("2e".to_owned())
         );
     }
 

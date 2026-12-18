@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! {count:plural,one={count} apple|few={count} apples|many={count} apples|other={count} apples}
+//! {rank:ordinal,one={rank}st|two={rank}nd|few={rank}rd|other={rank}th}
 //! {gender:select,male=He|female=She|other=They}
 //! {distance:number} {ratio:number,0.0} {amount:number,#,##0.00}
 //! {when:date} {when:date,yyyy-MM-dd} {when:time,HH:mm} {when:datetime,short}
@@ -13,11 +14,28 @@
 //! ```
 //!
 //! * `plural` selects a CLDR cardinal category from the argument text and the
-//!   **locale that supplied the translation** (see [`cardinal_plural_category`]).
-//!   `en`, `ru`, `uk`, `be`, `pl`, `cs`, `sk` and `ar` have exact CLDR rules;
-//!   every other language uses the one/other fallback. A missing category
-//!   falls back to `other`, then to the literal placeholder. A non-numeric
-//!   argument falls back to `other` when present.
+//!   **locale that supplied the translation**. `en`, `ru`, `uk`, `be`, `pl`,
+//!   `cs`, `sk` and `ar` keep their existing exact rules; `fr`, `es`, `it`,
+//!   `pt` (`pt-PT` differs from the base `pt`), `nl`, `sv`, `da`, `no`/`nb`/
+//!   `nn`, `fi`, `et`, `hu`, `tr`, `el`, `he`, `hi`, `id`/`ms`, `ja`, `zh`,
+//!   `ko`, `vi`, `th`, `fa`, `ro`, `bg`, `hr`/`sr`/`bs`, `lt`, `lv`, `sl` and
+//!   `cy` follow CLDR 48.1 cardinal rules (see the `localization::plural`
+//!   module). `id`, `ms`, `ja`, `zh`, `ko`, `vi` and `th` are other-only;
+//!   unknown languages use a one/other fallback. Visible fraction digits are
+//!   honoured (`1` is `one` in English but `1.0` is `other`) and fraction
+//!   operands (`v`/`t`/`f`) are parsed from the authored digits. A missing
+//!   category falls back to `other`, then to the literal placeholder. A
+//!   non-numeric argument falls back to `other` when present.
+//! * `ordinal` (alias `selectordinal`) selects a CLDR ordinal category from
+//!   the numeric argument and the translation locale using the same choice
+//!   syntax, fallback and nesting rules as `plural`. English uses one/two/few
+//!   for 1/2/3 and `other` for 4 and 11-13; French has only one/other; `it`,
+//!   `sv`, `hu`, `hi`, `ms`, `vi`, `ro`, `uk`, `be` and `cy` follow their
+//!   CLDR 48.1 ordinal rules, and every other language falls back to
+//!   `other`. `zero` is accepted as a choice key (`cy` emits it). Negative
+//!   values use their absolute value, and non-numeric or non-finite arguments
+//!   fall back to `other` (then literal). Ordinals use the numeric value `n`,
+//!   so `1.0` is `one` in English while `1.5` is `other`.
 //! * `select` matches the argument text against a category key (exact first,
 //!   then ASCII case-insensitive), then falls back to `other`, then literal.
 //! * `number` parses a finite number and prints it. The optional format spec
@@ -60,9 +78,11 @@
 //!   (`-$1,234.56`, `-JPY 1,234.56`) and is omitted when the rounded amount is
 //!   zero. Amounts larger than `1e15` in magnitude are rejected. Symbols,
 //!   separators and symbol placement do not vary by locale.
-//! * A missing argument, a non-finite number, an invalid date/time, a
-//!   malformed pattern or an invalid currency code leaves the whole
-//!   placeholder literal, consistent with `number`.
+//! * For `number`, `date`/`time`/`datetime` and `currency`, a missing argument,
+//!   a non-finite number, an invalid date/time, a malformed pattern or an
+//!   invalid currency code leaves the whole placeholder literal. `plural` and
+//!   `ordinal` fall back to `other` for non-numeric arguments as described
+//!   above.
 //!
 //! Category bodies are templates themselves: nested placeholders work, and a
 //! literal brace can be written as a balanced `{{` / `}}` pair just like at
@@ -73,9 +93,10 @@
 //! argument values are never re-scanned, so arguments cannot execute or
 //! recursively expand syntax.
 
+use super::plural::{PluralCategory, cardinal_plural_category_from_text};
 use std::collections::BTreeMap;
 
-/// Maximum number of nested plural/select expansions.
+/// Maximum number of nested plural/ordinal/select expansions.
 pub const MAX_LOCALIZATION_FORMAT_DEPTH: usize = 8;
 /// Hard cap for one formatted string, aligned with the scene UI text budget.
 pub const MAX_LOCALIZATION_FORMATTED_BYTES: usize = 65_536;
@@ -88,140 +109,16 @@ const SECONDS_PER_DAY: i64 = 86_400;
 /// Largest absolute amount accepted by `currency`, in cents: `1e15` whole units.
 const MAX_CURRENCY_ABS_CENTS: f64 = 100_000_000_000_000_000.0;
 
-/// CLDR cardinal plural categories understood by the formatter.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PluralCategory {
-    Zero,
-    One,
-    Two,
-    Few,
-    Many,
-    Other,
-}
-
-impl PluralCategory {
-    /// The lowercase category key used in a `plural` choice list.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Zero => "zero",
-            Self::One => "one",
-            Self::Two => "two",
-            Self::Few => "few",
-            Self::Many => "many",
-            Self::Other => "other",
-        }
-    }
-}
-
-/// Returns the CLDR cardinal plural category for a finite numeric value.
-///
-/// A `value` with a fractional part counts as having visible fraction digits;
-/// integral values (including `1.0` as an `f64`) follow the integer rules.
-/// String arguments passed to the formatter keep their authored fraction
-/// digits (`1.0` has one visible digit and is `other` in English).
-#[must_use]
-pub fn cardinal_plural_category(locale: &str, value: f64) -> PluralCategory {
-    if !value.is_finite() {
-        return PluralCategory::Other;
-    }
-    plural_category(locale, value, u32::from(value.fract() != 0.0))
-}
-
-fn plural_category(locale: &str, value: f64, visible_fraction_digits: u32) -> PluralCategory {
-    let language = locale.split(['-', '_']).next().unwrap_or("");
-    let n = value.abs();
-    let i = n.trunc();
-    let v = visible_fraction_digits;
-    let i_mod10 = i % 10.0;
-    let i_mod100 = i % 100.0;
-    let n_mod100 = n % 100.0;
-
-    if language.eq_ignore_ascii_case("ru")
-        || language.eq_ignore_ascii_case("uk")
-        || language.eq_ignore_ascii_case("be")
-    {
-        if v == 0 && i_mod10 == 1.0 && i_mod100 != 11.0 {
-            PluralCategory::One
-        } else if v == 0 && (2.0..=4.0).contains(&i_mod10) && !(12.0..=14.0).contains(&i_mod100) {
-            PluralCategory::Few
-        } else if v == 0 && (i_mod10 == 0.0 || i_mod10 >= 5.0 || (11.0..=14.0).contains(&i_mod100))
-        {
-            PluralCategory::Many
-        } else {
-            PluralCategory::Other
-        }
-    } else if language.eq_ignore_ascii_case("pl") {
-        if v == 0 && i == 1.0 {
-            PluralCategory::One
-        } else if v == 0 && (2.0..=4.0).contains(&i_mod10) && !(12.0..=14.0).contains(&i_mod100) {
-            PluralCategory::Few
-        } else if v == 0 && (i_mod10 <= 1.0 || i_mod10 >= 5.0 || (12.0..=14.0).contains(&i_mod100))
-        {
-            PluralCategory::Many
-        } else {
-            PluralCategory::Other
-        }
-    } else if language.eq_ignore_ascii_case("cs") || language.eq_ignore_ascii_case("sk") {
-        if v == 0 && i == 1.0 {
-            PluralCategory::One
-        } else if v == 0 && (2.0..=4.0).contains(&i) {
-            PluralCategory::Few
-        } else if v != 0 {
-            PluralCategory::Many
-        } else {
-            PluralCategory::Other
-        }
-    } else if language.eq_ignore_ascii_case("ar") {
-        if n == 0.0 {
-            PluralCategory::Zero
-        } else if n == 1.0 {
-            PluralCategory::One
-        } else if n == 2.0 {
-            PluralCategory::Two
-        } else if (3.0..=10.0).contains(&n_mod100) {
-            PluralCategory::Few
-        } else if (11.0..=99.0).contains(&n_mod100) {
-            PluralCategory::Many
-        } else {
-            PluralCategory::Other
-        }
-    } else if i == 1.0 && v == 0 {
-        PluralCategory::One
-    } else {
-        PluralCategory::Other
-    }
-}
-
-fn visible_fraction_digits(raw: &str) -> u32 {
-    let mantissa = raw.split(['e', 'E']).next().unwrap_or(raw);
-    let Some((_, fraction)) = mantissa.split_once('.') else {
-        return 0;
-    };
-    fraction
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .count()
-        .try_into()
-        .unwrap_or(u32::MAX)
-}
-
-fn plural_category_from_text(locale: &str, raw: &str) -> Option<PluralCategory> {
-    let value: f64 = raw.trim().parse().ok()?;
-    if !value.is_finite() {
-        return None;
-    }
-    let mut visible = visible_fraction_digits(raw.trim());
-    if visible == 0 && value.fract() != 0.0 {
-        visible = 1;
-    }
-    Some(plural_category(locale, value, visible))
-}
-
 pub(super) enum Directive<'a> {
     Plural {
         name: &'a str,
         choices: Vec<(&'a str, &'a str)>,
+    },
+    Ordinal {
+        name: &'a str,
+        choices: Vec<(&'a str, &'a str)>,
+        /// The authored keyword (`ordinal` or the `selectordinal` alias).
+        keyword: &'a str,
     },
     Select {
         name: &'a str,
@@ -264,6 +161,11 @@ pub(super) fn parse_directive(body: &str) -> Option<Directive<'_>> {
         "plural" => Some(Directive::Plural {
             name,
             choices: parse_choices(rest?)?,
+        }),
+        "ordinal" | "selectordinal" => Some(Directive::Ordinal {
+            name,
+            choices: parse_choices(rest?)?,
+            keyword: kind,
         }),
         "select" => Some(Directive::Select {
             name,
@@ -794,7 +696,7 @@ fn date_order(locale: &str) -> DateOrder {
     }
 }
 
-fn locale_parts(locale: &str) -> (String, String) {
+pub(super) fn locale_parts(locale: &str) -> (String, String) {
     let mut parts = locale.split(['-', '_']);
     let language = parts.next().unwrap_or("").to_ascii_lowercase();
     let region = parts
@@ -1113,6 +1015,34 @@ impl LocalizationFormatter<'_> {
         out.len() < MAX_LOCALIZATION_FORMATTED_BYTES
     }
 
+    /// Selects a `plural`/`ordinal` choice and renders its choice body.
+    ///
+    /// `category` is `None` for a non-numeric or non-finite argument; both
+    /// numeric and non-numeric arguments fall back to `other`, then to the
+    /// literal placeholder. Missing arguments are handled by the caller.
+    fn expand_category_choice(
+        &self,
+        choices: &[(&str, &str)],
+        category: Option<PluralCategory>,
+        raw: &str,
+        depth: usize,
+        out: &mut String,
+    ) -> bool {
+        let selected = match category {
+            Some(category) => {
+                choice(choices, category.as_str()).or_else(|| choice(choices, "other"))
+            }
+            None => choice(choices, "other"),
+        };
+        let Some(body) = selected else {
+            return push_bounded(out, raw);
+        };
+        if depth >= MAX_LOCALIZATION_FORMAT_DEPTH {
+            return push_bounded(out, raw);
+        }
+        self.render(body, depth + 1, out)
+    }
+
     fn expand_directive(
         &self,
         directive: Directive<'_>,
@@ -1125,19 +1055,20 @@ impl LocalizationFormatter<'_> {
                 let Some(value) = self.arguments.get(name) else {
                     return push_bounded(out, raw);
                 };
-                let selected = match plural_category_from_text(self.locale, value) {
-                    Some(category) => {
-                        choice(&choices, category.as_str()).or_else(|| choice(&choices, "other"))
-                    }
-                    None => choice(&choices, "other"),
-                };
-                let Some(body) = selected else {
+                let category = cardinal_plural_category_from_text(self.locale, value);
+                self.expand_category_choice(&choices, category, raw, depth, out)
+            }
+            Directive::Ordinal { name, choices, .. } => {
+                let Some(value) = self.arguments.get(name) else {
                     return push_bounded(out, raw);
                 };
-                if depth >= MAX_LOCALIZATION_FORMAT_DEPTH {
-                    return push_bounded(out, raw);
-                }
-                self.render(body, depth + 1, out)
+                let category = value
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .map(|value| super::ordinal_plural_category(self.locale, value));
+                self.expand_category_choice(&choices, category, raw, depth, out)
             }
             Directive::Select { name, choices } => {
                 let Some(value) = self.arguments.get(name) else {
@@ -1188,14 +1119,15 @@ impl LocalizationFormatter<'_> {
     }
 }
 
-/// Formats a localization template with optional locale-specific plural rules.
+/// Formats a localization template with optional locale-specific plural and
+/// ordinal rules.
 ///
 /// `locale` is the locale that supplied the translation (for example the tag
 /// returned by `LocalizationTable::resolve_in_locale`), not necessarily the
 /// requested locale when lookup fell back. It also selects the numeric date
 /// presets of `date`/`time`/`datetime` and the default currency of `currency`.
-/// `None` uses the generic one/other plural rules and behaves like `en` for
-/// those presets and the default currency.
+/// `None` uses the generic one/other cardinal fallback, behaves like `en` for
+/// ordinals and those presets, and selects the default `USD` currency.
 #[must_use]
 pub fn format_localized_text_for_locale(
     template: &str,
@@ -1214,11 +1146,12 @@ pub fn format_localized_text_for_locale(
 /// Replace `{name}` placeholders and bounded SmartFormat-style directives.
 ///
 /// This entry point keeps its original signature and uses the generic
-/// one/other plural rules (equivalent to English for integers). Use
-/// [`format_localized_text_for_locale`] to apply another language's CLDR
-/// cardinal rules. See the module documentation for the supported syntax.
-/// Substituted argument values are never rescanned, malformed placeholders
-/// stay literal, and missing arguments are not an error.
+/// one/other cardinal fallback and English ordinal rules (equivalent to
+/// English for integers). Use [`format_localized_text_for_locale`] to apply
+/// another language's CLDR cardinal and ordinal rules. See the module
+/// documentation for the supported syntax. Substituted argument values are
+/// never rescanned, malformed placeholders stay literal, and missing
+/// arguments are not an error.
 #[must_use]
 pub fn format_localized_text(template: &str, arguments: &BTreeMap<String, String>) -> String {
     format_localized_text_for_locale(template, arguments, None)
