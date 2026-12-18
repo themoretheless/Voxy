@@ -4,6 +4,7 @@ use voxy_gameplay::{
     CharacterPhysics, NavAgentElement, NavigationFollower, NavigationRefreshState,
     NavigationRuntime, NpcRoute, SupportQueryBudget,
 };
+use voxy_player::desktop::save::{NavigationFollowerCheckpoint, validate_navigation_followers};
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
 
 /// Query budget granted to each dynamic navigation refresh.
@@ -25,6 +26,13 @@ pub struct PlayNavigationDiagnostics {
     pub grid_count: usize,
     pub has_navmesh: bool,
     pub preserved_routes: usize,
+    /// Routes held byte-for-byte by `NavAgentElement::auto_repath == false`.
+    ///
+    /// A geometry change still changes the fingerprint and reports
+    /// `last_state = rebuilt`; this counter marks the subset of
+    /// `preserved_routes` whose route update was suppressed by the flag.
+    #[serde(default)]
+    pub frozen_routes: usize,
     pub recomputed_routes: usize,
     pub removed_routes: usize,
     pub unreachable_routes: usize,
@@ -73,11 +81,29 @@ impl PlayNavigationDiagnostics {
             ("Removed", self.removed_routes.to_string()),
             ("Unreach", self.unreachable_routes.to_string()),
         ];
+        if self.frozen_routes > 0 {
+            rows.push(("Frozen", self.frozen_routes.to_string()));
+        }
         if let Some(error) = &self.last_error {
             rows.push(("Error", truncate_error(error, 28)));
         }
         rows
     }
+}
+
+/// Progress snapshot of one staged `NavAgentElement` follower.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlayFollowerProgress {
+    /// Index of the next waypoint; equals the route length when complete.
+    pub cursor: usize,
+    /// Whether the follower reached the end of its current route.
+    pub route_completed: bool,
+    /// Planar length of the waypoint chain remaining from the cursor onward.
+    pub remaining_distance: f64,
+    /// Acceleration-ramped scalar speed state (m/s).
+    pub current_speed: f64,
+    /// Last accepted planar velocity (m/s), including avoidance/collision.
+    pub current_velocity: [f64; 2],
 }
 
 fn truncate_error(error: &str, max_chars: usize) -> String {
@@ -239,6 +265,83 @@ impl PlayNavigation {
         physics.abort_navigation_followers();
     }
 
+    /// Progress snapshot for the staged follower that owns `owner`.
+    #[must_use]
+    pub(crate) fn follower_progress(&self, owner: NodeId) -> Option<PlayFollowerProgress> {
+        let follower = self
+            .followers
+            .iter()
+            .find(|follower| follower.owner() == owner)?;
+        Some(PlayFollowerProgress {
+            cursor: follower.cursor(),
+            route_completed: follower.route_completed(),
+            remaining_distance: follower.remaining_route_distance(),
+            current_speed: follower.current_speed(),
+            current_velocity: follower.current_velocity(),
+        })
+    }
+
+    /// Captures per-follower cursor and acceleration state for checkpointing.
+    ///
+    /// Every staged follower must resolve to a durable identity; silently
+    /// dropping one would reintroduce the rest-from-zero restore gap.
+    pub(crate) fn checkpoint_followers(
+        &self,
+        identify: impl Fn(NodeId) -> Option<ObjectId>,
+    ) -> Result<Vec<NavigationFollowerCheckpoint>, Box<dyn std::error::Error>> {
+        let mut saved = Vec::with_capacity(self.followers.len());
+        for follower in &self.followers {
+            saved.push(NavigationFollowerCheckpoint {
+                owner: identify(follower.owner())
+                    .ok_or("missing staged follower owner identity")?,
+                cursor: follower.cursor(),
+                current_speed: follower.current_speed().to_bits(),
+                current_velocity: follower.current_velocity().map(f64::to_bits),
+            });
+        }
+        saved.sort_by(|a, b| a.owner.0.cmp(&b.owner.0));
+        validate_navigation_followers(&saved)?;
+        Ok(saved)
+    }
+
+    /// Restores checkpointed follower cursor/speed state after [`Self::adopt`].
+    ///
+    /// An empty list is the legacy encoding: position-inferred cursors and
+    /// zero acceleration state are kept. A non-empty list must cover every
+    /// active staged follower exactly once with an in-range cursor.
+    pub(crate) fn restore_followers(
+        &mut self,
+        saved: &[NavigationFollowerCheckpoint],
+        resolve: impl Fn(&ObjectId) -> Option<NodeId>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        validate_navigation_followers(saved)?;
+        if saved.is_empty() {
+            return Ok(());
+        }
+        if saved.len() != self.followers.len() {
+            return Err("saved navigation followers do not match active staged followers".into());
+        }
+        let mut seen = std::collections::HashSet::with_capacity(saved.len());
+        for entry in saved {
+            let owner =
+                resolve(&entry.owner).ok_or("saved navigation follower owner is missing")?;
+            if !seen.insert(owner) {
+                return Err("duplicate saved navigation follower owner".into());
+            }
+            let follower = self
+                .followers
+                .iter_mut()
+                .find(|follower| follower.owner() == owner)
+                .ok_or("saved navigation follower is not an active staged follower")?;
+            follower.restore_checkpoint_state(
+                entry.cursor,
+                f64::from_bits(entry.current_speed),
+                entry.current_velocity.map(f64::from_bits),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Returns diagnostics for the active Play navigation runtime.
     #[must_use]
     pub(crate) fn diagnostics(&self) -> Option<PlayNavigationDiagnostics> {
@@ -252,6 +355,7 @@ impl PlayNavigation {
             grid_count: status.grid_count,
             has_navmesh: status.has_navmesh,
             preserved_routes: status.preserved_routes,
+            frozen_routes: status.frozen_routes,
             recomputed_routes: status.recomputed_routes,
             removed_routes: status.removed_routes,
             unreachable_routes: status.unreachable_routes,
@@ -264,6 +368,8 @@ impl PlayNavigation {
     /// Minimal `NpcRoute` updates are applied to the Play scene and character
     /// physics is synchronized when routes changed. A rejected refresh keeps the
     /// previous routes and remains observable through [`Self::diagnostics`].
+    /// Active `NavAgentElement` owners with `auto_repath == false` keep their
+    /// route (and follower cursor/speed state) across obstacle-only rebuilds.
     pub(crate) fn refresh(
         &mut self,
         scene: &mut SceneGraph,
@@ -314,6 +420,7 @@ mod tests {
             grid_count: 1,
             has_navmesh: false,
             preserved_routes: 1,
+            frozen_routes: 0,
             recomputed_routes: 0,
             removed_routes: 0,
             unreachable_routes: 0,
@@ -334,6 +441,13 @@ mod tests {
         assert_eq!(json["refreshAttempts"], 9);
         let decoded: PlayNavigationDiagnostics = serde_json::from_value(json).unwrap();
         assert_eq!(decoded, rebuilt);
+
+        let mut frozen = rebuilt.clone();
+        frozen.frozen_routes = 1;
+        let rows = frozen.summary_rows();
+        assert_eq!(rows.len(), 8);
+        assert_eq!(rows[7], ("Frozen", "1".into()));
+        assert_eq!(serde_json::to_value(&frozen).unwrap()["frozenRoutes"], 1);
 
         let mut rejected = rebuilt.clone();
         rejected.last_state = Some(NavigationRefreshState::Unchanged);

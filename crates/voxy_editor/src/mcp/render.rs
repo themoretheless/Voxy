@@ -67,7 +67,7 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
         .with_annotations(ro.clone()),
         ToolDef::new(
             "editor_play_navigation",
-            "Read dynamic Play navigation diagnostics from a live voxy_editor window: revision, last refresh state, route counts, preserved/recomputed/removed/unreachable routes, refresh and rejection counters, and last error. Returns playing=false/available=false outside Play and errors when no fresh live window is connected.",
+            "Read dynamic Play navigation diagnostics from a live voxy_editor window: revision, last refresh state, route counts, preserved/frozen (NavAgent auto_repath=false)/recomputed/removed/unreachable routes, refresh and rejection counters, and last error. Returns playing=false/available=false outside Play and errors when no fresh live window is connected.",
             json!({
                 "type": "object",
                 "properties": { "live_dir": { "type": "string" } },
@@ -690,6 +690,7 @@ mod tests {
             grid_count: 1,
             has_navmesh: false,
             preserved_routes: 0,
+            frozen_routes: 0,
             recomputed_routes: 1,
             removed_routes: 0,
             unreachable_routes: 0,

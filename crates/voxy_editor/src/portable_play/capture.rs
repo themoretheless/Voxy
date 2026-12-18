@@ -119,6 +119,7 @@ impl App {
                 .as_ref()
                 .map(|p| p.checkpoint(graph, id))
                 .transpose()?,
+            navigation_followers: play.navigation.checkpoint_followers(id)?,
             physics_2d: play
                 .physics_2d
                 .as_ref()

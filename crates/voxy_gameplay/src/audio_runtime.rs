@@ -262,6 +262,12 @@ struct SourceVoice {
     /// voice is known, e.g. a restored stopped source); used for range
     /// preflight validation without re-resolving the clip.
     clip_frames: usize,
+    /// Absolute clip sample-frame target remembered while the source has no
+    /// live mixer voice (stopped, capacity-deferred, completed one-shot or
+    /// stale released voice). Applied to the next started voice instead of its
+    /// playable start, then cleared; `None` for legacy/no-pending states so
+    /// unchanged paths and checkpoint JSON stay untouched.
+    pending_seek: Option<u64>,
     /// Mixer-group chain product from the latest sync snapshot (`1.0` for
     /// legacy sources without a `mixer_group`; includes the selected snapshot's
     /// overrides). The effective linear source gain is `descriptor.gain *
@@ -771,20 +777,45 @@ impl SceneAudioRuntime {
                     }
                     _ => source.descriptor.pitch,
                 };
+                let mut pending_seek = self
+                    .sources
+                    .get(&source.owner)
+                    .and_then(|old| old.pending_seek);
                 if let Some(old) = self.sources.remove(&source.owner) {
                     self.stop_voice(old.voice)?;
                 }
                 let d = &source.descriptor;
                 let clip_frames = clip.frame_count();
                 let range = source.range.map(AudioRange::to_voice_range);
+                // A source that stays capacity-deferred while its clip or
+                // range is replaced keeps its pending seek, re-clamped to the
+                // new playable bounds. Admitted voices are clamped by the
+                // mixer seek below.
+                if !admitted
+                    && let Some(frame) = pending_seek
+                    && clip_frames > 0
+                {
+                    let (start, end) = range
+                        .and_then(|range| range.frame_bounds(self.rate, clip_frames).ok())
+                        .unwrap_or((0, clip_frames));
+                    let last = end.saturating_sub(1).max(start) as u64;
+                    pending_seek = Some(frame.clamp(start as u64, last));
+                }
                 let voice = if admitted {
-                    Some(self.mixer.play_with_range(
+                    let voice = self.mixer.play_with_range(
                         clip,
                         routed_bus,
                         target_gain,
                         d.looping,
                         range,
-                    )?)
+                    )?;
+                    // A pending seek recorded while this source had no voice
+                    // (deferred, stopped or completed, possibly checkpointed)
+                    // starts the new voice at the remembered sample cursor.
+                    if let Some(frame) = pending_seek.take() {
+                        self.mixer.seek_frame(voice, frame)?;
+                    }
+                    Some(voice)
                 } else {
                     None
                 };
@@ -808,6 +839,7 @@ impl SceneAudioRuntime {
                         velocity: [0.0; 3],
                         range,
                         clip_frames,
+                        pending_seek,
                         mixer_gain: source.mixer_gain,
                         output_bus: source.output_bus,
                         voice_gain_target: target_gain,
@@ -1669,7 +1701,7 @@ mod tests {
             .unwrap();
         let seconds = 2.0 / 48000.0;
         assert!(runtime.seek_source(owner, seconds).unwrap());
-        assert!((runtime.source_time(owner).unwrap() - seconds as f32).abs() < 1e-6);
+        assert!((runtime.source_time(owner).unwrap() - seconds).abs() < 1e-6);
         let mut output = [[0.0; 2]; 1];
         runtime.render(&mut output);
         assert!((output[0][0] - 0.3).abs() < 1e-6);
@@ -1774,7 +1806,7 @@ mod tests {
         runtime.render(&mut [[0.0; 2]; 480]);
         let approaching_time = runtime.source_time(owner).unwrap();
         let advanced = approaching_time - initial_time;
-        let expected = 480.0 * approaching / 48_000.0;
+        let expected = 480.0 * f64::from(approaching) / 48_000.0;
         assert!(
             (advanced - expected).abs() < 1e-4,
             "{advanced} vs {expected}"
@@ -1798,7 +1830,7 @@ mod tests {
         runtime.render(&mut [[0.0; 2]; 480]);
         let receding_time = runtime.source_time(owner).unwrap();
         let advanced = receding_time - approaching_time;
-        let expected = 480.0 * receding / 48_000.0;
+        let expected = 480.0 * f64::from(receding) / 48_000.0;
         assert!(
             (advanced - expected).abs() < 1e-4,
             "{advanced} vs {expected}"
@@ -1969,7 +2001,7 @@ mod tests {
         assert_eq!(runtime.source_pitch(owner), Some(expected_effective));
         runtime.render(&mut [[0.0; 2]; 480]);
         let advanced = runtime.source_time(owner).unwrap() - before;
-        let expected = 480.0 * expected_effective / 48_000.0;
+        let expected = 480.0 * f64::from(expected_effective) / 48_000.0;
         assert!(
             (advanced - expected).abs() < 1e-4,
             "{advanced} vs {expected}"
@@ -5473,6 +5505,7 @@ mod tests {
             .collect();
         let clip = Clip::new(rate, frames.clone()).unwrap();
         let rate_seconds = 1.0 / rate as f32;
+        let rate_seconds64 = f64::from(rate_seconds);
         let range = |start: f32, end: f32| AudioRange {
             start_seconds: start * rate_seconds,
             end_seconds: end * rate_seconds,
@@ -5504,7 +5537,7 @@ mod tests {
         let (start, end) = runtime.source_playback_range(owner).unwrap();
         assert!((start - 2.0 * rate_seconds).abs() < 1e-9);
         assert!((end - 5.0 * rate_seconds).abs() < 1e-9);
-        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds64).abs() < 1e-9);
         // Non-looping ranged source plays only frames 2..5 and then releases.
         let mut out = vec![[0.0; 2]; 6];
         runtime.render(&mut out);
@@ -5549,11 +5582,15 @@ mod tests {
         let mut paused = [[1.0; 2]; 2];
         loop_runtime.render(&mut paused);
         assert_eq!(paused, [[0.0; 2]; 2]);
-        assert!((loop_runtime.source_time(loop_owner).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        assert!(
+            (loop_runtime.source_time(loop_owner).unwrap() - 2.0 * rate_seconds64).abs() < 1e-9
+        );
         assert!(loop_runtime.set_source_paused(loop_owner, false).unwrap());
         loop_runtime.render(&mut one);
         assert_eq!(one[0], frames[2]);
-        assert!((loop_runtime.source_time(loop_owner).unwrap() - 3.0 * rate_seconds).abs() < 1e-9);
+        assert!(
+            (loop_runtime.source_time(loop_owner).unwrap() - 3.0 * rate_seconds64).abs() < 1e-9
+        );
         // Range change relocates an out-of-range cursor to the new range start.
         loop_scene
             .insert_component(loop_owner, range(5.0, 8.0))
@@ -5563,11 +5600,15 @@ mod tests {
                 Ok(clip.clone())
             })
             .unwrap();
-        assert!((loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds).abs() < 1e-9);
+        assert!(
+            (loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds64).abs() < 1e-9
+        );
         let mut changed = vec![[0.0; 2]; 3];
         loop_runtime.render(&mut changed);
         assert_eq!(&changed[..], &[frames[5], frames[6], frames[7]]);
-        assert!((loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds).abs() < 1e-9);
+        assert!(
+            (loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds64).abs() < 1e-9
+        );
         // Range change containing the cursor preserves the cursor without restart.
         loop_scene
             .insert_component(loop_owner, range(2.0, 9.0))
@@ -5577,7 +5618,9 @@ mod tests {
                 Ok(clip.clone())
             })
             .unwrap();
-        assert!((loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds).abs() < 1e-9);
+        assert!(
+            (loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds64).abs() < 1e-9
+        );
         loop_runtime.render(&mut one);
         assert_eq!(one[0], frames[5]);
         // Invalid snapshot range descriptors/out-of-clip ranges fail preflight
@@ -5616,6 +5659,7 @@ mod tests {
         let rate = 48_000_u32;
         let clip = Clip::new(rate, vec![[0.25, 0.25]; 8]).unwrap();
         let rate_seconds = 1.0 / rate as f32;
+        let rate_seconds64 = f64::from(rate_seconds);
         let mut scene = SceneGraph::new(3);
         let listener = scene.spawn(None, Transform::default()).unwrap();
         scene
@@ -5672,12 +5716,12 @@ mod tests {
                 Ok(clip.clone())
             })
             .unwrap();
-        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds64).abs() < 1e-9);
         let mut out = vec![[0.0; 2]; 7];
         runtime.render(&mut out);
         assert!(out.iter().flatten().any(|sample| sample.abs() > 1e-6));
         let time = runtime.source_time(owner).unwrap();
-        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        assert!(time >= 2.0 * rate_seconds64 && time < 5.0 * rate_seconds64);
         // Move the source to exercise Doppler + spatial/cone recompute; the
         // range stays active and the cursor keeps wrapping inside it.
         scene
@@ -5700,21 +5744,21 @@ mod tests {
         assert!(runtime.source_pitch(owner).is_some());
         runtime.render(&mut out);
         let time = runtime.source_time(owner).unwrap();
-        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        assert!(time >= 2.0 * rate_seconds64 && time < 5.0 * rate_seconds64);
         assert!(runtime.set_source_pitch(owner, 2.0).unwrap());
         runtime.render(&mut out);
         let time = runtime.source_time(owner).unwrap();
-        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        assert!(time >= 2.0 * rate_seconds64 && time < 5.0 * rate_seconds64);
         // Seeking is absolute clip time and clamps into the active range.
         assert!(runtime.seek_source(owner, 0.0).unwrap());
-        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds64).abs() < 1e-9);
         assert!(runtime.seek_source(owner, 1.0).unwrap());
         let time = runtime.source_time(owner).unwrap();
-        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        assert!(time >= 2.0 * rate_seconds64 && time < 5.0 * rate_seconds64);
         assert!(runtime.set_source_spatial(owner, false).unwrap());
         runtime.render(&mut out);
         let time = runtime.source_time(owner).unwrap();
-        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        assert!(time >= 2.0 * rate_seconds64 && time < 5.0 * rate_seconds64);
     }
 
     #[test]
@@ -7398,6 +7442,430 @@ mod tests {
         assert_eq!(runtime.voice_capacity(), 1);
         assert!(runtime.source_has_voice(owners[0]));
         assert_eq!(runtime.deferred_sources(), vec![owners[1]]);
+    }
+
+    fn seek_time_source(looping: bool) -> AudioSource {
+        AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping,
+            spatial: false,
+            near: 1.0,
+            far: 5.0,
+            reverb_send: 1.0,
+            ..Default::default()
+        }
+    }
+
+    fn seek_time_fixture(
+        looping: bool,
+        frames: usize,
+    ) -> (SceneGraph, NodeId, Vec<[f32; 2]>, Clip) {
+        let samples: Vec<[f32; 2]> = (0..frames)
+            .map(|index| {
+                let value = (index + 1) as f32 * 0.1;
+                [value, -value]
+            })
+            .collect();
+        let clip = Clip::new(48_000, samples.clone()).unwrap();
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(owner, seek_time_source(looping))
+            .unwrap();
+        (scene, owner, samples, clip)
+    }
+
+    #[test]
+    fn source_time_samples_seek_units_advance_wrap_and_keep_voice() {
+        let rate = 48_000_u32;
+        let (scene, owner, samples, clip) = seek_time_fixture(true, 4);
+        let mut runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let voice = runtime.source_voice_id(owner).unwrap();
+        assert_eq!(runtime.sample_rate(), rate);
+        assert_eq!(runtime.source_time(owner), Some(0.0));
+        assert_eq!(runtime.source_time_samples(owner), Some(0));
+        assert_eq!(runtime.source_clip_frames(owner), Some(4));
+        assert_eq!(runtime.source_pending_seek_samples(owner), None);
+
+        assert!(
+            runtime
+                .set_source_time(owner, 2.0 / f64::from(rate))
+                .unwrap()
+        );
+        assert_eq!(runtime.source_time_samples(owner), Some(2));
+        assert_eq!(runtime.source_time(owner), Some(2.0 / f64::from(rate)));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        assert_eq!(runtime.source_pending_seek_samples(owner), None);
+        let mut out = [[0.0; 2]; 2];
+        runtime.render(&mut out);
+        assert_eq!(out, [samples[2], samples[3]]);
+        assert_eq!(runtime.source_time_samples(owner), Some(0));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        runtime.render(&mut [[0.0; 2]; 1]);
+        assert_eq!(runtime.source_time_samples(owner), Some(1));
+        assert_eq!(runtime.source_time(owner), Some(1.0 / f64::from(rate)));
+
+        assert!(runtime.set_source_time_samples(owner, 3).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(3));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        let mut last = [[0.0; 2]; 1];
+        runtime.render(&mut last);
+        assert_eq!(last[0], samples[3]);
+        assert_eq!(runtime.source_time_samples(owner), Some(0));
+        // A target beyond the end clamps to the last playable frame (no modulo
+        // wrap on the seek itself); the next frame advance wraps for a loop.
+        assert!(runtime.set_source_time(owner, 100.0).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(3));
+        assert_eq!(runtime.source_time(owner), Some(3.0 / f64::from(rate)));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        runtime.render(&mut last);
+        assert_eq!(last[0], samples[3]);
+        assert_eq!(runtime.source_time_samples(owner), Some(0));
+        assert!(runtime.set_source_time_samples(owner, u64::MAX).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(3));
+        // Invalid times are rejected before changing the cursor.
+        for bad in [-0.001, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(runtime.set_source_time(owner, bad).is_err());
+        }
+        assert_eq!(runtime.source_time_samples(owner), Some(3));
+        // Unknown owners keep no state and return false/None.
+        let mut other = SceneGraph::new(2);
+        let stranger = other.spawn(None, Transform::default()).unwrap();
+        assert_eq!(runtime.source_time(stranger), None);
+        assert_eq!(runtime.source_time_samples(stranger), None);
+        assert_eq!(runtime.source_pending_seek_samples(stranger), None);
+        assert!(matches!(runtime.set_source_time(stranger, 0.5), Ok(false)));
+        assert!(matches!(
+            runtime.set_source_time_samples(stranger, 1),
+            Ok(false)
+        ));
+        assert_eq!(runtime.source_time_samples(owner), Some(3));
+    }
+
+    #[test]
+    fn source_time_seconds_round_trips_to_the_same_sample_frame() {
+        let rate = 48_000_u32;
+        let samples: Vec<[f32; 2]> = (0..128)
+            .map(|index| {
+                let value = (index % 7) as f32 * 0.1;
+                [value, -value]
+            })
+            .collect();
+        let clip = Clip::new(rate, samples).unwrap();
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(owner, seek_time_source(true))
+            .unwrap();
+        let mut runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        // These frames expose f64 `frame / rate * rate` values a hair below the
+        // original frame; nearest-frame rounding keeps the round trip exact.
+        for frame in [0_u64, 1, 15, 27, 49, 54, 61, 98, 127] {
+            assert!(runtime.set_source_time_samples(owner, frame).unwrap());
+            let seconds = runtime.source_time(owner).unwrap();
+            assert_eq!(seconds, frame as f64 / f64::from(rate));
+            assert!(runtime.set_source_time(owner, seconds).unwrap());
+            assert_eq!(
+                runtime.source_time_samples(owner),
+                Some(frame),
+                "seconds round trip for frame {frame}"
+            );
+        }
+        // Fractional targets round to the nearest frame (half away from zero).
+        for (half_frames, frame) in [(0.5, 1_u64), (1.5, 2), (0.499, 0)] {
+            assert!(
+                runtime
+                    .set_source_time(owner, half_frames / f64::from(rate))
+                    .unwrap()
+            );
+            assert_eq!(runtime.source_time_samples(owner), Some(frame));
+        }
+    }
+
+    #[test]
+    fn source_seek_while_paused_and_non_looping_end_clamps_to_last_frame() {
+        let rate = 48_000_u32;
+        let (scene, owner, samples, clip) = seek_time_fixture(false, 4);
+        let mut runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let voice = runtime.source_voice_id(owner).unwrap();
+        assert!(runtime.set_source_paused(owner, true).unwrap());
+        assert!(runtime.set_source_time_samples(owner, 2).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(2));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        let mut paused = [[1.0; 2]; 2];
+        runtime.render(&mut paused);
+        assert_eq!(paused, [[0.0; 2]; 2]);
+        assert_eq!(runtime.source_time_samples(owner), Some(2));
+        assert!(runtime.set_source_paused(owner, false).unwrap());
+        let mut out = [[0.0; 2]; 2];
+        runtime.render(&mut out);
+        assert_eq!(out, [samples[2], samples[3]]);
+        assert_eq!(
+            runtime.source_time_samples(owner),
+            None,
+            "one-shot released after the last frame"
+        );
+        assert_eq!(runtime.source_voice_id(owner), None);
+        assert_eq!(runtime.source_time(owner), None);
+
+        // A non-looping target past the end clamps to the last playable frame
+        // and the voice releases after playing it.
+        let (scene, owner, samples, clip) = seek_time_fixture(false, 4);
+        let mut runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let voice = runtime.source_voice_id(owner).unwrap();
+        assert!(runtime.set_source_time(owner, 10.0).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(3));
+        assert_eq!(runtime.source_voice_id(owner), Some(voice));
+        let mut out = [[0.0; 2]; 1];
+        runtime.render(&mut out);
+        assert_eq!(out[0], samples[3]);
+        assert_eq!(runtime.source_time_samples(owner), None);
+        assert_eq!(runtime.source_voice_id(owner), None);
+    }
+
+    #[test]
+    fn source_pending_seek_applies_on_deferred_and_stopped_start_and_stop_clears_it() {
+        let rate = 48_000_u32;
+        let samples: Vec<[f32; 2]> = (0..8)
+            .map(|index| {
+                let value = (index + 1) as f32 * 0.1;
+                [value, -value]
+            })
+            .collect();
+        let clip = Clip::new(rate, samples.clone()).unwrap();
+        let mut scene = SceneGraph::new(2);
+        let high = scene.spawn(None, Transform::default()).unwrap();
+        let low = scene.spawn(None, Transform::default()).unwrap();
+        let source = |priority: u16| AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 5.0,
+            reverb_send: 1.0,
+            priority,
+            ..Default::default()
+        };
+        scene.insert_component(high, source(10)).unwrap();
+        scene.insert_component(low, source(20)).unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        let mut runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(runtime.is_source_playing(high));
+        assert!(!runtime.is_source_playing(low));
+        assert_eq!(runtime.deferred_sources(), vec![low]);
+        assert_eq!(runtime.source_time(low), None);
+
+        // A pending seek on a capacity-deferred source is readable immediately
+        // and is applied when a later resync admits it into the freed seat.
+        assert!(runtime.set_source_time_samples(low, 5).unwrap());
+        assert_eq!(runtime.source_time_samples(low), Some(5));
+        assert_eq!(runtime.source_time(low), Some(5.0 / f64::from(rate)));
+        assert_eq!(runtime.source_pending_seek_samples(low), Some(5));
+        assert_eq!(runtime.source_time_samples(high), Some(0));
+
+        assert!(runtime.stop_source(high).unwrap());
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(runtime.is_source_playing(low));
+        assert!(runtime.deferred_sources().is_empty());
+        assert_eq!(runtime.source_time_samples(low), Some(5));
+        assert_eq!(runtime.source_pending_seek_samples(low), None);
+        let mut out = [[0.0; 2]; 1];
+        runtime.render(&mut out);
+        assert_eq!(out[0], samples[5]);
+        assert_eq!(runtime.source_time_samples(low), Some(6));
+        // Drop the stopped higher-priority source from the scene so later
+        // revision restarts cannot re-admit it ahead of `low`.
+        scene.remove_subtree(high).unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+
+        // A stopped source waits for the next playback start (a new publication
+        // revision here) and then begins at the pending target.
+        assert!(runtime.stop_source(low).unwrap());
+        assert_eq!(runtime.source_time(low), None);
+        assert!(runtime.set_source_time(low, 2.0 / f64::from(rate)).unwrap());
+        assert_eq!(runtime.source_time_samples(low), Some(2));
+        assert_eq!(runtime.source_pending_seek_samples(low), Some(2));
+        let mut silent = [[1.0; 2]; 1];
+        runtime.render(&mut silent);
+        assert_eq!(silent, [[0.0; 2]]);
+        assert_eq!(runtime.source_time_samples(low), Some(2));
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(2), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_time_samples(low), Some(2));
+        assert_eq!(runtime.source_pending_seek_samples(low), None);
+        runtime.render(&mut out);
+        assert_eq!(out[0], samples[2]);
+        assert_eq!(runtime.source_time_samples(low), Some(3));
+
+        // An explicit stop discards a pending seek: the next start begins at
+        // the playable start rather than the discarded target.
+        assert!(runtime.stop_source(low).unwrap());
+        assert!(runtime.set_source_time_samples(low, 4).unwrap());
+        assert_eq!(runtime.source_pending_seek_samples(low), Some(4));
+        assert!(runtime.stop_source(low).unwrap());
+        assert_eq!(runtime.source_pending_seek_samples(low), None);
+        assert_eq!(runtime.source_time(low), None);
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(3), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_time_samples(low), Some(0));
+        runtime.render(&mut out);
+        assert_eq!(out[0], samples[0]);
+    }
+
+    #[test]
+    fn source_time_samples_seek_clamps_to_active_range_for_live_and_pending() {
+        let rate = 48_000_u32;
+        let (mut scene, owner, samples, clip) = seek_time_fixture(true, 8);
+        scene
+            .insert_component(
+                owner,
+                AudioRange {
+                    start_seconds: 2.0 / rate as f32,
+                    end_seconds: 5.0 / rate as f32,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let mut runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_time_samples(owner), Some(2));
+        // Live seeks clamp into the range in absolute clip frames.
+        assert!(runtime.set_source_time_samples(owner, 0).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(2));
+        assert!(runtime.set_source_time_samples(owner, 99).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(4));
+        assert_eq!(runtime.source_time(owner), Some(4.0 / f64::from(rate)));
+        let mut out = [[0.0; 2]; 2];
+        runtime.render(&mut out);
+        assert_eq!(out, [samples[4], samples[2]]);
+        // Pending seeks are normalised through the range immediately and the
+        // started voice keeps the same clamped target.
+        assert!(runtime.stop_source(owner).unwrap());
+        assert!(runtime.set_source_time_samples(owner, 1).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(2));
+        assert_eq!(runtime.source_pending_seek_samples(owner), Some(2));
+        assert!(runtime.set_source_time_samples(owner, 7).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(4));
+        assert!(runtime.set_source_time(owner, 10.0).unwrap());
+        assert_eq!(runtime.source_time_samples(owner), Some(4));
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(2), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_time_samples(owner), Some(4));
+        runtime.render(&mut out);
+        assert_eq!(out, [samples[4], samples[2]]);
+    }
+
+    #[test]
+    fn source_seek_resets_authored_filter_history_and_readbacks_are_pure() {
+        use crate::audio_scene::AudioLowPassFilter;
+        let rate = 48_000_u32;
+        let samples: Vec<[f32; 2]> = (0..64)
+            .map(|index| {
+                let value = (index as f32 * 0.5).sin() * 0.8;
+                [value, -value]
+            })
+            .collect();
+        let clip = Clip::new(rate, samples).unwrap();
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: false,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioLowPassFilter {
+                    cutoff_hz: 400.0,
+                    resonance: 1.0,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+
+        // A seek resets the authored low-pass history: a primed, seeked voice
+        // renders the same bits as a fresh voice seeked before any render.
+        let mut primed = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        primed.synchronize(&snapshot, |_| Ok(clip.clone())).unwrap();
+        primed.render(&mut [[0.0; 2]; 16]);
+        assert!(primed.set_source_time_samples(owner, 0).unwrap());
+        let mut primed_out = vec![[0.0; 2]; 8];
+        primed.render(&mut primed_out);
+        let mut fresh = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        fresh.synchronize(&snapshot, |_| Ok(clip.clone())).unwrap();
+        assert!(fresh.set_source_time_samples(owner, 0).unwrap());
+        let mut fresh_out = vec![[0.0; 2]; 8];
+        fresh.render(&mut fresh_out);
+        assert_eq!(sample_bits(&primed_out), sample_bits(&fresh_out));
+
+        // Read-only introspection and time getters never alter legacy output.
+        let mut control = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        control
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        let mut probed = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        probed.synchronize(&snapshot, |_| Ok(clip.clone())).unwrap();
+        for _ in 0..6 {
+            assert_eq!(probed.sample_rate(), rate);
+            assert_eq!(probed.source_clip_frames(owner), Some(64));
+            assert_eq!(probed.source_pending_seek_samples(owner), None);
+            assert!(probed.source_time(owner).is_some());
+            assert!(probed.source_time_samples(owner).is_some());
+            let mut a = [[0.0; 2]; 4];
+            let mut b = [[0.0; 2]; 4];
+            control.render(&mut a);
+            probed.render(&mut b);
+            assert_eq!(sample_bits(&a), sample_bits(&b));
+        }
     }
 }
 

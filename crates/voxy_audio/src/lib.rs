@@ -669,34 +669,58 @@ impl Mixer {
     /// settings are preserved.
     ///
     /// Seeks are always relative to the absolute clip start, never the range
-    /// start. For a voice with a playable sub-range `[start, end)`, a target
-    /// before the range clamps to the range start frame and a target at/after the
-    /// range end clamps to the last frame of the range (`end - 1`) for both
-    /// looping and non-looping voices; the returned time is the actual clamped
-    /// frame time.
+    /// start. Seconds convert to a frame by truncation at the mixer rate. For a
+    /// voice with a playable sub-range `[start, end)`, a target before the range
+    /// clamps to the range start frame and a target at/after the range end
+    /// clamps to the last frame of the range (`end - 1`) for both looping and
+    /// non-looping voices; the returned time is the actual clamped frame time.
+    /// Use [`Self::seek_frame`] for exact sample-frame targets without the
+    /// seconds round trip.
     /// # Errors
     /// Rejects nonfinite/negative times or foreign, stopped voices.
     pub fn seek_seconds(&mut self, id: VoiceId, seconds: f64) -> Result<f32, AudioError> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err(AudioError::InvalidFormat);
         }
+        let frame = (seconds * f64::from(self.rate)) as u64;
+        let actual = self.seek_frame(id, frame)?;
+        Ok((actual as f64 / f64::from(self.rate)) as f32)
+    }
+    /// Moves a voice cursor to an absolute clip sample-frame index. A frame is
+    /// one PCM sample position at the clip's sample rate (the same unit as
+    /// Unity's `AudioSource.timeSamples` / `AudioClip.samples`): stereo frames
+    /// count once, not twice.
+    ///
+    /// The target clamps into the playable bounds: a ranged voice maps into
+    /// `[range.start, range.end - 1]`, an unrestricted voice into
+    /// `[0, clip frames - 1]`. Targets at/past the end therefore seek to the
+    /// last playable frame for both looping and one-shot voices; a looping
+    /// voice wraps to its playable start on the next frame advance. The
+    /// returned value is the actual clamped frame.
+    ///
+    /// Like [`Self::seek_seconds`], a seek is a discontinuity: filter and
+    /// delay histories are reset and any pending drain tail is cancelled while
+    /// settings are preserved. The voice identity does not change.
+    /// # Errors
+    /// Rejects foreign, stopped or finished voices.
+    pub fn seek_frame(&mut self, id: VoiceId, frame: u64) -> Result<u64, AudioError> {
         let voice = self
             .voices
             .iter_mut()
             .flatten()
             .find(|v| v.id == id)
             .ok_or(AudioError::InvalidVoice)?;
-        let mut frame = ((seconds * f64::from(voice.clip.rate)) as usize)
-            .min(voice.clip.frames.len().saturating_sub(1));
-        if let Some(range) = voice.range {
-            frame = frame.clamp(range.start, range.end.saturating_sub(1));
-        }
+        let (play_start, play_end) = voice.play_bounds();
+        let last = play_end.saturating_sub(1).max(play_start);
+        let frame = usize::try_from(frame)
+            .unwrap_or(usize::MAX)
+            .clamp(play_start, last);
         voice.cursor = frame;
         voice.fraction = 0.0;
         // A seek is a discontinuity; discard filter and ITD delay history instead
         // of ringing into the new position, and cancel any pending drain tail.
         reset_voice_filters(voice);
-        Ok((frame as f64 / f64::from(voice.clip.rate)) as f32)
+        Ok(frame as u64)
     }
 
     /// Current cursor position of a playing voice in absolute clip seconds.
@@ -710,6 +734,22 @@ impl Mixer {
             .flatten()
             .find(|v| v.id == id)
             .map(|v| v.cursor as f32 / v.clip.rate as f32)
+    }
+
+    /// Current absolute clip sample-frame index of a playing voice, or `None`
+    /// for an unknown/stopped/finished voice. Frames count once per stereo
+    /// sample position at the clip rate. While a one-shot drains its filter/ITD
+    /// tail after the last playable frame this reports the playable end
+    /// (`clip frames` for an unrestricted voice, `range.end` for a ranged one),
+    /// matching [`Self::voice_time`]. Returned as `u64` for exact round trips
+    /// with [`Self::seek_frame`].
+    #[must_use]
+    pub fn voice_cursor(&self, id: VoiceId) -> Option<u64> {
+        self.voices
+            .iter()
+            .flatten()
+            .find(|v| v.id == id)
+            .map(|v| v.cursor as u64)
     }
 
     /// Effective playable range of a playing voice in absolute clip seconds, or
@@ -4286,6 +4326,91 @@ mod tests {
         assert_eq!(
             mixer.set_voice_range(updated, Some(range(2.0, 4.0))),
             Err(AudioError::InvalidVoice)
+        );
+    }
+    #[test]
+    fn seek_frame_reads_cursor_clamps_and_resets_filter_history() {
+        let rate = 48_000_u32;
+        let frames: Vec<[f32; 2]> = (0..6)
+            .map(|i| {
+                let value = (i + 1) as f32 * 0.1;
+                [value, -value]
+            })
+            .collect();
+        let source = Clip::new(rate, frames.clone()).unwrap();
+        let mut loop_mixer = Mixer::new(rate, 1, 1).unwrap();
+        let mut shot_mixer = Mixer::new(rate, 1, 1).unwrap();
+        let looping = loop_mixer.play(source.clone(), 0, 1.0, true).unwrap();
+        let one_shot = shot_mixer.play(source.clone(), 0, 1.0, false).unwrap();
+        assert_eq!(loop_mixer.voice_cursor(looping), Some(0));
+        assert_eq!(shot_mixer.voice_cursor(one_shot), Some(0));
+        // An exact frame seek round trips without changing either voice id.
+        assert_eq!(loop_mixer.seek_frame(looping, 3), Ok(3));
+        assert_eq!(loop_mixer.voice_cursor(looping), Some(3));
+        assert_eq!(shot_mixer.voice_cursor(one_shot), Some(0));
+        // Targets past the playable end clamp to the last frame for both
+        // looping and one-shot voices (no modulo wrap on the seek itself).
+        assert_eq!(loop_mixer.seek_frame(looping, 10_000), Ok(5));
+        assert_eq!(shot_mixer.seek_frame(one_shot, 10_000), Ok(5));
+        assert_eq!(loop_mixer.seek_frame(looping, u64::MAX), Ok(5));
+        let mut loop_out = [[0.0; 2]; 2];
+        loop_mixer.render(&mut loop_out);
+        assert_eq!(loop_out[0], frames[5]);
+        assert_eq!(
+            loop_out[1], frames[0],
+            "a looping voice wraps after its last frame"
+        );
+        let mut shot_out = [[0.0; 2]; 1];
+        shot_mixer.render(&mut shot_out);
+        assert_eq!(shot_out[0], frames[5]);
+        assert_eq!(
+            shot_mixer.voice_cursor(one_shot),
+            None,
+            "a one-shot releases after the clamped last frame"
+        );
+        // Ranged voices seek in absolute clip frames and clamp into the range.
+        let range = VoiceRange {
+            start_seconds: 1.0 / rate as f32,
+            end_seconds: 5.0 / rate as f32,
+        };
+        let ranged = shot_mixer
+            .play_with_range(source.clone(), 0, 1.0, false, Some(range))
+            .unwrap();
+        assert_eq!(shot_mixer.seek_frame(ranged, 0), Ok(1));
+        assert_eq!(shot_mixer.voice_cursor(ranged), Some(1));
+        assert_eq!(shot_mixer.seek_frame(ranged, 99), Ok(4));
+        assert_eq!(shot_mixer.voice_cursor(ranged), Some(4));
+        assert_eq!(
+            shot_mixer.seek_seconds(ranged, 3.0 / f64::from(rate)),
+            Ok(3.0 / rate as f32)
+        );
+        assert_eq!(shot_mixer.voice_cursor(ranged), Some(3));
+        assert_eq!(shot_mixer.voice_cursor(one_shot), None);
+        assert_eq!(shot_mixer.seek_frame(ranged, 1), Ok(1));
+        shot_mixer.stop(ranged).unwrap();
+        assert_eq!(shot_mixer.voice_cursor(ranged), None);
+        assert_eq!(
+            shot_mixer.seek_frame(ranged, 1),
+            Err(AudioError::InvalidVoice)
+        );
+        // A seek is a discontinuity: primed low-pass memory is discarded so
+        // the next frame matches a fresh voice that starts at the seek target.
+        let tone = Clip::new(rate, vec![[1.0; 2]; 8]).unwrap();
+        let mut primed = Mixer::new(rate, 1, 1).unwrap();
+        let primed_id = primed.play(tone.clone(), 0, 1.0, true).unwrap();
+        primed.set_voice_lowpass(primed_id, Some(1_000.0)).unwrap();
+        primed.render(&mut [[0.0; 2]; 2]);
+        primed.seek_frame(primed_id, 0).unwrap();
+        let mut after_seek = [[0.0; 2]; 1];
+        primed.render(&mut after_seek);
+        let mut fresh = Mixer::new(rate, 1, 1).unwrap();
+        let fresh_id = fresh.play(tone, 0, 1.0, true).unwrap();
+        fresh.set_voice_lowpass(fresh_id, Some(1_000.0)).unwrap();
+        let mut fresh_out = [[0.0; 2]; 1];
+        fresh.render(&mut fresh_out);
+        assert_eq!(
+            after_seek.map(|[left, right]| [left.to_bits(), right.to_bits()]),
+            fresh_out.map(|[left, right]| [left.to_bits(), right.to_bits()])
         );
     }
     #[test]

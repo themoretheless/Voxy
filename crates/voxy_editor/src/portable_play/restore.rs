@@ -10,7 +10,7 @@ use voxy_gameplay::{
     SceneLiquidCheckpoint, SceneVideoRuntime, SceneVideoRuntimeCheckpoint, TriggerTracker,
     validate_game_descriptors, validate_game_descriptors_with_liquid_runtime,
 };
-use voxy_player::desktop::DesktopKeys;
+use voxy_player::desktop::{DesktopKeys, save::NavigationFollowerCheckpoint};
 use voxy_scene::ObjectId;
 
 fn restore_audio(
@@ -137,6 +137,19 @@ impl App {
         Ok(instances)
     }
 
+    fn restore_portable_followers(&mut self, saved: &[NavigationFollowerCheckpoint]) -> Result<()> {
+        let object_ids = &self.object_ids;
+        let instances = &self.instances;
+        let resolve = |id: &ObjectId| {
+            object_ids
+                .iter()
+                .zip(instances)
+                .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+        };
+        self.play.navigation.restore_followers(saved, resolve)?;
+        Ok(())
+    }
+
     pub(super) fn install_portable(&mut self, slot: Slot, transfer: &mut Transfer) -> Result<()> {
         let (mut loaded, simulation) = slot.scene.prepare(
             &self.authoring.authoring_project.registry,
@@ -227,6 +240,7 @@ impl App {
         self.scene = loaded.graph;
         self.play.navigation.reset();
         self.adopt_play_navigation()?;
+        self.restore_portable_followers(&slot.navigation_followers)?;
         Ok(())
     }
 

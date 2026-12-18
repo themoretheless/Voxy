@@ -99,6 +99,9 @@ fn capture(runtime: &StandaloneRuntime) -> Result<Slot> {
             .as_ref()
             .map(|p| p.checkpoint(graph, id))
             .transpose()?,
+        // Native standalone follows legacy `NpcRoute` steering; staged
+        // NavAgent follower state is produced only by editor Play.
+        navigation_followers: Vec::new(),
         physics_2d: Some(runtime.physics_2d.checkpoint(id)?),
         animation_2d: Some(runtime.animation_2d.checkpoint(id, LIMIT)?),
         video,

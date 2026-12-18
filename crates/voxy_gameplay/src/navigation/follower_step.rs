@@ -122,7 +122,11 @@ impl CharacterPhysics {
     }
 
     /// Commits follower cursors and accepted acceleration state after a
-    /// successful fixed step that consumed the staged navigation motions.
+    /// successful fixed step that consumed the staged navigation motions. For
+    /// `NavAgentElement` owners the committed cursor is also written to the
+    /// controller's accepted route cursor, so
+    /// [`CharacterPhysics::npc_route_completed`] reports staged follower
+    /// completion; a route change invalidates that cursor by signature.
     ///
     /// # Errors
     /// Rejects a missing, aborted or not-yet-consumed staged tick.
@@ -368,7 +372,7 @@ fn plan_follower_tick(
 
 /// Commits cursors and accepted per-agent state after the tick succeeded.
 fn commit_follower_tick(
-    physics: &CharacterPhysics,
+    physics: &mut CharacterPhysics,
     dt: f64,
     followers: &mut [NavigationFollower],
     tick: NavigationFollowerTick,
@@ -401,5 +405,15 @@ fn commit_follower_tick(
         };
         follower.next = next;
         follower.agent = state;
+        if tick.agents[index].is_some()
+            && let Some(runtime) = physics.states.get_mut(&follower.owner)
+        {
+            // The signature guard keeps the legacy completion check safe when
+            // the route changes before the next committed follower tick.
+            runtime.navigation = Some(super::RouteCursor {
+                signature: follower.signature,
+                next,
+            });
+        }
     }
 }

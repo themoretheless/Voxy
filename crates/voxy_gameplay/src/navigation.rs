@@ -13,6 +13,7 @@ mod agent;
 mod area;
 mod bounds;
 mod dynamic;
+mod follower_state;
 pub(crate) mod follower_step;
 mod group;
 mod navmesh;
@@ -1070,8 +1071,18 @@ impl TryFrom<NpcRouteWire> for NpcRoute {
     }
 }
 
+fn waypoint_signature(values: impl IntoIterator<Item = f64>) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    for value in values {
+        hash.update(&value.to_bits().to_le_bytes());
+    }
+    *hash.finalize().as_bytes()
+}
+
 impl NpcRoute {
-    pub(crate) const MAX_WAYPOINTS: usize = 1024;
+    /// Maximum waypoint count of one validated route (also the dynamic route
+    /// and navigation follower cursor bound).
+    pub const MAX_WAYPOINTS: usize = 1024;
     const ARRIVAL_TOLERANCE: f64 = 1e-5;
 
     /// # Errors
@@ -1080,16 +1091,16 @@ impl NpcRoute {
         if waypoints.is_empty() || waypoints.len() > Self::MAX_WAYPOINTS {
             return Err(PhysicsError::InvalidMotion);
         }
-        let mut hash = blake3::Hasher::new();
-        for &waypoint in waypoints.iter().flatten() {
-            if !waypoint.is_finite() || waypoint.abs() > 1e6 {
-                return Err(PhysicsError::InvalidMotion);
-            }
-            hash.update(&waypoint.to_bits().to_le_bytes());
+        if waypoints
+            .iter()
+            .flatten()
+            .any(|value| !value.is_finite() || value.abs() > 1e6)
+        {
+            return Err(PhysicsError::InvalidMotion);
         }
         Ok(Self {
+            signature: waypoint_signature(waypoints.iter().flat_map(|point| *point)),
             waypoints,
-            signature: *hash.finalize().as_bytes(),
         })
     }
 
@@ -1180,6 +1191,9 @@ pub struct NavigationFollower {
     next: usize,
     tolerance: f64,
     agent: Option<agent::FollowerAgentState>,
+    /// Hash of `waypoints`, identical to the adopted [`NpcRoute`] signature so
+    /// the legacy completion cursor written on commit validates safely.
+    signature: [u8; 32],
 }
 
 impl SceneNavigationGrid {
@@ -1213,13 +1227,16 @@ impl SceneNavigationGrid {
         {
             return Err(PhysicsError::InvalidMotion.into());
         }
+        let waypoints = self.waypoints(start, goal, max_expanded)?;
+        let signature = waypoint_signature(waypoints.iter().flat_map(glam::DVec3::to_array));
         Ok(NavigationFollower {
             scene: scene.identity(),
             owner,
-            waypoints: self.waypoints(start, goal, max_expanded)?,
+            waypoints,
             next: 0,
             tolerance: f64::from(self.settings.cell_size) * 1e-5,
             agent: None,
+            signature,
         })
     }
 }
@@ -1275,6 +1292,7 @@ impl NavigationFollower {
             next,
             tolerance: NpcRoute::ARRIVAL_TOLERANCE,
             agent: None,
+            signature: route.signature,
         })
     }
 
@@ -1313,6 +1331,7 @@ impl NavigationFollower {
             .copied()
             .map(DVec3::from_array)
             .collect();
+        self.signature = route.signature;
         self.next = dynamic::remaining_waypoint_index(route.waypoints(), position)
             .min(self.waypoints.len());
         Ok(false)

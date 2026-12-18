@@ -499,4 +499,123 @@ mod tests {
         restored.stop()?;
         Ok(())
     }
+
+    fn navigation_project() -> std::result::Result<(Temp, PathBuf), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = crate::project::create(&temp.0.join("nav-game"), "portable navigation")?;
+        let root = project.parent().ok_or("missing project root")?;
+        std::fs::write(
+            root.join("main.scene.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "version": 1,
+                "objects": [
+                    {
+                        "id": "floor", "parent": null, "name": "Floor", "active": true,
+                        "translation": [2.5, -0.25, 0.5], "rotation": [0.0, 0.0, 0.0, 1.0],
+                        "scale": [1.0, 1.0, 1.0],
+                        "components": {"game.box.v1": {"half_extents": [2.5, 0.25, 0.5]}}
+                    },
+                    {
+                        "id": "body", "parent": null, "name": "Body", "active": true,
+                        "translation": [0.5, 0.1, 0.5], "rotation": [0.0, 0.0, 0.0, 1.0],
+                        "scale": [1.0, 1.0, 1.0],
+                        "components": {
+                            "game.character.v1": {
+                                "half_extents": [0.1, 0.1, 0.1], "speed": 2.0,
+                                "gravity": -9.8, "jump_speed": 3.0
+                            },
+                            "game.npc-destination.v1": {
+                                "origin": [0.0, 0.0], "cells": [5, 1], "cell_size": 1.0,
+                                "floor_y": [-0.1, 0.2], "max_step_height": 0.02,
+                                "max_slope_tan": 0.6, "min_clearance": 0.4,
+                                "goal": [4.5, 0.5]
+                            },
+                            "game.nav-agent.v1": {
+                                "speed": 3.0, "acceleration": 6.0, "angular_speed": 0.0
+                            }
+                        }
+                    }
+                ]
+            }))?,
+        )?;
+        Ok((temp, project))
+    }
+
+    #[test]
+    fn portable_play_restores_nav_agent_follower_acceleration_tick_for_tick()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (_temp, project) = navigation_project()?;
+        let mut original = HeadlessGame::portable_project(&project, None)?;
+        assert!(original.app.play.navigation.has_agent_followers());
+        let body = node::<voxy_gameplay::CharacterBody>(&original)?;
+        for _ in 0..12 {
+            original.advance(1.0 / 60.0)?;
+        }
+        let before = original
+            .app
+            .play
+            .navigation
+            .follower_progress(body)
+            .ok_or("missing original staged follower")?;
+        assert!(
+            before.current_speed > 0.5 && before.current_speed < 3.0,
+            "acceleration must be in flight at capture: {before:?}"
+        );
+        assert!(!before.route_completed);
+        let checkpoint = original.portable_checkpoint()?;
+        let slot = Slot::decode(&checkpoint)?;
+        let value = serde_json::to_value(&slot)?;
+        assert_eq!(
+            value["navigation_followers"].as_array().map(Vec::len),
+            Some(1),
+            "portable slot must persist per-follower state"
+        );
+
+        let mut restored = HeadlessGame::portable_project(&project, Some(&checkpoint))?;
+        let restored_body = node::<voxy_gameplay::CharacterBody>(&restored)?;
+        let restored_before = restored
+            .app
+            .play
+            .navigation
+            .follower_progress(restored_body)
+            .ok_or("missing restored staged follower")?;
+        assert_eq!(
+            restored_before, before,
+            "portable restore must keep cursor, speed and velocity bit-exactly"
+        );
+        assert_eq!(
+            restored.app.scene.local(restored_body)?.translation,
+            original.app.scene.local(body)?.translation
+        );
+
+        for tick in 0..200 {
+            original.advance(1.0 / 60.0)?;
+            restored.advance(1.0 / 60.0)?;
+            let a = original.app.scene.local(body)?.translation;
+            let b = restored.app.scene.local(restored_body)?.translation;
+            assert_eq!(a, b, "portable tick {tick} diverged: {a:?} vs {b:?}");
+            assert_eq!(
+                original.app.play.navigation.follower_progress(body),
+                restored
+                    .app
+                    .play
+                    .navigation
+                    .follower_progress(restored_body),
+                "portable follower state diverged at tick {tick}"
+            );
+        }
+        let end = restored.app.scene.local(restored_body)?.translation;
+        assert!(
+            (end.x - 4.5).abs() < 0.05 && (end.z - 0.5).abs() < 0.05,
+            "restored portable follower did not finish: {end:?}"
+        );
+        assert_eq!(
+            original.portable_checkpoint()?,
+            restored.portable_checkpoint()?,
+            "continued portable slots must stay bit-identical"
+        );
+        original.stop()?;
+        restored.stop()?;
+        Ok(())
+    }
 }

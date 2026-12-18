@@ -6,6 +6,10 @@ use voxy_input::InputMap;
 use voxy_scene::{BehaviorRunner, LoadedScene, NodeId, SceneGraph};
 use wasm_bindgen::JsValue;
 
+/// Mirrors the native player's particle capacity so authored scenes simulate
+/// the same bounded set in the browser.
+const PARTICLE_CAPACITY: usize = 4096;
+
 #[derive(Debug)]
 pub(super) struct Dynamics {
     angular: AngularMotionBatch,
@@ -17,6 +21,7 @@ pub(super) struct Dynamics {
     triggers: voxy_gameplay::TriggerTracker,
     liquid: Option<voxy_gameplay::SceneLiquidRuntime>,
     decals: voxy_gameplay::SceneDecals,
+    particles: voxy_gameplay::ParticleSystem,
     video: voxy_gameplay::SceneVideoRuntime,
 }
 
@@ -41,6 +46,8 @@ impl Dynamics {
         }
         .map_err(error)?;
         let decals = voxy_gameplay::SceneDecals::build(&loaded.graph).map_err(error)?;
+        let particles = voxy_gameplay::ParticleSystem::build(&loaded.graph, PARTICLE_CAPACITY)
+            .map_err(error)?;
         let physics_2d = voxy_gameplay::Scene2dPhysics::build(&loaded.graph, 256).map_err(error)?;
         let physics_3d =
             voxy_gameplay::Scene3dPhysics::build_with_joints(&loaded.graph, 512, |id| {
@@ -72,12 +79,17 @@ impl Dynamics {
             triggers,
             liquid,
             decals,
+            particles,
             video: voxy_gameplay::SceneVideoRuntime::new(64),
         })
     }
 
     pub(super) fn decals(&self) -> &voxy_gameplay::SceneDecals {
         &self.decals
+    }
+
+    pub(super) fn particles(&self) -> &voxy_gameplay::ParticleSystem {
+        &self.particles
     }
 
     pub(super) fn sync_character(&mut self, scene: &SceneGraph) -> Result<(), JsValue> {
@@ -131,6 +143,7 @@ impl Dynamics {
         )
         .map_err(|e| e.to_string())?;
         voxy_gameplay::SceneDynamics {
+            particles: Some(&mut self.particles),
             decals: Some(&mut self.decals),
             physics_2d: Some(&mut self.physics_2d),
             physics_3d: Some(&mut self.physics_3d),

@@ -37,8 +37,10 @@ web-sys = { version = "0.3.104", features = ["HtmlCanvasElement", "Window"] }
 glam.workspace = true
 serde_json.workspace = true
 voxy_animation = { path = "../voxy_animation" }
+voxy_gameplay = { path = "../voxy_gameplay" }
 voxy_model = { path = "../voxy_model" }
 voxy_render = { path = "../voxy_render" }
+voxy_scene = { path = "../voxy_scene" }
 
 [lints]
 workspace = true

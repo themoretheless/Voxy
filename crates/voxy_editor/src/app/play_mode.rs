@@ -1730,4 +1730,222 @@ mod navigation_tests {
         app.stop_workers()?;
         Ok(())
     }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers initial route, frozen add/move, cursor progress and auto_repath re-enable in one Play fixture"
+    )]
+    #[test]
+    fn play_nav_agent_auto_repath_false_keeps_route_until_enabled()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "agent-auto-repath",
+            &agent_scene(
+                [5, 2],
+                [0.0, 0.0],
+                [2.5, -0.25, 1.0],
+                [2.5, 0.25, 1.0],
+                &[(
+                    "npc",
+                    [0.5, 0.1, 0.5],
+                    [4.5, 0.5],
+                    json!({
+                        "speed": 3.5,
+                        "acceleration": 8.0,
+                        "angular_speed": 0.0,
+                        "auto_repath": false
+                    }),
+                )],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        assert!(app.play.navigation.has_agent_followers());
+        let initial_route = route(&app, npc)?;
+        assert_eq!(initial_route.len(), 5, "initial route is still created");
+        let before = advance_until(&mut app, npc, |point| point.x > 1.1, 60)?;
+        let route_before = route(&app, npc)?;
+        assert_eq!(route_before, initial_route);
+        let progress_before = app
+            .play
+            .navigation
+            .follower_progress(npc)
+            .ok_or("missing agent follower progress")?;
+        assert!(progress_before.cursor >= 1);
+
+        let obstacle = spawn_obstacle(&mut app, 2.5, 0.5)?;
+        advance(&mut app, 1)?;
+        let frozen = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(frozen.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(frozen.frozen_routes, 1);
+        assert_eq!(frozen.preserved_routes, 1);
+        assert_eq!(frozen.recomputed_routes, 0);
+        assert_eq!(
+            route(&app, npc)?,
+            route_before,
+            "adding an obstacle must not rewrite an auto_repath=false route"
+        );
+        let progress_after = app
+            .play
+            .navigation
+            .follower_progress(npc)
+            .ok_or("missing follower progress after refresh")?;
+        assert!(
+            progress_after.cursor >= progress_before.cursor,
+            "cursor must not reset after an obstacle refresh: {progress_before:?} -> {progress_after:?}"
+        );
+        assert!(
+            position(&app, npc)?.x >= before.x,
+            "frozen follower must keep its progress"
+        );
+
+        app.scene.set_local(
+            obstacle,
+            Transform {
+                translation: glam::Vec3::new(2.5, 1.0, 1.5),
+                ..Default::default()
+            },
+        )?;
+        advance(&mut app, 1)?;
+        let moved = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics after move")?;
+        assert_eq!(moved.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(moved.frozen_routes, 1);
+        assert_eq!(moved.recomputed_routes, 0);
+        assert_eq!(
+            route(&app, npc)?,
+            route_before,
+            "moving an obstacle must not rewrite an auto_repath=false route"
+        );
+
+        app.scene.set_local(
+            obstacle,
+            Transform {
+                translation: glam::Vec3::new(2.5, 1.0, 0.5),
+                ..Default::default()
+            },
+        )?;
+        advance(&mut app, 1)?;
+        assert_eq!(route(&app, npc)?, route_before);
+
+        app.scene
+            .component_mut::<voxy_gameplay::NavAgentElement>(npc)?
+            .expect("agent element")
+            .auto_repath = true;
+        advance(&mut app, 1)?;
+        let enabled = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics after enabling auto_repath")?;
+        assert_eq!(enabled.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(enabled.frozen_routes, 0);
+        assert_eq!(enabled.recomputed_routes, 1);
+        assert_eq!(enabled.preserved_routes, 0);
+        let detour = route(&app, npc)?;
+        assert_ne!(
+            detour, route_before,
+            "enabling auto_repath must allow replanning"
+        );
+        assert!(
+            detour.iter().any(|point| point[2] > 1.0),
+            "expected a detour around the blocked cell: {detour:?}"
+        );
+        let end = advance_until(
+            &mut app,
+            npc,
+            |point| (point.x - 4.5).abs() < 0.05 && (point.z - 0.5).abs() < 0.05,
+            400,
+        )?;
+        assert!(end.x > before.x, "replanned agent did not finish: {end:?}");
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_nav_agent_follower_completion_reports_while_legacy_completion_stays()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "agent-completion",
+            &agent_scene(
+                [5, 2],
+                [0.0, 0.0],
+                [2.5, -0.25, 1.0],
+                [2.5, 0.25, 1.0],
+                &[
+                    ("npc", [0.5, 0.1, 0.5], [4.5, 0.5], Value::Null),
+                    (
+                        "agent",
+                        [0.5, 0.1, 1.5],
+                        [4.5, 1.5],
+                        json!({
+                            "speed": 6.0,
+                            "acceleration": 12.0,
+                            "angular_speed": 0.0
+                        }),
+                    ),
+                ],
+            ),
+        )?;
+        let mut app = start_scene(&project)?;
+        let legacy = node(&app, "npc")?;
+        let agent = node(&app, "agent")?;
+        assert!(app.play.navigation.has_agent_followers());
+        assert!(
+            app.play.navigation.follower_progress(legacy).is_none(),
+            "legacy owners must stay out of staged followers"
+        );
+        {
+            let physics = app.play.physics.as_ref().ok_or("missing physics")?;
+            assert!(!physics.npc_route_completed(&app.scene, legacy)?);
+            assert!(!physics.npc_route_completed(&app.scene, agent)?);
+        }
+        advance(&mut app, 5)?;
+        {
+            let physics = app.play.physics.as_ref().ok_or("missing physics")?;
+            assert!(!physics.npc_route_completed(&app.scene, legacy)?);
+            assert!(!physics.npc_route_completed(&app.scene, agent)?);
+        }
+        let legacy_end = advance_until(&mut app, legacy, |point| point.x > 4.45, 200)?;
+        assert!(
+            (legacy_end.x - 4.5).abs() < 1e-3 && (legacy_end.z - 0.5).abs() < 1e-3,
+            "legacy route reached: {legacy_end:?}"
+        );
+        assert!(
+            app.play
+                .physics
+                .as_ref()
+                .ok_or("missing physics")?
+                .npc_route_completed(&app.scene, legacy)?
+        );
+        let agent_end = advance_until(&mut app, agent, |point| point.x > 4.45, 200)?;
+        assert!(
+            (agent_end.x - 4.5).abs() < 0.05 && (agent_end.z - 1.5).abs() < 0.05,
+            "agent route reached: {agent_end:?}"
+        );
+        let progress = app
+            .play
+            .navigation
+            .follower_progress(agent)
+            .ok_or("missing staged follower progress")?;
+        assert!(progress.route_completed);
+        assert_eq!(progress.remaining_distance, 0.0);
+        assert_eq!(progress.current_speed, 0.0);
+        assert!(
+            app.play
+                .physics
+                .as_ref()
+                .ok_or("missing physics")?
+                .npc_route_completed(&app.scene, agent)?,
+            "staged NavAgent follower completion must reach CharacterPhysics"
+        );
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
 }

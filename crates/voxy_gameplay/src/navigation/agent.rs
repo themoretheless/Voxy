@@ -43,9 +43,16 @@
 //!   angular displacement (it is collision-swept like any other character
 //!   motion). Zero disables facing. An active `AngularMotion` on the same
 //!   owner keeps ownership of rotation and `angular_speed` is ignored.
-//! - `auto_repath` is retained for Unity parity as metadata only: routes are
-//!   planned and refreshed by the caller (for example
-//!   [`NavigationRuntime`](super::NavigationRuntime)), not by the follower.
+//! - `auto_repath` (default true) gates dynamic route replacement in
+//!   [`NavigationRuntime`](super::NavigationRuntime). While it is false an
+//!   existing route is kept byte-for-byte (with its follower cursor and speed
+//!   state) across environment-only changes — static colliders, voxel cells,
+//!   navigation obstacles, links, areas and bounds — and the same destination
+//!   is not replanned. The first route is still planned, and an explicit
+//!   destination change (goal, region, settings, area filter) still replans.
+//!   `auto_repath` is part of the navigation fingerprint, so toggling it
+//!   triggers a rebuilding refresh: `true` restores the normal
+//!   suffix-preserving replan, while `false` freezes the current route.
 //! - `avoidance_mode` selects `positional` (default; legacy per-tick pairwise
 //!   separation, see [`separation_displacements`]) or `velocity_obstacle`
 //!   (sampled ORCA/RVO-like velocity planning; see [`NavAvoidanceMode`] and
@@ -73,6 +80,8 @@
 //! Movement parameters do not change route cost, so they are intentionally
 //! absent from [`NavigationFingerprint`](super::NavigationFingerprint):
 //! changing a speed, acceleration or avoidance field never triggers a replan.
+//! `auto_repath` is the sole agent field in the fingerprint because it gates
+//! whether a refresh may replace the route.
 //! At most [`MAX_NAV_AGENTS`] effectively active components are accepted per
 //! scene. Malformed descriptors are rejected by
 //! [`validate_navigation_metadata`](super::validate_navigation_metadata),
@@ -137,7 +146,9 @@ pub struct NavAgentElement {
     pub stopping_distance: f32,
     /// Brake automatically on the final approach (`default true`).
     pub auto_braking: bool,
-    /// Retained for parity; metadata only (`default true`).
+    /// Automatically replace the route when navigation content changes
+    /// (`default true`). `false` keeps the current route, cursor and agent
+    /// speed state across environment-only refreshes; see the module docs.
     pub auto_repath: bool,
     /// Avoidance priority (`0..=256`, default 50); smaller numbers have
     /// higher priority (Unity convention), so larger numbers yield more.

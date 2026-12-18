@@ -251,32 +251,139 @@ impl SceneAudioRuntime {
         self.mixer.head_shadow(voice)
     }
 
-    /// Seeks one active source to a wall-clock time in seconds.
+    /// Seeks one source to an absolute clip time in seconds (Unity
+    /// `AudioSource.time` parity). Returns `Ok(false)` for an unknown owner.
     ///
-    /// Seeks use absolute clip time (never relative to an `AudioRange` start).
-    /// For a ranged source, targets before the range clamp to the range start
-    /// and targets at/after the range end clamp to the last frame of the range;
-    /// the returned time and [`Self::source_time`] stay absolute clip seconds.
+    /// Seeks use absolute clip time, never an `AudioRange` start: seconds are
+    /// rounded to the nearest clip sample frame at the runtime/clip sample rate
+    /// and clamped like [`Self::set_source_time_samples`]. Rounding (half away
+    /// from zero) makes `set_source_time(owner, source_time(owner)?)` return to
+    /// the same frame instead of drifting one sample low; use
+    /// [`Self::set_source_time_samples`] for an exact frame target. A ranged
+    /// source clamps into `[range.start, range.end - 1]`; otherwise the
+    /// target clamps into `[0, clip frames - 1]`. Targets at/past the playable
+    /// end therefore seek to the last playable frame for both looping and
+    /// non-looping sources. The seek itself never modulo-wraps: a looping
+    /// voice wraps on its next frame advance, and a one-shot releases after
+    /// playing that last frame. `seconds == 0.0` is valid; negative or
+    /// non-finite times are rejected before any state changes.
+    ///
+    /// A live voice (playing or paused) has its cursor moved in place:
+    /// the mixer voice id, looping state, range, gain, pitch, filter/spatial
+    /// settings are preserved while filter/delay histories are reset as a
+    /// playback discontinuity. When the owner exists but has no live voice
+    /// (capacity-deferred, stopped, or a completed one-shot), the target is
+    /// remembered as a pending seek that [`Self::source_time`] and
+    /// [`Self::source_time_samples`] report immediately and that the next
+    /// started voice applies. Explicit [`Self::stop_source`] discards a
+    /// pending seek; an absent owner leaves no pending state.
+    ///
+    /// This is an alias for [`Self::set_source_time`].
     /// # Errors
-    /// Rejects invalid times or mixer failures.
+    /// Rejects negative/non-finite times or mixer failures for a live voice.
     pub fn seek_source(&mut self, owner: NodeId, seconds: f64) -> Result<bool, GameplayError> {
+        self.set_source_time(owner, seconds)
+    }
+
+    /// Seeks one source to an absolute clip time in seconds (Unity
+    /// `AudioSource.time` parity). See [`Self::seek_source`] for the complete
+    /// playing, paused, deferred, stopped and range/clamping semantics.
+    /// # Errors
+    /// Rejects negative/non-finite times or mixer failures for a live voice.
+    pub fn set_source_time(&mut self, owner: NodeId, seconds: f64) -> Result<bool, GameplayError> {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err("audio source time must be finite and nonnegative".into());
+        }
         let Some(entry) = self.sources.get_mut(&owner) else {
             return Ok(false);
         };
-        let Some(voice) = entry.voice else {
-            return Ok(false);
-        };
-        self.mixer
-            .seek_seconds(voice, seconds)
-            .map_err(|error| error.to_string())?;
+        // Rounding keeps `set_source_time(owner, source_time(owner)?)`
+        // idempotent at the sample level (frame/f64 rounding can land a hair
+        // below the original frame). A finite huge time saturates to u64::MAX
+        // here and is clamped to the last playable frame by the mixer (or by
+        // the pending-seek clamp).
+        let frame = (seconds * f64::from(self.rate)).round() as u64;
+        apply_source_seek(&mut self.mixer, entry, self.rate, frame)?;
         Ok(true)
     }
 
-    /// Returns the current cursor time of one active source.
+    /// Seeks one source to an absolute clip sample-frame index (Unity
+    /// `AudioSource.timeSamples` parity). Returns `Ok(false)` for an unknown
+    /// owner.
+    ///
+    /// Frames are sample positions at the clip's sample rate (one per stereo
+    /// frame, matching Unity's `AudioClip.samples`/`AudioSource.timeSamples`,
+    /// not one per channel value). The runtime only accepts clips whose rate
+    /// equals its own, so the clip rate is always the runtime rate. Out-of-
+    /// bounds targets clamp exactly like [`Self::set_source_time`] (including
+    /// active `AudioRange` bounds); the actual cursor is readable through
+    /// [`Self::source_time_samples`]. The same playing/paused/deferred/
+    /// stopped pending-seek rules apply.
+    ///
+    /// This is an alias for [`Self::set_source_time_samples`].
+    /// # Errors
+    /// Rejects mixer failures for a live voice.
+    pub fn seek_source_samples(
+        &mut self,
+        owner: NodeId,
+        samples: u64,
+    ) -> Result<bool, GameplayError> {
+        self.set_source_time_samples(owner, samples)
+    }
+
+    /// Seeks one source to an absolute clip sample-frame index (Unity
+    /// `AudioSource.timeSamples` parity). See [`Self::seek_source_samples`]
+    /// for the frame unit and clamping semantics.
+    /// # Errors
+    /// Rejects mixer failures for a live voice.
+    pub fn set_source_time_samples(
+        &mut self,
+        owner: NodeId,
+        samples: u64,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        apply_source_seek(&mut self.mixer, entry, self.rate, samples)?;
+        Ok(true)
+    }
+
+    /// Current absolute clip time in seconds for one source, or `None` when
+    /// the owner has no live voice and no pending seek.
+    ///
+    /// For a live (playing or paused) voice this is the exact sample cursor
+    /// divided by the clip sample rate in `f64`; a one-shot draining its
+    /// filter/ITD tail reports its end time. Without a live voice it reports
+    /// the pending seek target recorded by [`Self::set_source_time`] /
+    /// [`Self::set_source_time_samples`]; stopped, completed and
+    /// capacity-deferred sources without a pending seek return `None`.
+    /// `AudioRange` is not subtracted: values stay absolute clip seconds in
+    /// `0..=clip duration`.
     #[must_use]
-    pub fn source_time(&self, owner: NodeId) -> Option<f32> {
-        let voice = self.sources.get(&owner)?.voice?;
-        self.mixer.voice_time(voice)
+    pub fn source_time(&self, owner: NodeId) -> Option<f64> {
+        self.source_time_samples(owner)
+            .map(|samples| samples as f64 / f64::from(self.rate))
+    }
+
+    /// Current absolute clip sample-frame index for one source, or `None`
+    /// when the owner has no live voice and no pending seek.
+    ///
+    /// Frames are per-channel sample positions at the clip sample rate (the
+    /// runtime rejects clips whose rate differs from its own, so this is the
+    /// runtime rate): the same unit as Unity's `AudioSource.timeSamples` and
+    /// `AudioClip.samples`. A live (playing or paused) voice reports its mixer
+    /// cursor, including the playable end while a one-shot drains its tail;
+    /// without a live voice the pending seek target is reported (possibly
+    /// clamped to the playable range when the clip is known).
+    #[must_use]
+    pub fn source_time_samples(&self, owner: NodeId) -> Option<u64> {
+        let entry = self.sources.get(&owner)?;
+        if let Some(voice) = entry.voice
+            && let Some(cursor) = self.mixer.voice_cursor(voice)
+        {
+            return Some(cursor);
+        }
+        entry.pending_seek
     }
 
     /// Whether one active source is paused.
@@ -605,6 +712,9 @@ impl SceneAudioRuntime {
                 return Ok(false);
             };
             entry.paused_override = false;
+            // An explicit stop resets the remembered playhead (Unity `Stop`
+            // semantics): a pending seek does not survive it.
+            entry.pending_seek = None;
             // An explicit stop is not a capacity deferral: stay silent until
             // the playback identity changes instead of retrying on resync.
             entry.deferred = false;
@@ -613,4 +723,47 @@ impl SceneAudioRuntime {
         self.stop_voice(voice)?;
         Ok(true)
     }
+}
+
+/// Clamp an absolute clip sample-frame target into a source's current playable
+/// bounds. When no clip is known (`clip_frames == 0`, e.g. a restored stopped
+/// source) the target stays as given and the mixer's own clamp applies when the
+/// pending seek is consumed by the next started voice.
+fn clamp_source_seek_frame(entry: &SourceVoice, rate: u32, frame: u64) -> u64 {
+    if entry.clip_frames == 0 {
+        return frame;
+    }
+    let (start, end) = entry
+        .range
+        .and_then(|range| range.frame_bounds(rate, entry.clip_frames).ok())
+        .unwrap_or((0, entry.clip_frames));
+    let last = end.saturating_sub(1).max(start) as u64;
+    frame.clamp(start as u64, last)
+}
+
+/// Apply an absolute sample-frame seek to one source for the runtime.
+///
+/// A live mixer voice (playing or paused) is seeked in place, which keeps the
+/// same voice id and resets filter/delay histories. A source without a live
+/// voice (stale, stopped, deferred or completed) stores a clamped pending
+/// target applied by the next started voice. A stale `VoiceId` whose mixer
+/// voice has already released is cleared instead of surfacing `InvalidVoice`.
+fn apply_source_seek(
+    mixer: &mut Mixer,
+    entry: &mut SourceVoice,
+    rate: u32,
+    frame: u64,
+) -> Result<(), GameplayError> {
+    if let Some(voice) = entry.voice
+        && mixer.voice_cursor(voice).is_some()
+    {
+        mixer
+            .seek_frame(voice, frame)
+            .map_err(|error| error.to_string())?;
+        entry.pending_seek = None;
+        return Ok(());
+    }
+    entry.voice = None;
+    entry.pending_seek = Some(clamp_source_seek_frame(entry, rate, frame));
+    Ok(())
 }

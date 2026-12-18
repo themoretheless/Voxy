@@ -1729,6 +1729,13 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   editor viewport — textured particle batches + `ParticleTextures` cache.
   MCP каталог 109 схем (без изменений); подробности —
   [unity-parity-round-12-2026-12-18.md](unity-parity-round-12-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 13: web — симуляция и
+  screen-space billboard рендер частиц (`ParticleSystem` в Dynamics,
+  `particle_cpu`, UI overlay pipeline); аудио — `AudioSource` time/timeSamples
+  seek API, pending seek, checkpoint; навигация — `auto_repath=false`
+  freeze, staged follower completion и checkpoint acceleration state.
+  MCP каталог 109 схем (без изменений); подробности —
+  [unity-parity-round-13-2026-12-18.md](unity-parity-round-13-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

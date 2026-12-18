@@ -524,7 +524,13 @@ impl CharacterPhysics {
         }))
     }
 
-    /// Whether the accepted controller state has reached the current route's final waypoint.
+    /// Whether the accepted controller state has reached the current route's
+    /// final waypoint.
+    ///
+    /// Legacy `NpcRoute` steering and committed staged `NavAgentElement`
+    /// followers both report here: a successful follower commit records its
+    /// cursor with the route signature, so a replanned route invalidates a
+    /// stale completion. The legacy steering cursor path is unchanged.
     /// # Errors
     /// Rejects a foreign scene or stale owner.
     pub fn npc_route_completed(

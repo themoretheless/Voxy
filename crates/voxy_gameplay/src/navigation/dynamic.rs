@@ -17,7 +17,12 @@
 //! planned from the current owner position (never from the obsolete start), and
 //! the caller replaces the `NpcRoute` component. Unreachable/blocked destinations
 //! after admission are dropped safely instead of retaining a stale route through
-//! new obstacles.
+//! new obstacles. An active `NavAgentElement` with `auto_repath == false` opts
+//! out of environment-driven route replacement: its existing route is kept
+//! byte-for-byte across collider, voxel, obstacle, link, area or bounds edits
+//! while the destination descriptor is unchanged. Explicit destination edits
+//! (goal, region, settings, area filter) still replan, as does toggling
+//! `auto_repath` back to `true` (the flag is part of the fingerprint).
 //!
 //! Limits: one bounded floor grid per distinct [`NpcDestination`] settings key,
 //! one polygon `SceneNavMesh`, [`MAX_DYNAMIC_ROUTES`] tracked destinations,
@@ -52,6 +57,7 @@ const NAV_GROUP_TAG: &[u8] = b"nav-groups";
 const NAV_BOUNDS_TAG: &[u8] = b"nav-bounds";
 const NAV_AREA_TAG: &[u8] = b"nav-areas";
 const NAV_OBSTACLE_TAG: &[u8] = b"nav-obstacles";
+const AUTO_REPATH_TAG: &[u8] = b"auto-repath";
 const RESOLVED_LINK_TAG: &[u8] = b"resolved-links";
 const WAYPOINT_EPSILON: f64 = 1e-4;
 
@@ -87,8 +93,16 @@ pub struct NavigationRefresh {
     pub revision: u64,
     /// Routes currently owned by the runtime.
     pub route_count: usize,
-    /// Old routes preserved byte-for-byte because their remaining suffix stayed valid.
+    /// Old routes preserved byte-for-byte: their remaining suffix stayed valid,
+    /// they were already complete, or the owner's `auto_repath` is `false`
+    /// (see [`Self::frozen_routes`]).
     pub preserved_routes: usize,
+    /// Routes preserved byte-for-byte because the owner's active
+    /// `NavAgentElement::auto_repath` is `false` and its destination is
+    /// unchanged. The fingerprint still changed, so the refresh is `Rebuilt`,
+    /// but no route update is emitted for the frozen owner. Subset of
+    /// [`Self::preserved_routes`].
+    pub frozen_routes: usize,
     /// Routes planned from the current owner position (new or changed).
     pub recomputed_routes: usize,
     /// Prior routes dropped because no route remains for the owner: destination
@@ -154,6 +168,7 @@ pub struct NavigationRuntimeStatus {
     pub has_navmesh: bool,
     /// Route counters from the last successful rebuild.
     pub preserved_routes: usize,
+    pub frozen_routes: usize,
     pub recomputed_routes: usize,
     pub removed_routes: usize,
     pub unreachable_routes: usize,
@@ -210,6 +225,7 @@ pub struct NavigationRuntime {
     rejected_refreshes: u64,
     last_error: Option<String>,
     preserved_routes: usize,
+    frozen_routes: usize,
     recomputed_routes: usize,
     removed_routes: usize,
     unreachable_routes: usize,
@@ -244,6 +260,7 @@ impl NavigationRuntime {
             rejected_refreshes: 0,
             last_error: None,
             preserved_routes: 0,
+            frozen_routes: 0,
             recomputed_routes: 0,
             removed_routes: 0,
             unreachable_routes: 0,
@@ -307,6 +324,7 @@ impl NavigationRuntime {
             grid_count: self.grids.len(),
             has_navmesh: self.navmesh.is_some(),
             preserved_routes: self.preserved_routes,
+            frozen_routes: self.frozen_routes,
             recomputed_routes: self.recomputed_routes,
             removed_routes: self.removed_routes,
             unreachable_routes: self.unreachable_routes,
@@ -325,6 +343,8 @@ impl NavigationRuntime {
     /// fingerprint unset. Consequently the first [`Self::refresh`] replans
     /// unvalidated adoptions instead of preserving them; valid `from_scene`
     /// states stay `Unchanged` until navigation-relevant scene content changes.
+    /// A destination-matching route on an active `auto_repath == false` owner
+    /// is adopted without suffix revalidation, matching refresh's freeze.
     /// # Errors
     /// Rejects invalid descriptors/admission, unreachable grid builds and
     /// exhausted budgets.
@@ -361,12 +381,15 @@ impl NavigationRuntime {
                 .expect("staged grid exists for every active destination");
             let position = crate::character_world::translation(scene, *owner)?.as_dvec3();
             let valid = if grid_route_matches_destination(route, destination) {
-                match plan_grid_route(grid, destination, position, staged.bounds.as_ref())? {
-                    PlannedRoute::Route(candidate) => {
-                        route_suffix_matches(route, position, &candidate)
+                // `auto_repath=false` keeps a destination-matching adopted
+                // route even when its suffix no longer matches current geometry.
+                auto_repath_disabled(scene, *owner)
+                    || match plan_grid_route(grid, destination, position, staged.bounds.as_ref())? {
+                        PlannedRoute::Route(candidate) => {
+                            route_suffix_matches(route, position, &candidate)
+                        }
+                        PlannedRoute::Unreachable => false,
                     }
-                    PlannedRoute::Unreachable => false,
-                }
             } else {
                 false
             };
@@ -398,12 +421,13 @@ impl NavigationRuntime {
                 .expect("staged navmesh exists for every active navmesh destination");
             let position = crate::character_world::translation(scene, *owner)?.as_dvec3();
             let valid = if navmesh_route_matches_destination(route, destination) {
-                match plan_navmesh_route(mesh, position, destination)? {
-                    PlannedRoute::Route(candidate) => {
-                        route_suffix_matches(route, position, &candidate)
+                auto_repath_disabled(scene, *owner)
+                    || match plan_navmesh_route(mesh, position, destination)? {
+                        PlannedRoute::Route(candidate) => {
+                            route_suffix_matches(route, position, &candidate)
+                        }
+                        PlannedRoute::Unreachable => false,
                     }
-                    PlannedRoute::Unreachable => false,
-                }
             } else {
                 false
             };
@@ -492,6 +516,7 @@ impl NavigationRuntime {
             revision: self.revision,
             route_count: self.routes.len(),
             preserved_routes: 0,
+            frozen_routes: 0,
             recomputed_routes: 0,
             removed_routes: 0,
             unreachable_routes: 0,
@@ -545,6 +570,7 @@ impl NavigationRuntime {
         let mut new_routes = BTreeMap::new();
         let mut new_sources = BTreeMap::new();
         let mut preserved_routes = 0_usize;
+        let mut frozen_routes = 0_usize;
         let mut recomputed_routes = 0_usize;
         let mut unreachable_routes = 0_usize;
 
@@ -576,11 +602,19 @@ impl NavigationRuntime {
                 // publication/from_scene adoption are trusted for progress reuse.
                 None => true,
             };
+            // `auto_repath=false` freezes an existing route against environment
+            // changes only; a destination/settings change still replans.
+            let frozen =
+                old_route.is_some() && !destination_changed && auto_repath_disabled(scene, *owner);
             let completed = old_route.is_some_and(|old| {
                 !destination_changed
                     && remaining_waypoint_index(&old.waypoints, position) >= old.waypoints.len()
             });
-            let route = if completed {
+            let route = if frozen {
+                frozen_routes += 1;
+                preserved_routes += 1;
+                old_route.cloned()
+            } else if completed {
                 preserved_routes += 1;
                 old_route.cloned()
             } else {
@@ -632,6 +666,8 @@ impl NavigationRuntime {
                 Some(RouteSource::Grid { .. }) => true,
                 None => true,
             };
+            let frozen =
+                old_route.is_some() && !destination_changed && auto_repath_disabled(scene, *owner);
             let preserved = if let Some(old) = old_route
                 && !destination_changed
                 && remaining_waypoint_index(&old.waypoints, position) >= old.waypoints.len()
@@ -640,7 +676,11 @@ impl NavigationRuntime {
             } else {
                 None
             };
-            let route = if let Some(route) = preserved {
+            let route = if frozen {
+                frozen_routes += 1;
+                preserved_routes += 1;
+                Some(old_route.expect("checked old route").clone())
+            } else if let Some(route) = preserved {
                 preserved_routes += 1;
                 Some(route)
             } else {
@@ -702,6 +742,7 @@ impl NavigationRuntime {
         self.last_error = None;
         self.last_state = Some(NavigationRefreshState::Rebuilt);
         self.preserved_routes = preserved_routes;
+        self.frozen_routes = frozen_routes;
         self.recomputed_routes = recomputed_routes;
         self.removed_routes = removed_routes;
         self.unreachable_routes = unreachable_routes;
@@ -710,12 +751,23 @@ impl NavigationRuntime {
             revision: self.revision,
             route_count: self.routes.len(),
             preserved_routes,
+            frozen_routes,
             recomputed_routes,
             removed_routes,
             unreachable_routes,
             route_updates,
         })
     }
+}
+
+/// Whether `owner` carries an active [`super::NavAgentElement`] opting out of
+/// automatic route replacement.
+fn auto_repath_disabled(scene: &SceneGraph, owner: NodeId) -> bool {
+    scene
+        .component::<super::NavAgentElement>(owner)
+        .ok()
+        .flatten()
+        .is_some_and(|agent| !agent.auto_repath)
 }
 
 fn stage_state(
@@ -968,7 +1020,7 @@ fn compute_fingerprint(
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> NavigationFingerprint {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"voxy.navigation.fingerprint.v4");
+    hasher.update(b"voxy.navigation.fingerprint.v5");
     let mut boxes = Vec::new();
     for (node, collider) in scene.components::<crate::BoxCollider>() {
         if !scene.active_in_hierarchy(node).unwrap_or(false) || !is_static_box(scene, node) {
@@ -1096,6 +1148,21 @@ fn hash_navigation_metadata(hasher: &mut blake3::Hasher, scene: &SceneGraph) {
         }
     });
     hash_obstacles(hasher, scene);
+    // `auto_repath` gates whether the runtime may replace an existing route, so
+    // toggling it must rebuild; movement fields stay excluded from the
+    // fingerprint (see `navigation::agent`).
+    let mut agents: Vec<(NodeId, bool)> = scene
+        .components::<super::NavAgentElement>()
+        .filter(|(node, _)| scene.active_in_hierarchy(*node).unwrap_or(false))
+        .map(|(node, agent)| (node, agent.auto_repath))
+        .collect();
+    agents.sort_by_key(|(node, _)| *node);
+    hasher.update(AUTO_REPATH_TAG);
+    hasher.update(&(agents.len() as u64).to_le_bytes());
+    for (node, auto_repath) in agents {
+        hash_node(hasher, node);
+        hasher.update(&[u8::from(auto_repath)]);
+    }
 }
 
 fn hash_grid_destination(hasher: &mut blake3::Hasher, destination: &NpcDestination) {
@@ -2562,6 +2629,166 @@ mod tests {
         assert_eq!(runtime.fingerprint(), Some(fingerprint));
         assert_eq!(runtime.revision(), revision);
         assert_eq!(points(runtime.route(owner).expect("route")), route);
+        Ok(())
+    }
+
+    #[test]
+    fn auto_repath_false_freezes_route_and_cursor_until_reenabled() -> TestResult {
+        let (mut scene, owner) = grid_scene(5, 3)?;
+        scene.insert_component(
+            owner,
+            crate::navigation::NavAgentElement {
+                auto_repath: false,
+                ..Default::default()
+            },
+        )?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(first.recomputed_routes, 1, "initial route is still created");
+        let baseline = points(runtime.route(owner).expect("initial route"));
+        assert_eq!(first.apply_to_scene(&mut scene)?, 1);
+        let baseline_fingerprint = runtime.fingerprint().expect("fingerprint");
+
+        let obstacle = block(&mut scene, 2.5, 0.5)?;
+        let blocked = refresh(&mut runtime, &scene)?;
+        assert_eq!(blocked.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(blocked.revision, 2);
+        assert_ne!(runtime.fingerprint(), Some(baseline_fingerprint));
+        assert_eq!(blocked.frozen_routes, 1);
+        assert_eq!(blocked.preserved_routes, 1);
+        assert_eq!(blocked.recomputed_routes, 0);
+        assert_eq!(blocked.unreachable_routes, 0);
+        assert!(blocked.route_updates.is_empty());
+        assert_eq!(
+            points(runtime.route(owner).expect("frozen route")),
+            baseline
+        );
+        assert_eq!(blocked.apply_to_scene(&mut scene)?, 0);
+
+        scene.set_local(
+            obstacle,
+            Transform {
+                translation: Vec3::new(1.5, 1.0, 0.5),
+                ..Default::default()
+            },
+        )?;
+        let moved = refresh(&mut runtime, &scene)?;
+        assert_eq!(moved.revision, 3);
+        assert_eq!(moved.frozen_routes, 1);
+        assert_eq!(moved.recomputed_routes, 0);
+        assert_eq!(
+            points(runtime.route(owner).expect("still frozen route")),
+            baseline
+        );
+        assert_eq!(runtime.status().frozen_routes, 1);
+
+        scene
+            .component_mut::<crate::navigation::NavAgentElement>(owner)?
+            .expect("agent")
+            .auto_repath = true;
+        let enabled = refresh(&mut runtime, &scene)?;
+        assert_eq!(enabled.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(enabled.revision, 4);
+        assert_eq!(enabled.frozen_routes, 0);
+        assert_eq!(enabled.recomputed_routes, 1);
+        assert_eq!(enabled.route_updates.len(), 1);
+        assert_ne!(
+            points(runtime.route(owner).expect("replanned route")),
+            baseline
+        );
+        assert_eq!(runtime.status().frozen_routes, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn from_scene_adopts_destination_matching_frozen_route_after_obstacle_change() -> TestResult {
+        let (mut scene, owner) = grid_scene(5, 3)?;
+        scene.insert_component(
+            owner,
+            crate::navigation::NavAgentElement {
+                auto_repath: false,
+                ..Default::default()
+            },
+        )?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.apply_to_scene(&mut scene)?, 1);
+        let baseline = points(runtime.route(owner).expect("baseline route"));
+        let _ = block(&mut scene, 2.5, 0.5)?;
+
+        let mut budget = SupportQueryBudget::new(65_536)?;
+        let mut adopted = NavigationRuntime::from_scene(&scene, |_| None, &mut budget)?;
+        assert_eq!(adopted.route_count(), 1);
+        assert!(
+            adopted.fingerprint().is_some(),
+            "a frozen destination-matching adoption is complete"
+        );
+        assert_eq!(
+            points(adopted.route(owner).expect("adopted route")),
+            baseline
+        );
+        let unchanged = adopted.refresh(&scene, |_| None, &mut budget)?;
+        assert_eq!(unchanged.state, NavigationRefreshState::Unchanged);
+        assert_eq!(points(adopted.route(owner).expect("kept route")), baseline);
+
+        scene
+            .component_mut::<crate::navigation::NavAgentElement>(owner)?
+            .expect("agent")
+            .auto_repath = true;
+        let mut ungated = NavigationRuntime::from_scene(&scene, |_| None, &mut budget)?;
+        assert!(ungated.fingerprint().is_none());
+        let replanned = ungated.refresh(&scene, |_| None, &mut budget)?;
+        assert_eq!(replanned.recomputed_routes, 1);
+        assert_ne!(
+            points(ungated.route(owner).expect("replanned route")),
+            baseline
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn auto_repath_false_still_replans_an_explicit_destination_change() -> TestResult {
+        let (mut scene, owner) = grid_scene(5, 3)?;
+        scene.insert_component(
+            owner,
+            crate::navigation::NavAgentElement {
+                auto_repath: false,
+                ..Default::default()
+            },
+        )?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.apply_to_scene(&mut scene)?, 1);
+        let baseline = points(runtime.route(owner).expect("baseline route"));
+        let _ = block(&mut scene, 2.5, 0.5)?;
+        let frozen = refresh(&mut runtime, &scene)?;
+        assert_eq!(frozen.frozen_routes, 1);
+        assert_eq!(
+            points(runtime.route(owner).expect("frozen route")),
+            baseline
+        );
+
+        scene
+            .component_mut::<NpcDestination>(owner)?
+            .expect("destination")
+            .goal = [4.5, 2.5];
+        let changed = refresh(&mut runtime, &scene)?;
+        assert_eq!(changed.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(changed.frozen_routes, 0);
+        assert_eq!(changed.recomputed_routes, 1);
+        assert_eq!(
+            runtime
+                .route(owner)
+                .expect("replanned route")
+                .waypoints
+                .last(),
+            Some(&[4.5, 0.0, 2.5])
+        );
+        assert_ne!(
+            points(runtime.route(owner).expect("replanned route")),
+            baseline
+        );
         Ok(())
     }
 }

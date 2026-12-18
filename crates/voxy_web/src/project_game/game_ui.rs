@@ -14,9 +14,9 @@ use voxy_player::{
     parse_scene_load_action, register_builtin_ui_handlers, replay::Key, scene_input,
 };
 use voxy_render::{
-    ImageAsset, ImageLimits, LabelAtlas, LabelGlyph, SceneDraw, SceneGeometry, SceneMesh,
-    SceneTexture, SceneTransform, Sprite, SpriteBatch, TextureFilter, TextureSampling, UiTextDraw,
-    upload_ui_label, upload_ui_rects,
+    ImageAsset, ImageLimits, LabelAtlas, LabelGlyph, SceneCamera, SceneDraw, SceneGeometry,
+    SceneMesh, SceneTexture, SceneTransform, Sprite, SpriteBatch, TextureFilter, TextureSampling,
+    UiTextDraw, upload_ui_label, upload_ui_quads, upload_ui_rects,
 };
 use voxy_scene::{NodeId, SceneGraph, SceneSimulation};
 use wasm_bindgen::JsValue;
@@ -162,6 +162,34 @@ fn ui_image_meshes(
         ));
     }
     Ok(meshes)
+}
+
+/// Builds the untextured screen-space particle billboard overlay for one
+/// frame. Uses the resolved scene camera before the opaque-depth fit (matching
+/// the native/editor billboard path) and the same logical-pixel viewport as
+/// the HUD. An empty or fully culled system returns `None` so particle-free
+/// scenes never upload overlay geometry.
+pub(super) fn particle_overlay(
+    gpu: Gpu<'_>,
+    particles: &voxy_gameplay::ParticleSystem,
+    camera: Option<SceneCamera>,
+    viewport: Vec2,
+) -> Result<Option<SceneGeometry>, JsValue> {
+    if particles.is_empty() {
+        return Ok(None);
+    }
+    let Some(view_projection) = camera
+        .map(SceneCamera::view_projection)
+        .transpose()
+        .map_err(error)?
+    else {
+        return Ok(None);
+    };
+    let quads = crate::particle_cpu::billboards(particles.particles(), view_projection, viewport);
+    if quads.is_empty() {
+        return Ok(None);
+    }
+    upload_ui_quads(gpu.renderer, gpu.device, viewport, &quads).map_err(error)
 }
 
 /// Publish exact glyph caret boundaries for a pointer press on an editable
@@ -479,10 +507,26 @@ impl Display {
         Ok(())
     }
 
-    pub(super) fn append<'a>(&'a self, white: &'a SceneTexture, draws: &mut Vec<SceneDraw<'a>>) {
+    /// Appends this HUD layer in painter order. `particles` is the optional
+    /// screen-space particle billboard batch, painted after panels and before
+    /// UI images/text to match the native overlay ordering.
+    pub(super) fn append<'a>(
+        &'a self,
+        white: &'a SceneTexture,
+        particles: Option<&'a SceneGeometry>,
+        draws: &mut Vec<SceneDraw<'a>>,
+    ) {
         if let Some(panels) = &self.panels {
             draws.push(SceneDraw {
                 geometry: panels,
+                texture: white,
+                transform: &self.transform,
+                overlay: true,
+            });
+        }
+        if let Some(particles) = particles {
+            draws.push(SceneDraw {
+                geometry: particles,
                 texture: white,
                 transform: &self.transform,
                 overlay: true,

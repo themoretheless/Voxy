@@ -3,6 +3,14 @@
 use super::*;
 
 impl SceneAudioRuntime {
+    /// Sample rate shared by the mixer and every clip it accepts. Clip sample
+    /// rates are validated against this value on resolution and restore, so
+    /// [`Self::source_time_samples`] is always expressed at this rate.
+    #[must_use]
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
     /// Effective linear gain of one active source from the latest sync:
     /// authored `gain` × mixer-group chain product (including the selected
     /// snapshot's overrides). Mute is reported separately by
@@ -231,6 +239,34 @@ impl SceneAudioRuntime {
         let voice = self.sources.get(&owner)?.voice?;
         let range = self.mixer.voice_range(voice)?;
         Some((range.start_seconds, range.end_seconds))
+    }
+
+    /// Sample-frame count of the clip currently backing one source, or `None`
+    /// when the owner is unknown or no clip frame count is known (for example
+    /// a restored stopped source with no pending seek). A live voice reports
+    /// its mixer clip frame count; stopped/deferred/completed sources report
+    /// the last resolved clip length. Sample frames at [`Self::sample_rate`]
+    /// equal Unity's `AudioClip.samples` (one per stereo frame).
+    #[must_use]
+    pub fn source_clip_frames(&self, owner: NodeId) -> Option<u64> {
+        let entry = self.sources.get(&owner)?;
+        if let Some(voice) = entry.voice
+            && let Some(frames) = self.mixer.voice_clip_frames(voice)
+        {
+            return Some(frames as u64);
+        }
+        (entry.clip_frames > 0).then_some(entry.clip_frames as u64)
+    }
+
+    /// Pending absolute clip sample-frame seek remembered for one source, or
+    /// `None` when there is no pending seek (including after it was applied to
+    /// a live voice, after [`Self::stop_source`], or for an unknown owner).
+    /// Pending seeks exist only while no live mixer voice exists, e.g. for a
+    /// capacity-deferred, stopped or completed one-shot source; the next
+    /// started voice consumes the target.
+    #[must_use]
+    pub fn source_pending_seek_samples(&self, owner: NodeId) -> Option<u64> {
+        self.sources.get(&owner)?.pending_seek
     }
 
     /// Current combined air-absorption and occlusion-muffle low-pass cutoff of one

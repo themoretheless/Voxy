@@ -30,6 +30,9 @@ pub struct Slot<View> {
     pub scene_path: String,
     pub scene: SceneSimulationCheckpoint,
     pub physics: Option<CharacterPhysicsCheckpoint>,
+    /// Per-follower cursor/speed state for staged `NavAgentElement` followers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub navigation_followers: Vec<NavigationFollowerCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics_2d: Option<Scene2dPhysicsCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,6 +69,62 @@ pub struct Slot<View> {
     pub transitions: u64,
     pub camera: Option<SavedFollow<View>>,
     pub authored_view: Option<View>,
+}
+
+/// Durable runtime state for one staged `NavAgentElement` follower.
+///
+/// Floats are stored as IEEE-754 bit patterns so a restored Play session
+/// continues tick-for-tick. Checkpoints written before staged followers existed
+/// omit the list entirely and restore followers from route + position at rest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NavigationFollowerCheckpoint {
+    /// Durable identity of the `NavAgentElement` owner.
+    pub owner: ObjectId,
+    /// Next waypoint index (equals the route length when completed).
+    pub cursor: usize,
+    /// `f64` bit pattern of the acceleration-ramped scalar speed state.
+    pub current_speed: u64,
+    /// `f64` bit patterns of the last accepted planar velocity (m/s).
+    pub current_velocity: [u64; 2],
+}
+
+/// Validates follower checkpoint payloads without resolving scene identities.
+/// The restore side additionally validates the cursor against the adopted
+/// route and requires a matching active staged follower.
+///
+/// # Errors
+/// Rejects duplicate/empty owners, over-limit counts or cursors, nonfinite or
+/// out-of-range speed state and nonfinite/excessive velocity.
+pub fn validate_navigation_followers(
+    followers: &[NavigationFollowerCheckpoint],
+) -> std::result::Result<(), String> {
+    if followers.len() > voxy_gameplay::MAX_NAV_AGENTS {
+        return Err("too many saved navigation followers".into());
+    }
+    let mut owners = std::collections::HashSet::with_capacity(followers.len());
+    for follower in followers {
+        if follower.owner.0.is_empty() || !owners.insert(follower.owner.0.as_str()) {
+            return Err("invalid or duplicate saved navigation follower owner".into());
+        }
+        if follower.cursor > voxy_gameplay::NpcRoute::MAX_WAYPOINTS {
+            return Err("saved navigation follower cursor exceeds route limit".into());
+        }
+        let speed = f64::from_bits(follower.current_speed);
+        if !speed.is_finite()
+            || speed < 0.0
+            || speed > f64::from(voxy_gameplay::MAX_NAV_AGENT_SPEED)
+        {
+            return Err("invalid saved navigation follower speed".into());
+        }
+        if follower.current_velocity.iter().any(|bits| {
+            let value = f64::from_bits(*bits);
+            !value.is_finite() || value.abs() > 1_000_000.0
+        }) {
+            return Err("invalid saved navigation follower velocity".into());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -214,6 +273,8 @@ impl<View> Slot<View> {
                 .validate()
                 .map_err(|error| format!("invalid saved video: {error}"))?;
         }
+        validate_navigation_followers(&self.navigation_followers)
+            .map_err(|error| format!("invalid saved navigation followers: {error}"))?;
         Ok(())
     }
 
@@ -251,5 +312,57 @@ impl<View> Slot<View> {
         let slot: Self = serde_json::from_slice(payload)?;
         slot.validate_counters()?;
         Ok(slot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid() -> NavigationFollowerCheckpoint {
+        NavigationFollowerCheckpoint {
+            owner: ObjectId("body".into()),
+            cursor: 2,
+            current_speed: 1.5_f64.to_bits(),
+            current_velocity: [0.25_f64.to_bits(), (-0.5_f64).to_bits()],
+        }
+    }
+
+    #[test]
+    fn follower_checkpoint_validation_bounds_count_cursor_and_floats() {
+        let good = valid();
+        assert!(validate_navigation_followers(std::slice::from_ref(&good)).is_ok());
+        assert!(validate_navigation_followers(&[]).is_ok());
+        let mut bad = Vec::new();
+        let mut entry = good.clone();
+        entry.owner = ObjectId(String::new());
+        bad.push(entry);
+        let mut entry = good.clone();
+        entry.cursor = voxy_gameplay::NpcRoute::MAX_WAYPOINTS + 1;
+        bad.push(entry);
+        let mut entry = good.clone();
+        entry.current_speed = f64::NAN.to_bits();
+        bad.push(entry);
+        let mut entry = good.clone();
+        entry.current_speed = (-1.0_f64).to_bits();
+        bad.push(entry);
+        let mut entry = good.clone();
+        entry.current_speed = 101.0_f64.to_bits();
+        bad.push(entry);
+        let mut entry = good.clone();
+        entry.current_velocity = [f64::INFINITY.to_bits(), 0];
+        bad.push(entry);
+        for entry in bad {
+            assert!(validate_navigation_followers(&[entry]).is_err());
+        }
+        assert!(validate_navigation_followers(&[good.clone(), good]).is_err());
+        let many = vec![
+            NavigationFollowerCheckpoint {
+                owner: ObjectId("body".into()),
+                ..valid()
+            };
+            voxy_gameplay::MAX_NAV_AGENTS + 1
+        ];
+        assert!(validate_navigation_followers(&many).is_err());
     }
 }

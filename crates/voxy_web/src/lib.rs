@@ -8,6 +8,9 @@ mod browser;
 #[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/decal_cpu.rs"]
 mod decal_cpu;
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "project_game/particle_cpu.rs"]
+mod particle_cpu;
 #[cfg(target_arch = "wasm32")]
 mod project_game;
 

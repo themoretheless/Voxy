@@ -143,6 +143,13 @@
 //! omitted when absent, so legacy checkpoint JSON stays byte-identical;
 //! restore resolves every variant clip and validates the saved container
 //! descriptor and selected index before a runtime is returned.
+//! A pending clip sample-frame seek (recorded while a source had no live voice)
+//! travels as the optional per-source `pending_seek_frame`; it is omitted when
+//! absent so legacy JSON stays byte-identical. Restore validates the frame
+//! against the resolved clip (the container's selected variant for random
+//! containers), rejects a pending seek alongside a live voice, and the next
+//! started voice applies the restored target. Live seek cursors already travel
+//! in the mixer voice wire; no extra field is emitted for them.
 use super::variants::ContainerWire;
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -234,6 +241,13 @@ struct Source {
     /// single-asset sources so their checkpoint JSON stays byte-identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     container: Option<ContainerWire>,
+    /// Absolute clip sample-frame pending seek remembered while the source has
+    /// no live voice (capacity-deferred, stopped or completed one-shot). Only
+    /// serialized when a pending seek exists, so legacy JSON stays byte-
+    /// identical; the next started voice consumes it. Restore validates the
+    /// frame against the resolved clip and rejects it alongside a live voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_seek_frame: Option<u64>,
 }
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_false(value: &bool) -> bool {
@@ -909,6 +923,7 @@ impl SceneAudioRuntime {
                 admission_order: persist_admission.then_some(source.admission_order),
                 deferred: source.deferred,
                 container: source.variants.as_ref().map(VariantState::to_wire),
+                pending_seek_frame: source.pending_seek,
             });
         }
         if saw_source_baseline && saw_missing_source_baseline {
@@ -1088,6 +1103,32 @@ impl SceneAudioCheckpoint {
                 }
                 None => None,
             };
+            // A pending seek exists only while the source has no live voice.
+            // Validate it against the clip that the next start would use: the
+            // container's currently selected variant or the authored asset.
+            let pending = match saved.pending_seek_frame {
+                Some(frame) => {
+                    if saved.voice.is_some() {
+                        return Err("audio pending seek with live voice".into());
+                    }
+                    let frames = match &restored_container {
+                        Some(state) => state.clips[state.selected].frame_count(),
+                        None => {
+                            let clip = resolve_clip(&saved.descriptor.asset)
+                                .ok_or("missing audio pending seek clip")?;
+                            if clip.sample_rate() != wire.rate {
+                                return Err("scene audio clip sample rate mismatch".into());
+                            }
+                            clip.frame_count()
+                        }
+                    };
+                    if frame >= frames as u64 {
+                        return Err("invalid audio pending seek".into());
+                    }
+                    Some((frame, frames))
+                }
+                None => None,
+            };
             let raw_voice = saved.voice.and_then(|serial| {
                 self.mixer
                     .voices
@@ -1254,7 +1295,7 @@ impl SceneAudioCheckpoint {
                 });
             let clip_frames = voice
                 .and_then(|voice| mixer.voice_clip_frames(voice))
-                .unwrap_or(0);
+                .unwrap_or_else(|| pending.map_or(0, |(_, frames)| frames));
             let voice_gain_target = raw_voice.map_or(
                 if saved.descriptor.mute {
                     0.0
@@ -1287,6 +1328,7 @@ impl SceneAudioCheckpoint {
                     velocity: source_velocity,
                     range: restored_range,
                     clip_frames,
+                    pending_seek: pending.map(|(frame, _)| frame),
                     mixer_gain,
                     output_bus: u16::try_from(mixer_bus).unwrap_or(u16::MAX),
                     voice_gain_target,
@@ -4591,6 +4633,250 @@ mod tests {
             b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
         );
     }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers live seek, stopped/deferred pending seeks, byte-exact restore, continuation and tamper rejection"
+    )]
+    fn seek_time_samples_and_pending_seek_checkpoint_roundtrip() {
+        let rate = 48_000_u32;
+        let samples: Vec<[f32; 2]> = (0..8)
+            .map(|index| {
+                let value = (index + 1) as f32 * 0.1;
+                [value, -value]
+            })
+            .collect();
+        let clip = Clip::new(rate, samples.clone()).unwrap();
+        let source = |priority: u16| AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 5.0,
+            reverb_send: 1.0,
+            priority,
+            ..Default::default()
+        };
+        let mut scene = SceneGraph::new(4);
+        let active = scene.spawn(None, Transform::default()).unwrap();
+        let holder = scene.spawn(None, Transform::default()).unwrap();
+        let deferred = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(active, source(10)).unwrap();
+        scene.insert_component(holder, source(20)).unwrap();
+        scene.insert_component(deferred, source(100)).unwrap();
+        let snapshot = crate::extract_scene_audio(&scene, 4).unwrap();
+        let mut original = SceneAudioRuntime::new(rate, 2, 1).unwrap();
+        original
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(original.is_source_playing(active));
+        assert!(original.is_source_playing(holder));
+        assert_eq!(original.deferred_sources(), vec![deferred]);
+
+        let identify = |node: NodeId| {
+            Some(ObjectId(
+                match node {
+                    n if n == active => "active",
+                    n if n == holder => "holder",
+                    n if n == deferred => "deferred",
+                    _ => "unknown",
+                }
+                .into(),
+            ))
+        };
+        // No seek used yet: legacy JSON must not contain the optional field.
+        let plain_json = original
+            .checkpoint(identify, |_| Some("pcm".into()), 65_536)
+            .unwrap()
+            .to_json(65_536)
+            .unwrap();
+        assert!(!plain_json.contains("pending_seek_frame"), "{plain_json}");
+
+        // Live seek, stopped pending seek and deferred pending seek together.
+        assert!(original.set_source_time_samples(active, 3).unwrap());
+        assert!(original.stop_source(holder).unwrap());
+        assert!(original.set_source_time_samples(holder, 5).unwrap());
+        assert!(original.set_source_time_samples(deferred, 6).unwrap());
+        assert_eq!(original.source_time_samples(active), Some(3));
+        assert_eq!(original.source_pending_seek_samples(holder), Some(5));
+        assert_eq!(original.source_pending_seek_samples(deferred), Some(6));
+
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        assert!(json.contains("\"pending_seek_frame\":5"), "{json}");
+        assert!(json.contains("\"pending_seek_frame\":6"), "{json}");
+        assert_eq!(
+            saved
+                .sources
+                .iter()
+                .filter(|source| source.pending_seek_frame.is_some())
+                .count(),
+            2
+        );
+        assert_eq!(
+            saved
+                .sources
+                .iter()
+                .find(|source| source.owner.0 == "active")
+                .unwrap()
+                .pending_seek_frame,
+            None,
+            "a live voice carries its cursor in the mixer wire, not as pending"
+        );
+
+        // Fresh scene graph with remapped owners.
+        let mut target = SceneGraph::new(5);
+        let fresh_active = target.spawn(None, Transform::default()).unwrap();
+        let fresh_holder = target.spawn(None, Transform::default()).unwrap();
+        let fresh_deferred = target.spawn(None, Transform::default()).unwrap();
+        target.insert_component(fresh_active, source(10)).unwrap();
+        target.insert_component(fresh_holder, source(20)).unwrap();
+        target
+            .insert_component(fresh_deferred, source(100))
+            .unwrap();
+        let target_snapshot = crate::extract_scene_audio(&target, 4).unwrap();
+        let resolve = |id: &ObjectId| match id.0.as_str() {
+            "active" => Some(fresh_active),
+            "holder" => Some(fresh_holder),
+            "deferred" => Some(fresh_deferred),
+            _ => None,
+        };
+        let identify_fresh = |node: NodeId| {
+            Some(ObjectId(
+                match node {
+                    n if n == fresh_active => "active",
+                    n if n == fresh_holder => "holder",
+                    n if n == fresh_deferred => "deferred",
+                    _ => "unknown",
+                }
+                .into(),
+            ))
+        };
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: rate,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut restored = SceneAudioCheckpoint::from_json(&json, 65_536)
+            .unwrap()
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.source_time_samples(fresh_active), Some(3));
+        assert_eq!(restored.source_time_samples(fresh_holder), Some(5));
+        assert_eq!(restored.source_time_samples(fresh_deferred), Some(6));
+        assert_eq!(restored.source_pending_seek_samples(fresh_holder), Some(5));
+        assert_eq!(
+            restored.source_pending_seek_samples(fresh_deferred),
+            Some(6)
+        );
+        assert_eq!(restored.deferred_sources(), vec![fresh_deferred]);
+        let restored_json = restored
+            .checkpoint(identify_fresh, |_| Some("pcm".into()), 65_536)
+            .unwrap()
+            .to_json(65_536)
+            .unwrap();
+        assert_eq!(restored_json, json);
+
+        // The live seeked voice and pending-seek sources continue bit-exactly.
+        let mut a = vec![[0.0; 2]; 12];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(
+            a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+        for (node, fresh) in [
+            (active, fresh_active),
+            (holder, fresh_holder),
+            (deferred, fresh_deferred),
+        ] {
+            assert_eq!(
+                original.source_time_samples(node),
+                restored.source_time_samples(fresh)
+            );
+        }
+
+        // Freeing the active seat admits the deferred source at its remembered
+        // pending target on both runtimes.
+        assert!(original.stop_source(active).unwrap());
+        assert!(restored.stop_source(fresh_active).unwrap());
+        original
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        restored
+            .synchronize_published(&target_snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(original.source_time_samples(deferred), Some(6));
+        assert_eq!(restored.source_time_samples(fresh_deferred), Some(6));
+        assert_eq!(original.source_pending_seek_samples(deferred), None);
+        assert_eq!(restored.source_pending_seek_samples(fresh_deferred), None);
+        let mut a = vec![[0.0; 2]; 3];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(
+            a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+        assert_eq!(original.source_time_samples(deferred), Some(1));
+        assert_eq!(restored.source_time_samples(fresh_deferred), Some(1));
+
+        // A new publication revision restarts the stopped holder at its
+        // checkpoint-restored pending target on both runtimes.
+        original
+            .synchronize_published(&snapshot, |_| Ok(2), |_| Ok(clip.clone()))
+            .unwrap();
+        restored
+            .synchronize_published(&target_snapshot, |_| Ok(2), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(original.source_time_samples(holder), Some(5));
+        assert_eq!(restored.source_time_samples(fresh_holder), Some(5));
+        let mut a = vec![[0.0; 2]; 4];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(
+            a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+
+        // Tampered pending seeks are rejected: only voice-less sources may
+        // carry one, and the frame must lie inside the resolved clip.
+        let mut tampered = saved.clone();
+        tampered
+            .sources
+            .iter_mut()
+            .find(|source| source.owner.0 == "active")
+            .unwrap()
+            .pending_seek_frame = Some(0);
+        assert!(
+            tampered
+                .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+                .is_err()
+        );
+        for bad in [8, u64::MAX] {
+            let mut tampered = saved.clone();
+            tampered
+                .sources
+                .iter_mut()
+                .find(|source| source.owner.0 == "holder")
+                .unwrap()
+                .pending_seek_frame = Some(bad);
+            assert!(
+                tampered
+                    .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+                    .is_err()
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4799,7 +5085,7 @@ mod archive_integration_tests {
                 limits,
             )
             .unwrap();
-        assert!((restored.source_time(fresh).unwrap() - seconds as f32).abs() < 1e-6);
+        assert!((restored.source_time(fresh).unwrap() - seconds).abs() < 1e-6);
         assert_eq!(restored.source_pitch(fresh), Some(2.0));
     }
 

@@ -434,10 +434,13 @@ fn stop_and_control_after_a_steal_target_the_new_voice_and_readmit_old() {
     // live voice, while the new voice accepts seek/pause/gain controls.
     assert_eq!(runtime.source_voice_id(low), None);
     assert_eq!(runtime.source_time(low), None);
-    assert!(!runtime.seek_source(low, 0.0).unwrap());
+    // A seek on the deferred victim is remembered as a pending seek (applied
+    // when the victim is re-admitted) rather than failing for lack of a voice.
+    assert!(runtime.seek_source(low, 0.0).unwrap());
+    assert_eq!(runtime.source_time(low), Some(0.0));
     assert!(runtime.seek_source(high, 1.0 / f64::from(RATE)).unwrap());
     assert!(
-        (runtime.source_time(high).unwrap() - 1.0 / RATE as f32).abs() < 1e-9,
+        (runtime.source_time(high).unwrap() - 1.0 / f64::from(RATE)).abs() < 1e-9,
         "seek should target the new voice"
     );
     assert!(runtime.set_source_paused(high, true).unwrap());

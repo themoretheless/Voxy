@@ -249,7 +249,14 @@ impl App {
             .physics
             .as_ref()
             .ok_or("NPC smoke physics is missing")?;
+        // Staged NavAgent followers commit their signature-checked cursor into
+        // the accepted controller state, so both legacy and agent owners report.
         if !physics.npc_route_completed(&self.scene, owner)? {
+            return Ok(false);
+        }
+        if let Some(progress) = self.play.navigation.follower_progress(owner)
+            && !progress.route_completed
+        {
             return Ok(false);
         }
         let pose = physics
@@ -257,7 +264,14 @@ impl App {
             .ok_or("NPC smoke pose is missing")?;
         let goal = route.goal();
         let position = pose.physical_center;
-        if (position.x - goal.x).abs() > 1e-4 || (position.z - goal.z).abs() > 1e-4 {
+        // A NavAgent follower finishes inside its configured stopping radius;
+        // legacy owners keep the exact final-waypoint check.
+        let stopping_distance = self
+            .scene
+            .component::<voxy_gameplay::NavAgentElement>(owner)?
+            .map_or(0.0, |agent| f64::from(agent.stopping_distance));
+        let tolerance = 1e-4 + stopping_distance;
+        if (position.x - goal.x).abs() > tolerance || (position.z - goal.z).abs() > tolerance {
             return Err("NPC completed route outside its destination".into());
         }
         println!(

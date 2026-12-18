@@ -33,6 +33,7 @@ pub(crate) struct PlayCheckpointLimits {
     pub liquid: SceneLiquidCheckpointLimits,
     pub liquid_wire: SceneLiquidWireLimits,
 }
+use voxy_player::desktop::save::{NavigationFollowerCheckpoint, validate_navigation_followers};
 use voxy_player::desktop::{DesktopKeys, SavedKeyMapping};
 
 #[allow(dead_code)]
@@ -55,6 +56,9 @@ pub(crate) struct PlaySessionCheckpoint {
     optics: Vec<Option<[u32; 4]>>,
     liquid: Option<Vec<u8>>,
     physics: Option<CharacterPhysicsCheckpoint>,
+    /// Per-follower cursor/speed state for staged `NavAgentElement` followers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    navigation_followers: Vec<NavigationFollowerCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     physics_2d: Option<Scene2dPhysicsCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -141,7 +145,7 @@ impl PlaySession {
             player_input,
             key_map,
             ui_actions,
-            navigation: _,
+            navigation,
         } = self;
         let bindings = voxy_gameplay::extend_checkpoint_identity_bindings(scene)?;
         let extended = SceneCheckpointView::new(scene.graph, bindings)?;
@@ -157,6 +161,11 @@ impl PlaySession {
             _ => return Err("inconsistent Play lifecycle checkpoint".into()),
         };
         let identify = |node| scene.identity(node).cloned();
+        let saved_navigation_followers = if playing.is_some() {
+            navigation.checkpoint_followers(identify)?
+        } else {
+            Vec::new()
+        };
         let (saved_physics_2d, saved_physics_3d) =
             checkpoint_body_solvers(physics_2d.as_ref(), physics_3d.as_ref(), &identify)?;
         let saved_animation_2d =
@@ -214,6 +223,7 @@ impl PlaySession {
                 .as_ref()
                 .map(|physics| physics.checkpoint(scene.graph, identify))
                 .transpose()?,
+            navigation_followers: saved_navigation_followers,
             physics_2d: saved_physics_2d,
             animation_2d: saved_animation_2d,
             video: saved_video,
@@ -255,6 +265,8 @@ impl PlaySessionCheckpoint {
             || !self.camera.valid()
             || (self.liquid.is_none() && !self.optics.is_empty())
             || (self.version == 2 && self.decals.is_some())
+            || (self.scene.is_none() && !self.navigation_followers.is_empty())
+            || validate_navigation_followers(&self.navigation_followers).is_err()
             || self
                 .video
                 .as_ref()
@@ -442,6 +454,7 @@ impl PlaySessionCheckpoint {
         let mut navigation = PlayNavigation::default();
         if self.scene.is_some() {
             navigation.adopt(&scene.graph, |id| scene.resolve(id))?;
+            navigation.restore_followers(&self.navigation_followers, |id| scene.resolve(id))?;
         }
         let video_owners: Vec<_> = scene
             .graph
@@ -3607,6 +3620,13 @@ pub(crate) mod tests {
         registry: &ComponentRegistry,
         agent: bool,
     ) -> Result<PreparedPlaySession, Error> {
+        navigation_fixture_with_acceleration(registry, agent.then_some(0.0))
+    }
+
+    fn navigation_fixture_with_acceleration(
+        registry: &ComponentRegistry,
+        acceleration: Option<f32>,
+    ) -> Result<PreparedPlaySession, Error> {
         let mut components = serde_json::json!({
             "game.character.v1": {
                 "half_extents": [0.1, 0.1, 0.1], "speed": 2.0,
@@ -3618,9 +3638,9 @@ pub(crate) mod tests {
                 "max_slope_tan": 0.6, "min_clearance": 0.4, "goal": [4.5, 0.5]
             }
         });
-        if agent {
+        if let Some(acceleration) = acceleration {
             components["game.nav-agent.v1"] = serde_json::json!({
-                "speed": 3.0, "acceleration": 0.0, "angular_speed": 0.0
+                "speed": 3.0, "acceleration": acceleration, "angular_speed": 0.0
             });
         }
         let document = voxy_scene::SceneDocument::from_json(
@@ -3769,6 +3789,13 @@ pub(crate) mod tests {
             limits(),
         )?;
         let json = saved.to_json(limits().core.max_bytes)?;
+        assert!(
+            !serde_json::from_str::<serde_json::Value>(&json)?
+                .as_object()
+                .expect("checkpoint object")
+                .contains_key("navigation_followers"),
+            "a checkpoint without staged followers must not add bytes"
+        );
         let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes)?;
         let mut restored = decoded.prepare(
             "navigation-play-test",
@@ -3916,6 +3943,191 @@ pub(crate) mod tests {
         assert!(
             (restored_end.x - 4.5).abs() < 0.05 && (restored_end.z - 0.5).abs() < 0.05,
             "restored NavAgent follower did not finish its route: {restored_end:?}"
+        );
+        Ok(())
+    }
+
+    fn navigation_checkpoint_roundtrip(
+        game: &PreparedPlaySession,
+        registry: &ComponentRegistry,
+        behaviors: &BehaviorCheckpointRegistry,
+        ui: &UiActionCheckpointRegistry,
+        compatibility: &str,
+    ) -> Result<(String, PreparedPlaySession), Error> {
+        let view = game.scene.checkpoint_view();
+        let saved = game.play.checkpoint(
+            &view,
+            registry,
+            compatibility,
+            &game.camera,
+            |_: &Arc<ModelAsset>| None,
+            |_: &Arc<AnimationClip>, _: Option<&Arc<PropertyClip>>| None,
+            limits(),
+        )?;
+        let json = saved.to_json(limits().core.max_bytes)?;
+        let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes)?;
+        let restored = decoded.prepare(
+            compatibility,
+            registry,
+            behaviors,
+            ui,
+            |_: &str| None,
+            |_: &str| None,
+            limits(),
+        )?;
+        Ok((json, restored))
+    }
+
+    #[test]
+    fn play_checkpoint_restores_nav_agent_acceleration_tick_for_tick() -> Result<(), Error> {
+        let (registry, behaviors, ui) = codecs();
+        let mut original = navigation_fixture_with_acceleration(&registry, Some(6.0))?;
+        assert!(original.play.navigation.has_agent_followers());
+        let owner_id = ObjectId("body".into());
+        let original_owner = original.scene.resolve(&owner_id).unwrap();
+        for _ in 0..12 {
+            advance_navigation(&mut original, 1. / 60.)?;
+        }
+        let before = original
+            .play
+            .navigation
+            .follower_progress(original_owner)
+            .ok_or("missing original follower progress")?;
+        assert!(
+            before.current_speed > 0.5 && before.current_speed < 3.0,
+            "acceleration must still be in flight at capture: {before:?}"
+        );
+        assert!(
+            before.current_velocity[0] > 0.5
+                && (before.current_velocity[0] - before.current_speed).abs() < 1e-3,
+            "velocity must track the in-flight speed: {before:?}"
+        );
+        assert!(!before.route_completed);
+        let position_before = original.scene.graph.local(original_owner)?.translation;
+
+        let (json, mut restored) =
+            navigation_checkpoint_roundtrip(&original, &registry, &behaviors, &ui, "nav-accel")?;
+        let value: serde_json::Value = serde_json::from_str(&json)?;
+        assert_eq!(
+            value["navigation_followers"].as_array().map(Vec::len),
+            Some(1),
+            "checkpoint must persist per-follower state"
+        );
+        let mut out_of_range = value.clone();
+        out_of_range["navigation_followers"][0]["cursor"] = serde_json::json!(10_000);
+        assert!(
+            PlaySessionCheckpoint::from_json(
+                &serde_json::to_string(&out_of_range)?,
+                limits().core.max_bytes
+            )
+            .is_err(),
+            "invalid follower checkpoint state must be rejected"
+        );
+        let restored_owner = restored.scene.resolve(&owner_id).unwrap();
+        let restored_before = restored
+            .play
+            .navigation
+            .follower_progress(restored_owner)
+            .ok_or("missing restored follower progress")?;
+        assert_eq!(
+            restored_before, before,
+            "cursor, speed and velocity must restore bit-exactly"
+        );
+        assert_eq!(
+            restored.scene.graph.local(restored_owner)?.translation,
+            position_before
+        );
+
+        for tick in 0..200 {
+            advance_navigation(&mut original, 1. / 60.)?;
+            advance_navigation(&mut restored, 1. / 60.)?;
+            let a = original.scene.graph.local(original_owner)?.translation;
+            let b = restored.scene.graph.local(restored_owner)?.translation;
+            assert_eq!(a, b, "tick {tick} diverged: {a:?} vs {b:?}");
+            let pa = original.play.navigation.follower_progress(original_owner);
+            let pb = restored.play.navigation.follower_progress(restored_owner);
+            assert_eq!(pa, pb, "follower state diverged at tick {tick}");
+            let completed_a = original
+                .play
+                .physics
+                .as_ref()
+                .unwrap()
+                .npc_route_completed(&original.scene.graph, original_owner)?;
+            let completed_b = restored
+                .play
+                .physics
+                .as_ref()
+                .unwrap()
+                .npc_route_completed(&restored.scene.graph, restored_owner)?;
+            assert_eq!(
+                completed_a, completed_b,
+                "completion diverged at tick {tick}"
+            );
+        }
+        let end = restored.scene.graph.local(restored_owner)?.translation;
+        assert!(
+            (end.x - 4.5).abs() < 0.05 && (end.z - 0.5).abs() < 0.05,
+            "restored accelerated follower did not finish: {end:?}"
+        );
+        assert!(
+            restored
+                .play
+                .physics
+                .as_ref()
+                .unwrap()
+                .npc_route_completed(&restored.scene.graph, restored_owner)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_agent_checkpoint_without_follower_state_starts_from_rest() -> Result<(), Error> {
+        let (registry, behaviors, ui) = codecs();
+        let mut original = navigation_fixture_with_acceleration(&registry, Some(6.0))?;
+        let owner_id = ObjectId("body".into());
+        let original_owner = original.scene.resolve(&owner_id).unwrap();
+        for _ in 0..12 {
+            advance_navigation(&mut original, 1. / 60.)?;
+        }
+        assert!(
+            original
+                .play
+                .navigation
+                .follower_progress(original_owner)
+                .is_some_and(|progress| progress.current_speed > 0.0)
+        );
+        let (json, _restored) =
+            navigation_checkpoint_roundtrip(&original, &registry, &behaviors, &ui, "nav-legacy")?;
+        let mut value: serde_json::Value = serde_json::from_str(&json)?;
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("navigation_followers");
+        let legacy_json = serde_json::to_string(&value)?;
+        let legacy = PlaySessionCheckpoint::from_json(&legacy_json, limits().core.max_bytes)?;
+        let restored = legacy.prepare(
+            "nav-legacy",
+            &registry,
+            &behaviors,
+            &ui,
+            |_: &str| None,
+            |_: &str| None,
+            limits(),
+        )?;
+        let restored_owner = restored.scene.resolve(&owner_id).unwrap();
+        let progress = restored
+            .play
+            .navigation
+            .follower_progress(restored_owner)
+            .ok_or("missing legacy restored follower")?;
+        assert_eq!(
+            (progress.current_speed, progress.current_velocity),
+            (0.0, [0.0; 2]),
+            "legacy bytes restart follower state at rest"
+        );
+        assert!(
+            progress.cursor > 0,
+            "legacy restore still infers the cursor from position: {progress:?}"
         );
         Ok(())
     }

@@ -502,6 +502,12 @@ fn project_registry() -> Result<ComponentRegistry, JsValue> {
         .register::<voxy_gameplay::TriggerDecal3D>("game.trigger-decal-3d.v1")
         .map_err(document_error)?;
     registry
+        .register::<voxy_gameplay::ParticleEmitter3D>("game.particle-emitter-3d.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<voxy_gameplay::ParticleExternalForceElement>("game.particle-external-force.v1")
+        .map_err(document_error)?;
+    registry
         .register::<ModelAnimation>("editor.model-animation.v1")
         .map_err(document_error)?;
     registry
@@ -1098,6 +1104,11 @@ impl ProjectGame {
             .update(gpu, &mut self.interface, &self.loaded.graph, size)?;
         let queue = gpu.queue;
         let camera = self.scene_camera(size, fog.is_some())?;
+        // Build the particle overlay before world draws borrow `graphics`
+        // mutably for this frame. Billboard projection uses the resolved scene
+        // camera before the opaque-depth fit, matching native/editor.
+        let particle_geometry =
+            game_ui::particle_overlay(gpu, self.dynamics.particles(), camera, size)?;
         let viewport = [size.x.max(1.0) as u32, size.y.max(1.0) as u32];
         let mut worlds = Vec::with_capacity(self.graphics.instances.len());
         for instance in &self.graphics.instances {
@@ -1223,9 +1234,11 @@ impl ProjectGame {
             });
         }
         let world_count = draws.len();
-        self.graphics
-            .display
-            .append(&self.graphics.texture, &mut draws);
+        self.graphics.display.append(
+            &self.graphics.texture,
+            particle_geometry.as_ref(),
+            &mut draws,
+        );
         if let Some((owner, volume)) = fog {
             let world = self
                 .simulation

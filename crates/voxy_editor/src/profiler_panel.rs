@@ -313,6 +313,7 @@ mod tests {
             grid_count: 1,
             has_navmesh: true,
             preserved_routes: 1,
+            frozen_routes: 0,
             recomputed_routes: 0,
             removed_routes: 0,
             unreachable_routes: 0,
