@@ -314,6 +314,86 @@ impl Interface {
         Ok(consumed)
     }
 
+    /// Updates pointer hover (or an active slider drag) from a viewport-local
+    /// position without activating a control. The accepted layout is refreshed
+    /// each presented frame; this resolves button hover targets against it.
+    pub(super) fn pointer_move(&mut self, position: [f32; 2]) -> bool {
+        self.ui.pointer_move(Some(position))
+    }
+
+    /// Drops pointer hover after the pointer leaves the canvas. An outstanding
+    /// press is cancelled separately by [`Self::pointer_cancel`].
+    pub(super) fn pointer_leave(&mut self) {
+        self.ui.pointer_move(None);
+    }
+
+    /// Begins a primary pointer press at a viewport-local position without
+    /// activating a control yet.
+    ///
+    /// Mirrors the press half of [`Self::click`]: refresh the accepted layout,
+    /// publish exact text caret metrics, move the runtime pointer and press.
+    /// The matching [`Self::pointer_up`] completes release and activation;
+    /// pointer leave or focus loss uses [`Self::pointer_cancel`] instead.
+    pub(super) fn pointer_down(
+        &mut self,
+        graph: &mut SceneGraph,
+        position: [f32; 2],
+        shift: bool,
+    ) -> Result<bool, JsValue> {
+        self.ui.refresh(graph, self.viewport).map_err(error)?;
+        if let Some((owner, layout)) = click_caret_layout(&self.ui, &self.fonts, position) {
+            self.ui.set_text_caret_layout(owner, layout);
+        }
+        self.ui.pointer_move(Some(position));
+        self.ui.pointer_press_with_shift(shift).map_err(error)
+    }
+
+    /// Completes the primary pointer press started by [`Self::pointer_down`].
+    ///
+    /// Mirrors the release half of [`Self::click`]: refresh the accepted
+    /// layout, move the pointer to the release position and release it (a
+    /// release over a different target is not a click). Dropdown selection and
+    /// the pending control/action event are then resolved exactly like a
+    /// synchronous click. A release without an outstanding press is a no-op so
+    /// duplicate or stale browser events cannot activate a control.
+    pub(super) fn pointer_up(
+        &mut self,
+        graph: &mut SceneGraph,
+        position: [f32; 2],
+    ) -> Result<bool, JsValue> {
+        self.ui.refresh(graph, self.viewport).map_err(error)?;
+        self.ui.pointer_move(Some(position));
+        if !self.ui.pointer_held() {
+            return Ok(false);
+        }
+        let (mut consumed, mut action) = self.ui.pointer_release();
+        if self
+            .ui
+            .click_dropdown(graph, self.viewport, position)
+            .map_err(error)?
+        {
+            consumed = true;
+        }
+        if action.is_none()
+            && let Some(control) = self.ui.take_control_event()
+            && let Some(value) = control.action
+        {
+            action = Some(UiActionEvent {
+                owner: control.owner,
+                action: value,
+            });
+        }
+        self.action(graph, action)?;
+        Ok(consumed)
+    }
+
+    /// Cancels an outstanding press without activating or changing a control
+    /// value, and drops hover/pointer capture (native focus-loss and
+    /// pointer-leave cancellation path).
+    pub(super) fn pointer_cancel(&mut self) {
+        self.ui.cancel();
+    }
+
     pub(super) fn key(
         &mut self,
         graph: &SceneGraph,
@@ -350,10 +430,9 @@ impl Interface {
 
     pub(super) fn blur(&mut self) {
         self.activation = 0;
-        self.ui.cancel_key_press();
-        // The browser host has no pointer-leave hover event; blur is the
-        // natural place to drop a hover left over from the last click.
-        self.ui.pointer_move(None);
+        // Match the native host's focus loss: release pointer/keyboard presses
+        // without activating, clear captures and drop hover.
+        self.ui.cancel();
     }
 
     pub(super) fn dispatch(

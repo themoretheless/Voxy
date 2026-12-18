@@ -341,6 +341,80 @@ fn load_ui_fonts(project: &LoadedPlayerProject) -> Result<voxy_gameplay::SceneFo
     })
 }
 
+/// Normalizes a POSIX locale value (`ru_RU.UTF-8`, `sr_RS@latin`) to a BCP
+/// 47-like tag (`ru-RU`, `sr-RS`) for the shared scene locale matcher.
+///
+/// The encoding and modifier suffix is dropped and `_` becomes `-`. The
+/// locale-neutral `C` and `POSIX` settings and malformed values yield `None`.
+fn normalize_host_locale(value: &str) -> Option<String> {
+    let base = value.split(['.', '@']).next().unwrap_or_default().trim();
+    if base.is_empty() || base.eq_ignore_ascii_case("C") || base.eq_ignore_ascii_case("POSIX") {
+        return None;
+    }
+    let tag = base.replace('_', "-");
+    if !tag.is_ascii() {
+        return None;
+    }
+    let mut parts = tag.split('-');
+    let language = parts.next()?;
+    if !(2..=8).contains(&language.len())
+        || !language.bytes().all(|byte| byte.is_ascii_alphabetic())
+        || parts
+            .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+    {
+        return None;
+    }
+    Some(tag)
+}
+
+/// Picks the POSIX message locale (`LC_ALL` over `LANG`) and converts it to a
+/// BCP 47-like tag. An explicitly set `LC_ALL` wins even when it names an
+/// unmatchable locale such as `C`; an empty value falls through to `LANG`.
+fn host_locale_tag_from_values(lc_all: Option<&str>, lang: Option<&str>) -> Option<String> {
+    for value in [lc_all, lang].into_iter().flatten() {
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        return normalize_host_locale(value);
+    }
+    None
+}
+
+fn host_locale_tag_from_env() -> Option<String> {
+    let lc_all = std::env::var("LC_ALL").ok();
+    let lang = std::env::var("LANG").ok();
+    host_locale_tag_from_values(lc_all.as_deref(), lang.as_deref())
+}
+
+/// Applies a requested host tag only to scenes without an active authored
+/// `LocalizationLocale`. Returns the matched declared locale, if any.
+fn apply_startup_locale_tag(
+    loaded: &mut LoadedScene,
+    requested_tag: Option<&str>,
+) -> Result<Option<String>, String> {
+    if loaded
+        .graph
+        .active_components::<voxy_gameplay::LocalizationLocale>()
+        .next()
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let Some(tag) = requested_tag.map(str::trim).filter(|tag| !tag.is_empty()) else {
+        return Ok(None);
+    };
+    voxy_gameplay::switch_loaded_scene_locale_for_tag(loaded, tag)
+        .map_err(|error| error.to_string())
+}
+
+/// Fresh native scene builds (launch and in-session scene transitions) consult
+/// the process locale when the scene does not author an active selection.
+/// Checkpoint restores do not call this helper and preserve the saved locale.
+fn apply_host_startup_locale(loaded: &mut LoadedScene) -> Result<(), String> {
+    apply_startup_locale_tag(loaded, host_locale_tag_from_env().as_deref()).map(|_| ())
+}
+
 pub(super) fn load_controls_font() -> Result<TextFont, String> {
     TextFont::parse(
         include_bytes!("../../../examples/reference-3d-action/fonts/axis.ttf"),
@@ -436,6 +510,7 @@ impl StandaloneRuntime {
         } else {
             validate_game_descriptors(&project.loaded.graph, 128).map_err(|e| e.to_string())?;
         }
+        apply_host_startup_locale(&mut project.loaded)?;
         let models = super::loader::models::ModelResources::load(&mut project)?;
         let physics = init_character_physics(&project.loaded.graph)?;
         let physics_2d =
@@ -1257,6 +1332,190 @@ fn collect_joint_targets(loaded: &LoadedScene) -> Vec<(voxy_scene::ObjectId, Nod
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use voxy_gameplay::{LocalizationLocale, LocalizationTable};
+    use voxy_scene::{ComponentRegistry, SceneDocument};
+
+    fn locale_registry() -> ComponentRegistry {
+        let mut registry = ComponentRegistry::default();
+        registry
+            .register::<LocalizationTable>("game.localization-table.v1")
+            .unwrap();
+        registry
+            .register::<LocalizationLocale>("game.localization-locale.v1")
+            .unwrap();
+        registry
+    }
+
+    fn localization_scene(selector: Option<&str>) -> LoadedScene {
+        let mut objects = vec![json!({
+            "id": "loc-table",
+            "parent": null,
+            "name": "LocTable",
+            "active": true,
+            "translation": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": {
+                "game.localization-table.v1": {
+                    "default_locale": "en",
+                    "fallback_locale": "en",
+                    "locales": ["en", "ru", "zh-Hans"],
+                    "entries": [{
+                        "key": "greeting",
+                        "translations": {"en": "Hello", "ru": "Привет", "zh-Hans": "你好"}
+                    }]
+                }
+            }
+        })];
+        if let Some(locale) = selector {
+            objects.push(json!({
+                "id": "loc-selector",
+                "parent": null,
+                "name": "LocSelector",
+                "active": true,
+                "translation": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0],
+                "components": {"game.localization-locale.v1": {"locale": locale}}
+            }));
+        }
+        let document =
+            SceneDocument::from_json(&json!({"version": 1, "objects": objects}).to_string())
+                .unwrap();
+        document.load(&locale_registry(), 8).unwrap()
+    }
+
+    fn empty_locale_scene() -> LoadedScene {
+        let document = SceneDocument::from_json(r#"{"version":1,"objects":[]}"#).unwrap();
+        document.load(&locale_registry(), 8).unwrap()
+    }
+
+    fn selected_locale(scene: &LoadedScene) -> Option<String> {
+        scene
+            .graph
+            .active_components::<LocalizationLocale>()
+            .next()
+            .map(|(_, locale)| locale.locale.clone())
+    }
+
+    fn selector_owner(scene: &LoadedScene) -> NodeId {
+        scene
+            .graph
+            .active_components::<LocalizationLocale>()
+            .next()
+            .map(|(owner, _)| owner)
+            .unwrap()
+    }
+
+    #[test]
+    fn posix_locale_values_normalize_to_bcp47_tags() {
+        assert_eq!(
+            normalize_host_locale("ru_RU.UTF-8").as_deref(),
+            Some("ru-RU")
+        );
+        assert_eq!(
+            normalize_host_locale("en_US.utf8").as_deref(),
+            Some("en-US")
+        );
+        assert_eq!(
+            normalize_host_locale("de_DE@euro").as_deref(),
+            Some("de-DE")
+        );
+        assert_eq!(
+            normalize_host_locale("sr_RS.UTF-8@latin").as_deref(),
+            Some("sr-RS")
+        );
+        assert_eq!(
+            normalize_host_locale("  zh-Hans-CN  ").as_deref(),
+            Some("zh-Hans-CN")
+        );
+        for invalid in ["", " ", "C", "C.UTF-8", "POSIX", "e", "en--US", "123"] {
+            assert_eq!(normalize_host_locale(invalid), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn host_locale_env_prefers_lc_all_and_falls_through_empty_values() {
+        assert_eq!(
+            host_locale_tag_from_values(Some("ru_RU.UTF-8"), Some("en_US.UTF-8")).as_deref(),
+            Some("ru-RU")
+        );
+        assert_eq!(
+            host_locale_tag_from_values(Some(""), Some("de_DE.UTF-8")).as_deref(),
+            Some("de-DE")
+        );
+        assert_eq!(
+            host_locale_tag_from_values(None, Some("fr_FR.UTF-8")).as_deref(),
+            Some("fr-FR")
+        );
+        // A non-empty LC_ALL owns the message locale even when it names C.
+        assert_eq!(
+            host_locale_tag_from_values(Some("C"), Some("ru_RU.UTF-8")),
+            None
+        );
+        assert_eq!(host_locale_tag_from_values(Some("  "), Some("  ")), None);
+        assert_eq!(host_locale_tag_from_values(None, None), None);
+    }
+
+    #[test]
+    fn startup_locale_tag_switches_only_selectorless_scenes() {
+        let mut scene = localization_scene(None);
+        assert_eq!(
+            apply_startup_locale_tag(&mut scene, Some("ru-RU"))
+                .unwrap()
+                .as_deref(),
+            Some("ru")
+        );
+        assert_eq!(selected_locale(&scene).as_deref(), Some("ru"));
+        assert_eq!(
+            scene
+                .identity(selector_owner(&scene))
+                .map(|id| id.0.as_str()),
+            Some("runtime-locale-000000"),
+            "the spawned selector must be capturable"
+        );
+        scene.capture(&locale_registry()).unwrap();
+
+        let mut authored = localization_scene(Some("zh-Hans"));
+        let authored_owner = selector_owner(&authored);
+        assert_eq!(
+            apply_startup_locale_tag(&mut authored, Some("ru-RU")).unwrap(),
+            None
+        );
+        assert_eq!(selected_locale(&authored).as_deref(), Some("zh-Hans"));
+        assert_eq!(
+            authored.identity(authored_owner).map(|id| id.0.as_str()),
+            Some("loc-selector")
+        );
+
+        let mut unmatched = localization_scene(None);
+        assert_eq!(
+            apply_startup_locale_tag(&mut unmatched, Some("ja-JP")).unwrap(),
+            None
+        );
+        assert_eq!(selected_locale(&unmatched), None);
+        assert_eq!(unmatched.graph.nodes().count(), 1);
+
+        let mut empty_table = empty_locale_scene();
+        assert_eq!(
+            apply_startup_locale_tag(&mut empty_table, Some("ru-RU")).unwrap(),
+            None
+        );
+        assert_eq!(empty_table.graph.nodes().count(), 0);
+    }
+
+    #[test]
+    fn startup_locale_tag_matches_declared_prefix_case_insensitively() {
+        let mut scene = localization_scene(None);
+        assert_eq!(
+            apply_startup_locale_tag(&mut scene, Some("ZH-HANS-CN"))
+                .unwrap()
+                .as_deref(),
+            Some("zh-Hans")
+        );
+        assert_eq!(selected_locale(&scene).as_deref(), Some("zh-Hans"));
+    }
 
     #[test]
     fn reconnect_fade_in_is_bounded_and_consumes_ramp() {
@@ -1616,6 +1875,7 @@ mod tests {
                 voxy_gameplay::UiTextInput {
                     text: text.into(),
                     max_bytes: 64,
+                    ..Default::default()
                 },
             )
             .unwrap();

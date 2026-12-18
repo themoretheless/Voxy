@@ -516,6 +516,21 @@ fn project_registry() -> Result<ComponentRegistry, JsValue> {
     Ok(registry)
 }
 
+/// Applies the browser's preferred language to a freshly opened scene before
+/// UI fonts, audio clips and graphics are preloaded.
+///
+/// An authored active `LocalizationLocale` selection wins. Only a scene
+/// without an active selector consults `navigator.language`, which is matched
+/// against the declared text/asset table locales with the shared case-
+/// insensitive BCP 47 prefix and fallback preference chain. A missing, empty
+/// or unmatched browser language leaves the graph unchanged.
+fn apply_startup_locale(loaded: &mut LoadedScene) -> Result<(), JsValue> {
+    let language = web_sys::window().and_then(|window| window.navigator().language());
+    crate::startup_locale::apply_startup_locale(loaded, language.as_deref())
+        .map(|_| ())
+        .map_err(error)
+}
+
 impl ProjectGame {
     pub(crate) fn load(
         bytes: &[u8],
@@ -561,6 +576,7 @@ impl ProjectGame {
         )
         .map_err(error)?;
         shadows::validate(&loaded.graph)?;
+        apply_startup_locale(&mut loaded)?;
         let dynamics = simulation::Dynamics::build(&data, &loaded)?;
         if loaded
             .graph
@@ -654,6 +670,27 @@ impl ProjectGame {
 
     pub(crate) fn click(&mut self, pos: [f32; 2]) -> Result<bool, JsValue> {
         self.interface.click(&mut self.loaded.graph, pos)
+    }
+
+    pub(crate) fn pointer_move(&mut self, pos: [f32; 2]) -> bool {
+        self.interface.pointer_move(pos)
+    }
+
+    pub(crate) fn pointer_leave(&mut self) {
+        self.interface.pointer_leave();
+    }
+
+    pub(crate) fn pointer_down(&mut self, pos: [f32; 2], shift: bool) -> Result<bool, JsValue> {
+        self.interface
+            .pointer_down(&mut self.loaded.graph, pos, shift)
+    }
+
+    pub(crate) fn pointer_up(&mut self, pos: [f32; 2]) -> Result<bool, JsValue> {
+        self.interface.pointer_up(&mut self.loaded.graph, pos)
+    }
+
+    pub(crate) fn pointer_cancel(&mut self) {
+        self.interface.pointer_cancel();
     }
 
     pub(crate) fn take_audio(&mut self) -> Option<js_sys::Float32Array> {

@@ -612,6 +612,7 @@ mod tests {
                 voxy_gameplay::UiTextInput {
                     text: "Иван 猫!".into(),
                     max_bytes: 4096,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -654,6 +655,146 @@ mod tests {
         rects.clear();
         changed.append(&mut rects, &runtime.ui);
         assert!(rects.is_empty());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one native label session covers placeholder, focus, empty and typed draws"
+    )]
+    fn placeholder_replaces_empty_native_label_text_until_focus_then_shows_runtime_text() {
+        let mut runtime = sample();
+        let viewport = [960., 540.];
+        let owner = runtime
+            .ui
+            .snapshot()
+            .unwrap()
+            .elements
+            .iter()
+            .find(|e| e.descriptor.text.is_some() && e.enabled && e.clip.is_some())
+            .unwrap()
+            .owner;
+        let authored_color = runtime
+            .ui
+            .snapshot()
+            .unwrap()
+            .elements
+            .iter()
+            .find(|e| e.owner == owner)
+            .unwrap()
+            .descriptor
+            .text
+            .as_ref()
+            .unwrap()
+            .color;
+        let placeholder_color = [0.25, 0.5, 0.75, 0.5];
+        {
+            let graph = &mut runtime.project.loaded.graph;
+            graph
+                .component_mut::<voxy_gameplay::UiElement>(owner)
+                .unwrap()
+                .unwrap()
+                .text
+                .as_mut()
+                .unwrap()
+                .content = String::new();
+            graph
+                .insert_component(
+                    owner,
+                    voxy_gameplay::UiTextInput {
+                        text: String::new(),
+                        max_bytes: 64,
+                        placeholder: Some("Enter name".into()),
+                        read_only: false,
+                        placeholder_color,
+                    },
+                )
+                .unwrap();
+        }
+        runtime
+            .ui
+            .refresh(&runtime.project.loaded.graph, viewport)
+            .unwrap();
+        let viewport = Vec2::new(viewport[0], viewport[1]);
+        let labels = Labels::current(&runtime, viewport).unwrap();
+        let element = labels
+            .snapshot
+            .elements
+            .iter()
+            .find(|e| e.owner == owner)
+            .unwrap();
+        assert!(element.text_input_placeholder_active);
+        let text = element.descriptor.text.as_ref().unwrap();
+        assert_eq!(text.content, "Enter name");
+        assert_eq!(text.color, placeholder_color);
+        assert_eq!(runtime.ui.text_input_display(owner), Some("Enter name"));
+        assert_eq!(
+            element.text_effect_passes().last().unwrap().color,
+            placeholder_color
+        );
+        let runs = voxy_gameplay::prepare_ui_text_at_cursor(
+            &labels.snapshot,
+            |id| runtime.ui_fonts.get(id),
+            labels.cursor,
+        )
+        .unwrap();
+        let run = runs.iter().find(|run| run.owner == owner).unwrap();
+        assert_eq!(run.source.content, "Enter name");
+        assert!(!run.run.glyphs().is_empty());
+        assert_eq!(runtime.ui.text_value(owner), Some(""));
+
+        // A native pointer press places the caret at zero (empty value) and
+        // hides the placeholder; no placeholder glyphs remain prepared.
+        let center = [
+            element.rect[0] + element.rect[2] * 0.5,
+            element.rect[1] + element.rect[3] * 0.5,
+        ];
+        let _ = runtime
+            .ui_pointer_press_at(center, viewport.to_array())
+            .unwrap();
+        let _ = runtime
+            .ui_pointer_release_at(center, viewport.to_array())
+            .unwrap();
+        assert_eq!(runtime.ui.text_focus(), Some(owner));
+        assert_eq!(runtime.ui.text_cursor(owner), Some(0));
+        let focused = Labels::current(&runtime, viewport).unwrap();
+        let element = focused
+            .snapshot
+            .elements
+            .iter()
+            .find(|e| e.owner == owner)
+            .unwrap();
+        assert!(!element.text_input_placeholder_active);
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "");
+        assert_eq!(runtime.ui.text_input_display(owner), Some(""));
+        let runs = voxy_gameplay::prepare_ui_text_at_cursor(
+            &focused.snapshot,
+            |id| runtime.ui_fonts.get(id),
+            focused.cursor,
+        )
+        .unwrap();
+        let run = runs.iter().find(|run| run.owner == owner).unwrap();
+        assert!(
+            run.run.glyphs().is_empty(),
+            "placeholder glyphs must disappear while focused"
+        );
+
+        // Typing and blurring shows the runtime text in the authored color.
+        runtime.ui.insert_text("Pilot").unwrap();
+        runtime.ui.focus_text(None);
+        let labels = Labels::current(&runtime, viewport).unwrap();
+        let element = labels
+            .snapshot
+            .elements
+            .iter()
+            .find(|e| e.owner == owner)
+            .unwrap();
+        assert!(!element.text_input_placeholder_active);
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "Pilot");
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().color,
+            authored_color
+        );
     }
 
     #[test]

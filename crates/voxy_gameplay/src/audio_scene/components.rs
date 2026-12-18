@@ -276,6 +276,16 @@ pub struct AudioSource {
     /// elapsed-time synchronisation, exactly as before.
     #[serde(default = "default_doppler_level")]
     pub doppler_level: f32,
+    /// Unity-style `playOnAwake` (legacy/default `true`).
+    ///
+    /// An active source with this flag starts automatically on its first
+    /// synchronization. `false` keeps the source silent (no voice seat, no
+    /// deferral) until [`crate::SceneAudioRuntime::play_source`] is called or
+    /// the flag becomes `true` on a later sync. Like other authored fields it
+    /// is validated and resolved even while the source is not playing. `true`
+    /// is omitted from JSON, so legacy descriptors stay byte-identical.
+    #[serde(default = "default_play_on_awake", skip_serializing_if = "is_true")]
+    pub play_on_awake: bool,
 }
 fn default_reverb_send() -> f32 {
     1.0
@@ -288,6 +298,13 @@ fn default_source_priority() -> u16 {
 }
 fn default_doppler_level() -> f32 {
     1.0
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_true(value: &bool) -> bool {
+    *value
+}
+fn default_play_on_awake() -> bool {
+    true
 }
 impl Default for AudioSource {
     /// Authoring baseline: linear gain 1, spatial with a 1..=20 m range, and the
@@ -314,6 +331,7 @@ impl Default for AudioSource {
             spatial_blend: None,
             spread: 0.0,
             doppler_level: 1.0,
+            play_on_awake: true,
         }
     }
 }

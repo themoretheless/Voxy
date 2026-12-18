@@ -294,6 +294,7 @@ mod tests {
                 UiTextInput {
                     text: "abc".into(),
                     max_bytes: 16,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -335,6 +336,7 @@ mod tests {
                 UiTextInput {
                     text: "ABCD".into(),
                     max_bytes: 16,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -384,6 +386,7 @@ mod tests {
                 UiTextInput {
                     text: "ABCD".into(),
                     max_bytes: 16,
+                    ..Default::default()
                 },
             )
             .unwrap();

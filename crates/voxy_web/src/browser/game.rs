@@ -70,6 +70,33 @@ impl WebEngine {
             game,
         })
     }
+
+    /// Viewport-local backing-store point for a DOM client position over the
+    /// canvas. Mirrors the click path's CSS-to-canvas scaling and returns
+    /// `None` when the point is outside the visible box or the canvas has no
+    /// measurable size.
+    fn project_pointer_point(
+        &self,
+        client_x: f64,
+        client_y: f64,
+    ) -> Result<Option<[f32; 2]>, JsValue> {
+        if !client_x.is_finite() || !client_y.is_finite() {
+            return Err(error("invalid pointer position"));
+        }
+        let rect = self.canvas.get_bounding_client_rect();
+        Ok(crate::pointer_input::canvas_client_point(
+            client_x,
+            client_y,
+            crate::pointer_input::CanvasMapping {
+                left: rect.left(),
+                top: rect.top(),
+                css_width: rect.width(),
+                css_height: rect.height(),
+                canvas_width: f64::from(self.canvas.width()),
+                canvas_height: f64::from(self.canvas.height()),
+            },
+        ))
+    }
 }
 
 #[wasm_bindgen]
@@ -184,6 +211,85 @@ impl WebEngine {
             .as_mut()
             .ok_or_else(|| error("no project game"))?
             .click([x, y])
+    }
+
+    /// Moves scene-UI hover to a DOM client point. The CSS-to-canvas scaling
+    /// matches [`Self::project_game_click`]'s backing-store viewport space;
+    /// points outside the canvas are ignored. Returns whether the runtime
+    /// pointer moved or hit a target.
+    ///
+    /// # Errors
+    /// Rejects non-finite client coordinates.
+    pub fn project_game_pointer_move(
+        &mut self,
+        client_x: f64,
+        client_y: f64,
+    ) -> Result<bool, JsValue> {
+        let Some(point) = self.project_pointer_point(client_x, client_y)? else {
+            return Ok(false);
+        };
+        let Some(game) = self.project_game.as_mut() else {
+            return Ok(false);
+        };
+        Ok(game.pointer_move(point))
+    }
+
+    /// Clears scene-UI hover after the pointer leaves the canvas.
+    pub fn project_game_pointer_leave(&mut self) {
+        if let Some(game) = self.project_game.as_mut() {
+            game.pointer_leave();
+        }
+    }
+
+    /// Presses scene UI at a DOM client point without activating it yet.
+    /// A following [`Self::project_game_pointer_up`] releases and activates
+    /// once; pointer leave, cancel, blur or a release outside the canvas use
+    /// [`Self::project_game_pointer_cancel`] instead.
+    ///
+    /// # Errors
+    /// Rejects non-finite client coordinates and missing games.
+    pub fn project_game_pointer_down(
+        &mut self,
+        client_x: f64,
+        client_y: f64,
+        shift: bool,
+    ) -> Result<bool, JsValue> {
+        let point = self.project_pointer_point(client_x, client_y)?;
+        let Some(game) = self.project_game.as_mut() else {
+            return Err(error("no project game"));
+        };
+        let Some(point) = point else {
+            return Ok(false);
+        };
+        game.pointer_down(point, shift)
+    }
+
+    /// Releases an outstanding scene-UI press at a DOM client point, firing
+    /// at most one activation. A release outside the canvas cancels instead.
+    ///
+    /// # Errors
+    /// Rejects non-finite client coordinates and missing games.
+    pub fn project_game_pointer_up(
+        &mut self,
+        client_x: f64,
+        client_y: f64,
+    ) -> Result<bool, JsValue> {
+        let point = self.project_pointer_point(client_x, client_y)?;
+        let Some(game) = self.project_game.as_mut() else {
+            return Err(error("no project game"));
+        };
+        let Some(point) = point else {
+            game.pointer_cancel();
+            return Ok(false);
+        };
+        game.pointer_up(point)
+    }
+
+    /// Cancels an outstanding scene-UI pointer press without activating.
+    pub fn project_game_pointer_cancel(&mut self) {
+        if let Some(game) = self.project_game.as_mut() {
+            game.pointer_cancel();
+        }
     }
 
     /// Take a bounded interleaved stereo block at 48 kHz exactly once.

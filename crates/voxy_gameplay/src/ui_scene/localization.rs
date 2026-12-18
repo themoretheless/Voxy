@@ -801,6 +801,7 @@ mod tests {
                 UiTextInput {
                     text: "Typed value".into(),
                     max_bytes: 64,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2114,5 +2115,60 @@ mod tests {
         assert!(inactive.elements.is_empty());
         scene.remove_component::<UiElement>(bare).unwrap().unwrap();
         assert!(validate_localization_metadata(&scene).is_err());
+    }
+
+    #[test]
+    fn text_input_placeholder_stays_authored_and_runtime_text_resets_locally() {
+        let mut scene = voxy_scene::SceneGraph::new(2);
+        add_table(&mut scene);
+        let owner = add_localized_label(
+            &mut scene,
+            "Authored fallback",
+            "greeting",
+            &[("name", "Ada")],
+        );
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "Typed".into(),
+                    max_bytes: 64,
+                    placeholder: Some("greeting".into()),
+                    read_only: false,
+                    placeholder_color: [0.5, 0.5, 0.5, 1.0],
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        let element = &snapshot.elements[0];
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().content,
+            "Hello, Ada!"
+        );
+        let input = element.text_input.as_ref().unwrap();
+        assert_eq!(input.text, "Typed");
+        assert_eq!(input.placeholder.as_deref(), Some("greeting"));
+
+        let mut ui = crate::SceneUiRuntime::new(8);
+        ui.refresh(&scene, [800.0, 600.0]).unwrap();
+        assert_eq!(ui.text_value(owner), Some("Typed"));
+        assert_eq!(ui.text_input_display(owner), Some("Typed"));
+        ui.focus_text(Some(owner));
+        ui.select_all_text();
+        ui.backspace_text().unwrap();
+        ui.focus_text(None);
+        // Placeholder is display-only authored text and is never localized.
+        assert_eq!(ui.text_input_display(owner), Some("greeting"));
+        assert!(ui.text_input_placeholder_active(owner));
+        let display = ui.snapshot_with_text().unwrap();
+        assert_eq!(
+            display.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "greeting"
+        );
     }
 }

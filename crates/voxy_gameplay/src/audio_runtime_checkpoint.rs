@@ -150,6 +150,7 @@
 //! containers), rejects a pending seek alongside a live voice, and the next
 //! started voice applies the restored target. Live seek cursors already travel
 //! in the mixer voice wire; no extra field is emitted for them.
+use super::playback::{PlaybackState, PlaybackWire, legacy_playback, playback_wire};
 use super::variants::ContainerWire;
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -236,6 +237,11 @@ struct Source {
     /// priority admission. Only serialized when true (stealing scenarios).
     #[serde(default, skip_serializing_if = "is_false")]
     deferred: bool,
+    /// Optional playback intent for states that cannot be derived from the
+    /// legacy wire (live/tombstone voice, deferred flag, `play_on_awake`).
+    /// Omitted on every legacy/default wire so its JSON stays byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    playback: Option<PlaybackWire>,
     /// Optional AudioRandomContainer state: authored container definition,
     /// selected variant index and deterministic RNG state. Absent for legacy
     /// single-asset sources so their checkpoint JSON stays byte-identical.
@@ -898,6 +904,9 @@ impl SceneAudioRuntime {
                     }
                     (None, None, default_doppler_pitch_bits())
                 };
+            let live_voice = source
+                .voice
+                .is_some_and(|voice| self.mixer.voice_time(voice).is_some());
             sources.push(Source {
                 owner,
                 descriptor: source.descriptor.clone(),
@@ -922,6 +931,14 @@ impl SceneAudioRuntime {
                 }),
                 admission_order: persist_admission.then_some(source.admission_order),
                 deferred: source.deferred,
+                playback: playback_wire(
+                    source.playback,
+                    source.started,
+                    source.descriptor.play_on_awake,
+                    live_voice,
+                    source.voice.is_some(),
+                    source.deferred,
+                ),
                 container: source.variants.as_ref().map(VariantState::to_wire),
                 pending_seek_frame: source.pending_seek,
             });
@@ -1103,6 +1120,26 @@ impl SceneAudioCheckpoint {
                 }
                 None => None,
             };
+            // Legacy clips resolve for every restored source (not only a live
+            // voice's mixer wire clip) so a stopped/completed source retains the
+            // clip that `play_source` needs without another snapshot resolver.
+            let legacy_clip = if saved.container.is_none() {
+                let clip = resolve_clip(&saved.descriptor.asset)
+                    .ok_or("missing audio clip for restored source")?;
+                if clip.sample_rate() != wire.rate {
+                    return Err("scene audio clip sample rate mismatch".into());
+                }
+                Some(clip)
+            } else {
+                None
+            };
+            let playback_clip = match &restored_container {
+                Some(state) => state.clips[state.selected].clone(),
+                None => legacy_clip
+                    .clone()
+                    .ok_or("missing audio clip for restored source")?,
+            };
+            let playback_clip_frames = playback_clip.frame_count();
             // A pending seek exists only while the source has no live voice.
             // Validate it against the clip that the next start would use: the
             // container's currently selected variant or the authored asset.
@@ -1111,21 +1148,10 @@ impl SceneAudioCheckpoint {
                     if saved.voice.is_some() {
                         return Err("audio pending seek with live voice".into());
                     }
-                    let frames = match &restored_container {
-                        Some(state) => state.clips[state.selected].frame_count(),
-                        None => {
-                            let clip = resolve_clip(&saved.descriptor.asset)
-                                .ok_or("missing audio pending seek clip")?;
-                            if clip.sample_rate() != wire.rate {
-                                return Err("scene audio clip sample rate mismatch".into());
-                            }
-                            clip.frame_count()
-                        }
-                    };
-                    if frame >= frames as u64 {
+                    if frame >= playback_clip_frames as u64 {
                         return Err("invalid audio pending seek".into());
                     }
-                    Some((frame, frames))
+                    Some((frame, playback_clip_frames))
                 }
                 None => None,
             };
@@ -1182,6 +1208,32 @@ impl SceneAudioCheckpoint {
                 Some(mixer.restore_voice_reference(serial)?)
             } else {
                 None
+            };
+            // Playback intent: legacy wires derive it from the live/tombstone
+            // voice, deferred flag and `play_on_awake`; an optional wire carries
+            // the one non-derivable case (a `play_on_awake: false` source
+            // stopped/consumed after an explicit Play).
+            let live_voice = raw_voice.is_some();
+            let (inferred_playing, inferred_started) = legacy_playback(
+                saved.descriptor.play_on_awake,
+                live_voice,
+                saved.voice.is_some(),
+                saved.deferred,
+            );
+            let (playing, started) = match saved.playback {
+                Some(wire) => {
+                    if wire.playing != inferred_playing
+                        || (!wire.started
+                            && (wire.playing
+                                || saved.descriptor.play_on_awake
+                                || saved.voice.is_some()
+                                || saved.deferred))
+                    {
+                        return Err("invalid audio source playback state".into());
+                    }
+                    (wire.playing, wire.started)
+                }
+                None => (inferred_playing, inferred_started),
             };
             let base_pitch = saved.voice.map_or(1.0, |serial| {
                 wire.voices
@@ -1295,7 +1347,10 @@ impl SceneAudioCheckpoint {
                 });
             let clip_frames = voice
                 .and_then(|voice| mixer.voice_clip_frames(voice))
-                .unwrap_or_else(|| pending.map_or(0, |(_, frames)| frames));
+                .unwrap_or(playback_clip_frames);
+            let restored_filters = voice
+                .and_then(|voice| mixer.voice_filters(voice))
+                .unwrap_or_default();
             let voice_gain_target = raw_voice.map_or(
                 if saved.descriptor.mute {
                     0.0
@@ -1317,6 +1372,15 @@ impl SceneAudioCheckpoint {
                     admission_order,
                     revision: saved.revision,
                     paused_override: false,
+                    playback: if playing {
+                        PlaybackState::Playing
+                    } else {
+                        PlaybackState::Stopped
+                    },
+                    started,
+                    active: true,
+                    clip: Some(playback_clip),
+                    filters: restored_filters,
                     occlusion_gain: 1.0,
                     forward: None,
                     cone: None,

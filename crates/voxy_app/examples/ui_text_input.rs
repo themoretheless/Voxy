@@ -25,6 +25,7 @@ fn main() {
             UiTextInput {
                 text: "name".into(),
                 max_bytes: 32,
+                ..Default::default()
             },
         )
         .expect("input");

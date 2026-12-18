@@ -389,13 +389,54 @@ impl UiAccessibility {
     }
 }
 
+/// Default tint for a placeholder shown by an empty, unfocused text field.
+pub const DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR: [f32; 4] = [0.6, 0.6, 0.6, 0.8];
+fn default_ui_text_input_placeholder_color() -> [f32; 4] {
+    DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR
+}
+fn is_default_ui_text_input_placeholder_color(value: &[f32; 4]) -> bool {
+    *value == DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR
+}
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Editable text attached to a UI element. The component is the authored
 /// initial value; `SceneUiRuntime` owns cursor/selection state.
+///
+/// `placeholder` is display-only: it is painted with `placeholder_color`
+/// while the runtime value is empty and the field is not focused, and is
+/// never part of the runtime value or a `UiTextEvent`. `read_only` blocks
+/// every runtime edit path while keeping focus, caret movement, selection and
+/// copy usable. The legacy shape (`{"text": ..., "max_bytes": ...}`)
+/// serializes unchanged because new default fields are skipped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiTextInput {
     pub text: String,
     pub max_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
+    #[serde(
+        default = "default_ui_text_input_placeholder_color",
+        skip_serializing_if = "is_default_ui_text_input_placeholder_color"
+    )]
+    pub placeholder_color: [f32; 4],
+}
+
+impl Default for UiTextInput {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            max_bytes: 256,
+            placeholder: None,
+            read_only: false,
+            placeholder_color: DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR,
+        }
+    }
 }
 
 impl UiTextInput {
@@ -405,6 +446,10 @@ impl UiTextInput {
             && self.max_bytes <= 4096
             && self.text.len() <= self.max_bytes
             && !self.text.chars().any(char::is_control)
+            && self.placeholder.as_ref().is_none_or(|placeholder| {
+                placeholder.len() <= self.max_bytes && !placeholder.chars().any(char::is_control)
+            })
+            && color_valid(self.placeholder_color)
     }
 }
 
@@ -531,6 +576,11 @@ pub struct UiElementSnapshot {
     pub accessibility: Option<UiAccessibility>,
     /// Optional editable-text descriptor attached to the same node.
     pub text_input: Option<UiTextInput>,
+    /// True when the host must paint the placeholder instead of the empty
+    /// runtime value: the field is unfocused, its text is empty and its
+    /// descriptor has a non-empty placeholder. Extraction always yields
+    /// `false`; `SceneUiRuntime::snapshot_with_text` derives it.
+    pub text_input_placeholder_active: bool,
     /// Optional Unity-style text shadow; its alpha already includes the effective
     /// `UiCanvasGroup` multiplier. `None` when no `game.ui-text-shadow.v1` exists.
     pub text_shadow: Option<UiTextShadow>,
@@ -784,6 +834,14 @@ fn collect_ui_descriptors(
     for (owner, input) in scene.components::<UiTextInput>() {
         if !input.valid() {
             return Err("invalid game.ui-text-input.v1 descriptor".into());
+        }
+        if let Some(placeholder) = &input.placeholder {
+            text_bytes = text_bytes
+                .checked_add(placeholder.len())
+                .ok_or("scene UI text capacity")?;
+            if text_bytes > 65536 {
+                return Err("scene UI text capacity".into());
+            }
         }
         descriptors.text_inputs.insert(owner, input.clone());
     }
@@ -1409,6 +1467,7 @@ pub fn extract_scene_ui(
             control_state: control.map(|control| (control.value, control.checked)),
             accessibility: descriptors.accessibility.get(&owner).cloned(),
             text_input: descriptors.text_inputs.get(&owner).cloned(),
+            text_input_placeholder_active: false,
             text_shadow,
             text_outline,
             text_align: descriptors
@@ -1728,6 +1787,7 @@ pub(crate) mod tests {
                 UiTextInput {
                     text: "hello".into(),
                     max_bytes: 32,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3451,5 +3511,164 @@ mod dropdown_tests {
         assert_eq!(children.len(), 2);
         assert!((children[0].rect[2] - 100.0).abs() < 1e-4);
         assert!((children[1].rect[2] - 100.0).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod text_input_schema_tests {
+    use super::*;
+    use voxy_scene::{SceneGraph, Transform};
+
+    fn input_scene(input: UiTextInput) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut element = tests::element(None);
+        element.text = Some(UiText {
+            font: "interface".into(),
+            content: input.text.clone(),
+            size: 20.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, element).unwrap();
+        scene.insert_component(owner, input).unwrap();
+        (scene, owner)
+    }
+
+    #[test]
+    fn text_input_legacy_json_is_byte_identical_and_new_fields_use_serde_defaults() {
+        let legacy: UiTextInput = serde_json::from_str(r#"{"text":"AB","max_bytes":64}"#).unwrap();
+        assert_eq!(legacy.text, "AB");
+        assert_eq!(legacy.max_bytes, 64);
+        assert_eq!(legacy.placeholder, None);
+        assert!(!legacy.read_only);
+        assert_eq!(
+            legacy.placeholder_color,
+            DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR
+        );
+        assert_eq!(
+            serde_json::to_string(&legacy).unwrap(),
+            r#"{"text":"AB","max_bytes":64}"#
+        );
+
+        let full: UiTextInput = serde_json::from_str(
+            r#"{"text":"","max_bytes":64,"placeholder":"Enter name","read_only":true,"placeholder_color":[0.25,0.5,0.75,0.5]}"#,
+        )
+        .unwrap();
+        assert!(full.valid());
+        assert_eq!(
+            serde_json::to_value(&full).unwrap(),
+            serde_json::json!({
+                "text": "",
+                "max_bytes": 64,
+                "placeholder": "Enter name",
+                "read_only": true,
+                "placeholder_color": [0.25, 0.5, 0.75, 0.5]
+            })
+        );
+        let back: UiTextInput =
+            serde_json::from_value(serde_json::to_value(&full).unwrap()).unwrap();
+        assert_eq!(back, full);
+
+        // Explicit defaults are accepted and normalize back to the legacy shape.
+        let defaults: UiTextInput = serde_json::from_str(
+            r#"{"text":"AB","max_bytes":64,"placeholder":null,"read_only":false,"placeholder_color":[0.6,0.6,0.6,0.8]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_string(&defaults).unwrap(),
+            r#"{"text":"AB","max_bytes":64}"#
+        );
+        assert_eq!(
+            UiTextInput::default().placeholder_color,
+            DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR
+        );
+        assert_eq!(UiTextInput::default().max_bytes, 256);
+    }
+
+    #[test]
+    fn text_input_placeholder_and_placeholder_color_are_bounded() {
+        let mut input = UiTextInput {
+            placeholder: Some("hint".into()),
+            max_bytes: 3,
+            ..Default::default()
+        };
+        assert!(!input.valid(), "placeholder must fit max_bytes");
+        input.placeholder = Some("hit".into());
+        assert!(input.valid());
+        input.placeholder = Some("a\nb".into());
+        assert!(!input.valid());
+        input.placeholder = Some("hit".into());
+        input.placeholder_color = [0.0, f32::NAN, 0.0, 1.0];
+        assert!(!input.valid());
+        input.placeholder_color = [0.0, 0.0, 1.5, 1.0];
+        assert!(!input.valid());
+        input.placeholder_color = DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR;
+        input.read_only = true;
+        assert!(input.valid());
+
+        let (invalid, _) = input_scene(UiTextInput {
+            placeholder: Some("long".into()),
+            max_bytes: 3,
+            ..Default::default()
+        });
+        assert!(extract_scene_ui(&invalid, [100.0; 2], 1).is_err());
+        let (invalid_color, _) = input_scene(UiTextInput {
+            placeholder: Some("ok".into()),
+            max_bytes: 8,
+            placeholder_color: [1.2, 0.0, 0.0, 1.0],
+            ..Default::default()
+        });
+        assert!(extract_scene_ui(&invalid_color, [100.0; 2], 1).is_err());
+    }
+
+    #[test]
+    fn extraction_keeps_placeholder_and_read_only_as_authored_descriptors() {
+        let (scene, owner) = input_scene(UiTextInput {
+            text: "Pilot".into(),
+            max_bytes: 32,
+            placeholder: Some("Callsign".into()),
+            read_only: true,
+            placeholder_color: [0.25, 0.5, 0.75, 1.0],
+        });
+        let snapshot = extract_scene_ui(&scene, [100.0; 2], 1).unwrap();
+        let element = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap();
+        let input = element.text_input.as_ref().unwrap();
+        assert_eq!(input.placeholder.as_deref(), Some("Callsign"));
+        assert!(input.read_only);
+        assert_eq!(input.placeholder_color, [0.25, 0.5, 0.75, 1.0]);
+        assert!(!element.text_input_placeholder_active);
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "Pilot");
+        assert_eq!(snapshot, extract_scene_ui(&scene, [100.0; 2], 1).unwrap());
+    }
+
+    #[test]
+    fn placeholder_text_counts_toward_the_scene_ui_text_budget() {
+        let mut scene = SceneGraph::new(17);
+        for _ in 0..17 {
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            let mut element = tests::element(None);
+            element.text = Some(UiText {
+                font: "interface".into(),
+                content: String::new(),
+                size: 16.0,
+                color: [1.0; 4],
+            });
+            scene.insert_component(owner, element).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiTextInput {
+                        max_bytes: 4096,
+                        placeholder: Some("x".repeat(4096)),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        assert!(extract_scene_ui(&scene, [100.0; 2], 32).is_err());
     }
 }

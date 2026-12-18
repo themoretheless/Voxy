@@ -16,7 +16,7 @@ use crate::UiInputHints;
 use crate::ui_scene::{UiDropdown, UiElement, UiImage, UiSpriteImage, UiTooltip};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use voxy_scene::{NodeId, SceneGraph};
+use voxy_scene::{LoadedScene, NodeId, SceneGraph};
 
 mod format;
 pub use format::PluralCategory;
@@ -1056,6 +1056,52 @@ pub fn switch_scene_locale_for_tag(
         return Ok(None);
     };
     switch_scene_locale(scene, &locale)?;
+    Ok(Some(locale))
+}
+
+/// Switches a loaded scene to the locale matched by a host-requested tag and
+/// gives a selector node created by the switch a durable identity.
+///
+/// [`switch_scene_locale_for_tag`] spawns a new active [`LocalizationLocale`]
+/// node when the scene only uses the table default. That node has no
+/// authoring identity, so [`LoadedScene::capture`] and checkpoints would
+/// reject it as an unmapped live object. This helper assigns it the first free
+/// deterministic `runtime-locale-NNNNNN` identity, following the
+/// runtime-decal/runtime-nav-obstacle convention; an existing selector is left
+/// untouched. No match returns `Ok(None)` without changing the scene.
+///
+/// # Errors
+/// Rejects malformed localization metadata, a full scene graph, an exhausted
+/// runtime locale identity range and identity admission failures.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn switch_loaded_scene_locale_for_tag(
+    loaded: &mut LoadedScene,
+    requested_tag: &str,
+) -> Result<Option<String>, GameplayError> {
+    let Some(locale) = switch_scene_locale_for_tag(&mut loaded.graph, requested_tag)? else {
+        return Ok(None);
+    };
+    let owner = loaded
+        .graph
+        .active_components::<LocalizationLocale>()
+        .next()
+        .map(|(owner, _)| owner)
+        .ok_or("localization selector missing after switch")?;
+    if loaded.identity(owner).is_none() {
+        let mut index = 0_usize;
+        let identity = loop {
+            let candidate = voxy_scene::ObjectId(format!("runtime-locale-{index:06}"));
+            if loaded.reserved_node(&candidate).is_none() {
+                break candidate;
+            }
+            index = index
+                .checked_add(1)
+                .ok_or("runtime locale identity exhausted")?;
+        };
+        loaded
+            .identify(owner, identity)
+            .map_err(|error| error.to_string())?;
+    }
     Ok(Some(locale))
 }
 

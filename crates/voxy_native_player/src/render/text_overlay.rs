@@ -171,6 +171,7 @@ mod tests {
                 UiTextInput {
                     text: text.into(),
                     max_bytes: 256,
+                    ..Default::default()
                 },
             )
             .unwrap();

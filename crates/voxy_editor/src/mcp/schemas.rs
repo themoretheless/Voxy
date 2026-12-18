@@ -394,7 +394,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass-filters, optional mixer_group routing, and per-source reverb send (0..1, default 1 = full legacy send).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass-filters, optional mixer_group routing, per-source reverb send (0..1, default 1 = full legacy send), and play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -663,6 +663,41 @@ mod tests {
             Some(voxy_gameplay::UiTextOutline::default())
         );
         assert_eq!(loaded.capture(&registry).unwrap(), doc);
+    }
+
+    #[test]
+    fn ui_text_input_schema_documents_placeholder_and_read_only_with_legacy_defaults() {
+        let schema = find_schema("game.ui-text-input.v1").expect("text input schema");
+        assert_eq!(schema.category, "ui");
+        assert_eq!(schema.sample["text"], json!(""));
+        assert_eq!(schema.sample["max_bytes"], json!(256));
+        assert_eq!(schema.sample["placeholder"], json!("Enter callsign"));
+        let placeholder_color = schema.sample["placeholder_color"].as_array().unwrap();
+        assert_eq!(placeholder_color.len(), 4);
+        for (value, expected) in placeholder_color.iter().zip([0.72, 0.76, 0.82, 0.65]) {
+            assert!(
+                (value.as_f64().unwrap() - expected).abs() < 1e-6,
+                "{placeholder_color:?}"
+            );
+        }
+        assert!(
+            schema.sample.get("read_only").is_none(),
+            "default read_only stays omitted from the sample"
+        );
+        assert!(schema.summary.contains("placeholder"));
+        assert!(schema.summary.contains("read_only"));
+        let legacy: voxy_gameplay::UiTextInput =
+            serde_json::from_str(r#"{"text":"Pilot","max_bytes":64}"#).unwrap();
+        assert!(legacy.valid());
+        assert_eq!(
+            serde_json::to_string(&legacy).unwrap(),
+            r#"{"text":"Pilot","max_bytes":64}"#
+        );
+        let roundtrip: voxy_gameplay::UiTextInput =
+            serde_json::from_value(schema.sample.clone()).unwrap();
+        assert_eq!(roundtrip.placeholder.as_deref(), Some("Enter callsign"));
+        assert!(!roundtrip.read_only);
+        assert_eq!(roundtrip.placeholder_color, [0.72, 0.76, 0.82, 0.65]);
     }
 
     #[test]
@@ -1002,6 +1037,21 @@ mod tests {
         let loaded = doc.load(&registry, 8).unwrap();
         let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
         assert_eq!(snapshot.sources[0].reverb_send, 1.0);
+        // play_on_awake defaults to true and is omitted from legacy samples.
+        assert!(schema.summary.contains("play_on_awake"));
+        assert!(schema.sample.get("play_on_awake").is_none());
+        assert!(snapshot.sources[0].descriptor.play_on_awake);
+        let mut sleeping_sample = schema.sample.clone();
+        sleeping_sample["play_on_awake"] = json!(false);
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), sleeping_sample);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert!(!snapshot.sources[0].descriptor.play_on_awake);
         for invalid in [json!(-0.1), json!(1.1)] {
             let mut bad = schema.sample.clone();
             bad["reverb_send"] = invalid;

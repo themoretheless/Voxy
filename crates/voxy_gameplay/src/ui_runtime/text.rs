@@ -2,6 +2,63 @@
 use super::{GameplayError, NodeId, SceneUiRuntime, SceneUiSnapshot, TextCursorMove, UiTextEvent};
 
 impl SceneUiRuntime {
+    fn text_input_descriptor(&self, owner: NodeId) -> Option<&crate::UiTextInput> {
+        self.snapshot
+            .as_ref()?
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)?
+            .text_input
+            .as_ref()
+    }
+
+    /// Placeholder policy shared by snapshots, overlays and display accessors:
+    /// visible only for an empty, unfocused field with a non-empty placeholder.
+    fn placeholder_visible(&self, owner: NodeId, text: &str) -> bool {
+        self.text_focus != Some(owner)
+            && text.is_empty()
+            && self
+                .text_input_descriptor(owner)
+                .and_then(|input| input.placeholder.as_deref())
+                .is_some_and(|placeholder| !placeholder.is_empty())
+    }
+
+    /// Whether `owner` currently displays its placeholder. Placeholder state is
+    /// derived from authored descriptors, runtime text and focus, so it is not
+    /// a separate checkpoint field.
+    #[must_use]
+    pub fn text_input_placeholder_active(&self, owner: NodeId) -> bool {
+        self.text_inputs
+            .get(&owner)
+            .is_some_and(|input| self.placeholder_visible(owner, input.text()))
+    }
+
+    /// Text a host should paint for `owner`: the placeholder while it is
+    /// active, otherwise the current runtime value.
+    #[must_use]
+    pub fn text_input_display(&self, owner: NodeId) -> Option<&str> {
+        let input = self.text_inputs.get(&owner)?;
+        if self.placeholder_visible(owner, input.text()) {
+            self.text_input_descriptor(owner)?.placeholder.as_deref()
+        } else {
+            Some(input.text())
+        }
+    }
+
+    /// Authored read-only flag of a tracked field. Read-only fields still
+    /// accept focus, caret movement, selection and copy.
+    #[must_use]
+    pub fn text_input_read_only(&self, owner: NodeId) -> Option<bool> {
+        self.text_input_descriptor(owner)
+            .map(|input| input.read_only)
+    }
+
+    /// Focused field that may accept runtime edits; read-only focus is skipped.
+    fn editable_text_focus(&self) -> Option<NodeId> {
+        let owner = self.text_focus?;
+        (self.text_input_read_only(owner) != Some(true)).then_some(owner)
+    }
+
     pub(super) fn text_state(
         &self,
         owner: NodeId,
@@ -36,10 +93,24 @@ impl SceneUiRuntime {
             let Some(text) = self.text_inputs.get(&element.owner) else {
                 continue;
             };
+            let placeholder_active = self.placeholder_visible(element.owner, text.text());
+            element.text_input_placeholder_active = placeholder_active;
             if let Some(field) = &mut element.text_input {
                 text.text().clone_into(&mut field.text);
             }
-            if let Some(label) = element.descriptor.text.as_mut() {
+            let Some(label) = element.descriptor.text.as_mut() else {
+                continue;
+            };
+            if placeholder_active {
+                if let Some(input) = &element.text_input {
+                    input
+                        .placeholder
+                        .as_deref()
+                        .unwrap_or_default()
+                        .clone_into(&mut label.content);
+                    label.color = input.placeholder_color;
+                }
+            } else {
                 text.text().clone_into(&mut label.content);
             }
         }
@@ -56,16 +127,30 @@ impl SceneUiRuntime {
             let Some(authored) = &element.descriptor.text else {
                 return false;
             };
+            let Some(runtime) = self.text_inputs.get(&element.owner) else {
+                return false;
+            };
             element.text_input.is_some()
-                && self
-                    .text_inputs
-                    .get(&element.owner)
-                    .is_some_and(|runtime| runtime.text() != authored.content)
+                && (runtime.text() != authored.content
+                    || self.placeholder_visible(element.owner, runtime.text()))
         });
         for element in &mut snapshot.elements {
             let text = self.text_inputs.get(&element.owner)?;
+            let placeholder_active = self.placeholder_visible(element.owner, text.text());
+            element.text_input_placeholder_active = placeholder_active;
             let label = element.descriptor.text.as_mut()?;
-            text.text().clone_into(&mut label.content);
+            if placeholder_active {
+                if let Some(input) = &element.text_input {
+                    input
+                        .placeholder
+                        .as_deref()
+                        .unwrap_or_default()
+                        .clone_into(&mut label.content);
+                    label.color = input.placeholder_color;
+                }
+            } else {
+                text.text().clone_into(&mut label.content);
+            }
             element.control = None;
             element.control_state = None;
         }
@@ -101,6 +186,7 @@ impl SceneUiRuntime {
     }
 
     /// Replaces an editable field's text from an accessibility client.
+    /// Read-only fields ignore the request (`Ok(None)`) and keep their value.
     /// # Errors
     /// Rejects unknown owners, over-budget text or disabled inputs.
     pub fn replace_text(
@@ -108,6 +194,9 @@ impl SceneUiRuntime {
         owner: NodeId,
         value: &str,
     ) -> Result<Option<UiTextEvent>, GameplayError> {
+        if self.text_input_read_only(owner) == Some(true) {
+            return Ok(None);
+        }
         let Some(input) = self.text_inputs.get_mut(&owner) else {
             return Err("unknown UI text input".into());
         };
@@ -127,11 +216,12 @@ impl SceneUiRuntime {
         Ok(Some(event))
     }
 
-    /// Inserts user text into the focused input.
+    /// Inserts user text into the focused input. A read-only field consumes
+    /// the request without changing text or publishing an event.
     /// # Errors
     /// Rejects an over-budget insertion while preserving the previous text.
     pub fn insert_text(&mut self, value: &str) -> Result<Option<UiTextEvent>, GameplayError> {
-        let Some(owner) = self.text_focus else {
+        let Some(owner) = self.editable_text_focus() else {
             return Ok(None);
         };
         if value.is_empty() {
@@ -141,6 +231,7 @@ impl SceneUiRuntime {
     }
 
     /// Replaces the selection of a particular input, leaving other focus and text intact.
+    /// Read-only fields return `Ok(None)` without changing text or selection.
     /// # Errors
     /// Rejects invalid insertions without partially changing the field.
     pub fn replace_selected_text(
@@ -148,6 +239,9 @@ impl SceneUiRuntime {
         owner: NodeId,
         value: &str,
     ) -> Result<Option<UiTextEvent>, GameplayError> {
+        if self.text_input_read_only(owner) == Some(true) {
+            return Ok(None);
+        }
         let Some(input) = self.text_inputs.get_mut(&owner) else {
             return Ok(None);
         };
@@ -203,10 +297,11 @@ impl SceneUiRuntime {
     }
 
     /// Cuts the focused field's selection and publishes the resulting event.
+    /// Read-only fields return `Ok(None)` and keep the selection/copy available.
     /// # Errors
     /// Rejects unknown focus while keeping the field unchanged.
     pub fn cut_text(&mut self) -> Result<Option<(String, UiTextEvent)>, GameplayError> {
-        let Some(owner) = self.text_focus else {
+        let Some(owner) = self.editable_text_focus() else {
             return Ok(None);
         };
         let Some(input) = self.text_inputs.get_mut(&owner) else {
@@ -220,7 +315,7 @@ impl SceneUiRuntime {
         Ok(Some((text, event)))
     }
 
-    /// Inserts clipboard text into the focused field.
+    /// Inserts clipboard text into the focused field. Read-only fields ignore it.
     /// # Errors
     /// Rejects an over-budget paste while preserving the previous text.
     pub fn paste_text(&mut self, value: &str) -> Result<Option<UiTextEvent>, GameplayError> {
@@ -234,48 +329,48 @@ impl SceneUiRuntime {
         Ok(event)
     }
 
-    /// Reverts the focused field's last edit.
+    /// Reverts the focused field's last edit. Read-only fields ignore undo.
     pub fn undo_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
+        let owner = self.editable_text_focus()?;
         self.text_inputs
             .get_mut(&owner)?
             .undo()
             .then(|| self.text_event(owner))
     }
 
-    /// Reapplies the focused field's last undone edit.
+    /// Reapplies the focused field's last undone edit. Read-only fields ignore redo.
     pub fn redo_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
+        let owner = self.editable_text_focus()?;
         self.text_inputs
             .get_mut(&owner)?
             .redo()
             .then(|| self.text_event(owner))
     }
 
-    /// Deletes the selection or the previous word.
+    /// Deletes the selection or the previous word. Read-only fields ignore it.
     pub fn backspace_word_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
+        let owner = self.editable_text_focus()?;
         let changed = self.text_inputs.get_mut(&owner)?.delete_word_left();
         changed.then(|| self.text_event(owner))
     }
 
-    /// Deletes the selection or the next word.
+    /// Deletes the selection or the next word. Read-only fields ignore it.
     pub fn delete_word_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
+        let owner = self.editable_text_focus()?;
         let changed = self.text_inputs.get_mut(&owner)?.delete_word_right();
         changed.then(|| self.text_event(owner))
     }
 
-    /// Deletes the selection or the previous character.
+    /// Deletes the selection or the previous character. Read-only fields ignore it.
     pub fn backspace_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
+        let owner = self.editable_text_focus()?;
         let changed = self.text_inputs.get_mut(&owner)?.backspace();
         changed.then(|| self.text_event(owner))
     }
 
-    /// Deletes the selection or the next character.
+    /// Deletes the selection or the next character. Read-only fields ignore it.
     pub fn delete_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
+        let owner = self.editable_text_focus()?;
         let changed = self.text_inputs.get_mut(&owner)?.delete();
         changed.then(|| self.text_event(owner))
     }

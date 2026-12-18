@@ -340,6 +340,14 @@ impl SceneUiCheckpoint {
                 if !descriptor.valid() {
                     return Err("invalid UI checkpoint text input".into());
                 }
+                if let Some(placeholder) = &descriptor.placeholder {
+                    text_bytes = text_bytes
+                        .checked_add(placeholder.len())
+                        .ok_or("UI checkpoint text budget")?;
+                    if text_bytes > 65536 {
+                        return Err("UI checkpoint text budget".into());
+                    }
+                }
                 let mut input = voxy_ui::TextInput::new(descriptor.max_bytes);
                 input
                     .set_text(
@@ -439,6 +447,7 @@ impl SceneUiCheckpoint {
                     .map(|_| (f32::from_bits(saved.value), saved.checked)),
                 accessibility: saved.accessibility.clone(),
                 text_input: saved.text_input.clone(),
+                text_input_placeholder_active: false,
                 text_shadow: saved.text_shadow,
                 text_outline: saved.text_outline,
                 text_align: layout.alignment.align,

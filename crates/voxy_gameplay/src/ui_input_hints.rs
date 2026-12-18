@@ -200,6 +200,7 @@ mod tests {
                 UiTextInput {
                     text: "name".into(),
                     max_bytes: 20,
+                    ..Default::default()
                 },
             )
             .unwrap();

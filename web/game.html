@@ -179,6 +179,10 @@
     const keys = new Set();
     const pointers = new Map();
     let tap = null;
+    let uiPointer = null;        // active mouse/pen press over the scene canvas
+    let canceledPointer = null;  // press canceled by leaving the canvas
+    let suppressClick = false;   // swallow the click paired with a handled pointerup
+    let suppressClickTimer = 0;
     const controls = new Map([...touch.querySelectorAll("button")]
       .map(button => [button.dataset.code, button]));
 
@@ -206,6 +210,11 @@
       padX = 0;
       padZ = 0;
       padJump = false;
+      uiPointer = null;
+      canceledPointer = null;
+      suppressClick = false;
+      clearTimeout(suppressClickTimer);
+      suppressClickTimer = 0;
       engine.set_project_game_focus(false);
       keys.clear();
       clearTap();
@@ -385,8 +394,78 @@
         if (pressed) activate(event);
       });
     }
+
+    // Mouse/pen hover and pressed state for scene UI. Touch keeps the tap path
+    // above so multi-finger touch controls and tap-to-activate are unchanged.
+    // The canvas is replaced during graphics recovery, so all listeners stay on
+    // the document and compare against the live `canvas` binding.
+    function suppressNextClick() {
+      suppressClick = true;
+      clearTimeout(suppressClickTimer);
+      suppressClickTimer = setTimeout(() => {
+        suppressClick = false;
+        suppressClickTimer = 0;
+      }, 0);
+    }
+    document.addEventListener("pointerdown", event => {
+      if (event.pointerType === "touch" || event.button !== 0 || event.target !== canvas
+          || gameName === null || recovering || uiPointer !== null) return;
+      canvas.focus({preventScroll:true});
+      canceledPointer = null;
+      suppressClick = false;
+      engine.project_game_pointer_down(event.clientX, event.clientY, event.shiftKey);
+      uiPointer = event.pointerId;
+    });
+    document.addEventListener("pointermove", event => {
+      if (event.pointerType === "touch" || event.target !== canvas
+          || gameName === null || recovering) return;
+      engine.project_game_pointer_move(event.clientX, event.clientY);
+    });
+    document.addEventListener("pointerout", event => {
+      if (event.pointerType === "touch" || event.target !== canvas) return;
+      if (uiPointer === event.pointerId) {
+        // Leaving the canvas cancels the press rather than releasing it.
+        uiPointer = null;
+        canceledPointer = event.pointerId;
+        engine.project_game_pointer_cancel();
+      } else if (uiPointer === null) {
+        engine.project_game_pointer_leave();
+      }
+    });
+    document.addEventListener("pointerup", event => {
+      if (event.pointerType === "touch") return;
+      if (canceledPointer === event.pointerId) {
+        canceledPointer = null;
+        suppressNextClick();
+        return;
+      }
+      if (uiPointer !== event.pointerId) return;
+      uiPointer = null;
+      suppressNextClick();
+      if (event.target === canvas && gameName !== null && !recovering) {
+        engine.project_game_pointer_up(event.clientX, event.clientY);
+      } else {
+        engine.project_game_pointer_cancel();
+      }
+    });
+    document.addEventListener("pointercancel", event => {
+      if (event.pointerType === "touch") return;
+      if (uiPointer !== event.pointerId && canceledPointer !== event.pointerId) return;
+      uiPointer = null;
+      canceledPointer = null;
+      engine.project_game_pointer_cancel();
+      suppressNextClick();
+    });
     document.addEventListener("click", event => {
-      if (event.pointerType !== "touch" && !event.sourceCapabilities?.firesTouchEvents) activate(event);
+      if (event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents) return;
+      if (suppressClick) {
+        suppressClick = false;
+        clearTimeout(suppressClickTimer);
+        suppressClickTimer = 0;
+        return;
+      }
+      // Synthetic/keyboard clicks have no preceding pointer sequence.
+      activate(event);
     });
 
     const uiCodes = new Set(["Tab", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);

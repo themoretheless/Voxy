@@ -181,6 +181,30 @@ impl VariantState {
         state
     }
 
+    /// Restarts playback with the clips already resolved for this source (the
+    /// explicit-play path has no snapshot resolver available). `advance` keeps
+    /// the existing selection semantics: a fresh playback start advances the
+    /// sequence, while a never-started or capacity-deferred source keeps the
+    /// pick that was already waiting to start. Loop-wrap state resets to zero
+    /// for the new voice.
+    pub(super) fn replayed(&self, advance: bool) -> Self {
+        let mut state = Self {
+            assets: self.assets.clone(),
+            clips: self.clips.clone(),
+            selected: self.selected,
+            rng: self.rng,
+            seed: self.seed,
+            mode: self.mode,
+            avoid_repeating: self.avoid_repeating,
+            start_index: self.start_index,
+            wraps: 0,
+        };
+        if advance {
+            state.selected = state.choose(Some(state.selected));
+        }
+        state
+    }
+
     /// Applies authored option changes without reselecting; selection happens
     /// only at a playback start or loop wrap.
     pub(super) fn reconfigure(&mut self, container: &AudioRandomContainerElement) {
@@ -316,6 +340,7 @@ impl SceneAudioRuntime {
     pub fn render(&mut self, output: &mut [[f32; 2]]) {
         let Some(listener) = self.listener else {
             self.render_audio(output);
+            self.refresh_completed_sources();
             return;
         };
         if listener.pause {
@@ -331,6 +356,7 @@ impl SceneAudioRuntime {
                 frame[1] *= listener.volume;
             }
         }
+        self.refresh_completed_sources();
     }
 
     /// Renders one block. Legacy-only scenes (no container source with a live
@@ -387,10 +413,12 @@ impl SceneAudioRuntime {
             let selected = next.advance();
             let clip = next.clips[selected].clone();
             let frames = clip.frame_count();
+            let stored_clip = clip.clone();
             if self.mixer.set_voice_clip(voice, clip, range).is_ok() {
                 next.wraps = wraps;
                 *state = next;
                 entry.clip_frames = frames;
+                entry.clip = Some(stored_clip);
             } else {
                 // Acknowledge the wrap without selecting a clip the mixer could
                 // not install; the following wrap retries the handoff.

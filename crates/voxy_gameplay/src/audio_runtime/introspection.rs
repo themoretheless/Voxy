@@ -89,6 +89,36 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.priority)
     }
 
+    /// Authored Unity-style `playOnAwake` switch of one active source
+    /// (`true` for legacy/default sources), or `None` when the owner is absent.
+    /// `false` prevents automatic admission on a first sync; an explicit
+    /// [`Self::play_source`] still starts the source.
+    #[must_use]
+    pub fn source_play_on_awake(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.play_on_awake)
+    }
+
+    /// Whether one active source currently wants to play: `Some(true)` for a
+    /// live (playing or paused) voice and for a capacity-deferred source,
+    /// `Some(false)` for an explicitly stopped, consumed one-shot or
+    /// never-woken `play_on_awake: false` source, and `None` for an unknown
+    /// owner. Distinct from [`Self::is_source_playing`], which also requires a
+    /// non-paused live voice.
+    #[must_use]
+    pub fn source_wants_play(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.playback.is_playing())
+    }
+
+    /// Alias for [`Self::is_source_playing`].
+    #[must_use]
+    pub fn source_playing(&self, owner: NodeId) -> bool {
+        self.is_source_playing(owner)
+    }
+
     /// Whether `owner` is currently audibly playing: it owns a live mixer voice
     /// that is not paused. Explicit pause, scene-inactive/listenerless sync
     /// pause, a capacity-deferred voice, a stopped source, a completed one-shot

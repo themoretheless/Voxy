@@ -11,8 +11,14 @@ mod decal_cpu;
 #[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/particle_cpu.rs"]
 mod particle_cpu;
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "project_game/pointer_input.rs"]
+mod pointer_input;
 #[cfg(target_arch = "wasm32")]
 mod project_game;
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "project_game/startup_locale.rs"]
+mod startup_locale;
 
 #[cfg(target_arch = "wasm32")]
 mod gravity_validation;

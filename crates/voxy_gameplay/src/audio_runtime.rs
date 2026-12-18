@@ -193,6 +193,21 @@
 //! ITD/head-shadow/pinna/Doppler state is validated against the effective
 //! blend weight and Doppler level on restore.
 //!
+//! `AudioSource::play_on_awake` (Unity `playOnAwake`, default `true`) and the
+//! explicit [`SceneAudioRuntime::play_source`] / `stop_source` controls live in
+//! `audio_runtime/playback.rs`. A default-awake source auto-starts on its first
+//! sync bit-identically to the legacy path; `play_on_awake: false` sources are
+//! resolved/validated but take no voice seat and are not deferred until an
+//! explicit `play_source` or a later `false`→`true` sync. Each source carries a
+//! `Playing`/`Stopped` intent plus a `started` bit, so a deferred retry,
+//! explicitly stopped source, consumed one-shot and never-woken source remain
+//! distinct even without a live voice. `play_source` restarts a live voice,
+//! starts a stopped/completed one from a pending seek or the playable start,
+//! reuses the resolved container selection rules and runs the same priority
+//! admission/stealing as sync. Checkpoints add an optional per-source
+//! `playback` wire only when the state cannot be derived from the legacy wire;
+//! legacy JSON stays byte-identical.
+//!
 //! `game.audio-random-container.v1` playback lives in
 //! `audio_runtime/variants.rs`: a container source keeps its ordered resolved
 //! variant clips and deterministic selection state, selects only at a new
@@ -206,8 +221,8 @@ use crate::audio_scene::{
     validate_snapshot_mixer,
 };
 use crate::{
-    AudioCone, AudioListenerSnapshot, AudioSource, PinnaCue, SceneAudioSnapshot,
-    compute_doppler_pitch_shift,
+    AudioCone, AudioListenerSnapshot, AudioSource, AudioSourceSnapshot, PinnaCue,
+    SceneAudioSnapshot, compute_doppler_pitch_shift,
 };
 use std::collections::{HashMap, HashSet};
 use voxy_audio::{
@@ -219,13 +234,17 @@ use voxy_scene::NodeId;
 
 mod helpers;
 mod introspection;
+mod playback;
 mod source_controls;
 mod variants;
 use helpers::*;
+use playback::PlaybackState;
 use variants::VariantState;
 
 #[cfg(test)]
 mod mixer_group_tests;
+#[cfg(test)]
+mod playback_tests;
 #[cfg(test)]
 mod variant_tests;
 #[cfg(test)]
@@ -237,6 +256,26 @@ struct SourceVoice {
     voice: Option<VoiceId>,
     revision: u64,
     paused_override: bool,
+    /// Playback intent (`Playing` = live voice or capacity-deferred queue entry;
+    /// `Stopped` = explicit stop, never woken, or consumed one-shot). Distinct
+    /// from voice existence so a `play_on_awake: false` source is silent without
+    /// being deferred and an explicit stop is not retried by synchronization.
+    playback: PlaybackState,
+    /// Whether playback has ever started for this owner (`play_on_awake` woke it
+    /// or `play_source` was called). Retained across stop/completion so a
+    /// never-started `play_on_awake: false` source stays silent on a new
+    /// publication, while an explicitly started one restarts like legacy.
+    started: bool,
+    /// Scene activity from the latest snapshot: inactive sources start paused
+    /// (still holding a seat when auto-admitted) and `play_source` honours it.
+    active: bool,
+    /// Resolved clip retained for `play_source`, which has no snapshot resolver.
+    /// For a random container the selected variant clip from `variants` is
+    /// authoritative; this mirrors it and backs legacy single-asset sources.
+    clip: Option<Clip>,
+    /// Applied authored filter chain (after `bypass`); re-applied when
+    /// `play_source` creates a new voice.
+    filters: voxy_audio::AudioFilterSettings,
     occlusion_gain: f32,
     forward: Option<[f32; 3]>,
     cone: Option<AudioCone>,
@@ -296,6 +335,31 @@ struct SourceVoice {
     /// index, seeded RNG, consumed loop wraps); `None` for legacy single-asset
     /// sources so their playback path stays bit-identical.
     variants: Option<VariantState>,
+}
+
+/// One snapshot source after preflight/resolution, waiting for admission and
+/// apply. Carries the resolved playback decision so the apply loop can insert
+/// stopped `play_on_awake: false` sources without treating them as deferred.
+struct PreparedSource<'a> {
+    source: &'a AudioSourceSnapshot,
+    gains: [f32; 2],
+    lowpass: Option<f32>,
+    cone_gain: f32,
+    itd: f32,
+    head_shadow: f32,
+    pinna: Option<PinnaCue>,
+    clip: Option<Clip>,
+    published_revision: u64,
+    source_velocity: [f32; 3],
+    doppler_pitch: f32,
+    variant_state: Option<VariantState>,
+    /// This source needs a new voice (new source, replacement, wake from
+    /// stopped/completed, or a deferred retry) and enters priority admission.
+    needs_new: bool,
+    /// Playback intent after this synchronization.
+    next_state: PlaybackState,
+    /// Whether playback has ever started after this synchronization.
+    next_started: bool,
 }
 
 #[derive(Debug)]
@@ -483,6 +547,9 @@ impl SceneAudioRuntime {
         } else {
             0
         };
+        // A one-shot whose voice ended since the previous sync is `Stopped`
+        // intent, not a deferred retry: refresh before deriving transitions.
+        self.refresh_completed_sources();
         let mut owners = HashSet::new();
         let mut prepared = Vec::with_capacity(snapshot.sources.len());
         for (ordinal, source) in snapshot.sources.iter().enumerate() {
@@ -571,24 +638,52 @@ impl SceneAudioRuntime {
             // restart semantics. Group-routed bus changes are re-applied in
             // place via `set_voice_bus` below so a mixer group/snapshot switch
             // never restarts the voice.
-            let replace = old_entry.is_none_or(|old| {
+            let descriptor_restart = old_entry.is_some_and(|old| {
                 old.revision != published_revision
                     || old.descriptor.looping != d.looping
-                    || old.deferred
                     || identity_changed
                     || (d.mixer_group.is_none()
                         && old.descriptor.mixer_group.is_none()
                         && old.descriptor.bus != d.bus)
             });
+            // `play_on_awake` is an awake switch: a false→true authored change
+            // starts a silent source on a later sync, while leaving it alone
+            // once it is already playing. A never-started `play_on_awake: false`
+            // source also ignores descriptor revisions (new publication) until
+            // explicitly played; sources that have started keep the historical
+            // revision/looping/bus restart semantics, including after Stop.
+            let awake_transition = old_entry.is_some_and(|old| {
+                !old.descriptor.play_on_awake
+                    && d.play_on_awake
+                    && old.playback == PlaybackState::Stopped
+            });
+            let should_start = match old_entry {
+                None => d.play_on_awake,
+                Some(old) if old.playback.is_playing() => true,
+                Some(old) => awake_transition || (descriptor_restart && old.started),
+            };
+            // A deferred retry, a wake, a descriptor restart or a first sync
+            // re-resolves the clip and rebuilds the entry. A stopped source
+            // still resolves on first sync and descriptor changes so its stored
+            // clip/variant state follows the scene even though it stays silent.
+            let reload =
+                old_entry.is_none_or(|old| old.deferred) || descriptor_restart || awake_transition;
+            let needs_new = reload && should_start;
+            let next_state = if should_start {
+                PlaybackState::Playing
+            } else {
+                PlaybackState::Stopped
+            };
+            let next_started = old_entry.is_some_and(|old| old.started) || d.play_on_awake;
             let mut variant_state = None;
-            let clip = if replace {
+            let clip = if reload {
                 if let Some(container) = container {
                     let clips = variants::resolve_clips(&playback_assets, &mut resolve, self.rate)?;
                     let state = match old_entry.and_then(|old| old.variants.as_ref()) {
                         Some(old_state) if !identity_changed => old_state.restarted(
                             container,
                             clips,
-                            !old_entry.is_some_and(|old| old.deferred),
+                            old_entry.is_some_and(|old| old.started && !old.deferred),
                         ),
                         _ => VariantState::start(container, clips, ordinal),
                     };
@@ -613,7 +708,7 @@ impl SceneAudioRuntime {
             if let Some(range) = source.range {
                 let voice_range = range.to_voice_range();
                 let range_state = variant_state.as_ref().or_else(|| {
-                    (!replace && container.is_some())
+                    (!reload && container.is_some())
                         .then(|| old_entry.and_then(|old| old.variants.as_ref()))
                         .flatten()
                 });
@@ -631,7 +726,7 @@ impl SceneAudioRuntime {
                     return Err("scene audio range exceeds clip duration".into());
                 }
             }
-            prepared.push((
+            prepared.push(PreparedSource {
                 source,
                 gains,
                 lowpass,
@@ -644,7 +739,10 @@ impl SceneAudioRuntime {
                 source_velocity,
                 doppler_pitch,
                 variant_state,
-            ));
+                needs_new,
+                next_state,
+                next_started,
+            });
         }
         self.apply_buses(snapshot, authored_buses)?;
         self.remove_absent_sources(&owners)?;
@@ -666,7 +764,7 @@ impl SceneAudioRuntime {
         let mut admission_orders = HashMap::with_capacity(prepared.len());
         let mut next_admission_order = self.next_admission_order;
         for prepared_source in &prepared {
-            let owner = prepared_source.0.owner;
+            let owner = prepared_source.source.owner;
             let order = if let Some(old) = self.sources.get(&owner) {
                 old.admission_order
             } else {
@@ -678,8 +776,8 @@ impl SceneAudioRuntime {
         }
         let mut candidates: Vec<(NodeId, bool, u16, u64, bool)> = Vec::new();
         for prepared_source in &prepared {
-            let source = prepared_source.0;
-            let needs_new = prepared_source.7.is_some();
+            let source = prepared_source.source;
+            let needs_new = prepared_source.needs_new;
             let entry = self.sources.get(&source.owner);
             let live = entry
                 .and_then(|entry| entry.voice)
@@ -741,7 +839,7 @@ impl SceneAudioRuntime {
             }
         }
         self.next_admission_order = next_admission_order;
-        for (
+        for PreparedSource {
             source,
             gains,
             lowpass,
@@ -754,7 +852,10 @@ impl SceneAudioRuntime {
             source_velocity,
             doppler_pitch,
             variant_state,
-        ) in prepared
+            needs_new,
+            next_state,
+            next_started,
+        } in prepared
         {
             let inherited = self
                 .sources
@@ -786,6 +887,7 @@ impl SceneAudioRuntime {
                 }
                 let d = &source.descriptor;
                 let clip_frames = clip.frame_count();
+                let stored_clip = clip.clone();
                 let range = source.range.map(AudioRange::to_voice_range);
                 // A source that stays capacity-deferred while its clip or
                 // range is replaced keeps its pending seek, re-clamped to the
@@ -824,10 +926,15 @@ impl SceneAudioRuntime {
                     SourceVoice {
                         descriptor: d.clone(),
                         voice,
-                        deferred: !admitted,
+                        deferred: needs_new && !admitted,
                         admission_order: admission_orders[&source.owner],
                         revision: published_revision,
                         paused_override: deferred_paused,
+                        playback: next_state,
+                        started: next_started,
+                        active: source.active,
+                        clip: Some(stored_clip),
+                        filters: voxy_audio::AudioFilterSettings::default(),
                         occlusion_gain: source.occlusion_gain,
                         forward: source.forward,
                         cone: source.cone,
@@ -851,6 +958,9 @@ impl SceneAudioRuntime {
                 .sources
                 .get_mut(&source.owner)
                 .ok_or("missing prepared audio source")?;
+            entry.playback = next_state;
+            entry.started = next_started;
+            entry.active = source.active;
             if entry.descriptor.pitch != source.descriptor.pitch {
                 entry.base_pitch = source.descriptor.pitch;
             }
@@ -862,6 +972,7 @@ impl SceneAudioRuntime {
             } else {
                 source.filters
             };
+            entry.filters = applied_filters;
             if let Some(voice) = entry.voice {
                 match self.mixer.pause(
                     voice,
@@ -960,6 +1071,10 @@ impl SceneAudioRuntime {
         for source in &snapshot.sources {
             self.positions.insert(source.owner, source.position);
         }
+        // Normalize a source whose voice disappeared during apply (for example
+        // a stale handle) so intent never claims `Playing` without a voice or a
+        // deferral. Admitted/deferred candidates keep their `Playing` state.
+        self.refresh_completed_sources();
         Ok(())
     }
     fn validate_buses(

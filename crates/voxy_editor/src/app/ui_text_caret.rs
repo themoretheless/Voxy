@@ -69,6 +69,7 @@ pub(super) fn append(
                 control_state: None,
                 accessibility: None,
                 text_input: None,
+                text_input_placeholder_active: false,
                 text_shadow: None,
                 text_outline: None,
                 text_align: voxy_gameplay::UiTextAlign::Start,
@@ -181,6 +182,7 @@ mod tests {
                 UiTextInput {
                     text: text.into(),
                     max_bytes: 256,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -228,6 +230,7 @@ mod tests {
                 UiTextInput {
                     text: "Pilot".into(),
                     max_bytes: 64,
+                    ..Default::default()
                 },
             )
             .unwrap();

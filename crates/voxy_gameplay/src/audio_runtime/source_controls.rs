@@ -414,6 +414,10 @@ impl SceneAudioRuntime {
                 .map_err(|error| error.to_string())?;
         }
         entry.descriptor.bus = u16::try_from(bus).unwrap_or(u16::MAX);
+        // Keep the effective output bus in step for a source that has no live
+        // voice: `play_source` uses it to start the new voice on the bus last
+        // chosen by this setter (the next sync re-derives it from the snapshot).
+        entry.output_bus = u16::try_from(bus).unwrap_or(u16::MAX);
         Ok(true)
     }
 
@@ -702,8 +706,13 @@ impl SceneAudioRuntime {
         Ok(true)
     }
 
-    /// Stops and drops the voice for one source; the source stays silent until
-    /// its publication identity changes.
+    /// Stops and drops the voice for one source and marks its playback intent
+    /// `Stopped`. The source stays silent on later synchronizations until
+    /// [`Self::play_source`] is called, `play_on_awake` changes from `false` to
+    /// `true`, or its playback identity (asset/revision/looping/bus) changes
+    /// again (legacy-compatible restart). A pending seek is discarded, matching
+    /// Unity `Stop()`; a following `play_source` starts from the playable
+    /// beginning (or from a new pending seek set after the stop).
     /// # Errors
     /// Rejects mixer failures for valid voices.
     pub fn stop_source(&mut self, owner: NodeId) -> Result<bool, GameplayError> {
@@ -712,6 +721,7 @@ impl SceneAudioRuntime {
                 return Ok(false);
             };
             entry.paused_override = false;
+            entry.playback = PlaybackState::Stopped;
             // An explicit stop resets the remembered playhead (Unity `Stop`
             // semantics): a pending seek does not survive it.
             entry.pending_seek = None;

@@ -260,6 +260,7 @@ impl GameUiInput {
                         .find(|edited| edited.owner == element.owner)
                 }) {
                     element.descriptor.text.clone_from(&updated.descriptor.text);
+                    element.text_input_placeholder_active = updated.text_input_placeholder_active;
                     changed = true;
                 }
                 changed |= self.runtime.text_focus() == Some(element.owner);
@@ -601,6 +602,11 @@ impl GameUiInput {
         let Some(owner) = self.runtime.text_focus() else {
             return Ok(());
         };
+        if self.runtime.text_input_read_only(owner) == Some(true) {
+            // Read-only fields ignore typed, pasted and IME text. Skip the
+            // budget/control checks so the no-op edit cannot surface an error.
+            return Ok(());
+        }
         if text.chars().any(char::is_control) {
             return Err("UI text input rejects control characters".into());
         }
@@ -904,6 +910,7 @@ mod tests {
                 UiTextInput {
                     text: text.into(),
                     max_bytes,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -912,6 +919,24 @@ mod tests {
         input.pointer(&scene, viewport, [50.0; 2], true).unwrap();
         input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
         (scene, owner, input, viewport)
+    }
+    fn placeholder_font() -> Option<voxy_text::TextFont> {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())?;
+        voxy_text::TextFont::parse(
+            &bytes,
+            voxy_text::FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .ok()
     }
     #[test]
     fn editor_hover_resolves_tooltip_for_admitted_button() {
@@ -1334,6 +1359,7 @@ mod tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1419,6 +1445,7 @@ mod tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1807,6 +1834,7 @@ mod tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1913,6 +1941,7 @@ mod tests {
                 UiTextInput {
                     text: "authored".into(),
                     max_bytes: 32,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2008,6 +2037,7 @@ mod tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2081,6 +2111,7 @@ mod tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2137,6 +2168,7 @@ mod tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2245,6 +2277,266 @@ mod tests {
             offset[1] >= 70.0,
             "focused child must scroll into view: {offset:?}"
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one editor session covers every read-only text edit path"
+    )]
+    fn read_only_field_blocks_editor_text_events_but_keeps_caret_and_copy() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "lock".into(),
+                    max_bytes: 8,
+                    read_only: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let mut input = GameUiInput::new();
+        input.pointer(&scene, viewport, [50.0; 2], true).unwrap();
+        input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+        assert_eq!(input.runtime.text_focus(), Some(owner));
+        let mut clipboard = String::new();
+        // Select all, copy and caret movement remain available.
+        input
+            .text_key_with_clipboard(
+                &scene,
+                viewport,
+                KeyCode::KeyA,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(input.runtime.text_selection(owner), Some((0, 4)));
+        input
+            .text_key_with_clipboard(
+                &scene,
+                viewport,
+                KeyCode::KeyC,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(clipboard, "lock");
+        // Cut, paste, undo/redo, deletion, printable text and IME are consumed
+        // no-ops; even an over-budget edit is not reported as an error.
+        for key in [KeyCode::KeyX, KeyCode::KeyV, KeyCode::KeyZ, KeyCode::KeyY] {
+            assert!(
+                input
+                    .text_key_with_clipboard(
+                        &scene,
+                        viewport,
+                        key,
+                        ElementState::Pressed,
+                        None,
+                        true,
+                        false,
+                        &mut clipboard,
+                    )
+                    .unwrap()
+            );
+        }
+        assert_eq!(clipboard, "lock");
+        for key in [KeyCode::Backspace, KeyCode::Delete] {
+            assert!(
+                input
+                    .text_key(&scene, viewport, key, ElementState::Pressed, None)
+                    .unwrap()
+            );
+        }
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Pressed,
+                    Some("over budget text"),
+                )
+                .unwrap()
+        );
+        assert!(input.ime(&scene, viewport, "猫").unwrap());
+        assert_eq!(input.runtime.text_value(owner), Some("lock"));
+        assert_eq!(input.runtime.text_selection(owner), Some((0, 4)));
+
+        // Home collapses the selection; Shift+Right extends it again.
+        assert!(
+            input
+                .text_key(&scene, viewport, KeyCode::Home, ElementState::Pressed, None)
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_cursor(owner), Some(0));
+        assert!(
+            input
+                .text_key_with_clipboard(
+                    &scene,
+                    viewport,
+                    KeyCode::ArrowRight,
+                    ElementState::Pressed,
+                    None,
+                    false,
+                    true,
+                    &mut clipboard,
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_selection(owner), Some((0, 1)));
+        assert_eq!(input.runtime.copy_text().as_deref(), Some("l"));
+
+        // Editing resumes only after the authored flag is cleared on refresh.
+        scene
+            .component_mut::<UiTextInput>(owner)
+            .unwrap()
+            .unwrap()
+            .read_only = false;
+        input.runtime.set_text_selection(owner, 4, 4);
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Pressed,
+                    Some("!"),
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("lock!"));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one draw session covers placeholder, focus, typed text and authored color"
+    )]
+    fn placeholder_runtime_frame_is_drawn_with_placeholder_color_until_focus() {
+        let Some(font) = placeholder_font() else {
+            eprintln!("skipping editor placeholder draw test: no Unicode system font");
+            return;
+        };
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut element = button();
+        element.text = Some(voxy_gameplay::UiText {
+            font: "interface".into(),
+            content: String::new(),
+            size: 20.0,
+            color: [1.0, 0.9, 0.8, 1.0],
+        });
+        scene.insert_component(owner, element).unwrap();
+        let placeholder_color = [0.25, 0.5, 0.75, 0.5];
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: String::new(),
+                    max_bytes: 32,
+                    placeholder: Some("Enter callsign".into()),
+                    read_only: false,
+                    placeholder_color,
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, viewport, 128).unwrap();
+        let mut input = GameUiInput::new();
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&snapshot))
+                .unwrap()
+        );
+        input.update_hover(&scene, viewport).unwrap();
+        let frame = input
+            .runtime_frame(&snapshot)
+            .expect("placeholder runtime frame");
+        let element = &frame.elements[0];
+        assert!(element.text_input_placeholder_active);
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().content,
+            "Enter callsign"
+        );
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().color,
+            placeholder_color
+        );
+        let labels = voxy_gameplay::prepare_ui_text(&frame, |_| Some(&font)).unwrap();
+        assert_eq!(labels[0].source.content, "Enter callsign");
+        let draws = crate::ui_draw::build(&frame, &labels).unwrap();
+        let text_draws: Vec<_> = draws.iter().filter(|draw| draw.atlas.is_some()).collect();
+        assert!(!text_draws.is_empty());
+        assert_eq!(text_draws[0].mesh.vertices()[0].color, placeholder_color);
+
+        // Focus hides the placeholder even though the runtime value is still empty.
+        input.pointer(&scene, viewport, [50.0; 2], true).unwrap();
+        input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+        let focused = input.runtime_frame(&snapshot).expect("focused empty frame");
+        assert!(!focused.elements[0].text_input_placeholder_active);
+        assert_eq!(
+            focused.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            ""
+        );
+        let labels = voxy_gameplay::prepare_ui_text_at_cursor(
+            &focused,
+            |_| Some(&font),
+            input.runtime.focused_text_cursor(),
+        )
+        .unwrap();
+        let draws = crate::ui_draw::build(&focused, &labels).unwrap();
+        assert!(
+            draws.iter().all(|draw| draw.atlas.is_none()),
+            "placeholder must not be drawn while focused: {} draws",
+            draws.len()
+        );
+
+        // Typed text plus blur uses the authored text color and clears the flag.
+        input.ime(&scene, viewport, "Pilot").unwrap();
+        input.runtime.focus_text(None);
+        let text_frame = input.runtime_frame(&snapshot).unwrap();
+        assert!(!text_frame.elements[0].text_input_placeholder_active);
+        assert_eq!(
+            text_frame.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Pilot"
+        );
+        assert_eq!(
+            text_frame.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .color,
+            [1.0, 0.9, 0.8, 1.0]
+        );
+        let labels = voxy_gameplay::prepare_ui_text(&text_frame, |_| Some(&font)).unwrap();
+        let draws = crate::ui_draw::build(&text_frame, &labels).unwrap();
+        let main = draws
+            .iter()
+            .find(|draw| draw.atlas.is_some())
+            .expect("typed text draw");
+        assert_eq!(main.mesh.vertices()[0].color, [1.0, 0.9, 0.8, 1.0]);
     }
 }
 

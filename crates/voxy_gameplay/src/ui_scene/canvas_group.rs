@@ -543,6 +543,7 @@ mod tests {
                 control_state: None,
                 accessibility: None,
                 text_input: None,
+                text_input_placeholder_active: false,
                 text_shadow: None,
                 text_outline: None,
                 text_align: UiTextAlign::Start,

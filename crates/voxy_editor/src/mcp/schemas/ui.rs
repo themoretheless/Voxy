@@ -232,10 +232,13 @@ fn widget_entries() -> Vec<SchemaEntry> {
         entry(
             "game.ui-text-input.v1",
             "ui",
-            "Single-line editable field. Attach to an element with text and a valid font.",
+            "Single-line editable field. Attach to an element with text and a valid font. Optional placeholder (<= max_bytes, control-free, not localized) is painted in placeholder_color (default [0.6, 0.6, 0.6, 0.8]) while the runtime value is empty and the field is unfocused; read_only (default false) blocks inserts, deletes, paste, cut, undo/redo and accessibility value replacement while keeping focus, caret movement, selection and copy.",
             &UiTextInput {
                 text: String::new(),
                 max_bytes: 256,
+                placeholder: Some("Enter callsign".into()),
+                read_only: false,
+                placeholder_color: [0.72, 0.76, 0.82, 0.65],
             },
         ),
         entry(

@@ -164,18 +164,18 @@ fn prepare<'a>(
     let mut labels = Vec::new();
     for (order, element) in snapshot.elements.iter().enumerate() {
         if let (Some(text), Some(clip)) = (&element.descriptor.text, element.text_clip()) {
-            let target = if element.text_input.is_some() {
-                &mut fields
-            } else {
-                &mut labels
-            };
+            // A visible placeholder is display-only: shape it as a static
+            // label so an unfocused field never scrolls the hint toward its end.
+            let editable = element.text_input.is_some() && !element.text_input_placeholder_active;
+            let target = if editable { &mut fields } else { &mut labels };
             target.push((order, element, text, clip));
         }
     }
     let mut remaining = fields.len();
     for (order, element, text, clip) in labels.into_iter().chain(fields) {
         let primary = font(&text.font).ok_or_else(|| format!("missing UI font {}", text.font))?;
-        let caret = element.text_input.as_ref().map(|_| {
+        let editable = element.text_input.is_some() && !element.text_input_placeholder_active;
+        let caret = editable.then(|| {
             cursor
                 .filter(|(id, _)| *id == element.owner)
                 .map_or(text.content.len(), |(_, index)| index)

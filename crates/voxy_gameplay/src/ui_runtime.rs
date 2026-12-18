@@ -1517,6 +1517,7 @@ mod tests {
                 UiTextInput {
                     text: text.into(),
                     max_bytes: 64,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1582,6 +1583,7 @@ mod tests {
                 UiTextInput {
                     text: text.into(),
                     max_bytes: 64,
+                    ..Default::default()
                 },
             )
             .ok()?;
@@ -1664,6 +1666,7 @@ mod tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2281,6 +2284,7 @@ mod tests {
                     UiTextInput {
                         text: text.into(),
                         max_bytes: 6,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -2325,6 +2329,7 @@ mod tests {
                 UiTextInput {
                     text: "x".into(),
                     max_bytes: 7,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2377,6 +2382,7 @@ mod tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2416,6 +2422,7 @@ mod tests {
                 UiTextInput {
                     text: "authored".into(),
                     max_bytes: 32,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2978,6 +2985,7 @@ mod canvas_group_runtime_tests {
                 UiTextInput {
                     text: "ab".into(),
                     max_bytes: 8,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4460,6 +4468,7 @@ mod dropdown_runtime_tests {
                 crate::UiTextInput {
                     text: "old".into(),
                     max_bytes: 16,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4707,5 +4716,311 @@ mod dropdown_runtime_tests {
         ui.refresh(&scene, [100.0; 2]).unwrap();
         assert!(ui.focus_owner(first));
         assert!(!ui.ensure_focus_visible(&mut scene).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod text_input_runtime_tests {
+    use super::*;
+    use crate::{UiElement, UiText, UiTextInput};
+    use voxy_scene::{ObjectId, SceneGraph, Transform};
+
+    const VIEWPORT: [f32; 2] = [200.0, 100.0];
+
+    fn field_scene(text: &str, placeholder: Option<&str>, read_only: bool) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.1, 0.1],
+                    size: [0.8, 0.4],
+                    color: [0.1, 0.2, 0.3, 1.0],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: text.into(),
+                        size: 20.0,
+                        color: [1.0, 0.9, 0.8, 1.0],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes: 64,
+                    placeholder: placeholder.map(str::to_owned),
+                    read_only,
+                    placeholder_color: [0.25, 0.5, 0.75, 0.5],
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    #[test]
+    fn placeholder_is_active_only_while_empty_and_unfocused() {
+        let (scene, owner) = field_scene("", Some("Enter name"), false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.text_input_placeholder_active(owner));
+        assert_eq!(ui.text_input_display(owner), Some("Enter name"));
+        assert_eq!(ui.text_value(owner), Some(""));
+        let snapshot = ui.snapshot_with_text().unwrap();
+        let element = &snapshot.elements[0];
+        assert!(element.text_input_placeholder_active);
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().content,
+            "Enter name"
+        );
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().color,
+            [0.25, 0.5, 0.75, 0.5]
+        );
+        // The stored runtime value stays empty; only the display text is substituted.
+        assert_eq!(element.text_input.as_ref().unwrap().text, "");
+        // Extraction keeps the authored descriptor and never derives placeholder state.
+        assert!(!ui.snapshot().unwrap().elements[0].text_input_placeholder_active);
+        assert_eq!(
+            ui.snapshot().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            ""
+        );
+
+        ui.focus_text(Some(owner));
+        assert!(!ui.text_input_placeholder_active(owner));
+        assert_eq!(ui.text_input_display(owner), Some(""));
+        let focused = ui.snapshot_with_text().unwrap();
+        assert!(!focused.elements[0].text_input_placeholder_active);
+        assert_eq!(
+            focused.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            ""
+        );
+        assert_eq!(
+            focused.elements[0].descriptor.text.as_ref().unwrap().color,
+            [1.0, 0.9, 0.8, 1.0]
+        );
+
+        ui.insert_text("Ada").unwrap();
+        ui.focus_text(None);
+        assert_eq!(ui.text_input_display(owner), Some("Ada"));
+        assert!(!ui.text_input_placeholder_active(owner));
+        assert_eq!(
+            ui.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Ada"
+        );
+        // Clearing the value brings the placeholder back after blur.
+        ui.focus_text(Some(owner));
+        ui.select_all_text();
+        ui.backspace_text().unwrap();
+        assert!(!ui.text_input_placeholder_active(owner));
+        ui.focus_text(None);
+        assert!(ui.text_input_placeholder_active(owner));
+        assert_eq!(ui.text_input_display(owner), Some("Enter name"));
+    }
+
+    #[test]
+    fn authored_text_wins_and_empty_placeholder_is_never_active() {
+        let (scene, owner) = field_scene("Pilot", Some("Callsign"), false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(!ui.text_input_placeholder_active(owner));
+        assert_eq!(ui.text_input_display(owner), Some("Pilot"));
+        assert_eq!(
+            ui.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Pilot"
+        );
+        ui.focus_text(Some(owner));
+        ui.select_all_text();
+        ui.backspace_text().unwrap();
+        assert!(!ui.text_input_placeholder_active(owner));
+        ui.focus_text(None);
+        assert!(ui.text_input_placeholder_active(owner));
+
+        let (empty, owner) = field_scene("", Some(""), false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&empty, VIEWPORT).unwrap();
+        assert!(!ui.text_input_placeholder_active(owner));
+        assert_eq!(ui.text_input_display(owner), Some(""));
+        assert_eq!(
+            ui.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            ""
+        );
+
+        let (none, owner) = field_scene("", None, false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&none, VIEWPORT).unwrap();
+        assert!(!ui.text_input_placeholder_active(owner));
+        assert_eq!(ui.text_input_display(owner), Some(""));
+    }
+
+    #[test]
+    fn text_overlay_snapshot_carries_placeholder_color_and_flag() {
+        let (scene, owner) = field_scene("", Some("Enter name"), false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        let overlay = ui.text_overlay_snapshot().unwrap();
+        assert_eq!(overlay.elements.len(), 1);
+        assert!(overlay.elements[0].text_input_placeholder_active);
+        let text = overlay.elements[0].descriptor.text.as_ref().unwrap();
+        assert_eq!(text.content, "Enter name");
+        assert_eq!(text.color, [0.25, 0.5, 0.75, 0.5]);
+
+        ui.focus_text(Some(owner));
+        assert!(ui.text_overlay_snapshot().is_none());
+
+        ui.insert_text("A").unwrap();
+        ui.focus_text(None);
+        let overlay = ui.text_overlay_snapshot().unwrap();
+        assert!(!overlay.elements[0].text_input_placeholder_active);
+        assert_eq!(
+            overlay.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "A"
+        );
+        assert_eq!(
+            overlay.elements[0].descriptor.text.as_ref().unwrap().color,
+            [1.0, 0.9, 0.8, 1.0]
+        );
+    }
+
+    #[test]
+    fn read_only_blocks_every_text_mutation_but_keeps_focus_caret_selection_and_copy() {
+        let (mut scene, owner) = field_scene("lock", None, true);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert_eq!(ui.text_input_read_only(owner), Some(true));
+        assert!(
+            ui.snapshot_with_text().unwrap().elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .read_only
+        );
+        assert_eq!(ui.text_input_read_only(owner), Some(true));
+
+        ui.focus_text(Some(owner));
+        assert_eq!(ui.text_focus(), Some(owner));
+        ui.set_text_selection(owner, 0, 2);
+        assert_eq!(ui.text_selection(owner), Some((0, 2)));
+        assert_eq!(ui.text_cursor(owner), Some(2));
+        assert_eq!(ui.copy_text().as_deref(), Some("lo"));
+
+        assert!(ui.insert_text("x").unwrap().is_none());
+        assert!(ui.insert_text("猫").unwrap().is_none());
+        assert!(ui.replace_selected_text(owner, "x").unwrap().is_none());
+        assert!(ui.replace_text(owner, "other").unwrap().is_none());
+        assert!(ui.paste_text("x").unwrap().is_none());
+        assert!(ui.cut_text().unwrap().is_none());
+        assert!(ui.backspace_text().is_none());
+        assert!(ui.delete_text().is_none());
+        assert!(ui.backspace_word_text().is_none());
+        assert!(ui.delete_word_text().is_none());
+        assert!(ui.undo_text().is_none());
+        assert!(ui.redo_text().is_none());
+        assert!(ui.take_text_event().is_none());
+        assert_eq!(ui.text_value(owner), Some("lock"));
+        assert_eq!(ui.text_selection(owner), Some((0, 2)));
+        assert_eq!(ui.text_cursor(owner), Some(2));
+
+        // Caret movement, selection, select-all and copy still work.
+        assert!(ui.move_text_cursor(TextCursorMove::End, false).is_some());
+        assert_eq!(ui.text_cursor(owner), Some(4));
+        assert!(ui.move_text_cursor(TextCursorMove::Left, true).is_some());
+        assert_eq!(ui.text_selection(owner), Some((3, 4)));
+        assert_eq!(ui.copy_text().as_deref(), Some("k"));
+        ui.select_all_text();
+        assert_eq!(ui.text_selection(owner), Some((0, 4)));
+        assert_eq!(ui.copy_text().as_deref(), Some("lock"));
+        assert_eq!(
+            ui.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "lock"
+        );
+
+        // The authored flag governs the next refresh: turning it off re-enables edits.
+        scene
+            .component_mut::<UiTextInput>(owner)
+            .unwrap()
+            .unwrap()
+            .read_only = false;
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        ui.set_text_selection(owner, 4, 4);
+        assert!(ui.insert_text("!").unwrap().is_some());
+        assert_eq!(ui.text_value(owner), Some("lock!"));
+    }
+
+    #[test]
+    fn read_only_empty_field_still_shows_its_placeholder_until_focused() {
+        let (scene, owner) = field_scene("", Some("Locked hint"), true);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.text_input_placeholder_active(owner));
+        assert_eq!(ui.text_input_display(owner), Some("Locked hint"));
+        ui.focus_text(Some(owner));
+        assert!(!ui.text_input_placeholder_active(owner));
+        assert!(ui.insert_text("x").unwrap().is_none());
+        ui.focus_text(None);
+        assert!(ui.text_input_placeholder_active(owner));
+        assert_eq!(ui.text_value(owner), Some(""));
+    }
+
+    #[test]
+    fn checkpoint_roundtrip_keeps_descriptors_and_recomputes_placeholder() {
+        let (scene, owner) = field_scene("", Some("Enter name"), true);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        let id = ObjectId("field".into());
+        let saved = ui.checkpoint(|_| Some(id.clone()), 100_000).unwrap();
+        let json = saved.to_json(100_000).unwrap();
+        assert!(json.contains("\"placeholder\":\"Enter name\""), "{json}");
+        assert!(json.contains("\"read_only\":true"), "{json}");
+        let loaded = SceneUiCheckpoint::from_json(&json, 100_000).unwrap();
+        let restored = loaded.prepare(&scene, |_| Some(owner), 1, 100_000).unwrap();
+        assert_eq!(restored.snapshot(), ui.snapshot());
+        assert!(restored.text_input_placeholder_active(owner));
+        assert_eq!(restored.text_input_display(owner), Some("Enter name"));
+        assert_eq!(restored.text_input_read_only(owner), Some(true));
+        // Placeholder state is derived, not a separate stored flag.
+        assert!(!json.contains("placeholder_active"));
     }
 }

@@ -124,6 +124,7 @@ fn stalled_window_bounds_callbacks_and_never_retains_oversize_text() {
     snapshot.elements[0].text_input = Some(UiTextInput {
         text: String::new(),
         max_bytes: 4,
+        ..Default::default()
     });
     state.update(&snapshot, None, None);
     let id = state.tree.as_ref().unwrap().nodes[1].0;
@@ -185,6 +186,7 @@ fn a_field_spanning_multiple_runs_retains_its_utf8_selection_direction_and_id() 
             UiTextInput {
                 text: value.clone(),
                 max_bytes: 4096,
+                ..Default::default()
             },
         )
         .unwrap();
