@@ -119,6 +119,7 @@ pub fn overlay_line(
         text_input_placeholder_active: false,
         text_shadow: None,
         text_outline: None,
+        text_spacing: None,
         rich_text: None,
         text_align,
         text_valign: voxy_gameplay::UiTextVAlign::Center,

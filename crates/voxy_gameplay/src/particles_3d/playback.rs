@@ -371,6 +371,7 @@ impl ParticleSystem {
                 self.particle_bases[write] = self.particle_bases[read];
                 self.particle_sprite_keys[write] = self.particle_sprite_keys[read];
                 self.particle_triggers[write] = self.particle_triggers[read];
+                self.particle_custom_data[write] = self.particle_custom_data[read];
             }
             write += 1;
         }
@@ -381,10 +382,12 @@ impl ParticleSystem {
         self.particle_bases.truncate(write);
         self.particle_sprite_keys.truncate(write);
         self.particle_triggers.truncate(write);
+        self.particle_custom_data.truncate(write);
         self.trigger_events
             .retain(|event| event.emitter != emitter_id && event.owner != owner);
         self.collision_events
             .retain(|event| event.emitter != emitter_id && event.owner != owner);
+        self.refresh_particle_lights();
     }
 }
 

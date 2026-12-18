@@ -45,6 +45,12 @@
 //! * `angular_velocity` (default `0.0`): billboard angular velocity in
 //!   radians/second, `|angular_velocity| <= 1000`; the emitter's
 //!   `angular_velocity_min..angular_velocity_max` range is not sampled.
+//! * `custom_data`: explicit `[[f32; 4]; 4]` payload; `None` uses the
+//!   emitter's spawn-time `CustomData` payload (its last authored module, or
+//!   no payload). Present channels must be finite and within
+//!   `±ParticleModule3D::MAX_CUSTOM_DATA_COMPONENT` (1,000,000). An explicit
+//!   payload overrides the emitter's module for the emitted particles only;
+//!   see `custom_data`.
 //!
 //! `end_color` / `end_size` are `emitter.color_end.unwrap_or(color)` and
 //! `emitter.size_end.unwrap_or(size)` exactly like a legacy spawn. Over-lifetime
@@ -124,6 +130,10 @@ pub struct ParticleEmitParams3D {
     /// (`|angular_velocity| <= 1000`, default `0.0`). The emitter's random
     /// angular-velocity range is not sampled.
     pub angular_velocity: f32,
+    /// Explicit per-particle `CustomData` channels; `None` uses the emitter's
+    /// last-authored `CustomData` module (or no payload). Present values must
+    /// be finite and within `±ParticleModule3D::MAX_CUSTOM_DATA_COMPONENT`.
+    pub custom_data: Option<ParticleCustomData3D>,
 }
 
 impl Default for ParticleEmitParams3D {
@@ -137,6 +147,7 @@ impl Default for ParticleEmitParams3D {
             color: None,
             rotation: 0.0,
             angular_velocity: 0.0,
+            custom_data: None,
         }
     }
 }
@@ -186,6 +197,10 @@ impl ParticleEmitParams3D {
             && self.rotation.abs() <= ParticleEmitter3D::MAX_ROTATION
             && self.angular_velocity.is_finite()
             && self.angular_velocity.abs() <= ParticleEmitter3D::MAX_ANGULAR_VELOCITY
+            && self
+                .custom_data
+                .as_ref()
+                .is_none_or(custom_data::valid_custom_data)
     }
 }
 
@@ -254,6 +269,7 @@ impl ParticleSystem {
         let emitter_velocity = self.emitters[index].velocity;
         let before = self.particles.len();
         self.emit_particles(emitter_id, &emitter, world, emitter_velocity, params);
+        self.refresh_particle_lights();
         Ok(self.particles.len() - before)
     }
 
@@ -303,6 +319,9 @@ impl ParticleSystem {
             .cloned();
         let damping = emitter.damping;
         let rotation = params.rotation;
+        let custom_data_payload = params
+            .custom_data
+            .or_else(|| custom_data::spawn_custom_data(emitter));
         let mut remaining =
             (params.count as usize).min(self.capacity.saturating_sub(self.particles.len()));
         while remaining > 0 && self.particles.len() < self.capacity {
@@ -337,6 +356,7 @@ impl ParticleSystem {
             });
             self.particle_sprite_keys.push(sprite_key);
             self.particle_triggers.push(trigger_mask);
+            self.particle_custom_data.push(custom_data_payload);
             self.particle_trails.push(
                 trail
                     .clone()
@@ -444,6 +464,7 @@ mod tests {
             color: Some([1.0, 0.0, 0.0, 1.0]),
             rotation: 0.5,
             angular_velocity: 1.5,
+            custom_data: None,
         };
         assert!(params.valid());
         assert_eq!(system.emit(owner, &params).unwrap(), 3);
@@ -656,6 +677,7 @@ mod tests {
             angular_velocity: -1000.0,
             position: Some([1.0e6, -1.0e6, 0.0]),
             velocity: Some([0.0, 0.0, 0.0]),
+            custom_data: None,
         };
         assert!(valid.valid());
         assert_eq!(system.emit(owner, &valid).unwrap(), 0);

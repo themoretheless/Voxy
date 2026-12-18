@@ -330,6 +330,21 @@ fn effects() -> Vec<SchemaEntry> {
                         speed_range: [0.0, 10.0],
                         lifetime_multiplier: [1.0, 2.0],
                     },
+                    voxy_gameplay::ParticleModule3D::CustomData {
+                        vector0: [1.0; 4],
+                        vector1: [1.0; 4],
+                        vector2: [1.0; 4],
+                        vector3: [1.0; 4],
+                    },
+                    voxy_gameplay::ParticleModule3D::Lights {
+                        color: [1.0; 4],
+                        range: 5.0,
+                        intensity: 1.0,
+                        max_lights: 8,
+                        use_particle_color: true,
+                        size_affects_range: false,
+                        alpha_affects_intensity: false,
+                    },
                 ],
                 sub_emitters: vec![voxy_gameplay::ParticleSubEmitter3D {
                     target: "embers".into(),

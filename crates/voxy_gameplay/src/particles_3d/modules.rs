@@ -56,15 +56,27 @@
 //! matching volumes and is never sampled when no tracked emitter carries the
 //! module; `LifetimeByEmitterSpeed` defaults to a neutral `[1, 1]` multiplier.
 //!
+//! # Late modules: `CustomData` and `Lights`
+//!
+//! The last two Unity particle modules are not per-step integration stages.
+//! `CustomData` assigns four constant per-particle channels once at spawn (the
+//! last authored `CustomData` module wins) into parallel storage; see
+//! `custom_data` and [`ParticleSystem::particle_custom_data`]. `Lights` derives
+//! a bounded, API-only runtime light list from the live particles after each
+//! step and particle mutation (the last authored `Lights` module wins); see
+//! `lights` and [`ParticleSystem::particle_lights`]. Neither consumes the
+//! legacy particle RNG stream and neither changes [`Particle3D`]'s public
+//! layout, so module-free emitters stay bit-for-bit unchanged.
+//!
 //! # Explicit non-goals
 //!
 //! Over-lifetime curves and gradients are emitter-level fields (see `curves`
 //! and [`ParticleEmitter3D`]), not `ParticleModule3D` variants; they are
 //! evaluated after the BySpeed stage and never consume random numbers.
-//! Separate axis limits, separate axis rotation, `Lights`, `CustomData` and
-//! Unity's per-volume external-force falloff, turbulence and influence masks
-//! are not part of these modules. `LifetimeByEmitterSpeed` is a two-point
-//! linear curve over the speed range rather than an arbitrary Unity curve.
+//! Separate axis limits, separate axis rotation and Unity's per-volume
+//! external-force falloff, turbulence and influence masks are not part of
+//! these modules. `LifetimeByEmitterSpeed` is a two-point linear curve over
+//! the speed range rather than an arbitrary Unity curve.
 //! Billboard particles only rotate around the view axis (Z); X/Y rotation is
 //! not modelled.
 //! `InheritVelocity` samples the emitter's movement over the simulation step
@@ -94,6 +106,18 @@ fn default_unit_scale() -> [f32; 2] {
 }
 fn default_lifetime_multiplier() -> [f32; 2] {
     [1.0, 1.0]
+}
+fn default_custom_data_channel() -> [f32; 4] {
+    [1.0; 4]
+}
+fn default_light_range() -> f32 {
+    5.0
+}
+fn default_light_intensity() -> f32 {
+    1.0
+}
+fn default_max_lights() -> u8 {
+    8
 }
 
 fn finite_bounded(values: impl IntoIterator<Item = f32>, limit: f32) -> bool {
@@ -618,6 +642,56 @@ pub enum ParticleModule3D {
         #[serde(default = "default_lifetime_multiplier")]
         lifetime_multiplier: [f32; 2],
     },
+    /// Unity-style Custom Data: four constant `[f32; 4]` channels assigned to
+    /// every particle spawned by the emitter. The serde default of each
+    /// channel is `[1.0; 4]`. Multiple `CustomData` modules do not sum or
+    /// compose: the last authored module wins (Unity has one Custom Data
+    /// module per system). Values are constant for the particle's lifetime,
+    /// finite and bounded to `±MAX_CUSTOM_DATA_COMPONENT` (1,000,000). See
+    /// `custom_data` for the storage, emit-parameter override and query rules.
+    CustomData {
+        /// First channel (`[1, 1, 1, 1]` by default).
+        #[serde(default = "default_custom_data_channel")]
+        vector0: [f32; 4],
+        /// Second channel (`[1, 1, 1, 1]` by default).
+        #[serde(default = "default_custom_data_channel")]
+        vector1: [f32; 4],
+        /// Third channel (`[1, 1, 1, 1]` by default).
+        #[serde(default = "default_custom_data_channel")]
+        vector2: [f32; 4],
+        /// Fourth channel (`[1, 1, 1, 1]` by default).
+        #[serde(default = "default_custom_data_channel")]
+        vector3: [f32; 4],
+    },
+    /// Unity-style particle lights: derive a bounded runtime light list from
+    /// the emitter's live particles (see `lights`). This is derived state, not
+    /// a per-step integration stage: the last authored `Lights` module wins,
+    /// at most `max_lights` lights are reported per emitter and at most
+    /// `MAX_PARTICLE_LIGHTS` per system. Lights are API-only: no host renderer
+    /// consumes them yet.
+    Lights {
+        /// Base RGBA light colour, each channel in `0.0..=1.0`; default white.
+        #[serde(default = "default_tint")]
+        color: [f32; 4],
+        /// Base light range in world units (`0.0..=1000.0`, default `5.0`).
+        #[serde(default = "default_light_range")]
+        range: f32,
+        /// Base light intensity (`0.0..=1000.0`, default `1.0`).
+        #[serde(default = "default_light_intensity")]
+        intensity: f32,
+        /// Maximum lights this emitter contributes (`1..=64`, default `8`).
+        #[serde(default = "default_max_lights")]
+        max_lights: u8,
+        /// Multiply the light colour by the particle's host-visible colour.
+        #[serde(default = "default_true")]
+        use_particle_color: bool,
+        /// Multiply the light range by the particle's host-visible size.
+        #[serde(default)]
+        size_affects_range: bool,
+        /// Multiply the light intensity by the particle's host-visible alpha.
+        #[serde(default)]
+        alpha_affects_intensity: bool,
+    },
 }
 
 impl ParticleModule3D {
@@ -660,6 +734,14 @@ impl ParticleModule3D {
     /// position integration. It keeps compounded `speed_modifier` growth and
     /// extreme legacy field forces finite over a long particle lifetime.
     pub const MAX_PARTICLE_SPEED: f32 = 1_000_000.0;
+    /// Largest accepted magnitude of any `CustomData` channel component.
+    pub const MAX_CUSTOM_DATA_COMPONENT: f32 = 1_000_000.0;
+    /// Largest accepted `Lights::range` in world units.
+    pub const MAX_LIGHT_RANGE: f32 = 1_000.0;
+    /// Largest accepted `Lights::intensity`.
+    pub const MAX_LIGHT_INTENSITY: f32 = 1_000.0;
+    /// Largest accepted `Lights::max_lights` (lights per emitter).
+    pub const MAX_LIGHTS_PER_EMITTER: u8 = 64;
 
     #[expect(
         clippy::too_many_lines,
@@ -823,6 +905,30 @@ impl ParticleModule3D {
                     && lifetime_multiplier.iter().all(|value| {
                         value.is_finite() && (0.0..=Self::MAX_LIFETIME_MULTIPLIER).contains(value)
                     })
+            }
+            Self::CustomData {
+                vector0,
+                vector1,
+                vector2,
+                vector3,
+            } => [vector0, vector1, vector2, vector3].iter().all(|channel| {
+                finite_bounded(channel.iter().copied(), Self::MAX_CUSTOM_DATA_COMPONENT)
+            }),
+            Self::Lights {
+                color,
+                range,
+                intensity,
+                max_lights,
+                use_particle_color: _,
+                size_affects_range: _,
+                alpha_affects_intensity: _,
+            } => {
+                valid_tint(*color)
+                    && range.is_finite()
+                    && (0.0..=Self::MAX_LIGHT_RANGE).contains(range)
+                    && intensity.is_finite()
+                    && (0.0..=Self::MAX_LIGHT_INTENSITY).contains(intensity)
+                    && (1..=Self::MAX_LIGHTS_PER_EMITTER).contains(max_lights)
             }
         }
     }

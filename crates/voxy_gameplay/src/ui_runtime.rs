@@ -1774,6 +1774,36 @@ mod tests {
     }
 
     #[test]
+    fn pointer_click_logical_fallback_accounts_for_character_spacing() {
+        let (scene, owner) = text_field("ABCD", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        // 0.55 em at 20 px is 11 px per scalar: x=22 picks byte 2.
+        assert!(click_text(&mut ui, [22.0, 10.0]));
+        assert_eq!(ui.text_cursor(owner), Some(2));
+
+        let (spaced_scene, spaced_owner) =
+            text_field("ABCD", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut spaced_scene = spaced_scene;
+        spaced_scene
+            .insert_component(
+                spaced_owner,
+                crate::UiTextSpacing {
+                    line_spacing: 1.0,
+                    character_spacing: 10.0,
+                },
+            )
+            .unwrap();
+        let mut spaced = SceneUiRuntime::new(1);
+        spaced.refresh(&spaced_scene, [200.0, 100.0]).unwrap();
+        // Fallback advance per scalar is now 11 + 10 = 21 px.
+        assert!(click_text(&mut spaced, [22.0, 10.0]));
+        assert_eq!(spaced.text_cursor(spaced_owner), Some(1));
+        assert!(click_text(&mut spaced, [43.0, 10.0]));
+        assert_eq!(spaced.text_cursor(spaced_owner), Some(2));
+    }
+
+    #[test]
     fn published_caret_layout_overrides_fallback_and_collapses_selection() {
         let (scene, owner) = text_field("AB!", 20.0, UiTextAlign::Start, [0.0, 0.0], [0.5, 0.5]);
         let mut ui = SceneUiRuntime::new(1);

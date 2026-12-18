@@ -276,6 +276,7 @@ pub use rich_text::{
 };
 mod scroll;
 mod text_input;
+mod text_spacing;
 pub use scroll::{UI_SCROLL_DEFAULT_DECELERATION_RATE, UiScroll};
 pub use text_effects::{
     MAX_UI_TEXT_OUTLINE_DISTANCE, MAX_UI_TEXT_SHADOW_OFFSET, MIN_UI_TEXT_OUTLINE_DISTANCE,
@@ -283,6 +284,10 @@ pub use text_effects::{
     UiTextOutline, UiTextShadow,
 };
 pub use text_input::{DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, UiTextInput};
+pub use text_spacing::{
+    MAX_UI_TEXT_CHARACTER_SPACING, MAX_UI_TEXT_LINE_SPACING, MIN_UI_TEXT_CHARACTER_SPACING,
+    MIN_UI_TEXT_LINE_SPACING, UI_TEXT_SPACING_SCHEMA, UiTextSpacing,
+};
 
 /// Authored popup selector. Option labels live in this descriptor; option
 /// nodes are regular child `UiElement` nodes carrying [`UiDropdownOption`].
@@ -510,6 +515,9 @@ pub struct UiElementSnapshot {
     /// Optional Unity-style text outline; its alpha already includes the effective
     /// `UiCanvasGroup` multiplier. `None` when no `game.ui-text-outline.v1` exists.
     pub text_outline: Option<UiTextOutline>,
+    /// Optional Unity-style line and character spacing attached to this
+    /// element's text; `None` when no `game.ui-text-spacing.v1` exists.
+    pub text_spacing: Option<UiTextSpacing>,
     /// Optional sorted non-overlapping rich-text spans over
     /// `descriptor.text.content` (optional colour override + underline/
     /// strikethrough/bold flags) parsed from `game.ui-rich-text.v1`; `None`
@@ -653,6 +661,7 @@ struct UiDescriptors {
     layouts: HashMap<NodeId, UiLayoutGroup>,
     layout_children: HashMap<NodeId, UiLayoutChild>,
     text_alignments: HashMap<NodeId, UiTextAlignment>,
+    text_spacings: HashMap<NodeId, UiTextSpacing>,
     rich_text: HashMap<NodeId, Box<[UiRichTextSpan]>>,
     canvas_groups: HashMap<NodeId, UiCanvasGroup>,
 }
@@ -668,6 +677,7 @@ fn collect_ui_descriptors(
 ) -> Result<UiDescriptors, GameplayError> {
     let mut descriptors = UiDescriptors {
         canvas_groups: canvas_group::collect_canvas_groups(scene)?,
+        text_spacings: text_spacing::collect(scene)?,
         ..UiDescriptors::default()
     };
     text_effects::validate(scene)?;
@@ -1411,6 +1421,7 @@ pub fn extract_scene_ui(
             text_shadow,
             text_outline,
             rich_text: descriptors.rich_text.get(&owner).cloned(),
+            text_spacing: descriptors.text_spacings.get(&owner).copied(),
             text_align: descriptors
                 .text_alignments
                 .get(&owner)

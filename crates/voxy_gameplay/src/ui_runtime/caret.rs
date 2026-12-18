@@ -173,7 +173,11 @@ pub(super) fn fallback_caret_byte(
         .text
         .as_ref()
         .map_or(16.0, |descriptor| descriptor.size);
-    let advance_per_scalar = size.clamp(1.0, 128.0) * FALLBACK_TEXT_ADVANCE_EM;
+    let character_spacing = element
+        .text_spacing
+        .map_or(0.0, |spacing| spacing.character_spacing);
+    let advance_per_scalar =
+        (size.clamp(1.0, 128.0) * FALLBACK_TEXT_ADVANCE_EM + character_spacing).max(0.0);
     let (span_start, span_width) = element.label_span();
     if text.is_empty() {
         return Some(0);

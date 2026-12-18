@@ -69,6 +69,8 @@ struct Layout {
     alignment: crate::UiTextAlignment,
     scroll: Option<crate::UiScroll>,
     selected: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_spacing: Option<crate::UiTextSpacing>,
 }
 impl Layout {
     fn capture(element: &crate::UiElementSnapshot) -> Option<Self> {
@@ -85,6 +87,7 @@ impl Layout {
                 ..Default::default()
             }),
             selected: element.selected,
+            text_spacing: element.text_spacing,
         };
         (layout != Self::default()).then_some(layout)
     }
@@ -432,6 +435,9 @@ impl SceneUiCheckpoint {
             if layout.scroll.is_some_and(|scroll| !scroll.valid()) {
                 return Err("invalid UI checkpoint scroll".into());
             }
+            if layout.text_spacing.is_some_and(|spacing| !spacing.valid()) {
+                return Err("invalid UI checkpoint text spacing".into());
+            }
             if saved.image.as_ref().is_some_and(|image| !image.valid()) {
                 return Err("invalid UI checkpoint image".into());
             }
@@ -468,6 +474,7 @@ impl SceneUiCheckpoint {
                 text_input_placeholder_active: false,
                 text_shadow: saved.text_shadow,
                 text_outline: saved.text_outline,
+                text_spacing: layout.text_spacing,
                 rich_text: saved.rich_text.clone(),
                 text_align: layout.alignment.align,
                 text_valign: layout.alignment.vertical,
@@ -935,6 +942,73 @@ mod tests {
             .prepare(&legacy_graph, |_| Some(legacy_owner), 4, 100000)
             .unwrap();
         assert_eq!(restored, legacy);
+    }
+
+    #[test]
+    fn checkpoints_preserve_text_spacing_and_reject_invalid_values() {
+        let mut graph = SceneGraph::new(1);
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        let mut value = element(Some("next"));
+        value.text = Some(crate::UiText {
+            font: "font.logical".into(),
+            content: "Текст".into(),
+            size: 14.,
+            color: [1.; 4],
+        });
+        graph.insert_component(owner, value).unwrap();
+        let spacing = crate::UiTextSpacing {
+            line_spacing: 1.5,
+            character_spacing: 2.5,
+        };
+        graph.insert_component(owner, spacing).unwrap();
+        let snapshot = crate::extract_scene_ui(&graph, [100.0; 2], 4).unwrap();
+        assert_eq!(snapshot.elements[0].text_spacing, Some(spacing));
+        let id = ObjectId("text".into());
+        let saved = snapshot.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let json = saved.to_json(100000).unwrap();
+        assert!(json.contains("\"text_spacing\""));
+        let loaded = SceneUiSnapshotCheckpoint::from_json(&json, 100000).unwrap();
+        let restored = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored, snapshot);
+        assert_eq!(restored.elements[0].text_spacing, Some(spacing));
+
+        let mut runtime = SceneUiRuntime::new(4);
+        runtime.refresh(&graph, [100.0; 2]).unwrap();
+        let runtime_checkpoint = runtime.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let runtime_json = runtime_checkpoint.to_json(100000).unwrap();
+        assert!(runtime_json.contains("\"text_spacing\""));
+        let loaded_runtime = SceneUiCheckpoint::from_json(&runtime_json, 100000).unwrap();
+        let restored_runtime = loaded_runtime
+            .prepare(&graph, |_| Some(owner), 4, 100000)
+            .unwrap();
+        assert_eq!(restored_runtime.snapshot(), runtime.snapshot());
+
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["layout"]["elements"][0]["layout"]["text_spacing"]["line_spacing"] =
+            serde_json::json!(9.0);
+        let bad = SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).unwrap();
+        assert!(bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err());
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["layout"]["elements"][0]["layout"]["text_spacing"]["character_spacing"] =
+            serde_json::json!(-11.0);
+        let bad = SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).unwrap();
+        assert!(bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err());
+
+        // A checkpoint keeps captured spacing even when the live component is
+        // gone, and old payloads without the key still restore as legacy None.
+        graph
+            .remove_component::<crate::UiTextSpacing>(owner)
+            .unwrap();
+        let restored = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored.elements[0].text_spacing, Some(spacing));
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy["layout"]["elements"][0]["layout"]
+            .as_object_mut()
+            .unwrap()
+            .remove("text_spacing");
+        let legacy = SceneUiSnapshotCheckpoint::from_json(&legacy.to_string(), 100000).unwrap();
+        let restored = legacy.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored.elements[0].text_spacing, None);
     }
 
     #[test]

@@ -551,7 +551,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 113);
+        assert_eq!(schemas.len(), 114);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -662,6 +662,56 @@ mod tests {
             snapshot.elements[0].text_outline,
             Some(voxy_gameplay::UiTextOutline::default())
         );
+        assert_eq!(loaded.capture(&registry).unwrap(), doc);
+    }
+
+    #[test]
+    fn text_spacing_schema_exposes_bounds_and_roundtrips_on_same_owner_element() {
+        let registry = crate::editor_component_registry().unwrap();
+        let entry = find_schema("game.ui-text-spacing.v1").unwrap();
+        assert_eq!(entry.category, "ui");
+        assert_eq!(entry.sample["line_spacing"], json!(1.25));
+        assert_eq!(entry.sample["character_spacing"], json!(2.0));
+        assert!(entry.summary.contains("line_spacing"));
+        assert!(entry.summary.contains("character_spacing"));
+        assert_eq!(
+            registry.default_component_json(entry.schema),
+            Some(entry.sample.clone())
+        );
+        let spacing: voxy_gameplay::UiTextSpacing =
+            serde_json::from_value(entry.sample.clone()).unwrap();
+        assert!(spacing.valid());
+        assert_eq!(spacing.line_spacing, 1.25);
+        assert_eq!(spacing.character_spacing, 2.0);
+
+        let mut element = find_schema("game.ui-element.v1").unwrap().sample;
+        element["text"] = json!({
+            "font": "interface",
+            "content": "PLAY",
+            "size": 20.0,
+            "color": [1.0, 1.0, 1.0, 1.0]
+        });
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![SceneObject {
+                id: ObjectId("menu".into()),
+                parent: None,
+                name: "Menu".into(),
+                active: true,
+                translation: [0.0; 3],
+                precise_translation_bits: None,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                components: BTreeMap::from([
+                    ("game.ui-element.v1".into(), element),
+                    (entry.schema.into(), entry.sample.clone()),
+                ]),
+            }],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&loaded.graph, [100.0; 2], 8).unwrap();
+        assert_eq!(snapshot.elements[0].text_spacing, Some(spacing));
+        assert_eq!(snapshot.elements[0].text_line_height(), 20.0 * 1.2 * 1.25);
         assert_eq!(loaded.capture(&registry).unwrap(), doc);
     }
 

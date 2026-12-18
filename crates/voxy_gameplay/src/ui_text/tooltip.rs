@@ -5,7 +5,7 @@ use crate::{
     GameplayError, SceneUiSnapshot, UiElement, UiElementSnapshot, UiText, UiTextAlign,
     UiTextVAlign, UiTooltipView,
 };
-use voxy_text::TextFont;
+use voxy_text::{TextFont, TextSpacing};
 
 impl UiTooltipView {
     /// Shape and place a non-interactive overlay. Shrinking a window can leave
@@ -41,6 +41,7 @@ impl UiTooltipView {
             ui_run_options(source.size, 1024),
             &[],
             content_width,
+            TextSpacing::NONE,
         )?;
         let mut min = [f32::INFINITY; 2];
         let mut max = [f32::NEG_INFINITY; 2];
@@ -111,6 +112,7 @@ impl UiTooltipView {
             text_input_placeholder_active: false,
             text_shadow: None,
             text_outline: None,
+            text_spacing: None,
             rich_text: None,
             text_align: UiTextAlign::Center,
             text_valign: UiTextVAlign::Center,

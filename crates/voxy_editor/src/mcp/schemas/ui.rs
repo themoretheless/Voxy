@@ -9,7 +9,7 @@ use voxy_gameplay::{
     UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
     UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRichText, UiRole, UiScroll,
     UiSpriteElement, UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput, UiTextOutline,
-    UiTextScale, UiTextShadow, UiTooltip, VideoAspectRatio, VideoPlayerElement,
+    UiTextScale, UiTextShadow, UiTextSpacing, UiTooltip, VideoAspectRatio, VideoPlayerElement,
 };
 
 #[expect(
@@ -332,6 +332,15 @@ fn layout_and_text() -> Vec<SchemaEntry> {
             "Scale font size relative to a reference viewport.",
             &UiTextScale {
                 reference: [960, 540],
+            },
+        ),
+        entry(
+            "game.ui-text-spacing.v1",
+            "ui",
+            "Unity-style spacing for a same-owner game.ui-element.v1 label: line_spacing 0.5..=3.0 multiplies the paragraph line height (default 1.0); character_spacing -10..=50 adds that many logical pixels after every shaped glyph advance (default 0.0) and is also used for wrapping, alignment and caret/click metrics; negative values tighten and effective glyph advances clamp at zero. Textless elements are no-ops; rich-text tags and text effects use the same effective spacing.",
+            &UiTextSpacing {
+                line_spacing: 1.25,
+                character_spacing: 2.0,
             },
         ),
         entry(

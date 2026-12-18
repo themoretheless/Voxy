@@ -1,0 +1,268 @@
+//! Unity-style letter and line spacing for authored UI labels.
+//!
+//! [`UiTextSpacing`] is an optional component on the same `UiElement` node as
+//! the text it adjusts. Extraction copies it into the accepted snapshot and
+//! `prepare_ui_text*` turns it into `voxy_text::TextSpacing`; without the
+//! component the legacy layout stays bit-identical. A textless element is a
+//! validated no-op.
+use super::{UiElement, UiElementSnapshot};
+use crate::GameplayError;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use voxy_scene::{NodeId, SceneGraph};
+
+pub const UI_TEXT_SPACING_SCHEMA: &str = "game.ui-text-spacing.v1";
+
+/// Minimum paragraph line-height multiplier.
+pub const MIN_UI_TEXT_LINE_SPACING: f32 = 0.5;
+/// Maximum paragraph line-height multiplier.
+pub const MAX_UI_TEXT_LINE_SPACING: f32 = 3.0;
+/// Minimum extra advance per shaped glyph in logical pixels.
+pub const MIN_UI_TEXT_CHARACTER_SPACING: f32 = -10.0;
+/// Maximum extra advance per shaped glyph in logical pixels.
+pub const MAX_UI_TEXT_CHARACTER_SPACING: f32 = 50.0;
+
+fn default_line_spacing() -> f32 {
+    1.0
+}
+
+fn default_character_spacing() -> f32 {
+    0.0
+}
+
+/// Unity-style spacing applied to one element's text layout.
+///
+/// `line_spacing` multiplies the paragraph line height (`0.5..=3.0`, default
+/// `1.0`); `character_spacing` is the extra logical-pixel advance after every
+/// shaped glyph (`-10.0..=50.0`, default `0.0`). Negative character spacing
+/// tightens the pen and clamps an effective glyph advance at zero, so the pen
+/// never runs backwards. Wrapping, alignment and caret/click metrics use the
+/// same effective advances. Attach to a same-owner `game.ui-element.v1`;
+/// textless elements are valid no-ops.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct UiTextSpacing {
+    pub line_spacing: f32,
+    pub character_spacing: f32,
+}
+
+impl Default for UiTextSpacing {
+    fn default() -> Self {
+        Self {
+            line_spacing: default_line_spacing(),
+            character_spacing: default_character_spacing(),
+        }
+    }
+}
+
+impl UiTextSpacing {
+    /// Rejects non-finite or out-of-range spacing.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.line_spacing.is_finite()
+            && (MIN_UI_TEXT_LINE_SPACING..=MAX_UI_TEXT_LINE_SPACING).contains(&self.line_spacing)
+            && self.character_spacing.is_finite()
+            && (MIN_UI_TEXT_CHARACTER_SPACING..=MAX_UI_TEXT_CHARACTER_SPACING)
+                .contains(&self.character_spacing)
+    }
+
+    /// Converts to the shaping spacing consumed by `voxy_text`.
+    #[must_use]
+    pub fn shaping(self) -> voxy_text::TextSpacing {
+        voxy_text::TextSpacing {
+            character_spacing: self.character_spacing,
+            line_spacing: self.line_spacing,
+        }
+    }
+}
+
+impl UiElementSnapshot {
+    /// Effective paragraph line height for this label: the base
+    /// [`voxy_text::paragraph_line_height`] for `text.size` multiplied by the
+    /// optional `UiTextSpacing::line_spacing` (one when absent). Hosts that
+    /// recover line baselines from glyph geometry (rich-text underline and
+    /// strikethrough quads) must use this value instead of the unscaled helper.
+    #[must_use]
+    pub fn text_line_height(&self) -> f32 {
+        let size = self.descriptor.text.as_ref().map_or(0.0, |text| text.size);
+        self.text_spacing.map_or_else(
+            || voxy_text::paragraph_line_height(size),
+            |spacing| spacing.shaping().line_height(size),
+        )
+    }
+}
+
+/// Validates every spacing descriptor, active or inactive, requires a
+/// same-owner `UiElement`, and returns the accepted map. Textless elements are
+/// accepted as no-ops.
+pub(super) fn collect(scene: &SceneGraph) -> Result<HashMap<NodeId, UiTextSpacing>, GameplayError> {
+    let mut spacings = HashMap::new();
+    for (owner, spacing) in scene.components::<UiTextSpacing>() {
+        if !spacing.valid() {
+            return Err("invalid game.ui-text-spacing.v1 descriptor".into());
+        }
+        if scene.component::<UiElement>(owner)?.is_none() {
+            return Err("game.ui-text-spacing.v1 requires a same-owner game.ui-element.v1".into());
+        }
+        spacings.insert(owner, *spacing);
+    }
+    Ok(spacings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_scene::tests::element;
+    use crate::{UiText, UiTextAlign, UiTextVAlign, extract_scene_ui};
+    use voxy_scene::Transform;
+
+    fn label_scene(spacing: Option<UiTextSpacing>) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut value = element(None);
+        value.text = Some(UiText {
+            font: "interface".into(),
+            content: "one two".into(),
+            size: 20.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, value).unwrap();
+        if let Some(spacing) = spacing {
+            scene.insert_component(owner, spacing).unwrap();
+        }
+        (scene, owner)
+    }
+
+    #[test]
+    fn serde_defaults_bounds_and_roundtrip_are_strict() {
+        let parsed: UiTextSpacing = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed, UiTextSpacing::default());
+        assert_eq!(parsed.line_spacing, 1.0);
+        assert_eq!(parsed.character_spacing, 0.0);
+        assert!(parsed.valid());
+        assert_eq!(
+            serde_json::to_value(parsed).unwrap(),
+            serde_json::json!({"line_spacing": 1.0, "character_spacing": 0.0})
+        );
+        let mut unknown = serde_json::to_value(parsed).unwrap();
+        unknown["word_spacing"] = 1.0.into();
+        assert!(serde_json::from_value::<UiTextSpacing>(unknown).is_err());
+        let partial: UiTextSpacing = serde_json::from_str(r#"{"line_spacing":2.0}"#).unwrap();
+        assert_eq!(partial.line_spacing, 2.0);
+        assert_eq!(partial.character_spacing, 0.0);
+        let partial: UiTextSpacing = serde_json::from_str(r#"{"character_spacing":-2.5}"#).unwrap();
+        assert_eq!(partial.line_spacing, 1.0);
+        assert_eq!(partial.character_spacing, -2.5);
+        for (line, character) in [
+            (MIN_UI_TEXT_LINE_SPACING, MIN_UI_TEXT_CHARACTER_SPACING),
+            (MAX_UI_TEXT_LINE_SPACING, MAX_UI_TEXT_CHARACTER_SPACING),
+        ] {
+            let spacing = UiTextSpacing {
+                line_spacing: line,
+                character_spacing: character,
+            };
+            assert!(spacing.valid(), "{spacing:?}");
+            let roundtrip: UiTextSpacing =
+                serde_json::from_value(serde_json::to_value(spacing).unwrap()).unwrap();
+            assert_eq!(roundtrip, spacing);
+        }
+        for bad in [
+            UiTextSpacing {
+                line_spacing: 0.49,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                line_spacing: 3.01,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                line_spacing: f32::NAN,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                character_spacing: -10.01,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                character_spacing: 50.01,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                character_spacing: f32::INFINITY,
+                ..Default::default()
+            },
+        ] {
+            assert!(!bad.valid(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn extraction_copies_spacing_and_keeps_legacy_none_exact() {
+        let spacing = UiTextSpacing {
+            line_spacing: 1.5,
+            character_spacing: 2.0,
+        };
+        let snapshot = extract_scene_ui(&label_scene(Some(spacing)).0, [200.0, 100.0], 4).unwrap();
+        let element = &snapshot.elements[0];
+        assert_eq!(element.text_spacing, Some(spacing));
+        assert_eq!(element.text_line_height(), 20.0 * 1.2 * 1.5);
+        assert_eq!(element.text_align, UiTextAlign::Start);
+        assert_eq!(element.text_valign, UiTextVAlign::Top);
+
+        let legacy = extract_scene_ui(&label_scene(None).0, [200.0, 100.0], 4).unwrap();
+        assert_eq!(legacy.elements[0].text_spacing, None);
+        assert_eq!(legacy.elements[0].text_line_height(), 24.0);
+
+        let defaulted = extract_scene_ui(
+            &label_scene(Some(UiTextSpacing::default())).0,
+            [200.0, 100.0],
+            4,
+        )
+        .unwrap();
+        assert_eq!(
+            defaulted.elements[0].text_spacing,
+            Some(UiTextSpacing::default())
+        );
+        assert_eq!(
+            defaulted.elements[0].text_line_height().to_bits(),
+            legacy.elements[0].text_line_height().to_bits()
+        );
+    }
+
+    #[test]
+    fn spacing_requires_same_owner_element_and_validates_inactive_nodes() {
+        let mut missing = SceneGraph::new(1);
+        let orphan = missing.spawn(None, Transform::default()).unwrap();
+        missing
+            .insert_component(orphan, UiTextSpacing::default())
+            .unwrap();
+        assert!(extract_scene_ui(&missing, [100.0; 2], 4).is_err());
+        missing.set_active(orphan, false).unwrap();
+        assert!(extract_scene_ui(&missing, [100.0; 2], 4).is_err());
+
+        let (mut invalid, owner) = label_scene(Some(UiTextSpacing {
+            line_spacing: 9.0,
+            character_spacing: 0.0,
+        }));
+        assert!(extract_scene_ui(&invalid, [100.0; 2], 4).is_err());
+        invalid.set_active(owner, false).unwrap();
+        assert!(extract_scene_ui(&invalid, [100.0; 2], 4).is_err());
+
+        let mut textless = SceneGraph::new(1);
+        let node = textless.spawn(None, Transform::default()).unwrap();
+        textless.insert_component(node, element(None)).unwrap();
+        textless
+            .insert_component(
+                node,
+                UiTextSpacing {
+                    line_spacing: 2.0,
+                    character_spacing: 1.0,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_ui(&textless, [100.0; 2], 4).unwrap();
+        assert_eq!(snapshot.elements.len(), 1);
+        assert!(snapshot.elements[0].descriptor.text.is_none());
+        assert!(snapshot.elements[0].text_spacing.is_some());
+    }
+}

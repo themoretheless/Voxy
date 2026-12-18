@@ -1,5 +1,5 @@
 //! Bounded, horizontally scrolling text for editable game fields.
-use super::{FontLimits, RunOptions, TextError, TextFont, TextRun, bidi_visual_runs};
+use super::{FontLimits, RunOptions, TextError, TextFont, TextRun, TextSpacing, bidi_visual_runs};
 use std::sync::OnceLock;
 
 fn input_fallback() -> Result<&'static TextFont, TextError> {
@@ -39,6 +39,23 @@ impl TextFont {
         options: RunOptions,
         fallbacks: &[&Self],
     ) -> Result<TextRun, TextError> {
+        self.prepare_editable_with_spacing(line, baseline, options, fallbacks, TextSpacing::NONE)
+    }
+
+    /// [`Self::prepare_editable`] with optional character spacing. The same
+    /// effective advances drive the caret window scroll, `TextRun::advance`
+    /// and the caret/click mapping of the prepared run.
+    /// # Errors
+    /// Rejects invalid spacing and the same inputs as `prepare_editable`.
+    pub fn prepare_editable_with_spacing(
+        &self,
+        line: EditableLine<'_>,
+        baseline: [f32; 2],
+        options: RunOptions,
+        fallbacks: &[&Self],
+        spacing: TextSpacing,
+    ) -> Result<TextRun, TextError> {
+        spacing.validated()?;
         if line.text.len() > options.max_text_bytes || options.max_glyphs == 0 {
             return Err(TextError::Capacity);
         }
@@ -64,8 +81,13 @@ impl TextFont {
             // Keep context on both sides of a mid-string caret.
             let start = caret.saturating_sub(limit - limit / 4).min(count - limit);
             let bytes = offsets[start]..offsets[start + limit];
-            let result =
-                self.editable_window(&line.text[bytes.clone()], baseline, options, fallbacks);
+            let result = self.editable_window(
+                &line.text[bytes.clone()],
+                baseline,
+                options,
+                fallbacks,
+                spacing,
+            );
             match result {
                 Ok(mut run) => {
                     run.position_window(bytes.start, bytes.end, line)?;
@@ -84,6 +106,7 @@ impl TextFont {
         baseline: [f32; 2],
         options: RunOptions,
         fallbacks: &[&Self],
+        spacing: TextSpacing,
     ) -> Result<TextRun, TextError> {
         let mut faces = Vec::with_capacity(fallbacks.len() + 2);
         faces.push(self);
@@ -96,7 +119,7 @@ impl TextFont {
         }
         for face in &faces {
             if face.supports_text(text) {
-                match face.prepare_bidi(text, baseline, options, 64) {
+                match face.prepare_bidi_with_spacing(text, baseline, options, 64, spacing) {
                     Err(TextError::MissingGlyph) => {}
                     result => return result,
                 }
@@ -123,7 +146,14 @@ impl TextFont {
             return Err(TextError::Capacity);
         }
         faces.push(last);
-        let mut run = self.prepare_fallback(&display, baseline, options, &faces[1..], 64)?;
+        let mut run = self.prepare_fallback_with_spacing(
+            &display,
+            baseline,
+            options,
+            &faces[1..],
+            64,
+            spacing,
+        )?;
         for glyph in &mut run.glyphs {
             let i = source
                 .binary_search_by_key(&(glyph.cluster as usize), |(index, _)| *index)

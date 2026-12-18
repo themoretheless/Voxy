@@ -7,15 +7,18 @@ use voxy_scene::{NodeId, SceneGraph, Transform};
 
 mod collision_events;
 mod curves;
+mod custom_data;
 mod emit;
 mod external_forces;
 mod helpers;
 mod lifecycle;
 mod lifetime_speed;
+mod lights;
 mod module_step;
 mod modules;
 mod playback;
 mod prewarm;
+mod queries;
 mod random;
 mod render_geometry;
 mod renderer;
@@ -30,10 +33,12 @@ mod world_collision;
 pub use collision_events::{MAX_COLLISION_EVENTS, ParticleCollisionEvent3D};
 use curves::EmitterCurves3D;
 pub use curves::{ParticleCurve3D, ParticleCurveKey3D, ParticleGradient3D, ParticleGradientKey3D};
+pub use custom_data::ParticleCustomData3D;
 pub use emit::ParticleEmitParams3D;
 pub use external_forces::ParticleExternalForceElement;
 use helpers::*;
 pub use lifecycle::ParticleBurst3D;
+pub use lights::{MAX_PARTICLE_LIGHTS, ParticleLight3D};
 use module_step::ParticleBase3D;
 pub use modules::{ParticleModule3D, ParticleModuleSpace3D};
 pub use playback::ParticlePlayState;
@@ -218,7 +223,8 @@ pub struct ParticleEmitter3D {
     /// Post-spawn modules for this emitter: force fields, noise, colliders and
     /// the Unity-style lifetime modules (velocity/force/limit/inherit velocity,
     /// external scene forces, lifetime-by-emitter-speed and speed-driven
-    /// colour/size/rotation). At most
+    /// colour/size/rotation), plus the spawn-time `CustomData` payload and the
+    /// derived `Lights` list. At most
     /// [`ParticleModule3D::MAX_PER_EMITTER`] entries; evaluation order is
     /// documented on [`ParticleModule3D`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -521,6 +527,14 @@ pub struct ParticleSystem {
     /// `particles`: bit `i` is set while the `Trigger` module at index `i` of
     /// the particle's emitter currently contains it.
     particle_triggers: Vec<u32>,
+    /// Spawn-time `CustomData` payload of each live particle, parallel to
+    /// `particles`; `None` when the particle's emitter had no `CustomData`
+    /// module at spawn. Not part of the public [`Particle3D`] layout.
+    particle_custom_data: Vec<Option<ParticleCustomData3D>>,
+    /// Bounded runtime light list derived from live particles whose emitter
+    /// carries a `Lights` module; recomputed after each step and particle
+    /// mutation (see `lights`).
+    particle_lights: Vec<ParticleLight3D>,
     /// Bounded log of the latest particle trigger `Enter`/`Exit` transitions.
     trigger_events: Vec<ParticleTriggerEvent3D>,
     /// Bounded log of the latest `WorldCollision` contacts.
@@ -598,6 +612,8 @@ impl ParticleSystem {
             particle_bases: Vec::new(),
             particle_sprite_keys: Vec::new(),
             particle_triggers: Vec::new(),
+            particle_custom_data: Vec::new(),
+            particle_lights: Vec::new(),
             trigger_events: Vec::new(),
             collision_events: Vec::new(),
             next_emitter_id,
@@ -623,6 +639,7 @@ impl ParticleSystem {
             .map(|state| state.id)
             .collect();
         system.prewarm_activated(&prewarm_ids, Some(scene))?;
+        system.refresh_particle_lights();
         Ok(system)
     }
 
@@ -730,6 +747,7 @@ impl ParticleSystem {
             self.spawn_particles(origin, id, &emitter, count, 0, Vec3::ZERO);
         }
         self.prewarm_activated(&prewarm_ids, Some(scene))?;
+        self.refresh_particle_lights();
         Ok(())
     }
 
@@ -780,6 +798,7 @@ impl ParticleSystem {
         if prewarm {
             self.prewarm_activated(&[id], Some(&*scene))?;
         }
+        self.refresh_particle_lights();
         Ok(owner)
     }
 
@@ -974,6 +993,7 @@ impl ParticleSystem {
             particle_bases,
             particle_sprite_keys,
             particle_triggers,
+            particle_custom_data,
             trigger_events,
             collision_events,
             ..
@@ -1071,6 +1091,7 @@ impl ParticleSystem {
                     particle_bases[write] = particle_bases[read];
                     particle_sprite_keys[write] = particle_sprite_keys[read];
                     particle_triggers[write] = particle_triggers[read];
+                    particle_custom_data[write] = particle_custom_data[read];
                 }
                 write += 1;
             } else if has_sub_emitters {
@@ -1088,10 +1109,12 @@ impl ParticleSystem {
         particle_bases.truncate(write);
         particle_sprite_keys.truncate(write);
         particle_triggers.truncate(write);
+        particle_custom_data.truncate(write);
         self.process_trigger_emits(trigger_emits);
         for (particle, emitter_id, depth) in dying {
             self.trigger_sub_emitters(&particle, emitter_id, depth, SubEmitterEvent::Death);
         }
+        self.refresh_particle_lights();
         Ok(())
     }
 
@@ -1133,7 +1156,9 @@ impl ParticleSystem {
             0,
             Vec3::ZERO,
         );
-        Ok(self.particles.len() - before)
+        let spawned = self.particles.len() - before;
+        self.refresh_particle_lights();
+        Ok(spawned)
     }
 
     /// Replaces one emitter's authored parameters after validation.
@@ -1168,6 +1193,7 @@ impl ParticleSystem {
             state.local_world = state.world;
         }
         self.reset_trigger_states(emitter_id);
+        self.refresh_particle_lights();
         Ok(true)
     }
 
@@ -1218,6 +1244,9 @@ impl ParticleSystem {
             .sum();
         let inherited_emitter_velocity = emitter_velocity * inherit_multiplier;
         let curves = EmitterCurves3D::from_emitter(emitter);
+        // Constant per-particle payload: the emitter's last-authored
+        // `CustomData` module, resolved once per spawn (not per step).
+        let custom_data_payload = custom_data::spawn_custom_data(emitter);
         while count > 0 && self.particles.len() < self.capacity {
             let direction = self.random_emitter_direction(emitter);
             let jitter = self.random_shape_point(emitter.shape);
@@ -1311,6 +1340,7 @@ impl ParticleSystem {
             });
             self.particle_sprite_keys.push(sprite_key);
             self.particle_triggers.push(trigger_mask);
+            self.particle_custom_data.push(custom_data_payload);
             self.particle_trails.push(
                 emitter
                     .trail
@@ -1327,8 +1357,9 @@ impl ParticleSystem {
         }
     }
 
-    /// Resets all particles, trail histories, emitter accumulators and the
-    /// trigger/collision event logs.
+    /// Resets all particles, per-particle custom data, trail histories, the
+    /// derived light list, emitter accumulators and the trigger/collision event
+    /// logs.
     ///
     /// The lifecycle clock restarts, so a `prewarm`-enabled active emitter
     /// immediately runs its prewarm pass again (using its last observed world
@@ -1345,6 +1376,8 @@ impl ParticleSystem {
         self.particle_bases.clear();
         self.particle_sprite_keys.clear();
         self.particle_triggers.clear();
+        self.particle_custom_data.clear();
+        self.particle_lights.clear();
         self.trigger_events.clear();
         self.collision_events.clear();
         for state in &mut self.emitters {
@@ -1362,106 +1395,7 @@ impl ParticleSystem {
         // `WorldCollision`), so it cannot fail on them; every other prewarm
         // path has a scene and propagates the error.
         let _ = self.prewarm_activated(&prewarm_ids, None);
-    }
-
-    #[must_use]
-    pub fn particles(&self) -> &[Particle3D] {
-        &self.particles
-    }
-
-    /// Per-particle UV selector for host renderers.
-    ///
-    /// Returns the `[u_min, v_min, u_max, v_max]` atlas rectangle that the
-    /// live particle at `index` should sample, or `None` when its emitter is
-    /// untextured (or the index is out of range), in which case hosts must
-    /// keep their legacy untextured/white billboard path. An emitter with
-    /// `texture: Some` and no `texture_sheet` returns the full `[0, 0, 1, 1]`
-    /// rectangle. The frame is derived from the particle's `age`/`lifetime`
-    /// and the emitter's current sheet on every call; selection never mutates
-    /// the simulation and never consumes a random number. A missing or
-    /// undecodable texture is resolved by the host, which samples its white
-    /// fallback with these UVs, giving the legacy white quad.
-    #[must_use]
-    pub fn sprite_frame(&self, index: usize) -> Option<[f32; 4]> {
-        let particle = self.particles.get(index)?;
-        let emitter = self.emitter_for_particle(index)?;
-        emitter.texture.as_deref()?;
-        match emitter.texture_sheet.as_ref() {
-            Some(sheet) => sheet.uv_at(
-                particle.age,
-                particle.lifetime,
-                self.particle_sprite_keys.get(index).copied().unwrap_or(0),
-            ),
-            None => Some([0.0, 0.0, 1.0, 1.0]),
-        }
-    }
-
-    /// Logical texture key for the live particle at `index`, or `None` when
-    /// the particle is untextured (or `index` is out of range). Hosts resolve
-    /// the key through their asset texture cache and keep the white fallback
-    /// when the key is missing or undecodable.
-    #[must_use]
-    pub fn particle_texture(&self, index: usize) -> Option<&str> {
-        self.emitter_for_particle(index)?.texture.as_deref()
-    }
-
-    /// Whether any live particle's emitter carries a texture. Hosts use this
-    /// as the cheap switch between the new textured billboard path and the
-    /// legacy untextured path (whose geometry is left bit-for-bit unchanged).
-    #[must_use]
-    pub fn has_textured_particles(&self) -> bool {
-        let textured: std::collections::BTreeSet<u32> = self
-            .emitters
-            .iter()
-            .filter(|state| state.emitter.texture.is_some())
-            .map(|state| state.id)
-            .collect();
-        !textured.is_empty()
-            && self
-                .particle_emitters
-                .iter()
-                .any(|emitter| textured.contains(emitter))
-    }
-
-    fn emitter_for_particle(&self, index: usize) -> Option<&ParticleEmitter3D> {
-        let emitter_id = *self.particle_emitters.get(index)?;
-        self.emitters
-            .iter()
-            .find(|state| state.id == emitter_id)
-            .map(|state| &state.emitter)
-    }
-
-    /// World-space snapshots of the live particle trails, oldest/tail vertex
-    /// first. Strips are ordered by particle index and each is bounded by its
-    /// emitter's `max_points`. A freshly born particle has a single-vertex strip
-    /// (renderers skip strips with fewer than two vertices). Empty when no
-    /// particle has an enabled trail; pausing leaves the snapshots unchanged.
-    #[must_use]
-    pub fn trail_strips(&self) -> Vec<ParticleTrailStrip3D> {
-        self.particle_trails
-            .iter()
-            .enumerate()
-            .filter_map(|(index, trail)| {
-                let trail = trail.as_deref()?;
-                let particle = self.particles.get(index)?;
-                Some(trail.snapshot(index, particle))
-            })
-            .collect()
-    }
-
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.particles.len()
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.particles.is_empty()
-    }
-
-    #[must_use]
-    pub fn emitter_count(&self) -> usize {
-        self.emitters.iter().filter(|state| state.active).count()
+        self.refresh_particle_lights();
     }
 
     /// Enables or disables continuous emission for one emitter. Existing

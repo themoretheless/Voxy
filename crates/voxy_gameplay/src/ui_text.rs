@@ -5,7 +5,7 @@ use crate::{SceneUiSnapshot, UiText, UiTextAlign};
 use std::{collections::BTreeMap, sync::Arc};
 use voxy_assets::{AssetId, ImportInputs};
 use voxy_scene::NodeId;
-use voxy_text::{FontLimits, RunDirection, RunOptions, TextFont, TextRun};
+use voxy_text::{FontLimits, RunDirection, RunOptions, TextFont, TextRun, TextSpacing};
 
 /// Parses the same observed font bytes used for dependency publication.
 /// # Errors
@@ -118,6 +118,7 @@ fn validate_text_source(snapshot: &SceneUiSnapshot) -> Result<(), GameplayError>
     for element in &snapshot.elements {
         if !element.descriptor.valid()
             || !crate::rich_text_valid(element)
+            || element.text_spacing.is_some_and(|spacing| !spacing.valid())
             || element.rect.iter().any(|value| !value.is_finite())
             || element.clip.is_some_and(|clip| {
                 clip.iter().any(|value| !value.is_finite()) || clip[2] <= 0.0 || clip[3] <= 0.0
@@ -148,6 +149,14 @@ fn ui_run_options(size: f32, max_glyphs: usize) -> RunOptions {
     }
 }
 
+fn text_spacing(spacing: Option<crate::UiTextSpacing>) -> TextSpacing {
+    spacing.map_or(TextSpacing::NONE, crate::UiTextSpacing::shaping)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one staging pass covers cache lookup, budgets and effective spacing"
+)]
 fn prepare<'a>(
     snapshot: &SceneUiSnapshot,
     mut font: impl FnMut(&str) -> Option<&'a TextFont>,
@@ -189,6 +198,7 @@ fn prepare<'a>(
             1024
         };
         let options = ui_run_options(text.size, max_glyphs);
+        let spacing = text_spacing(element.text_spacing);
         let max_width = clip[2].max(1.0);
         let key = (
             text.font.as_str(),
@@ -197,13 +207,19 @@ fn prepare<'a>(
             max_width.to_bits(),
             caret,
             max_glyphs,
+            element.text_spacing.map(|spacing| {
+                (
+                    spacing.line_spacing.to_bits(),
+                    spacing.character_spacing.to_bits(),
+                )
+            }),
         );
         let run = if let Some(run) = cache.get(&key) {
             Arc::clone(run)
         } else {
             let run = if let Some(cursor) = caret {
                 primary
-                    .prepare_editable(
+                    .prepare_editable_with_spacing(
                         voxy_text::EditableLine {
                             text: &text.content,
                             cursor,
@@ -212,10 +228,11 @@ fn prepare<'a>(
                         [0., text.size],
                         options,
                         fallbacks,
+                        spacing,
                     )
                     .map_err(|error| format!("UI field: {error}"))?
             } else {
-                prepare_label(text, primary, options, fallbacks, max_width)?
+                prepare_label(text, primary, options, fallbacks, max_width, spacing)?
             };
             atlas_pixels = atlas_pixels
                 .checked_add(run.atlas().alpha().len())
@@ -261,6 +278,7 @@ fn prepare_label(
     options: RunOptions,
     fallbacks: &[&TextFont],
     max_width: f32,
+    spacing: TextSpacing,
 ) -> Result<TextRun, GameplayError> {
     let block_font = if primary.supports_text(&text.content) {
         primary
@@ -276,14 +294,28 @@ fn prepare_label(
     } else {
         Some(
             primary
-                .prepare_fallback(&text.content, [0.0, text.size], options, fallbacks, 64)
+                .prepare_fallback_with_spacing(
+                    &text.content,
+                    [0.0, text.size],
+                    options,
+                    fallbacks,
+                    64,
+                    spacing,
+                )
                 .map_err(|error| format!("UI text: {error}"))?,
         )
     };
     let run = match single_line {
         Some(run) if run.advance()[0] <= max_width => run,
         _ => block_font
-            .prepare_paragraph(&text.content, [0.0, text.size], options, max_width, 16)
+            .prepare_paragraph_with_spacing(
+                &text.content,
+                [0.0, text.size],
+                options,
+                max_width,
+                16,
+                spacing,
+            )
             .map_err(|error| format!("UI text: {error}"))?,
     };
     Ok(run)
@@ -292,7 +324,7 @@ fn prepare_label(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{UiElement, UiText};
+    use crate::{UiElement, UiText, UiTextSpacing, extract_scene_ui};
     use voxy_scene::{SceneGraph, Transform};
 
     #[test]
@@ -624,5 +656,307 @@ mod tests {
         assert!(
             prepared[0].origin[1] <= snapshot.elements[0].rect[1] + snapshot.elements[0].rect[3]
         );
+    }
+
+    fn spacing_font() -> Option<TextFont> {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())?;
+        TextFont::parse(
+            &bytes,
+            FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .ok()
+    }
+
+    fn spacing_scene(
+        content: &str,
+        extent: [f32; 2],
+        spacing: Option<UiTextSpacing>,
+    ) -> (SceneGraph, voxy_scene::NodeId) {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: extent,
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: content.into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        if let Some(spacing) = spacing {
+            scene.insert_component(owner, spacing).unwrap();
+        }
+        (scene, owner)
+    }
+
+    #[test]
+    fn ui_text_spacing_scales_paragraph_lines_without_changing_glyphs() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI text spacing test: no Unicode system font");
+            return;
+        };
+        let spacing = UiTextSpacing {
+            line_spacing: 2.0,
+            character_spacing: 0.0,
+        };
+        let (legacy_scene, _) = spacing_scene("one two three four", [0.275, 1.0], None);
+        let (spaced_scene, _) = spacing_scene("one two three four", [0.275, 1.0], Some(spacing));
+        let legacy_snapshot = extract_scene_ui(&legacy_scene, [200.0, 100.0], 4).unwrap();
+        let spaced_snapshot = extract_scene_ui(&spaced_scene, [200.0, 100.0], 4).unwrap();
+        assert_eq!(spaced_snapshot.elements[0].text_spacing, Some(spacing));
+        let legacy = prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        let spaced = prepare_ui_text(&spaced_snapshot, |_| Some(&font)).unwrap();
+        let clusters = |label: &PreparedUiText| {
+            label
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(clusters(&legacy[0]), clusters(&spaced[0]));
+        assert_eq!(legacy[0].run.glyphs().len(), spaced[0].run.glyphs().len());
+        let base = voxy_text::paragraph_line_height(20.0);
+        let mut wrapped = false;
+        for (old, new) in legacy[0].run.glyphs().iter().zip(spaced[0].run.glyphs()) {
+            assert_eq!(old.origin[0].to_bits(), new.origin[0].to_bits());
+            let delta = new.origin[1] - old.origin[1];
+            let line = (delta / base).round();
+            assert!((delta - line * base).abs() < 0.01, "delta {delta}");
+            assert!(line >= 0.0);
+            wrapped |= line == 1.0;
+        }
+        assert!(wrapped, "the label must wrap to a second line");
+        assert_eq!(
+            legacy[0].run.advance()[0].to_bits(),
+            spaced[0].run.advance()[0].to_bits()
+        );
+        assert_eq!(legacy[0].origin, spaced[0].origin);
+    }
+
+    #[test]
+    fn ui_text_spacing_default_matches_legacy_bit_for_bit() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI text default-spacing test: no Unicode system font");
+            return;
+        };
+        let (legacy_scene, _) = spacing_scene("one two three four", [0.275, 1.0], None);
+        let (default_scene, _) = spacing_scene(
+            "one two three four",
+            [0.275, 1.0],
+            Some(UiTextSpacing::default()),
+        );
+        let legacy_snapshot = extract_scene_ui(&legacy_scene, [200.0, 100.0], 4).unwrap();
+        let default_snapshot = extract_scene_ui(&default_scene, [200.0, 100.0], 4).unwrap();
+        assert_eq!(legacy_snapshot.elements[0].text_spacing, None);
+        assert_eq!(
+            default_snapshot.elements[0].text_spacing,
+            Some(UiTextSpacing::default())
+        );
+        let legacy = prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        let defaulted = prepare_ui_text(&default_snapshot, |_| Some(&font)).unwrap();
+        assert_eq!(legacy[0].run.checkpoint(), defaulted[0].run.checkpoint());
+        assert_eq!(
+            legacy[0].origin.map(f32::to_bits),
+            defaulted[0].origin.map(f32::to_bits)
+        );
+        assert_eq!(
+            legacy[0].align_offset.to_bits(),
+            defaulted[0].align_offset.to_bits()
+        );
+        assert_eq!(
+            legacy[0].valign_offset.to_bits(),
+            defaulted[0].valign_offset.to_bits()
+        );
+        assert_eq!(legacy[0].clip, defaulted[0].clip);
+    }
+
+    #[test]
+    fn ui_text_character_spacing_drives_caret_click_and_selection_boundaries() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI caret-spacing test: no Unicode system font");
+            return;
+        };
+        let make = |spacing: Option<UiTextSpacing>| {
+            let (mut scene, owner) = spacing_scene("Pilot", [0.9, 0.5], spacing);
+            scene
+                .insert_component(
+                    owner,
+                    crate::UiTextInput {
+                        text: "Pilot".into(),
+                        max_bytes: 256,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+            let runs =
+                prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((owner, 5))).unwrap();
+            let label = runs.into_iter().find(|label| label.owner == owner).unwrap();
+            let layout = crate::TextCaretLayout::from_prepared(&label).unwrap();
+            (label, layout)
+        };
+        let (legacy, legacy_layout) = make(None);
+        let spacing = UiTextSpacing {
+            line_spacing: 1.0,
+            character_spacing: 3.0,
+        };
+        let (spaced, spaced_layout) = make(Some(spacing));
+        let count = legacy.run.glyphs().len();
+        assert!(count >= 4);
+        assert_eq!(
+            legacy
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>(),
+            spaced
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>()
+        );
+        let advance_gap = spaced.run.advance()[0] - legacy.run.advance()[0];
+        assert!(
+            (advance_gap - 3.0 * count as f32).abs() < 0.01,
+            "advance gap {advance_gap} over {count} glyphs"
+        );
+        let at = |layout: &crate::TextCaretLayout, byte: usize| -> f32 {
+            layout
+                .boundaries
+                .iter()
+                .filter(|(at, _)| *at == byte)
+                .map(|(_, x)| *x)
+                .fold(f32::INFINITY, f32::min)
+        };
+        for byte in 0..=5 {
+            let old_x = at(&legacy_layout, byte);
+            let new_x = at(&spaced_layout, byte);
+            assert!(old_x.is_finite() && new_x.is_finite(), "byte {byte}");
+            assert!(
+                (new_x - old_x - 3.0 * byte as f32).abs() < 0.01,
+                "byte {byte}: {old_x} -> {new_x}"
+            );
+        }
+        let click_x = at(&legacy_layout, 2);
+        assert_eq!(legacy_layout.caret_byte(click_x, "Pilot"), Some(2));
+        assert_eq!(spaced_layout.caret_byte(click_x + 6.0, "Pilot"), Some(2));
+        assert_ne!(legacy_layout.caret_byte(click_x + 6.0, "Pilot"), Some(2));
+        let old_caret = legacy.run.caret_x("Pilot", 4).unwrap();
+        let new_caret = spaced.run.caret_x("Pilot", 4).unwrap();
+        assert!((new_caret - old_caret - 12.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn ui_text_character_spacing_is_part_of_wrap_measurement() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI wrap-spacing test: no Unicode system font");
+            return;
+        };
+        // Take the unspaced single-line width and leave just enough room for
+        // it: the spaced run must stop fitting and fall into the wrapped path.
+        let (wide_scene, _) = spacing_scene("one two three four", [1.0, 1.0], None);
+        let wide_snapshot = extract_scene_ui(&wide_scene, [200.0, 100.0], 4).unwrap();
+        let wide = prepare_ui_text(&wide_snapshot, |_| Some(&font)).unwrap();
+        let extent = [(wide[0].run.advance()[0] + 0.5) / 200.0, 1.0];
+        let (legacy_scene, _) = spacing_scene("one two three four", extent, None);
+        let (spaced_scene, _) = spacing_scene(
+            "one two three four",
+            extent,
+            Some(UiTextSpacing {
+                line_spacing: 1.0,
+                character_spacing: 4.0,
+            }),
+        );
+        let legacy_snapshot = extract_scene_ui(&legacy_scene, [200.0, 100.0], 4).unwrap();
+        let spaced_snapshot = extract_scene_ui(&spaced_scene, [200.0, 100.0], 4).unwrap();
+        let legacy = prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        let spaced = prepare_ui_text(&spaced_snapshot, |_| Some(&font)).unwrap();
+        assert_eq!(
+            legacy[0]
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>(),
+            spaced[0]
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(legacy[0].run.glyphs().len(), spaced[0].run.glyphs().len());
+        assert_eq!(
+            legacy[0].run.advance()[0].to_bits(),
+            wide[0].run.advance()[0].to_bits(),
+            "the unspaced label must stay on its single-line path"
+        );
+        let bottom = |label: &PreparedUiText| {
+            label
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.origin[1])
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        assert!(
+            bottom(&spaced[0]) > bottom(&legacy[0]) + 10.0,
+            "character spacing must push later wrapped lines down"
+        );
+    }
+
+    #[test]
+    fn invalid_snapshot_text_spacing_is_rejected() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI spacing validation test: no Unicode system font");
+            return;
+        };
+        let (scene, _) = spacing_scene("AB", [0.5, 1.0], None);
+        let mut snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+        for bad in [
+            UiTextSpacing {
+                line_spacing: 0.25,
+                character_spacing: 0.0,
+            },
+            UiTextSpacing {
+                line_spacing: 1.0,
+                character_spacing: 60.0,
+            },
+            UiTextSpacing {
+                line_spacing: f32::NAN,
+                character_spacing: 0.0,
+            },
+        ] {
+            snapshot.elements[0].text_spacing = Some(bad);
+            assert!(prepare_ui_text(&snapshot, |_| Some(&font)).is_err());
+        }
+        snapshot.elements[0].text_spacing = Some(UiTextSpacing {
+            line_spacing: 0.5,
+            character_spacing: -10.0,
+        });
+        assert!(prepare_ui_text(&snapshot, |_| Some(&font)).is_ok());
     }
 }

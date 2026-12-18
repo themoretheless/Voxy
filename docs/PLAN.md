@@ -1799,6 +1799,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   registrations; видео — `time_update_mode`, `step_frames`, `seek_relative`,
   `clock_time`/`is_looping` getters. MCP каталог 113 схем (без изменений);
   подробности — [unity-parity-round-24-2026-12-18.md](unity-parity-round-24-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 25: UI — `UiTextSpacing`
+  (line_spacing/character_spacing shaping/caret/wrap/rich-text); частицы —
+  `ParticleModule3D::CustomData` и `Lights` (parallel data, ParticleLight3D list).
+  MCP каталог 114 схем; подробности —
+  [unity-parity-round-25-2026-12-18.md](unity-parity-round-25-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного
