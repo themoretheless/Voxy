@@ -88,4 +88,9 @@ MCP-каталог остаётся **112** (новых authored-схем нет
 ## Проверка
 
 - Temp: gameplay 1403/1409, editor 18 app::particles, native 62 render, web 41.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7531 passed, 0 failed,
+  433 ignored**. Trail texture accessors вынесены в
+  `particles_3d/trails.rs` под line budget.
