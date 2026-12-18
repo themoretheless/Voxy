@@ -501,16 +501,19 @@ impl Display {
         })
     }
 
-    /// Advance runtime button-transition fades from the browser clock. Browser
-    /// hosts have no pointer-hover/tooltip tick, so this runs per presented
-    /// frame (clamped like the editor's hover step).
-    fn advance_button_transitions(&mut self, interface: &mut Interface) {
+    /// Advance runtime button-transition fades and scroll inertia from the
+    /// browser clock. Browser hosts have no pointer-hover/tooltip tick, so this
+    /// runs per presented frame (clamped like the editor's hover step) and
+    /// returns its elapsed seconds for the scroll-inertia step.
+    fn advance_button_transitions(&mut self, interface: &mut Interface) -> f32 {
         let now = js_sys::Date::now();
         let dt = self
             .last_transition_time
             .map_or(0.0, |last| ((now - last) / 1000.0).clamp(0.0, 0.25));
         self.last_transition_time = Some(now);
-        interface.ui.advance_transitions(dt as f32);
+        let dt = dt as f32;
+        interface.ui.advance_transitions(dt);
+        dt
     }
 
     /// Uploads one decoded UI/particle image asset the first time its logical
@@ -546,12 +549,16 @@ impl Display {
         &mut self,
         gpu: Gpu<'_>,
         interface: &mut Interface,
-        graph: &SceneGraph,
+        graph: &mut SceneGraph,
         viewport: Vec2,
         particles: &voxy_gameplay::ParticleSystem,
     ) -> Result<(), JsValue> {
         interface.viewport = viewport.to_array();
-        self.advance_button_transitions(interface);
+        let dt = self.advance_button_transitions(interface);
+        interface
+            .ui
+            .advance_scroll_inertia(graph, dt)
+            .map_err(error)?;
         interface
             .ui
             .refresh(graph, interface.viewport)

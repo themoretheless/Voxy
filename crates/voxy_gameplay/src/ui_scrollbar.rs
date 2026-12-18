@@ -253,6 +253,7 @@ mod tests {
                 crate::UiScroll {
                     offset: [0.0, -100.0],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();

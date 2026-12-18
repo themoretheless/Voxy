@@ -514,8 +514,11 @@ impl App {
             .saturating_add(u64::try_from(follow_start.elapsed().as_nanos()).unwrap_or(u64::MAX));
         if self.portable.is_some() || self.replay_viewport.is_some() {
             let start = Instant::now();
-            self.game_ui_input
-                .advance_replay(&self.scene, self.replay_viewport, elapsed as f32)?;
+            self.game_ui_input.advance_replay(
+                &mut self.scene,
+                self.replay_viewport,
+                elapsed as f32,
+            )?;
             timing.ui_layout_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
         }
         timing.physics_motion_us = sim_physics_ns / 1_000;

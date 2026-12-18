@@ -103,11 +103,12 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.play_on_awake)
     }
 
-    /// Whether one active source ignores the active listener pause
-    /// (`AudioSource::ignore_listener_pause`), or `None` when the owner is
-    /// absent. The default `false` keeps the legacy pause behaviour; `true`
-    /// keeps the source's live voice advancing and rendering while
-    /// `listener.pause` is set.
+    /// Raw authored `AudioSource::ignore_listener_pause` flag of one active
+    /// source, or `None` when the owner is absent. The default `false` keeps the
+    /// legacy pause behaviour; `true` keeps the source's live voice advancing
+    /// and rendering while `listener.pause` is set. The effective gate also
+    /// treats `bypass_listener_effects` as an ignore (see
+    /// [`Self::source_bypass_listener_effects`]).
     #[must_use]
     pub fn source_ignore_listener_pause(&self, owner: NodeId) -> Option<bool> {
         self.sources
@@ -115,10 +116,12 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.ignore_listener_pause)
     }
 
-    /// Whether one active source ignores the active listener master volume
-    /// (`AudioSource::ignore_listener_volume`), or `None` when the owner is
-    /// absent. The default `false` applies `listener.volume`; `true` exempts
-    /// the source's rendered contribution from that attenuation.
+    /// Raw authored `AudioSource::ignore_listener_volume` flag of one active
+    /// source, or `None` when the owner is absent. The default `false` applies
+    /// `listener.volume`; `true` exempts the source's rendered contribution
+    /// from that attenuation. The effective gate also treats
+    /// `bypass_listener_effects` as an ignore (see
+    /// [`Self::source_bypass_listener_effects`]).
     #[must_use]
     pub fn source_ignore_listener_volume(&self, owner: NodeId) -> Option<bool> {
         self.sources

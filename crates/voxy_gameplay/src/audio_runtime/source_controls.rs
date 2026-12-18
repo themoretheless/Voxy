@@ -119,6 +119,31 @@ impl SceneAudioRuntime {
         self.listener.map(|listener| listener.volume)
     }
 
+    /// Authored metadata-only listener `velocity_update_mode` (`Auto` by
+    /// default), or `None` when there is no active listener. Voxy derives
+    /// Doppler velocity from positions identically for every mode.
+    #[must_use]
+    pub fn listener_velocity_update_mode(&self) -> Option<AudioVelocityUpdateMode> {
+        self.listener.map(|listener| listener.velocity_update_mode)
+    }
+
+    /// Sets the active listener's metadata-only `velocity_update_mode` and
+    /// returns `Ok(true)`; `Ok(false)` when no active listener exists. The
+    /// setting lasts until the next `synchronize` re-derives the listener from
+    /// its authored scene descriptor. Doppler calculations are unchanged.
+    /// # Errors
+    /// Never fails for a known listener.
+    pub fn set_listener_velocity_update_mode(
+        &mut self,
+        mode: AudioVelocityUpdateMode,
+    ) -> Result<bool, GameplayError> {
+        let Some(listener) = self.listener.as_mut() else {
+            return Ok(false);
+        };
+        listener.velocity_update_mode = mode;
+        Ok(true)
+    }
+
     /// Sets the active listener's master output volume in `[0, 1]` immediately.
     /// `1.0` is the exact legacy bypass. Returns `Ok(false)` when no active
     /// listener exists. The setting lasts until the next `synchronize` re-derives
@@ -169,10 +194,13 @@ impl SceneAudioRuntime {
         self.set_listener_paused(pause)
     }
 
-    /// Sets the per-source post-mix reverb send in `[0, 1]` for one active source
-    /// without restarting it. Dry bus output is unaffected; `1.0` is the legacy
-    /// full send and `0.0` removes the source from the wet input (existing shared
-    /// reverb tail is unaffected). Returns `Ok(false)` when the owner is absent.
+    /// Sets the authored per-source post-mix reverb send in `[0, 1]` for one
+    /// active source without restarting it. This is the raw Voxy `reverb_send`
+    /// factor; the mixer receives [`AudioSource::effective_reverb_send`]
+    /// (`reverb_send * reverb_zone_mix`, clamped, zero while a reverb bypass is
+    /// set). Dry bus output is unaffected; `1.0` is the legacy full send and
+    /// `0.0` removes the source from the wet input (existing shared reverb tail
+    /// is unaffected). Returns `Ok(false)` when the owner is absent.
     /// # Errors
     /// Rejects nonfinite/out-of-range sends or mixer failures.
     pub fn set_source_reverb_send(
@@ -186,21 +214,133 @@ impl SceneAudioRuntime {
         let Some(entry) = self.sources.get_mut(&owner) else {
             return Ok(false);
         };
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .set_reverb_send(voice, send)
-                .map_err(|error| error.to_string())?;
-        }
         entry.descriptor.reverb_send = send;
-        Ok(true)
+        self.reapply_source_reverb_send(owner)
     }
 
-    /// Per-source post-mix reverb send, or `None` when the owner is absent.
+    /// Per-source post-mix reverb send (the raw authored
+    /// [`AudioSource::reverb_send`]), or `None` when the owner is absent. Use
+    /// [`Self::source_effective_reverb_send`] for the value actually installed
+    /// in the mixer after `reverb_zone_mix` and bypasses.
     #[must_use]
     pub fn source_reverb_send(&self, owner: NodeId) -> Option<f32> {
         self.sources
             .get(&owner)
             .map(|entry| entry.descriptor.reverb_send)
+    }
+
+    /// Authored Unity-style `reverbZoneMix` scale in `0..=1` for one active
+    /// source (legacy/default `1.0`), or `None` when the owner is absent.
+    #[must_use]
+    pub fn source_reverb_zone_mix(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.reverb_zone_mix)
+    }
+
+    /// Effective per-source reverb send derived from the descriptor:
+    /// `reverb_send * reverb_zone_mix` clamped to `0..=1`, or `0.0` when
+    /// `bypass_reverb_zones` or `bypass_listener_effects` is set. `None` for an
+    /// unknown owner.
+    #[must_use]
+    pub fn source_effective_reverb_send(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.effective_reverb_send())
+    }
+
+    /// Whether one active source currently bypasses reverb zones
+    /// ([`AudioSource::bypass_reverb_zones`]), or `None` for an unknown owner.
+    #[must_use]
+    pub fn source_bypass_reverb_zones(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.bypass_reverb_zones)
+    }
+
+    /// Whether one active source currently bypasses listener-level effects
+    /// ([`AudioSource::bypass_listener_effects`]), or `None` for an unknown
+    /// owner.
+    #[must_use]
+    pub fn source_bypass_listener_effects(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.bypass_listener_effects)
+    }
+
+    /// Changes the authored `reverb_zone_mix` in `[0, 1]` for one active source
+    /// and re-applies the effective mixer send without restarting its voice.
+    /// `1.0` restores the raw `reverb_send`; `0.0` keeps the source dry-only.
+    /// Returns `Ok(false)` for an absent owner.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range values or mixer failures.
+    pub fn set_source_reverb_zone_mix(
+        &mut self,
+        owner: NodeId,
+        mix: f32,
+    ) -> Result<bool, GameplayError> {
+        if !mix.is_finite() || !(0.0..=1.0).contains(&mix) {
+            return Err("audio reverb zone mix must be 0..1".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.reverb_zone_mix = mix;
+        self.reapply_source_reverb_send(owner)
+    }
+
+    /// Toggles `bypass_reverb_zones` for one active source and re-applies the
+    /// effective reverb send without restarting its voice. `true` zeroes only
+    /// the wet send; dry output, filters, listener pause/volume and spatial
+    /// cues are untouched. Returns `Ok(false)` for an absent owner.
+    /// # Errors
+    /// Rejects mixer failures.
+    pub fn set_source_bypass_reverb_zones(
+        &mut self,
+        owner: NodeId,
+        bypass: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.bypass_reverb_zones = bypass;
+        self.reapply_source_reverb_send(owner)
+    }
+
+    /// Toggles the `bypass_listener_effects` umbrella for one active source and
+    /// re-applies the effective reverb send without restarting its voice. `true`
+    /// makes the source ignore listener pause and listener volume (as if both
+    /// `ignore_listener_*` flags were set) and zeroes its reverb send; source
+    /// filters, spatial propagation, bus/mixer gains and mute are untouched.
+    /// The other listener effects apply from the next render. Returns
+    /// `Ok(false)` for an absent owner.
+    /// # Errors
+    /// Rejects mixer failures.
+    pub fn set_source_bypass_listener_effects(
+        &mut self,
+        owner: NodeId,
+        bypass: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.bypass_listener_effects = bypass;
+        self.reapply_source_reverb_send(owner)
+    }
+
+    /// Installs the descriptor's effective reverb send on the live voice
+    /// without restarting it. Returns `Ok(false)` when the owner is absent.
+    fn reapply_source_reverb_send(&mut self, owner: NodeId) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        let send = entry.descriptor.effective_reverb_send();
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .set_reverb_send(voice, send)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(true)
     }
 
     /// Applied authored source filter chain of one active source: distortion →
@@ -728,11 +868,12 @@ impl SceneAudioRuntime {
     /// without restarting its voice or changing its mixer voice id. Takes
     /// effect on the next `render`: `true` keeps the source advancing while
     /// `listener.pause` is set, while every other source keeps the legacy
-    /// freeze/silence. An explicit [`Self::set_source_paused`] override,
-    /// scene inactivity and the spatial-without-listener gate still pause the
-    /// source. Like other local setters, the authored snapshot value replaces
-    /// this on the next `synchronize`. Returns `Ok(false)` for an unknown
-    /// owner.
+    /// freeze/silence. This is the raw `ignore_listener_pause` flag; the
+    /// `bypass_listener_effects` umbrella is OR-ed into the effective
+    /// behaviour. An explicit [`Self::set_source_paused`] override, scene
+    /// inactivity and the spatial-without-listener gate still pause the source.
+    /// Like other local setters, the authored snapshot value replaces this on
+    /// the next `synchronize`. Returns `Ok(false)` for an unknown owner.
     /// # Errors
     /// Never fails for a known owner.
     pub fn set_source_ignore_listener_pause(
@@ -750,9 +891,11 @@ impl SceneAudioRuntime {
     /// Changes whether one active source ignores the active listener master
     /// volume without restarting its voice or changing its mixer voice id.
     /// Takes effect on the next `render`; the default `false` applies
-    /// `listener.volume` to the source. Like other local setters, the authored
-    /// snapshot value replaces this on the next `synchronize`. Returns
-    /// `Ok(false)` for an unknown owner.
+    /// `listener.volume` to the source. This is the raw `ignore_listener_volume`
+    /// flag; the `bypass_listener_effects` umbrella is OR-ed into the effective
+    /// behaviour. Like other local setters, the authored snapshot value
+    /// replaces this on the next `synchronize`. Returns `Ok(false)` for an
+    /// unknown owner.
     /// # Errors
     /// Never fails for a known owner.
     pub fn set_source_ignore_listener_volume(

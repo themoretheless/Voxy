@@ -1789,6 +1789,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   `<u>`/`<s>`/`<b>` (style spans, decoration geometry, faux bold); восстановление
   web game_ui после round21 merge. MCP каталог 113 схем (без изменений);
   подробности — [unity-parity-round-22-2026-12-18.md](unity-parity-round-22-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 23: UI — `UiScroll`
+  inertia/deceleration (runtime advance, host ticking, input cancel);
+  аудио — `reverb_zone_mix`, `bypass_reverb_zones`, `bypass_listener_effects`,
+  `AudioListener.velocity_update_mode`. MCP каталог 113 схем (без изменений);
+  подробности — [unity-parity-round-23-2026-12-18.md](unity-parity-round-23-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

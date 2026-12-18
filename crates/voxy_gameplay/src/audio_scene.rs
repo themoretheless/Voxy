@@ -71,7 +71,14 @@
 //! angles power-average the equal-power stereo pair over virtual azimuths
 //! spanning the authored arc (widening toward equal levels at 360°); it is
 //! ignored on the 2D route and leaves the actual-azimuth ITD, head shadow and
-//! pinna cues unchanged.
+//! pinna cues unchanged. Per-source reverb control: the effective send is
+//! `reverb_send * reverb_zone_mix` clamped to `0..=1` (`reverb_zone_mix`
+//! default `1.0`), zeroed by `bypass_reverb_zones` or the
+//! `bypass_listener_effects` umbrella (which also implies
+//! `ignore_listener_pause` / `ignore_listener_volume`); `bypass` stays the
+//! source filter-chain bypass (`bypass_effects` is accepted as its alias).
+//! `AudioListener.velocity_update_mode` is metadata only, mirroring the
+//! source field.
 //!
 //! `game.audio-random-container.v1` (`AudioRandomContainerElement`) on the same
 //! owner as an `AudioSource` supplies `1..=32` unique clip-variant asset keys
@@ -414,6 +421,10 @@ pub struct AudioSourceSnapshot {
     pub pinna_elevation_ild_db: f32,
     /// Per-source post-mix reverb send echoed from the descriptor.
     pub reverb_send: f32,
+    /// Effective per-source post-mix reverb send applied by the runtime
+    /// (`descriptor.effective_reverb_send()`): `reverb_send * reverb_zone_mix`,
+    /// or `0.0` when `bypass_reverb_zones` / `bypass_listener_effects` is set.
+    pub effective_reverb_send: f32,
     /// Product of the effective mixer group gains along this source's chain
     /// (including the selected snapshot's overrides), or `1.0` for legacy
     /// sources without [`AudioSource::mixer_group`]. The effective linear
@@ -465,6 +476,8 @@ pub struct AudioListenerSnapshot {
     /// Authored listener pause (default/legacy `false`): the runtime freezes
     /// playback without losing cursors or filter/timeline state.
     pub pause: bool,
+    /// Authored metadata-only listener `velocity_update_mode` (default `Auto`).
+    pub velocity_update_mode: AudioVelocityUpdateMode,
 }
 impl AudioListenerSnapshot {
     /// Whether the carried atmosphere and listener volume are finite and
@@ -906,6 +919,7 @@ fn extract_scene_audio_impl(
                     pressure_kpa: descriptor.pressure_kpa,
                     volume: descriptor.volume,
                     pause: descriptor.pause,
+                    velocity_update_mode: descriptor.velocity_update_mode,
                 })
             },
         )
@@ -988,6 +1002,7 @@ fn extract_scene_audio_impl(
             pinna_elevation_itd_seconds: pinna_cue.map_or(0.0, |cue| cue.elevation_itd_seconds),
             pinna_elevation_ild_db: pinna_cue.map_or(0.0, |cue| cue.elevation_ild_db),
             reverb_send: descriptor.reverb_send,
+            effective_reverb_send: descriptor.effective_reverb_send(),
             mixer_gain,
             output_bus,
             range,
@@ -1785,6 +1800,222 @@ mod tests {
         assert!((atmospheric_speed_of_sound_m_s(0.0) - 330.88).abs() < 1e-4);
         assert!(atmospheric_speed_of_sound_m_s(-50.0) < 343.0);
         assert!(atmospheric_speed_of_sound_m_s(60.0) > 343.0);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers legacy serde defaults, bounds, bypass_effects alias, effective send composition and extraction"
+    )]
+    fn audio_source_reverb_zone_mix_and_bypass_flags_default_validate_and_extract() {
+        let legacy: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":false,"near":1.0,"far":5.0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.reverb_send, 1.0);
+        assert_eq!(legacy.reverb_zone_mix, 1.0);
+        assert!(!legacy.bypass_reverb_zones);
+        assert!(!legacy.bypass_listener_effects);
+        assert!(legacy.valid());
+        assert_eq!(legacy.effective_reverb_send(), 1.0);
+        assert!(!legacy.ignores_listener_pause());
+        assert!(!legacy.ignores_listener_volume());
+        let legacy_json = serde_json::to_string(&legacy).unwrap();
+        for field in [
+            "reverb_zone_mix",
+            "bypass_reverb_zones",
+            "bypass_listener_effects",
+        ] {
+            assert!(!legacy_json.contains(field), "{field}: {legacy_json}");
+        }
+        let defaults = AudioSource::default();
+        assert_eq!(defaults.reverb_zone_mix, 1.0);
+        assert!(!defaults.bypass_reverb_zones && !defaults.bypass_listener_effects);
+        let default_json = serde_json::to_value(&defaults).unwrap();
+        for field in [
+            "reverb_zone_mix",
+            "bypass_reverb_zones",
+            "bypass_listener_effects",
+        ] {
+            assert!(default_json.get(field).is_none(), "{field}: {default_json}");
+        }
+
+        let mut source = legacy.clone();
+        for mix in [0.0_f32, 0.25, 0.5, 1.0] {
+            source.reverb_zone_mix = mix;
+            assert!(source.valid(), "mix {mix}");
+        }
+        for invalid in [-0.01_f32, 1.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            source.reverb_zone_mix = invalid;
+            assert!(!source.valid(), "mix {invalid}");
+        }
+        source.reverb_zone_mix = 1.0;
+        let parsed: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":false,"near":1.0,"far":5.0,"reverb_zone_mix":0.25}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.reverb_zone_mix, 0.25);
+        let out_of_range: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":false,"near":1.0,"far":5.0,"reverb_zone_mix":1.5}"#,
+        )
+        .unwrap();
+        assert!(!out_of_range.valid());
+        // Unity's bypassEffects spelling is accepted as a deserialization alias.
+        let aliased: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":false,"near":1.0,"far":5.0,"bypass_effects":true}"#,
+        )
+        .unwrap();
+        assert!(aliased.bypass);
+        let alias_json = serde_json::to_value(&aliased).unwrap();
+        assert_eq!(alias_json["bypass"], serde_json::json!(true));
+        assert!(alias_json.get("bypass_effects").is_none());
+
+        let mut send = legacy.clone();
+        send.reverb_send = 0.4;
+        send.reverb_zone_mix = 0.5;
+        assert_eq!(send.effective_reverb_send(), 0.2);
+        send.reverb_zone_mix = 0.0;
+        assert_eq!(send.effective_reverb_send(), 0.0);
+        send.reverb_zone_mix = 1.0;
+        assert_eq!(send.effective_reverb_send(), 0.4);
+        send.bypass_reverb_zones = true;
+        assert_eq!(send.effective_reverb_send(), 0.0);
+        send.bypass_reverb_zones = false;
+        send.bypass_listener_effects = true;
+        assert_eq!(send.effective_reverb_send(), 0.0);
+        assert!(send.ignores_listener_pause());
+        assert!(send.ignores_listener_volume());
+        send.bypass_listener_effects = false;
+        assert!(!send.ignores_listener_pause());
+        assert!(!send.ignores_listener_volume());
+        send.ignore_listener_pause = true;
+        send.ignore_listener_volume = true;
+        assert!(send.ignores_listener_pause());
+        assert!(send.ignores_listener_volume());
+
+        let mut configured = legacy.clone();
+        configured.reverb_send = 0.6;
+        configured.reverb_zone_mix = 0.25;
+        configured.bypass_reverb_zones = true;
+        configured.bypass_listener_effects = true;
+        let json = serde_json::to_string(&configured).unwrap();
+        for expected in [
+            r#""reverb_zone_mix":0.25"#,
+            r#""bypass_reverb_zones":true"#,
+            r#""bypass_listener_effects":true"#,
+        ] {
+            assert!(json.contains(expected), "{expected}: {json}");
+        }
+        assert_eq!(
+            serde_json::from_str::<AudioSource>(&json).unwrap(),
+            configured
+        );
+
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut descriptor = audio_source(false);
+        descriptor.reverb_send = 0.8;
+        descriptor.reverb_zone_mix = 0.25;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].reverb_send, 0.8);
+        assert_eq!(snapshot.sources[0].effective_reverb_send, 0.2);
+        assert_eq!(snapshot.sources[0].descriptor, descriptor);
+        descriptor.bypass_reverb_zones = true;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].reverb_send, 0.8);
+        assert_eq!(snapshot.sources[0].effective_reverb_send, 0.0);
+        descriptor.bypass_reverb_zones = false;
+        descriptor.bypass_listener_effects = true;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].effective_reverb_send, 0.0);
+        assert!(snapshot.sources[0].descriptor.bypass_listener_effects);
+        descriptor.bypass_listener_effects = false;
+        descriptor.reverb_zone_mix = 1.5;
+        scene.insert_component(owner, descriptor).unwrap();
+        assert!(extract_scene_audio(&scene, 1).is_err());
+    }
+
+    #[test]
+    fn audio_listener_velocity_update_mode_defaults_validate_and_extract() {
+        let legacy: AudioListener = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy, AudioListener::default());
+        assert_eq!(legacy.velocity_update_mode, AudioVelocityUpdateMode::Auto);
+        assert!(legacy.valid());
+        let value = serde_json::to_value(legacy).unwrap();
+        assert!(value.get("velocity_update_mode").is_none());
+        for (name, mode) in [
+            ("auto", AudioVelocityUpdateMode::Auto),
+            ("fixed_update", AudioVelocityUpdateMode::FixedUpdate),
+            ("dynamic_update", AudioVelocityUpdateMode::DynamicUpdate),
+            ("fixed", AudioVelocityUpdateMode::FixedUpdate),
+            ("dynamic", AudioVelocityUpdateMode::DynamicUpdate),
+        ] {
+            let json = format!(r#"{{"velocity_update_mode":"{name}"}}"#);
+            let parsed: AudioListener = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed.velocity_update_mode, mode, "{name}");
+            assert!(parsed.valid(), "{name}");
+        }
+        assert!(
+            serde_json::from_str::<AudioListener>(r#"{"velocity_update_mode":"fast"}"#).is_err()
+        );
+        assert!(serde_json::from_str::<AudioListener>(r#"{"velocity_update_mode":1}"#).is_err());
+        let configured = AudioListener {
+            velocity_update_mode: AudioVelocityUpdateMode::FixedUpdate,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&configured).unwrap();
+        assert!(
+            json.contains(r#""velocity_update_mode":"fixed_update""#),
+            "{json}"
+        );
+        assert_eq!(
+            serde_json::from_str::<AudioListener>(&json).unwrap(),
+            configured
+        );
+
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(listener, configured).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(
+            snapshot.listener.unwrap().velocity_update_mode,
+            AudioVelocityUpdateMode::FixedUpdate
+        );
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1)
+                .unwrap()
+                .listener
+                .unwrap()
+                .velocity_update_mode,
+            AudioVelocityUpdateMode::Auto
+        );
+        scene
+            .insert_component(
+                listener,
+                AudioListener {
+                    velocity_update_mode: AudioVelocityUpdateMode::DynamicUpdate,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1)
+                .unwrap()
+                .listener
+                .unwrap()
+                .velocity_update_mode,
+            AudioVelocityUpdateMode::DynamicUpdate
+        );
     }
 
     #[test]

@@ -2,6 +2,34 @@
 
 use super::*;
 
+/// Previous-listener motion baseline and listener-level checkpoint state.
+/// `forward`/`up`, `volume`, `pause` and `velocity_update_mode` are optional
+/// so legacy wires keep restoring with defaults.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ListenerMotion {
+    pub(super) position: [f32; 3],
+    pub(super) right: [f32; 3],
+    /// Normalized listener forward (`-Z`) axis; legacy wires omit forward/up
+    /// and reconstruct a world-up basis from `right`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) forward: Option<[f32; 3]>,
+    /// Normalized listener up (`+Y`) axis; present iff `forward` is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) up: Option<[f32; 3]>,
+    pub(super) velocity: [f32; 3],
+    /// Master listener volume bits; legacy wires omit it and restore `1.0`.
+    /// Omitted when the legacy default `1.0` is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) volume: Option<u32>,
+    /// Listener pause flag; omitted on legacy wires and when `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pause: Option<bool>,
+    /// Listener `velocity_update_mode`; omitted at legacy/default `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) velocity_update_mode: Option<AudioVelocityUpdateMode>,
+}
+
 /// Bound for saved motion-baseline positions and listener axes (metres).
 pub(super) const MOTION_POSITION_LIMIT_M: f32 = 1_000_000.0;
 

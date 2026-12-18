@@ -334,7 +334,7 @@ impl SceneAudioRuntime {
             entry.filters
         };
         let effective = effective_pitch(entry.base_pitch, entry.doppler_pitch);
-        let send = descriptor.reverb_send;
+        let send = descriptor.effective_reverb_send();
         let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
             spatial_route(SpatialRouteInput {
                 listener: self.listener,

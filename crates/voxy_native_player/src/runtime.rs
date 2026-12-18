@@ -948,6 +948,11 @@ impl StandaloneRuntime {
             )?;
         }
         let vp = [viewport.x.max(1.0), viewport.y.max(1.0)];
+        // Advance opt-in scroll inertia before the refresh so the accepted
+        // snapshot (hover, scrollbars, text overlay) sees this tick's offset.
+        self.ui
+            .advance_scroll_inertia(&mut self.project.loaded.graph, elapsed as f32)
+            .map_err(|e| e.to_string())?;
         self.ui
             .refresh(&self.project.loaded.graph, vp)
             .map_err(|e| e.to_string())?;
@@ -2658,5 +2663,85 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn native_tick_advances_scroll_inertia_after_drag_release() {
+        let target =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut runtime = StandaloneRuntime::start(registry, project, false).unwrap();
+        let viewport = [1280.0, 720.0];
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .spawn(None, voxy_scene::Transform::default())
+            .unwrap();
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiElement {
+                    origin: [0.0; 2],
+                    size: [0.5, 1.0],
+                    color: [0.0; 4],
+                    layer: i16::MAX,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                    inertia: true,
+                    deceleration_rate: 0.135,
+                },
+            )
+            .unwrap();
+        let offset = |runtime: &StandaloneRuntime| {
+            runtime
+                .project
+                .loaded
+                .graph
+                .component::<voxy_gameplay::UiScroll>(owner)
+                .unwrap()
+                .unwrap()
+                .offset[1]
+        };
+        let press = [200.0, 400.0];
+        let drag = [200.0, 200.0];
+        assert!(runtime.ui_pointer_press_at(press, viewport).unwrap());
+        assert!(runtime.ui_drag_at(drag, viewport).unwrap());
+        assert_eq!(offset(&runtime), 200.0);
+        // One native tick samples the 200 px drag over 1/60 s.
+        runtime
+            .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
+            .unwrap();
+        assert_eq!(offset(&runtime), 200.0);
+        let _ = runtime.ui_pointer_release_at(drag, viewport).unwrap();
+        runtime
+            .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
+            .unwrap();
+        let coasted = offset(&runtime);
+        assert!(
+            coasted > 200.0,
+            "native tick must coast after release: {coasted}"
+        );
+        runtime
+            .advance(FIXED_DT, Vec2::new(viewport[0], viewport[1]), None)
+            .unwrap();
+        assert!(offset(&runtime) > coasted);
     }
 }

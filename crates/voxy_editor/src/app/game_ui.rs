@@ -18,7 +18,7 @@ impl App {
 
     fn refresh_live_hover(&mut self, viewport: [f32; 2]) {
         if self.replay_viewport.is_none()
-            && let Err(error) = self.game_ui_input.update_hover(&self.scene, viewport)
+            && let Err(error) = self.game_ui_input.update_hover(&mut self.scene, viewport)
         {
             eprintln!("GAME UI HOVER CANCELLED: {error}");
         }

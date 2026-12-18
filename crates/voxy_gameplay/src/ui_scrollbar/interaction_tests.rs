@@ -28,6 +28,7 @@ fn dragging_a_thumb_keeps_it_under_the_pointer_and_shows_the_far_edge() {
                 UiScroll {
                     offset: [0.; 2],
                     zoom: 1.,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -73,6 +74,7 @@ fn track_click_uses_the_track_origin_even_after_scrolling_and_skips_empty_panels
                 UiScroll {
                     offset: [0.; 2],
                     zoom: 2.,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -120,6 +122,7 @@ fn scrolling_keeps_leading_gaps_and_reaches_negative_content_but_not_blank_space
             UiScroll {
                 offset: [0.; 2],
                 zoom: 1.,
+                ..Default::default()
             },
         )
         .unwrap();

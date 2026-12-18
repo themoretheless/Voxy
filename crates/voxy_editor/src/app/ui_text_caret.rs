@@ -174,6 +174,7 @@ mod tests {
                 UiScroll {
                     offset: [0.; 2],
                     zoom: 1.,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -222,6 +223,7 @@ mod tests {
                 UiScroll {
                     offset: [0.; 2],
                     zoom: 1.,
+                    ..Default::default()
                 },
             )
             .unwrap();

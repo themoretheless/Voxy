@@ -77,9 +77,12 @@ impl Layout {
                 align: element.text_align,
                 vertical: element.text_valign,
             },
+            // Only offset/zoom are persisted state: scroll inertia flags live
+            // on the authored component and coasting velocity is transient.
             scroll: element.scrollable.then_some(crate::UiScroll {
                 offset: element.scroll,
                 zoom: element.zoom,
+                ..Default::default()
             }),
             selected: element.selected,
         };
@@ -737,6 +740,7 @@ mod tests {
                 crate::UiScroll {
                     offset: [1.5, 2.5],
                     zoom: 1.5,
+                    ..Default::default()
                 },
             )
             .unwrap();

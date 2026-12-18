@@ -660,7 +660,6 @@ impl ProjectGame {
     pub(crate) fn pointer_leave(&mut self) {
         self.interface.pointer_leave();
     }
-
     pub(crate) fn pointer_down(&mut self, pos: [f32; 2], shift: bool) -> Result<bool, JsValue> {
         self.interface
             .pointer_down(&mut self.loaded.graph, pos, shift)
@@ -669,7 +668,6 @@ impl ProjectGame {
     pub(crate) fn pointer_up(&mut self, pos: [f32; 2]) -> Result<bool, JsValue> {
         self.interface.pointer_up(&mut self.loaded.graph, pos)
     }
-
     pub(crate) fn pointer_cancel(&mut self) {
         self.interface.pointer_cancel();
     }
@@ -1113,19 +1111,26 @@ impl ProjectGame {
         depth: &wgpu::TextureView,
         size: Vec2,
     ) -> Result<(), JsValue> {
-        let graph = &self.loaded.graph;
-        let fog = voxy_scene::FogVolume::active_single(graph).map_err(error)?;
-        self.graphics.lighting.refresh(gpu, graph, fog.is_some())?;
+        let fog_present = voxy_scene::FogVolume::active_single(&self.loaded.graph)
+            .map_err(error)?
+            .is_some();
+        self.graphics
+            .lighting
+            .refresh(gpu, &self.loaded.graph, fog_present)?;
         let shadow = self.graphics.lighting.shadow.as_ref();
         self.graphics.display.update(
             gpu,
             &mut self.interface,
-            &self.loaded.graph,
+            &mut self.loaded.graph,
             size,
             self.dynamics.particles(),
         )?;
+        // `active_single` borrows the graph, so resolve the fog volume again
+        // after the display's per-frame scroll-inertia step releases it.
+        let fog = voxy_scene::FogVolume::active_single(&self.loaded.graph).map_err(error)?;
+        let graph = &self.loaded.graph;
         let queue = gpu.queue;
-        let camera = self.scene_camera(size, fog.is_some())?;
+        let camera = self.scene_camera(size, fog_present)?;
         // Build the particle overlay before world draws borrow `graphics`
         // mutably for this frame. Billboard projection uses the resolved scene
         // camera before the opaque-depth fit, matching native/editor.

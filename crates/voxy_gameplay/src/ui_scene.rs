@@ -274,40 +274,15 @@ pub use rich_text::{
     rich_text_spans_valid, rich_text_tag_len, rich_text_valid, ui_rich_text_thickness,
     ui_rich_text_underline_offset,
 };
+mod scroll;
 mod text_input;
+pub use scroll::{UI_SCROLL_DEFAULT_DECELERATION_RATE, UiScroll};
 pub use text_effects::{
     MAX_UI_TEXT_OUTLINE_DISTANCE, MAX_UI_TEXT_SHADOW_OFFSET, MIN_UI_TEXT_OUTLINE_DISTANCE,
     UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UiTextEffectPass,
     UiTextOutline, UiTextShadow,
 };
 pub use text_input::{DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, UiTextInput};
-
-/// Authored content offset for a scrollable UI container. Children keep their
-/// normal relative layout budget but are translated by `-offset` inside the
-/// container, and their clip remains the container viewport.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UiScroll {
-    #[serde(default)]
-    pub offset: [f32; 2],
-    #[serde(default = "default_scroll_zoom")]
-    pub zoom: f32,
-}
-
-fn default_scroll_zoom() -> f32 {
-    1.0
-}
-
-impl UiScroll {
-    #[must_use]
-    pub fn valid(&self) -> bool {
-        self.offset
-            .iter()
-            .all(|value| value.is_finite() && value.abs() <= 1_000_000.0)
-            && self.zoom.is_finite()
-            && (0.5..=4.0).contains(&self.zoom)
-    }
-}
 
 /// Authored popup selector. Option labels live in this descriptor; option
 /// nodes are regular child `UiElement` nodes carrying [`UiDropdownOption`].
@@ -2017,6 +1992,7 @@ mod scroll_tests {
                 UiScroll {
                     offset: [10.0, 0.0],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3639,5 +3615,49 @@ mod text_input_schema_tests {
                 .unwrap();
         }
         assert!(extract_scene_ui(&scene, [100.0; 2], 32).is_err());
+    }
+
+    #[test]
+    fn ui_scroll_inertia_fields_default_and_validate_with_legacy_json_unchanged() {
+        let legacy: UiScroll = serde_json::from_str(r#"{"offset":[1.0,2.0],"zoom":1.5}"#).unwrap();
+        assert!(!legacy.inertia);
+        assert_eq!(
+            legacy.deceleration_rate,
+            UI_SCROLL_DEFAULT_DECELERATION_RATE
+        );
+        assert_eq!(
+            legacy,
+            UiScroll {
+                offset: [1.0, 2.0],
+                zoom: 1.5,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(legacy).unwrap(),
+            serde_json::json!({"offset": [1.0, 2.0], "zoom": 1.5}),
+            "default inertia fields must not change the legacy serialized shape"
+        );
+        let enabled: UiScroll =
+            serde_json::from_str(r#"{"inertia":true,"deceleration_rate":0.5}"#).unwrap();
+        assert!(enabled.inertia);
+        assert_eq!(enabled.deceleration_rate, 0.5);
+        assert_eq!(enabled.offset, [0.0; 2]);
+        assert_eq!(enabled.zoom, 1.0);
+        assert!(enabled.valid());
+        for rate in [0.0, 0.135, 1.0] {
+            let scroll = UiScroll {
+                deceleration_rate: rate,
+                ..enabled
+            };
+            assert!(scroll.valid(), "deceleration_rate={rate} must be valid");
+        }
+        for rate in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
+            let scroll = UiScroll {
+                deceleration_rate: rate,
+                ..enabled
+            };
+            assert!(!scroll.valid(), "deceleration_rate={rate} must be rejected");
+        }
     }
 }

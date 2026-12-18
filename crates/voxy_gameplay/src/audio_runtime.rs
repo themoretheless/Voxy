@@ -191,6 +191,21 @@
 //! Neither field restarts a voice, changes a voice id, or uses RNG; both
 //! travel in the `descriptor` checkpoint JSON via serde defaults and are
 //! omitted when false, so legacy scene/checkpoint JSON stays byte-identical.
+//! `AudioSource::reverb_zone_mix` (0..=1, default 1) scales the Voxy per-source
+//! `reverb_send`: the effective mixer send is `reverb_send * reverb_zone_mix`
+//! clamped to `0..=1`, and the extracted `effective_reverb_send` echoes it.
+//! `bypass_reverb_zones` (default false) forces that send to `0` without
+//! touching dry output or filters. `bypass_listener_effects` (default false) is
+//! the listener-level umbrella: it behaves as `ignore_listener_pause` +
+//! `ignore_listener_volume` + `bypass_reverb_zones` (listener pause gate,
+//! listener master volume and shared reverb wet), and leaves `bypass` (the
+//! source filter chain, also accepted as `bypass_effects`), spatial
+//! propagation, bus/mixer gains and mute unchanged. Local
+//! `set_source_reverb_zone_mix`, `set_source_bypass_reverb_zones`,
+//! `set_source_bypass_listener_effects` and `set_source_reverb_send` compose
+//! the same effective send without restarting voices.
+//! `AudioListener::velocity_update_mode` (default `Auto`) is metadata only,
+//! mirrored in the listener snapshot and checkpoint.
 //! Scalar AudioSource parity fields are applied on every sync without
 //! restarting voices: `pan_stereo` (-1..=1, default 0) is a final per-ear
 //! balance applied after spatial routing — positive values attenuate the left
@@ -298,6 +313,8 @@ mod mixer_group_tests;
 mod mixer_runtime_tests;
 #[cfg(test)]
 mod playback_tests;
+#[cfg(test)]
+mod reverb_zone_flags_tests;
 #[cfg(test)]
 mod variant_tests;
 #[cfg(test)]
@@ -624,6 +641,10 @@ impl SceneAudioRuntime {
                 || !(0.0..=1.0).contains(&source.occlusion_gain)
                 || !source.reverb_send.is_finite()
                 || !(0.0..=1.0).contains(&source.reverb_send)
+                || !source.effective_reverb_send.is_finite()
+                || !(0.0..=1.0).contains(&source.effective_reverb_send)
+                || source.effective_reverb_send.to_bits()
+                    != source.descriptor.effective_reverb_send().to_bits()
                 || !source.mixer_gain.is_finite()
                 || !(0.0..=1.0).contains(&source.mixer_gain)
                 || usize::from(d.bus) >= self.buses
@@ -1073,7 +1094,7 @@ impl SceneAudioRuntime {
                         if self.mixer.speed(voice) != Some(effective) {
                             self.mixer.set_speed(voice, effective)?;
                         }
-                        let send = source.reverb_send;
+                        let send = source.effective_reverb_send;
                         if self.mixer.reverb_send(voice) != Some(send) {
                             self.mixer.set_reverb_send(voice, send)?;
                         }
@@ -1104,7 +1125,6 @@ impl SceneAudioRuntime {
                 state.reconfigure(container);
             }
             entry.descriptor = source.descriptor.clone();
-            entry.descriptor.reverb_send = source.reverb_send;
             entry.occlusion_gain = source.occlusion_gain;
             entry.forward = source.forward;
             entry.cone = source.cone;

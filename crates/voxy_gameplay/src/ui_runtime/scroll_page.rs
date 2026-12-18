@@ -10,6 +10,7 @@ impl SceneUiRuntime {
         scene: &mut SceneGraph,
         cursor: [f32; 2],
     ) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         let Some(snapshot) = &self.snapshot else {
             return Ok(false);
         };
@@ -35,6 +36,7 @@ impl SceneUiRuntime {
         scene: &mut SceneGraph,
         direction: i32,
     ) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         let Some(owner) = self.focused_owner() else {
             return Ok(false);
         };

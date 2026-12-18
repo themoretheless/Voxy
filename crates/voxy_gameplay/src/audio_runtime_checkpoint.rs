@@ -122,12 +122,17 @@
 //! retune the restored voice).
 //! Scalar AudioSource parity fields (`pan_stereo`, `spatial_blend`, `spread`,
 //! `doppler_level`, `rolloff_factor`, `min_volume`, `max_volume`,
-//! `velocity_update_mode`) travel inside the existing `descriptor` JSON with
+//! `velocity_update_mode`, `reverb_zone_mix`, `bypass_reverb_zones`,
+//! `bypass_listener_effects`) travel inside the existing `descriptor` JSON with
 //! serde defaults: legacy wires missing them restore the legacy values (`0.0`,
-//! `None`, `0.0`, `1.0`, `1.0`, `0.0`, `1.0`, `auto`); default `spatial_blend:
-//! None`, `rolloff_factor: 1.0`, `min_volume: 0.0`, `max_volume: 1.0` and
-//! `velocity_update_mode: auto` are omitted when serialized, so legacy
-//! no-blend wires remain byte-compatible. `spread` only changes the saved
+//! `None`, `0.0`, `1.0`, `1.0`, `0.0`, `1.0`, `auto`, `1.0`, `false`, `false`);
+//! defaults `spatial_blend: None`, `rolloff_factor: 1.0`, `min_volume: 0.0`,
+//! `max_volume: 1.0`, `velocity_update_mode: auto`, `reverb_zone_mix: 1.0` and
+//! both bypass flags `false` are omitted when serialized, so legacy no-blend
+//! wires remain byte-compatible; a saved voice send must equal
+//! `descriptor.effective_reverb_send()`. Listener `velocity_update_mode` is
+//! carried as optional `listener_motion.velocity_update_mode` (omitted at
+//! `auto`; legacy wires restore `auto`). `spread` only changes the saved
 //! per-ear channel gains; ITD, head-shadow, pinna and Doppler values do
 //! not depend on it, so it is validated through `AudioSource::valid()` but
 //! does not alter the blend-weight consistency checks. Restored blended voice
@@ -280,27 +285,6 @@ fn is_false(value: &bool) -> bool {
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_zero_u64(value: &u64) -> bool {
     *value == 0
-}
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ListenerMotion {
-    position: [f32; 3],
-    right: [f32; 3],
-    /// Normalized listener forward (`-Z`) axis; legacy wires omit forward/up
-    /// and reconstruct a world-up basis from `right`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    forward: Option<[f32; 3]>,
-    /// Normalized listener up (`+Y`) axis; present iff `forward` is present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    up: Option<[f32; 3]>,
-    velocity: [f32; 3],
-    /// Master listener volume bits; legacy wires omit it and restore `1.0`.
-    /// Omitted when the legacy default `1.0` is active.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    volume: Option<u32>,
-    /// Listener pause flag; omitted on legacy wires and when `false`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pause: Option<bool>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -873,6 +857,9 @@ impl SceneAudioRuntime {
                     velocity: self.listener_velocity,
                     volume: (listener.volume != 1.0).then(|| listener.volume.to_bits()),
                     pause: listener.pause.then_some(true),
+                    velocity_update_mode: (listener.velocity_update_mode
+                        != AudioVelocityUpdateMode::Auto)
+                        .then_some(listener.velocity_update_mode),
                 })
             }
             None => {
@@ -1078,6 +1065,9 @@ impl SceneAudioCheckpoint {
                     pressure_kpa: voxy_audio::AIR_ABSORPTION_REFERENCE_PRESSURE_KPA,
                     volume,
                     pause: motion.pause.unwrap_or(false),
+                    velocity_update_mode: motion
+                        .velocity_update_mode
+                        .unwrap_or(AudioVelocityUpdateMode::Auto),
                 };
                 if !listener.valid() {
                     return Err("invalid audio listener motion baseline".into());
@@ -1201,7 +1191,8 @@ impl SceneAudioCheckpoint {
                 if let Some(v) = raw_voice
                     && (v.bus != mixer_bus
                         || v.looping != saved.descriptor.looping
-                        || f32::from_bits(v.reverb_send) != saved.descriptor.reverb_send)
+                        || f32::from_bits(v.reverb_send)
+                            != saved.descriptor.effective_reverb_send())
                 {
                     return Err("incompatible scene audio voice".into());
                 }
@@ -4905,6 +4896,360 @@ mod tests {
         let mut bad_mode: serde_json::Value = serde_json::from_str(&json).unwrap();
         bad_mode["sources"][0]["descriptor"]["velocity_update_mode"] = serde_json::json!("fast");
         assert!(SceneAudioCheckpoint::from_json(&bad_mode.to_string(), 65_536).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers reverb zone/bypass descriptor and listener velocity mode checkpoint roundtrip, legacy defaults and tamper rejection"
+    )]
+    fn reverb_zone_flags_and_listener_velocity_mode_checkpoint_roundtrip() {
+        let clip = Clip::new(
+            48_000,
+            (0..4096)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let build = |mode: AudioVelocityUpdateMode| -> (SceneGraph, NodeId, NodeId) {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    listener,
+                    AudioListener {
+                        volume: 0.8,
+                        velocity_update_mode: mode,
+                        ..AudioListener::default()
+                    },
+                )
+                .unwrap();
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 0.8,
+                        looping: true,
+                        spatial: false,
+                        near: 1.0,
+                        far: 20.0,
+                        reverb_send: 0.8,
+                        reverb_zone_mix: 0.5,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let zone = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    zone,
+                    AudioReverb {
+                        room_size: [8.0, 3.0, 10.0],
+                        absorption: 0.3,
+                        wet: 0.8,
+                        damping: 0.0,
+                        pre_delay: 0.0,
+                        falloff: 0.0,
+                    },
+                )
+                .unwrap();
+            (scene, listener, owner)
+        };
+        let (scene, listener, owner) = build(AudioVelocityUpdateMode::DynamicUpdate);
+        let (target, fresh_listener, fresh_owner) = build(AudioVelocityUpdateMode::DynamicUpdate);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 131_072,
+        };
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize(&crate::extract_scene_audio(&scene, 2).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        original.render(&mut [[0.0; 2]; 37]);
+        assert_eq!(
+            original.listener_velocity_update_mode(),
+            Some(AudioVelocityUpdateMode::DynamicUpdate)
+        );
+        assert_eq!(original.source_reverb_zone_mix(owner), Some(0.5));
+        assert_eq!(original.source_effective_reverb_send(owner), Some(0.4));
+        let voice = original.source_voice_id(owner).unwrap();
+        assert_eq!(original.mixer.reverb_send(voice), Some(0.4));
+        let identify = |node: NodeId| {
+            Some(ObjectId(
+                if node == listener {
+                    "listener"
+                } else {
+                    "source"
+                }
+                .into(),
+            ))
+        };
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 131_072)
+            .unwrap();
+        let json = saved.to_json(131_072).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            wire["sources"][0]["descriptor"]["reverb_zone_mix"],
+            serde_json::json!(0.5)
+        );
+        assert!(
+            wire["sources"][0]["descriptor"]
+                .get("bypass_reverb_zones")
+                .is_none()
+        );
+        assert!(
+            wire["sources"][0]["descriptor"]
+                .get("bypass_listener_effects")
+                .is_none()
+        );
+        assert_eq!(
+            wire["listener_motion"]["velocity_update_mode"],
+            serde_json::json!("dynamic_update")
+        );
+        assert!(
+            wire["sources"][0]["descriptor"]
+                .get("bypass_effects")
+                .is_none()
+        );
+        let resolve = |id: &ObjectId| match id.0.as_str() {
+            "listener" => Some(fresh_listener),
+            "source" => Some(fresh_owner),
+            _ => None,
+        };
+        let mut restored = SceneAudioCheckpoint::from_json(&json, 131_072)
+            .unwrap()
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(
+            restored.listener_velocity_update_mode(),
+            Some(AudioVelocityUpdateMode::DynamicUpdate)
+        );
+        assert_eq!(restored.source_reverb_zone_mix(fresh_owner), Some(0.5));
+        assert_eq!(
+            restored.source_effective_reverb_send(fresh_owner),
+            Some(0.4)
+        );
+        assert_eq!(restored.source_reverb_send(fresh_owner), Some(0.8));
+        assert_eq!(
+            restored.source_bypass_reverb_zones(fresh_owner),
+            Some(false)
+        );
+        assert_eq!(
+            restored.source_bypass_listener_effects(fresh_owner),
+            Some(false)
+        );
+        let restored_voice = restored.source_voice_id(fresh_owner).unwrap();
+        assert_eq!(restored.mixer.reverb_send(restored_voice), Some(0.4));
+        for (block, frames) in [1usize, 7, 31, 0, 11, 256].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "block {block}"
+            );
+        }
+        let identify_fresh = |node: NodeId| {
+            Some(ObjectId(
+                if node == fresh_listener {
+                    "listener"
+                } else {
+                    "source"
+                }
+                .into(),
+            ))
+        };
+        assert_eq!(
+            original
+                .checkpoint(identify, |_| Some("pcm-v7".into()), 131_072)
+                .unwrap()
+                .to_json(131_072)
+                .unwrap(),
+            restored
+                .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 131_072)
+                .unwrap()
+                .to_json(131_072)
+                .unwrap()
+        );
+
+        // Bypass flags roundtrip through the checkpoint descriptor when the
+        // saved voice send matches the effective zero send.
+        let mut bypass_wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bypass_wire["sources"][0]["descriptor"]["bypass_reverb_zones"] = serde_json::json!(true);
+        bypass_wire["sources"][0]["descriptor"]["bypass_listener_effects"] =
+            serde_json::json!(true);
+        bypass_wire["sources"][0]["descriptor"]["reverb_zone_mix"] = serde_json::json!(0.25);
+        bypass_wire["mixer"]["voices"][0]["reverb_send"] = serde_json::json!(0.0_f32.to_bits());
+        let mut bypass_restored =
+            SceneAudioCheckpoint::from_json(&bypass_wire.to_string(), 131_072)
+                .unwrap()
+                .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+                .unwrap();
+        assert_eq!(
+            bypass_restored.source_bypass_reverb_zones(fresh_owner),
+            Some(true)
+        );
+        assert_eq!(
+            bypass_restored.source_bypass_listener_effects(fresh_owner),
+            Some(true)
+        );
+        assert_eq!(
+            bypass_restored.source_reverb_zone_mix(fresh_owner),
+            Some(0.25)
+        );
+        assert_eq!(
+            bypass_restored.source_effective_reverb_send(fresh_owner),
+            Some(0.0)
+        );
+        let bypass_voice = bypass_restored.source_voice_id(fresh_owner).unwrap();
+        assert_eq!(bypass_restored.mixer.reverb_send(bypass_voice), Some(0.0));
+        let mut bypass_out = vec![[0.0; 2]; 64];
+        bypass_restored.render(&mut bypass_out);
+        assert!(bypass_out.iter().flatten().all(|value| value.is_finite()));
+
+        // Legacy wire: missing reverb flags/mix restore 1.0/false/false and a
+        // missing listener velocity mode restores Auto while the send continues.
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy["sources"][0]["descriptor"]["reverb_send"] = serde_json::json!(0.4);
+        legacy["sources"][0]["descriptor"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reverb_zone_mix");
+        legacy["listener_motion"]
+            .as_object_mut()
+            .unwrap()
+            .remove("velocity_update_mode");
+        let mut legacy_restored = SceneAudioCheckpoint::from_json(&legacy.to_string(), 131_072)
+            .unwrap()
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(
+            legacy_restored.listener_velocity_update_mode(),
+            Some(AudioVelocityUpdateMode::Auto)
+        );
+        assert_eq!(
+            legacy_restored.source_reverb_zone_mix(fresh_owner),
+            Some(1.0)
+        );
+        assert_eq!(legacy_restored.source_reverb_send(fresh_owner), Some(0.4));
+        assert_eq!(
+            legacy_restored.source_effective_reverb_send(fresh_owner),
+            Some(0.4)
+        );
+        assert_eq!(
+            legacy_restored.source_bypass_reverb_zones(fresh_owner),
+            Some(false)
+        );
+        assert_eq!(
+            legacy_restored.source_bypass_listener_effects(fresh_owner),
+            Some(false)
+        );
+        // Both runtimes start from the same saved checkpoint state and
+        // effective send 0.4, so continuation must stay bit-exact.
+        let mut control = SceneAudioCheckpoint::from_json(&json, 131_072)
+            .unwrap()
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        for frames in [1usize, 7, 31, 0, 11, 256] {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            control.render(&mut a);
+            legacy_restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "legacy block {frames}"
+            );
+        }
+
+        // Auto listener mode is omitted from the checkpoint wire.
+        let (auto_scene, auto_listener, auto_owner) = build(AudioVelocityUpdateMode::Auto);
+        let mut auto_runtime = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        auto_runtime
+            .synchronize(&crate::extract_scene_audio(&auto_scene, 2).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let auto_json = auto_runtime
+            .checkpoint(
+                |node| {
+                    Some(ObjectId(
+                        if node == auto_listener {
+                            "listener"
+                        } else {
+                            "source"
+                        }
+                        .into(),
+                    ))
+                },
+                |_| Some("pcm-v7".into()),
+                131_072,
+            )
+            .unwrap()
+            .to_json(131_072)
+            .unwrap();
+        let auto_wire: serde_json::Value = serde_json::from_str(&auto_json).unwrap();
+        assert!(
+            auto_wire["listener_motion"]
+                .get("velocity_update_mode")
+                .is_none()
+        );
+        assert!(auto_wire["listener_motion"].get("position").is_some());
+        assert_eq!(
+            auto_runtime.listener_velocity_update_mode(),
+            Some(AudioVelocityUpdateMode::Auto)
+        );
+        assert_eq!(
+            auto_runtime.source_effective_reverb_send(auto_owner),
+            Some(0.4)
+        );
+
+        // Tampered values and inconsistent effective sends are rejected.
+        let can_prepare = |value: &serde_json::Value| -> bool {
+            SceneAudioCheckpoint::from_json(&value.to_string(), 131_072)
+                .and_then(|checkpoint| {
+                    checkpoint.prepare(&target, resolve, |_| Some(clip.clone()), limits)
+                })
+                .is_ok()
+        };
+        assert!(can_prepare(&wire));
+        for invalid in [serde_json::json!(1.5), serde_json::json!(-0.1)] {
+            let mut bad = wire.clone();
+            bad["sources"][0]["descriptor"]["reverb_zone_mix"] = invalid;
+            assert!(!can_prepare(&bad), "invalid reverb_zone_mix was accepted");
+        }
+        let mut mismatch = wire.clone();
+        mismatch["sources"][0]["descriptor"]["reverb_zone_mix"] = serde_json::json!(0.25);
+        assert!(
+            !can_prepare(&mismatch),
+            "inconsistent descriptor/voice effective send was accepted"
+        );
+        let mut bogus_mode = wire.clone();
+        bogus_mode["listener_motion"]["velocity_update_mode"] = serde_json::json!("fast");
+        assert!(
+            SceneAudioCheckpoint::from_json(&bogus_mode.to_string(), 131_072).is_err(),
+            "invalid listener velocity_update_mode was accepted"
+        );
+        let mut bad_flag = wire.clone();
+        bad_flag["sources"][0]["descriptor"]["bypass_reverb_zones"] = serde_json::json!("yes");
+        assert!(
+            SceneAudioCheckpoint::from_json(&bad_flag.to_string(), 131_072).is_err(),
+            "non-boolean bypass flag was accepted"
+        );
     }
 
     #[test]

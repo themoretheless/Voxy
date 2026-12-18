@@ -12,7 +12,9 @@ use voxy_ui::{FocusRouter, HitRegion, KeyAction, PointerAction, PointerRouter, W
 mod button_transitions;
 use button_transitions::ButtonTransitionState;
 mod caret;
+mod scroll_inertia;
 pub use caret::TextCaretLayout;
+use scroll_inertia::ScrollDragState;
 
 // Image-sequence video players are a sibling feature of the UI runtime. The
 // crate root re-exports this module's public items (see `lib.rs`).
@@ -100,7 +102,8 @@ pub struct SceneUiRuntime {
     identities: HashMap<NodeId, WidgetId>,
     snapshot: Option<SceneUiSnapshot>,
     dragging: Option<WidgetId>,
-    scroll_drag: Option<(NodeId, [f32; 2])>,
+    scroll_drag: Option<ScrollDragState>,
+    scroll_inertia: BTreeMap<NodeId, [f32; 2]>,
     scrollbar_drag: Option<ScrollbarDragState>,
     pending_control: Option<UiControlEvent>,
     hover_owner: Option<NodeId>,
@@ -130,6 +133,7 @@ impl SceneUiRuntime {
             snapshot: None,
             dragging: None,
             scroll_drag: None,
+            scroll_inertia: BTreeMap::new(),
             scrollbar_drag: None,
             pending_control: None,
             hover_owner: None,
@@ -143,6 +147,7 @@ impl SceneUiRuntime {
     }
     /// Starts dragging a scrollbar thumb under the cursor when one is hit.
     pub fn begin_scrollbar_drag(&mut self, graph: &SceneGraph, cursor: [f32; 2]) -> bool {
+        self.cancel_scroll_inertia();
         let Some(snapshot) = &self.snapshot else {
             return false;
         };
@@ -222,6 +227,7 @@ impl SceneUiRuntime {
         cursor: [f32; 2],
         delta: [f32; 2],
     ) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         if !cursor.iter().all(|value| value.is_finite())
             || !delta.iter().all(|value| value.is_finite())
         {
@@ -243,6 +249,7 @@ impl SceneUiRuntime {
         owner: NodeId,
         offset: [f32; 2],
     ) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         if !self.owner_interactive(owner) {
             return Ok(false);
         }
@@ -275,6 +282,7 @@ impl SceneUiRuntime {
     /// # Errors
     /// Rejects malformed scene/UI components.
     pub fn ensure_focus_visible(&mut self, scene: &mut SceneGraph) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         let Some(owner) = self.focused_owner() else {
             return Ok(false);
         };
@@ -290,6 +298,7 @@ impl SceneUiRuntime {
         scene: &mut SceneGraph,
         owner: NodeId,
     ) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         if !self.owner_interactive(owner) {
             return Ok(false);
         }
@@ -364,6 +373,7 @@ impl SceneUiRuntime {
         owner: NodeId,
         delta: [f32; 2],
     ) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         if !self.owner_interactive(owner) {
             return Ok(false);
         }
@@ -400,6 +410,7 @@ impl SceneUiRuntime {
         cursor: [f32; 2],
         ratio: f32,
     ) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         if !cursor.iter().all(|value| value.is_finite()) || !ratio.is_finite() || ratio <= 0.0 {
             return Ok(false);
         }
@@ -549,33 +560,7 @@ impl SceneUiRuntime {
     /// # Errors
     /// Rejects a missing/malformed `UiScroll` component.
     pub fn drag_scroll(&mut self, scene: &mut SceneGraph) -> Result<bool, GameplayError> {
-        let Some((owner, last)) = self.scroll_drag else {
-            return Ok(false);
-        };
-        let Some(position) = self.pointer.position() else {
-            return Ok(false);
-        };
-        if !position.iter().all(|value| value.is_finite()) {
-            return Ok(false);
-        }
-        // A raycast-transparent or deactivated scroll container ends an
-        // in-flight pointer drag instead of continuing to scroll it.
-        if !self.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot
-                .elements
-                .iter()
-                .any(|element| element.owner == owner && element.raycast_target())
-        }) {
-            self.scroll_drag = None;
-            return Ok(false);
-        }
-        let delta = [last[0] - position[0], last[1] - position[1]];
-        if !self.scroll_owner(scene, owner, delta)? {
-            self.scroll_drag = None;
-            return Ok(false);
-        }
-        self.scroll_drag = Some((owner, position));
-        Ok(true)
+        scroll_inertia::drag_scroll(self, scene)
     }
 
     #[must_use]
@@ -960,11 +945,7 @@ impl SceneUiRuntime {
                     .get(id)
                     .is_some_and(|(owner, _)| interactive(*owner))
         });
-        self.scroll_drag = self.scroll_drag.filter(|(owner, _)| {
-            snapshot.elements.iter().any(|element| {
-                element.owner == *owner && element.raycast_target() && element.scrollable
-            })
-        });
+        self.reconcile_scroll_state(snapshot);
         self.scrollbar_drag = self.scrollbar_drag.filter(|drag| {
             snapshot.elements.iter().any(|element| {
                 element.owner == drag.track.owner
@@ -1136,11 +1117,13 @@ impl SceneUiRuntime {
     /// # Errors
     /// Reports an inconsistent focus target; successful refresh prevalidates it.
     pub fn pointer_press_with_shift(&mut self, shift: bool) -> Result<bool, GameplayError> {
+        self.cancel_scroll_inertia();
         let was_held = self.pointer.held();
         let result = self.pointer.press();
         if was_held {
             return Ok(result.consumed);
         }
+        self.release_scroll_drag(false);
         self.keyboard_navigation = false;
         let target = match result.action {
             PointerAction::Press(id) => Some(id),
@@ -1170,7 +1153,7 @@ impl SceneUiRuntime {
                 })
             })
         {
-            self.scroll_drag = Some((owner, self.pointer.position().unwrap_or([0.0; 2])));
+            self.begin_scroll_drag(owner, self.pointer.position().unwrap_or([0.0; 2]));
         }
         self.resolve_button_targets();
         Ok(result.consumed)
@@ -1242,7 +1225,7 @@ impl SceneUiRuntime {
     }
     pub fn pointer_release(&mut self) -> (bool, Option<UiActionEvent>) {
         self.scrollbar_drag = None;
-        self.scroll_drag = None;
+        self.release_scroll_drag(true);
         let result = self.pointer.release();
         let mut event = None;
         match result.action {
@@ -1458,7 +1441,7 @@ impl SceneUiRuntime {
         self.focus.cancel();
         self.text_focus = None;
         self.text_caret_layouts.clear();
-        self.scroll_drag = None;
+        self.cancel_scroll_input();
         self.end_scrollbar_drag();
         self.dragging = None;
         self.pending_control = None;
@@ -3128,6 +3111,7 @@ mod canvas_group_runtime_tests {
                 UiScroll {
                     offset: [0.; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3911,6 +3895,7 @@ mod scroll_runtime_tests {
                 UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3951,6 +3936,7 @@ mod scroll_runtime_tests {
                 UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3993,6 +3979,7 @@ mod scroll_runtime_tests {
                 crate::UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4057,6 +4044,7 @@ mod scroll_runtime_tests {
                 crate::UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4120,6 +4108,7 @@ mod scroll_runtime_tests {
                 UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4162,6 +4151,7 @@ mod scroll_runtime_tests {
                 crate::UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4230,6 +4220,7 @@ fn scroll_offsets_clamp_to_content_extents() {
             crate::UiScroll {
                 offset: [0.0; 2],
                 zoom: 1.0,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -4514,6 +4505,7 @@ mod dropdown_runtime_tests {
                 UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4548,6 +4540,7 @@ mod dropdown_runtime_tests {
                 UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4618,6 +4611,7 @@ mod dropdown_runtime_tests {
                 UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4708,6 +4702,7 @@ mod dropdown_runtime_tests {
                 UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();

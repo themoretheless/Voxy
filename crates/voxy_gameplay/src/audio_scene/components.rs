@@ -63,6 +63,15 @@ pub struct AudioListener {
     /// Listener pause flag (legacy/default `false`).
     #[serde(default)]
     pub pause: bool,
+    /// Unity `velocityUpdateMode` metadata: `auto` (default), `fixed_update`
+    /// or `dynamic_update` (aliases `fixed`/`dynamic`). Voxy has no separate
+    /// fixed/dynamic update phases, so this is metadata only like
+    /// [`AudioSource::velocity_update_mode`]: Doppler velocity is derived from
+    /// positions on every elapsed-time sync for every mode. Validated,
+    /// checkpointed and exposed via
+    /// [`crate::SceneAudioRuntime::listener_velocity_update_mode`].
+    #[serde(default, skip_serializing_if = "is_auto_velocity_update_mode")]
+    pub velocity_update_mode: AudioVelocityUpdateMode,
 }
 fn default_listener_temperature_c() -> f32 {
     AIR_ABSORPTION_REFERENCE_TEMP_C
@@ -84,6 +93,7 @@ impl Default for AudioListener {
             pressure_kpa: default_listener_pressure_kpa(),
             volume: default_listener_volume(),
             pause: false,
+            velocity_update_mode: AudioVelocityUpdateMode::Auto,
         }
     }
 }
@@ -231,6 +241,22 @@ pub struct AudioSource {
     /// full legacy send, `0.0` keeps the source dry-only.
     #[serde(default = "default_reverb_send")]
     pub reverb_send: f32,
+    /// Unity-style `reverbZoneMix` scale in `0.0..=1.0` (default/legacy `1.0`).
+    ///
+    /// Voxy's [`Self::reverb_send`] is a Voxy extension: the share of the
+    /// source's post-mix contribution sent into the selected shared
+    /// `AudioReverb` zone wet field. `reverb_zone_mix` scales that extension,
+    /// so the effective send installed in the mixer is
+    /// `clamp(reverb_send * reverb_zone_mix, 0.0, 1.0)` (`0.0` keeps the source
+    /// dry-only, `1.0` is the exact legacy send). [`Self::bypass_reverb_zones`]
+    /// and [`Self::bypass_listener_effects`] force the effective send to
+    /// `0.0`. `1.0` is omitted from JSON, so legacy descriptors stay
+    /// byte-identical.
+    #[serde(
+        default = "default_reverb_zone_mix",
+        skip_serializing_if = "is_default_reverb_zone_mix"
+    )]
+    pub reverb_zone_mix: f32,
     /// Authored playback speed in `AUDIO_SOURCE_PITCH_MIN..=AUDIO_SOURCE_PITCH_MAX`
     /// (default `1.0`). Composes with Doppler and is the initial runtime base
     /// pitch; the mixer's existing effective-speed clamp still applies.
@@ -296,9 +322,32 @@ pub struct AudioSource {
     pub priority: u16,
     /// Bypass this source's authored filter chain (default `false`). Spatial
     /// propagation and routing are unaffected; this matches Unity's
-    /// "Bypass Effects" semantics.
-    #[serde(default)]
+    /// "Bypass Effects" semantics. The field is named `bypass` in Voxy JSON;
+    /// `bypass_effects` is accepted as a deserialization alias.
+    #[serde(default, alias = "bypass_effects")]
     pub bypass: bool,
+    /// Unity-style `bypassReverbZones` (default/legacy `false`).
+    ///
+    /// When `true`, this source ignores the shared reverb wet field: its
+    /// effective send is `0.0` regardless of [`Self::reverb_send`] and
+    /// [`Self::reverb_zone_mix`]. The dry path, distance/cone/occlusion/spatial
+    /// cues, authored filter chain ([`Self::bypass`]) and listener pause/volume
+    /// are unaffected. `false` is omitted from JSON.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bypass_reverb_zones: bool,
+    /// Unity-style `bypassListenerEffects` umbrella (default/legacy `false`).
+    ///
+    /// Voxy has no listener filter components, so its listener-level effects
+    /// are the active listener's pause gate, master-volume attenuation and the
+    /// shared post-mix reverb wet field. `true` behaves as if
+    /// [`Self::ignore_listener_pause`], [`Self::ignore_listener_volume`] and
+    /// [`Self::bypass_reverb_zones`] were all set: the live voice advances and
+    /// renders while the listener is paused, ignores `AudioListener.volume`,
+    /// and has effective reverb send `0.0`. It does not bypass source filters
+    /// ([`Self::bypass`]), spatial propagation, bus/mixer gains or mute.
+    /// `false` is omitted from JSON.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bypass_listener_effects: bool,
     /// Optional `game.audio-mixer-group.v1` name routing this source through a
     /// Unity-style mixer group chain. When set, the effective voice gain is
     /// `gain × product(group gains along the chain)` and the output bus is the
@@ -413,6 +462,9 @@ pub struct AudioSource {
 fn default_reverb_send() -> f32 {
     1.0
 }
+fn default_reverb_zone_mix() -> f32 {
+    1.0
+}
 fn default_source_pitch() -> f32 {
     1.0
 }
@@ -435,6 +487,10 @@ fn is_true(value: &bool) -> bool {
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_false(value: &bool) -> bool {
     !*value
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_default_reverb_zone_mix(value: &f32) -> bool {
+    *value == 1.0
 }
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_default_rolloff_factor(value: &f32) -> bool {
@@ -470,6 +526,7 @@ impl Default for AudioSource {
             near: 1.0,
             far: 20.0,
             reverb_send: 1.0,
+            reverb_zone_mix: 1.0,
             pitch: 1.0,
             mute: false,
             rolloff_mode: AudioRolloffMode::Legacy,
@@ -479,6 +536,8 @@ impl Default for AudioSource {
             velocity_update_mode: AudioVelocityUpdateMode::Auto,
             priority: AUDIO_SOURCE_PRIORITY_DEFAULT,
             bypass: false,
+            bypass_reverb_zones: false,
+            bypass_listener_effects: false,
             mixer_group: None,
             pan_stereo: 0.0,
             spatial_blend: None,
@@ -506,6 +565,8 @@ impl AudioSource {
             && self.far > self.near
             && self.reverb_send.is_finite()
             && (0.0..=1.0).contains(&self.reverb_send)
+            && self.reverb_zone_mix.is_finite()
+            && (0.0..=1.0).contains(&self.reverb_zone_mix)
             && self.pitch.is_finite()
             && (AUDIO_SOURCE_PITCH_MIN..=AUDIO_SOURCE_PITCH_MAX).contains(&self.pitch)
             && self.priority <= AUDIO_SOURCE_PRIORITY_MAX
@@ -534,6 +595,41 @@ impl AudioSource {
                 .mixer_group
                 .as_deref()
                 .is_none_or(super::mixer::valid_mixer_name)
+    }
+
+    /// Effective per-source post-mix reverb send installed in the mixer:
+    /// `0.0` for [`Self::bypass_reverb_zones`] or
+    /// [`Self::bypass_listener_effects`], otherwise
+    /// `reverb_send * reverb_zone_mix` clamped to `0.0..=1.0`. The defaults
+    /// return `reverb_send` bit-exactly; invalid nonfinite values defensively
+    /// return `0.0`.
+    #[must_use]
+    pub fn effective_reverb_send(&self) -> f32 {
+        if self.bypass_reverb_zones || self.bypass_listener_effects {
+            return 0.0;
+        }
+        let send = self.reverb_send * self.reverb_zone_mix;
+        if send.is_finite() {
+            send.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether this source ignores the active listener pause gate:
+    /// [`Self::ignore_listener_pause`] or the [`Self::bypass_listener_effects`]
+    /// umbrella.
+    #[must_use]
+    pub fn ignores_listener_pause(&self) -> bool {
+        self.ignore_listener_pause || self.bypass_listener_effects
+    }
+
+    /// Whether this source ignores the active listener master volume:
+    /// [`Self::ignore_listener_volume`] or the
+    /// [`Self::bypass_listener_effects`] umbrella.
+    #[must_use]
+    pub fn ignores_listener_volume(&self) -> bool {
+        self.ignore_listener_volume || self.bypass_listener_effects
     }
 
     /// Effective 3D spatialisation weight in `0.0..=1.0`.

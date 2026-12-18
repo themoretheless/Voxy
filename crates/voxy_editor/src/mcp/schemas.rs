@@ -388,13 +388,13 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-listener.v1",
             "audio",
-            "Spatial audio listener attached to an object transform; authored atmosphere temperature (-50..60 °C), humidity (0..100 %), pressure (50..110 kPa), master volume (0..1 default 1) and pause (default false); atmosphere drives ISO 9613 absorption and Doppler; defaults 20 °C / 50 % / 101.325 kPa.",
+            "Spatial audio listener attached to an object transform; authored atmosphere temperature (-50..60 °C), humidity (0..100 %), pressure (50..110 kPa), master volume (0..1 default 1), pause (default false) and velocity_update_mode auto|fixed_update|dynamic_update (default auto, omitted from JSON; aliases fixed/dynamic; metadata only, Doppler velocity derivation is unchanged); atmosphere drives ISO 9613 absorption and Doppler; defaults 20 °C / 50 % / 101.325 kPa.",
             &AudioListener::default(),
         ),
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, rolloff_factor 0.1..10 (default 1 = exact legacy curve; distance attenuation is the rolloff-mode base curve raised to rolloff_factor), min_volume/max_volume 0..1 (defaults 0/1, min<=max) clamping the distance-attenuation stage before spread/cone/occlusion/spatial_blend/pan (defaults omitted from JSON), velocity_update_mode auto|fixed_update|dynamic_update (default auto, omitted from JSON; aliases fixed/dynamic; metadata only, Doppler velocity derivation is unchanged), pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass-filters, optional mixer_group routing, per-source reverb send (0..1, default 1 = full legacy send), play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play), and ignore_listener_pause / ignore_listener_volume (both default false, omitted from JSON; true keeps the source advancing while AudioListener.pause is set / exempts its contribution from AudioListener.volume attenuation).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, rolloff_factor 0.1..10 (default 1 = exact legacy curve; distance attenuation is the rolloff-mode base curve raised to rolloff_factor), min_volume/max_volume 0..1 (defaults 0/1, min<=max) clamping the distance-attenuation stage before spread/cone/occlusion/spatial_blend/pan (defaults omitted from JSON), velocity_update_mode auto|fixed_update|dynamic_update (default auto, omitted from JSON; aliases fixed/dynamic; metadata only, Doppler velocity derivation is unchanged), pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass (source filter-chain bypass; deserialization alias bypass_effects), optional mixer_group routing, per-source reverb send (reverb_send 0..1, default 1 = full legacy send), reverb_zone_mix 0..1 (default 1, omitted from JSON; effective mixer send = reverb_send * reverb_zone_mix, clamped), bypass_reverb_zones and bypass_listener_effects (both default false, omitted from JSON; bypass_reverb_zones zeroes only the wet send; bypass_listener_effects is the listener-level umbrella for listener pause, listener volume and shared reverb wet, without bypassing source filters or spatial cues), play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play), and ignore_listener_pause / ignore_listener_volume (both default false, omitted from JSON; true keeps the source advancing while AudioListener.pause is set / exempts its contribution from AudioListener.volume attenuation).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -701,6 +701,50 @@ mod tests {
     }
 
     #[test]
+    fn ui_scroll_schema_documents_inertia_with_legacy_defaults() {
+        let schema = find_schema("game.ui-scroll.v1").expect("ui scroll schema");
+        assert_eq!(schema.category, "ui");
+        assert_eq!(schema.sample["inertia"], json!(true));
+        assert_eq!(schema.sample["deceleration_rate"], json!(0.5));
+        assert!(schema.summary.contains("inertia"));
+        assert!(schema.summary.contains("deceleration_rate"));
+        let roundtrip: voxy_gameplay::UiScroll =
+            serde_json::from_value(schema.sample.clone()).unwrap();
+        assert!(roundtrip.valid());
+        assert!(roundtrip.inertia);
+        assert_eq!(roundtrip.deceleration_rate, 0.5);
+
+        // Legacy payloads without the opt-in fields keep the instant-stop
+        // behavior and serialize back unchanged.
+        let legacy: voxy_gameplay::UiScroll =
+            serde_json::from_str(r#"{"offset":[1.0,2.0],"zoom":1.5}"#).unwrap();
+        assert_eq!(
+            legacy,
+            voxy_gameplay::UiScroll {
+                offset: [1.0, 2.0],
+                zoom: 1.5,
+                ..Default::default()
+            }
+        );
+        assert!(!legacy.inertia);
+        assert_eq!(
+            legacy.deceleration_rate,
+            voxy_gameplay::UI_SCROLL_DEFAULT_DECELERATION_RATE
+        );
+        assert_eq!(
+            serde_json::to_string(&legacy).unwrap(),
+            r#"{"offset":[1.0,2.0],"zoom":1.5}"#
+        );
+        let mut invalid = schema.sample.clone();
+        invalid["deceleration_rate"] = json!(1.5);
+        assert!(
+            !serde_json::from_value::<voxy_gameplay::UiScroll>(invalid)
+                .unwrap()
+                .valid()
+        );
+    }
+
+    #[test]
     fn ui_image_and_video_schemas_expose_aspect_fit_fields() {
         let image = find_schema("game.ui-image.v1").expect("ui image schema");
         assert_eq!(image.sample["aspect_fit"], json!("fit_inside"));
@@ -946,6 +990,8 @@ mod tests {
         assert!(schema.summary.contains("temperature"));
         assert!(schema.summary.contains("humidity"));
         assert!(schema.summary.contains("pressure"));
+        assert!(schema.summary.contains("velocity_update_mode"));
+        assert!(schema.sample.get("velocity_update_mode").is_none());
         let descriptor = AudioListener::default();
         assert_eq!(schema.sample, serde_json::to_value(descriptor).unwrap());
         assert_eq!(
@@ -988,6 +1034,24 @@ mod tests {
         assert_eq!(legacy.temperature_c, 20.0);
         assert_eq!(legacy.humidity_percent, 50.0);
         assert_eq!(legacy.pressure_kpa, 101.325);
+        assert_eq!(
+            legacy.velocity_update_mode,
+            voxy_gameplay::AudioVelocityUpdateMode::Auto
+        );
+        let mut fixed_sample = schema.sample.clone();
+        fixed_sample["velocity_update_mode"] = json!("fixed_update");
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), fixed_sample);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(
+            snapshot.listener.unwrap().velocity_update_mode,
+            voxy_gameplay::AudioVelocityUpdateMode::FixedUpdate
+        );
         for (field, invalid) in [
             ("temperature_c", json!(-51.0)),
             ("temperature_c", json!(61.0)),
@@ -1023,11 +1087,15 @@ mod tests {
         let schema = find_schema("game.audio-source.v1").expect("source schema");
         assert_eq!(schema.category, "audio");
         assert!(schema.summary.contains("reverb send"));
+        assert!(schema.summary.contains("bypass_effects"));
         for field in [
             "rolloff_factor",
             "min_volume",
             "max_volume",
             "velocity_update_mode",
+            "reverb_zone_mix",
+            "bypass_reverb_zones",
+            "bypass_listener_effects",
         ] {
             assert!(
                 schema.summary.contains(field),
@@ -1118,9 +1186,47 @@ mod tests {
         let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
         assert!(snapshot.sources[0].descriptor.ignore_listener_pause);
         assert!(snapshot.sources[0].descriptor.ignore_listener_volume);
+        // Reverb zone mix and bypass flags default to 1.0 / false / false,
+        // are omitted from legacy JSON and extract into descriptor + snapshot.
+        assert_eq!(snapshot.sources[0].descriptor.reverb_zone_mix, 1.0);
+        assert!(!snapshot.sources[0].descriptor.bypass_reverb_zones);
+        assert!(!snapshot.sources[0].descriptor.bypass_listener_effects);
+        assert_eq!(snapshot.sources[0].effective_reverb_send, 1.0);
+        let mut reverb_sample = schema.sample.clone();
+        reverb_sample["reverb_zone_mix"] = json!(0.5);
+        reverb_sample["bypass_reverb_zones"] = json!(true);
+        reverb_sample["bypass_listener_effects"] = json!(true);
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), reverb_sample);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(snapshot.sources[0].descriptor.reverb_zone_mix, 0.5);
+        assert!(snapshot.sources[0].descriptor.bypass_reverb_zones);
+        assert!(snapshot.sources[0].descriptor.bypass_listener_effects);
+        assert_eq!(snapshot.sources[0].effective_reverb_send, 0.0);
         for invalid in [json!(-0.1), json!(1.1)] {
             let mut bad = schema.sample.clone();
             bad["reverb_send"] = invalid;
+            let mut components = BTreeMap::new();
+            components.insert(schema.schema.into(), bad);
+            let doc = SceneDocument {
+                version: 1,
+                objects: vec![object(components)],
+            };
+            let loaded = doc.load(&registry, 8).unwrap();
+            let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+            assert!(
+                error.to_string().contains("game.audio-source.v1"),
+                "{error}"
+            );
+        }
+        for invalid in [json!(-0.1), json!(1.1)] {
+            let mut bad = schema.sample.clone();
+            bad["reverb_zone_mix"] = invalid;
             let mut components = BTreeMap::new();
             components.insert(schema.schema.into(), bad);
             let doc = SceneDocument {

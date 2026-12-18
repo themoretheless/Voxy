@@ -127,7 +127,7 @@ impl GameUiInput {
     /// loading frame cannot change focus, tooltips, or the saved viewport.
     pub(super) fn advance_replay(
         &mut self,
-        scene: &SceneGraph,
+        scene: &mut SceneGraph,
         viewport: Option<[u32; 2]>,
         dt: f32,
     ) -> Result<(), EditorError> {
@@ -135,6 +135,7 @@ impl GameUiInput {
             .map(|size| size.map(|n| n as f32))
             .or_else(|| self.runtime.snapshot().map(|snapshot| snapshot.viewport))
             .unwrap_or([1280., 720.]);
+        self.runtime.advance_scroll_inertia(scene, dt)?;
         self.runtime.refresh(scene, viewport)?;
         self.runtime.update_hover(scene, dt)?;
         Ok(())
@@ -142,13 +143,16 @@ impl GameUiInput {
 
     pub(super) fn update_hover(
         &mut self,
-        scene: &SceneGraph,
+        scene: &mut SceneGraph,
         viewport: [f32; 2],
     ) -> Result<(), EditorError> {
-        self.runtime.refresh(scene, viewport)?;
         let now = std::time::Instant::now();
         let dt = now.duration_since(self.last_hover).as_secs_f32().min(0.25);
         self.last_hover = now;
+        // Advance opt-in scroll inertia before refresh so this frame's accepted
+        // snapshot observes the updated offsets.
+        self.runtime.advance_scroll_inertia(scene, dt)?;
+        self.runtime.refresh(scene, viewport)?;
         self.runtime.update_hover(scene, dt)?;
         Ok(())
     }
@@ -956,13 +960,13 @@ mod tests {
         let mut input = GameUiInput::new();
         let viewport = [100.0; 2];
         input.pointer(&scene, viewport, [0.5, 0.5], false).unwrap();
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         assert_eq!(input.tooltip().unwrap().text, "Start game");
         input.move_pointer(None);
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         assert!(input.tooltip().is_none());
         input.move_pointer(Some([35., 70.]));
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         assert_eq!(input.tooltip().unwrap().text, "Start game");
         assert_eq!(input.focused_owner(), None);
     }
@@ -1000,7 +1004,7 @@ mod tests {
         assert!(input.runtime_frame(&presented).is_none());
 
         input.move_pointer(Some([50.0; 2]));
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         assert!(input.matches_admitted_layout(&presented));
         let frame = input
             .runtime_frame(&presented)
@@ -1039,7 +1043,7 @@ mod tests {
             [0.9, 0.1, 0.1, 1.0]
         );
         input.move_pointer(None);
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         assert!(
             input.runtime_frame(&presented).is_none(),
             "normal colour equals the authored colour"
@@ -1061,13 +1065,15 @@ mod tests {
         let (value, style) = transition_button();
         loaded.graph.insert_component(node, value).unwrap();
         loaded.graph.insert_component(node, style).unwrap();
-        let scene = &loaded.graph;
         let size = [960.0, 540.0];
-        let visible = voxy_gameplay::extract_scene_ui(scene, size, 128).unwrap();
-        let mut live = GameUiInput::portable_start(scene).unwrap();
-        assert!(live.admit_presented(scene, size, Some(&visible)).unwrap());
+        let visible = voxy_gameplay::extract_scene_ui(&loaded.graph, size, 128).unwrap();
+        let mut live = GameUiInput::portable_start(&loaded.graph).unwrap();
+        assert!(
+            live.admit_presented(&loaded.graph, size, Some(&visible))
+                .unwrap()
+        );
         live.move_pointer(Some([480.0, 270.0]));
-        live.update_hover(scene, size).unwrap();
+        live.update_hover(&mut loaded.graph, size).unwrap();
         assert_eq!(
             live.runtime_frame(&visible).unwrap().elements[0]
                 .descriptor
@@ -1081,7 +1087,7 @@ mod tests {
         // authored extract is still admitted after restore.
         assert!(
             restored
-                .admit_presented(scene, size, Some(&visible))
+                .admit_presented(&loaded.graph, size, Some(&visible))
                 .unwrap()
         );
         let frame = restored
@@ -1883,7 +1889,7 @@ mod tests {
         let viewport = [400., 300.];
         let snapshot = voxy_gameplay::extract_scene_ui(&scene, viewport, 128).unwrap();
         let mut input = GameUiInput::new();
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         assert!(
             input
                 .admit_presented(&scene, viewport, Some(&snapshot))
@@ -1892,7 +1898,7 @@ mod tests {
         assert!(input.runtime_frame(&snapshot).is_none());
         input.activate_control(checkbox).unwrap();
         input.set_control_value(slider, 7.).unwrap();
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         let frame = input.runtime_frame(&snapshot).unwrap();
         assert_eq!(frame.elements[0].control_state, Some((1., true)));
         assert_eq!(frame.elements[1].control_state, Some((7., false)));
@@ -1918,7 +1924,7 @@ mod tests {
                 .admit_presented(&scene, viewport, Some(&snapshot))
                 .unwrap()
         );
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         assert_eq!(input.runtime.snapshot(), Some(&snapshot));
         assert!(input.text_overlay_snapshot().is_none());
     }
@@ -2213,6 +2219,7 @@ mod tests {
                 voxy_gameplay::UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2256,6 +2263,7 @@ mod tests {
                 voxy_gameplay::UiScroll {
                     offset: [0.0; 2],
                     zoom: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2459,7 +2467,7 @@ mod tests {
                 .admit_presented(&scene, viewport, Some(&snapshot))
                 .unwrap()
         );
-        input.update_hover(&scene, viewport).unwrap();
+        input.update_hover(&mut scene, viewport).unwrap();
         let frame = input
             .runtime_frame(&snapshot)
             .expect("placeholder runtime frame");
@@ -2537,6 +2545,106 @@ mod tests {
             .find(|draw| draw.atlas.is_some())
             .expect("typed text draw");
         assert_eq!(main.mesh.vertices()[0].color, [1.0, 0.9, 0.8, 1.0]);
+    }
+
+    #[test]
+    fn play_tick_advances_scroll_inertia_after_release() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0, 1.0],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                    inertia: true,
+                    deceleration_rate: 0.135,
+                },
+            )
+            .unwrap();
+        let content = scene.spawn(Some(owner), Transform::default()).unwrap();
+        scene
+            .insert_component(
+                content,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0, 2.0],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        // Content lets the pointer pass through to its scrollable owner.
+        scene
+            .insert_component(
+                content,
+                voxy_gameplay::UiCanvasGroup {
+                    blocks_raycasts: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let mut input = GameUiInput::new();
+        assert!(
+            input
+                .pointer(&scene, viewport, [50.0, 70.0], true)
+                .unwrap()
+                .is_none()
+        );
+        assert!(input.scroll_drag_active());
+        input.drag(&mut scene, viewport, [50.0, 40.0]).unwrap();
+        // The Play tick samples the drag motion using its elapsed time.
+        input
+            .advance_replay(&mut scene, Some([100, 100]), 0.1)
+            .unwrap();
+        assert_eq!(
+            scene
+                .component::<voxy_gameplay::UiScroll>(owner)
+                .unwrap()
+                .unwrap()
+                .offset,
+            [0.0, 30.0]
+        );
+        input
+            .pointer(&scene, viewport, [50.0, 40.0], false)
+            .unwrap();
+        // The next Play tick coasts the released flick.
+        input
+            .advance_replay(&mut scene, Some([100, 100]), 0.1)
+            .unwrap();
+        let coasted = scene
+            .component::<voxy_gameplay::UiScroll>(owner)
+            .unwrap()
+            .unwrap()
+            .offset[1];
+        assert!(coasted > 30.0 && coasted < 100.0, "coasted={coasted}");
+        input
+            .advance_replay(&mut scene, Some([100, 100]), 0.1)
+            .unwrap();
+        let later = scene
+            .component::<voxy_gameplay::UiScroll>(owner)
+            .unwrap()
+            .unwrap()
+            .offset[1];
+        assert!(later > coasted, "coasted={coasted}, later={later}");
     }
 }
 

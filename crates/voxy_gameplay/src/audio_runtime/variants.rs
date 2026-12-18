@@ -336,20 +336,21 @@ impl SceneAudioRuntime {
     ///
     /// Listener pause freezes the mixer exactly as before unless at least one
     /// unpaused live voice belongs to a source with
-    /// `AudioSource::ignore_listener_pause`: those voices keep rendering while
-    /// every other unpaused live voice is temporarily paused for this render
-    /// and restored afterwards (voice ids, ramp state and persisted paused
-    /// flags are untouched). The shared mixer bus gain ramps and post-mix
-    /// reverb still advance whenever an ignoring voice renders during listener
-    /// pause; per-voice cursor, gain, filter and spatial history do not.
+    /// `AudioSource::ignore_listener_pause` (or the `bypass_listener_effects`
+    /// umbrella): those voices keep rendering while every other unpaused live
+    /// voice is temporarily paused for this render and restored afterwards
+    /// (voice ids, ramp state and persisted paused flags are untouched). The
+    /// shared mixer bus gain ramps and post-mix reverb still advance whenever
+    /// an ignoring voice renders during listener pause; per-voice cursor, gain,
+    /// filter and spatial history do not.
     ///
     /// Listener volume scales the final stereo output exactly as before while
-    /// no unpaused live source sets `AudioSource::ignore_listener_volume`. If
-    /// one does, the mixer scales every other rendered voice's dry and
-    /// reverb-send contribution by `volume` before the shared post-mix reverb
-    /// and clamp instead; voices whose source ignores listener volume stay at
-    /// unit scale. The shared reverb wet tail is therefore not rescaled
-    /// retroactively when the volume changes mid-tail.
+    /// no unpaused live source sets `AudioSource::ignore_listener_volume` (or
+    /// `bypass_listener_effects`). If one does, the mixer scales every other
+    /// rendered voice's dry and reverb-send contribution by `volume` before the
+    /// shared post-mix reverb and clamp instead; voices whose source ignores
+    /// listener volume stay at unit scale. The shared reverb wet tail is
+    /// therefore not rescaled retroactively when the volume changes mid-tail.
     ///
     /// A scene with a live AudioRandomContainer voice is mixed one frame at a
     /// time so loop wraps select and install the next variant clip at the
@@ -381,7 +382,7 @@ impl SceneAudioRuntime {
     /// path (silence and no mixer call) is kept exactly.
     fn has_advancing_ignore_listener_pause(&self) -> bool {
         self.sources.values().any(|entry| {
-            entry.descriptor.ignore_listener_pause
+            entry.descriptor.ignores_listener_pause()
                 && entry.voice.is_some_and(|voice| {
                     self.mixer.paused(voice) == Some(false)
                         && self.mixer.voice_time(voice).is_some()
@@ -400,7 +401,7 @@ impl SceneAudioRuntime {
         let mut temporarily_paused = Vec::new();
         for entry in self.sources.values() {
             let Some(voice) = entry.voice else { continue };
-            if entry.descriptor.ignore_listener_pause
+            if entry.descriptor.ignores_listener_pause()
                 || self.mixer.paused(voice) != Some(false)
                 || self.mixer.voice_time(voice).is_none()
             {
@@ -447,7 +448,7 @@ impl SceneAudioRuntime {
     fn ignoring_listener_volume_voice_ids(&self) -> Vec<VoiceId> {
         self.sources
             .values()
-            .filter(|entry| entry.descriptor.ignore_listener_volume)
+            .filter(|entry| entry.descriptor.ignores_listener_volume())
             .filter_map(|entry| entry.voice)
             .filter(|voice| {
                 self.mixer.voice_time(*voice).is_some() && self.mixer.paused(*voice) == Some(false)
