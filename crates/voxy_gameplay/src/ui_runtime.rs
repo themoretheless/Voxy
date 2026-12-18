@@ -16,7 +16,7 @@ use sprite_transitions::SpriteTransitionState;
 mod caret;
 mod direction;
 mod scroll_inertia;
-pub use caret::TextCaretLayout;
+pub use caret::{MultilineCaretRects, TextCaretLayout, TextCaretLine};
 use scroll_inertia::{ScrollDragState, ScrollMotionState};
 
 // Image-sequence video players are a sibling feature of the UI runtime. The
@@ -1154,7 +1154,7 @@ impl SceneUiRuntime {
         let Some(cursor) = self.pointer.position() else {
             return;
         };
-        let Some(offset) = self.clicked_text_caret(owner, cursor[0]) else {
+        let Some(offset) = self.clicked_text_caret(owner, cursor) else {
             return;
         };
         if let Some(input) = self.text_inputs.get_mut(&owner) {
@@ -1173,12 +1173,12 @@ impl SceneUiRuntime {
         }
     }
 
-    fn clicked_text_caret(&self, owner: NodeId, click_x: f32) -> Option<usize> {
+    fn clicked_text_caret(&self, owner: NodeId, click: [f32; 2]) -> Option<usize> {
         // Caret layouts are prepared from the painted (possibly masked) text;
         // map the display boundary back to the raw runtime byte offset.
         let text = self.text_input_display_value(owner)?;
         let display_byte = if let Some(layout) = self.text_caret_layouts.get(&owner)
-            && let Some(byte) = layout.caret_byte(click_x, &text)
+            && let Some(byte) = layout.caret_byte_at(click[0], click[1], &text)
         {
             byte
         } else {
@@ -1188,7 +1188,7 @@ impl SceneUiRuntime {
                 .elements
                 .iter()
                 .find(|element| element.owner == owner)?;
-            caret::fallback_caret_byte(element, &text, click_x)?
+            caret::fallback_caret_byte(element, &text, click)?
         };
         self.text_input_raw_cursor(owner, display_byte)
     }
@@ -1699,6 +1699,7 @@ mod tests {
             clip: [0.0, 0.0, 100.0, 20.0],
             boundaries: vec![(0, 10.0), (1, 16.0), (2, 17.0), (3, 25.0), (4, 35.0)],
             text_len: 4,
+            lines: Vec::new(),
         };
         for x in [0.0, 10.0, 13.0, 16.0, 18.0, 24.0, 30.0, 35.0, 80.0] {
             let byte = layout.caret_byte(x, text).unwrap();
@@ -1718,6 +1719,7 @@ mod tests {
             clip: [0.0, 0.0, 100.0, 20.0],
             boundaries: vec![(0, 10.0)],
             text_len: 0,
+            lines: Vec::new(),
         };
         assert_eq!(empty.caret_byte(200.0, ""), Some(0));
     }
@@ -1854,6 +1856,7 @@ mod tests {
                 clip: [0.0, 0.0, 100.0, 50.0],
                 boundaries: vec![(0, 10.0), (1, 22.0), (2, 30.0), (3, 40.0)],
                 text_len: 3,
+                lines: Vec::new(),
             },
         );
         // Exact boundaries put x=22 on byte 1; the fallback would choose byte 2.
@@ -1889,6 +1892,7 @@ mod tests {
                 // Byte 2 is inside 'é' and must never be chosen.
                 boundaries: vec![(0, 0.0), (1, 10.0), (2, 15.0), (3, 25.0), (4, 35.0)],
                 text_len: 4,
+                lines: Vec::new(),
             },
         );
         for (x, expected) in [
@@ -1919,6 +1923,7 @@ mod tests {
                 clip: [0.0, 0.0, 200.0, 50.0],
                 boundaries: vec![(0, 0.0), (1, 30.0), (2, 60.0), (3, 90.0)],
                 text_len: 3,
+                lines: Vec::new(),
             },
         );
         assert!(click_text(&mut ui, [22.0, 10.0]));
@@ -1949,6 +1954,7 @@ mod tests {
             clip: [0.0, 0.0, 200.0, 50.0],
             boundaries: vec![(0, 36.09), (2, 23.58), (4, 9.57), (6, 0.0)],
             text_len: 6,
+            lines: Vec::new(),
         };
         // RTL logical start (byte 0) is the visual right edge and logical end
         // (byte 6) the visual left edge; visual gaps map to logical boundaries
@@ -1978,6 +1984,7 @@ mod tests {
                 (21, 90.0),
             ],
             text_len: 21,
+            lines: Vec::new(),
         };
         // Hidden prefix (byte 16 at -6.12) and clipped suffix (byte 21 at 90)
         // must never win a click; left-edge clicks choose the first visible
@@ -1996,6 +2003,7 @@ mod tests {
             clip: [0.0, 0.0, 200.0, 40.0],
             boundaries: vec![(0, 0.0), (1, 11.0), (2, 22.0)],
             text_len: 2,
+            lines: Vec::new(),
         };
         assert_eq!(short.caret_byte(0.0, "AB"), Some(0));
         assert_eq!(short.caret_byte(11.0, "AB"), Some(1));
@@ -4959,6 +4967,7 @@ mod text_input_runtime_tests {
                     placeholder_color: [0.25, 0.5, 0.75, 0.5],
                     content_type: crate::UiTextInputContentType::Standard,
                     character_limit: None,
+                    line_type: crate::UiTextInputLineType::SingleLine,
                 },
             )
             .unwrap();
@@ -5226,5 +5235,259 @@ mod text_input_runtime_tests {
         assert_eq!(restored.text_input_read_only(owner), Some(true));
         // Placeholder state is derived, not a separate stored flag.
         assert!(!json.contains("placeholder_active"));
+    }
+}
+
+#[cfg(test)]
+mod multiline_caret_tests {
+    use super::*;
+    use crate::{
+        TextCaretLayout, TextCaretLine, UiElement, UiText, UiTextInput, UiTextInputLineType,
+    };
+    use voxy_scene::{SceneGraph, Transform};
+
+    fn row(
+        start: usize,
+        end: usize,
+        newline: bool,
+        top: f32,
+        advance: f32,
+        boundaries: &[(usize, f32)],
+    ) -> TextCaretLine {
+        TextCaretLine {
+            start,
+            end,
+            newline,
+            top,
+            height: 20.0,
+            origin_x: 10.0,
+            advance,
+            boundaries: boundaries.to_vec(),
+        }
+    }
+
+    fn layout(rows: Vec<TextCaretLine>, clip: [f32; 4], text_len: usize) -> TextCaretLayout {
+        TextCaretLayout {
+            origin_x: 10.0,
+            advance: rows.iter().map(|row| row.advance).fold(0.0, f32::max),
+            clip,
+            boundaries: rows
+                .iter()
+                .flat_map(|row| row.boundaries.iter().copied())
+                .collect(),
+            text_len,
+            lines: rows,
+        }
+    }
+
+    fn two_row_layout() -> TextCaretLayout {
+        layout(
+            vec![
+                row(
+                    0,
+                    4,
+                    true,
+                    0.0,
+                    40.0,
+                    &[(0, 10.0), (1, 20.0), (2, 30.0), (3, 40.0), (4, 50.0)],
+                ),
+                row(5, 7, false, 20.0, 20.0, &[(5, 10.0), (6, 20.0), (7, 30.0)]),
+            ],
+            [0.0, 0.0, 100.0, 60.0],
+            7,
+        )
+    }
+
+    #[test]
+    fn multiline_caret_click_maps_the_clicked_row() {
+        let layout = two_row_layout();
+        let text = "abcd\nef";
+        // x=20 on row 0 is byte 1; the same x on row 1 is byte 6.
+        assert_eq!(layout.caret_byte_at(20.0, 5.0, text), Some(1));
+        assert_eq!(layout.caret_byte_at(20.0, 25.0, text), Some(6));
+        // x-only lookup stays deterministic on the first row.
+        assert_eq!(layout.caret_byte(20.0, text), Some(1));
+        // Nearest boundary tie resolves to the smaller byte (legacy rule).
+        assert_eq!(layout.caret_byte_at(45.0, 5.0, text), Some(3));
+        assert_eq!(layout.caret_byte_at(45.0, 25.0, text), Some(7));
+        // Clamping to the clip and row span.
+        assert_eq!(layout.caret_byte_at(-50.0, 5.0, text), Some(0));
+        assert_eq!(layout.caret_byte_at(500.0, 25.0, text), Some(7));
+        // y outside the clip clamps to the nearest edge row.
+        assert_eq!(layout.caret_byte_at(20.0, -100.0, text), Some(1));
+        assert_eq!(layout.caret_byte_at(20.0, 1000.0, text), Some(6));
+        // Stale metrics, non-finite input and off-boundary offsets fail closed.
+        assert_eq!(layout.caret_byte_at(20.0, 5.0, "abcd\n"), None);
+        assert_eq!(layout.caret_byte_at(f32::NAN, 5.0, text), None);
+        assert_eq!(layout.caret_byte_at(20.0, f32::NAN, text), None);
+    }
+
+    #[test]
+    fn multiline_caret_rects_draw_caret_and_selection_per_row() {
+        let layout = layout(
+            vec![
+                row(0, 2, true, 0.0, 20.0, &[(0, 10.0), (1, 20.0), (2, 30.0)]),
+                row(3, 3, true, 20.0, 0.0, &[(3, 10.0)]),
+                row(4, 6, false, 40.0, 20.0, &[(4, 10.0), (5, 20.0), (6, 30.0)]),
+            ],
+            [0.0, 0.0, 50.0, 60.0],
+            6,
+        );
+
+        let caret = |cursor: usize| layout.multiline_rects(cursor, None, 16.0).unwrap().caret;
+        assert_eq!(caret(1), Some([20.0, 0.0, 2.0, 16.0]));
+        assert_eq!(caret(2), Some([30.0, 0.0, 2.0, 16.0]));
+        assert_eq!(caret(3), Some([10.0, 20.0, 2.0, 16.0]));
+        assert_eq!(caret(4), Some([10.0, 40.0, 2.0, 16.0]));
+        assert_eq!(caret(6), Some([30.0, 40.0, 2.0, 16.0]));
+        assert_eq!(caret(99), None);
+
+        // Select-all spans every row, including the empty newline row, to the
+        // clip right edge.
+        let all = layout
+            .multiline_rects(0, Some((0, 6)), 16.0)
+            .unwrap()
+            .selection;
+        assert_eq!(
+            all,
+            vec![
+                [10.0, 0.0, 40.0, 16.0],
+                [10.0, 20.0, 40.0, 16.0],
+                [10.0, 40.0, 20.0, 16.0],
+            ]
+        );
+        // A selection that stops before the newline does not extend the row.
+        let content = layout
+            .multiline_rects(0, Some((0, 2)), 16.0)
+            .unwrap()
+            .selection;
+        assert_eq!(content, vec![[10.0, 0.0, 20.0, 16.0]]);
+        // A mid-row start extends from that boundary across the newline rows.
+        let mid = layout
+            .multiline_rects(0, Some((1, 5)), 16.0)
+            .unwrap()
+            .selection;
+        assert_eq!(
+            mid,
+            vec![
+                [20.0, 0.0, 30.0, 16.0],
+                [10.0, 20.0, 40.0, 16.0],
+                [10.0, 40.0, 10.0, 16.0],
+            ]
+        );
+        // Reversed selections render left-to-right identically.
+        let reversed = layout
+            .multiline_rects(0, Some((6, 0)), 16.0)
+            .unwrap()
+            .selection;
+        assert_eq!(reversed, all);
+
+        // Rows below the clip do not draw a caret or selection.
+        let clipped = layout_with_low_clip();
+        assert_eq!(clipped.multiline_rects(5, None, 16.0).unwrap().caret, None);
+        assert_eq!(
+            clipped
+                .multiline_rects(0, Some((0, 6)), 16.0)
+                .unwrap()
+                .selection
+                .len(),
+            1,
+            "only row 0 intersects the 30 px clip"
+        );
+        // Single-line layouts keep the legacy host path.
+        let mut single = layout.clone();
+        single.lines.clear();
+        assert_eq!(single.multiline_rects(0, None, 16.0), None);
+    }
+
+    fn layout_with_low_clip() -> TextCaretLayout {
+        layout(
+            vec![
+                row(0, 2, true, 0.0, 20.0, &[(0, 10.0), (1, 20.0), (2, 30.0)]),
+                row(3, 3, true, 20.0, 0.0, &[(3, 10.0)]),
+                row(4, 6, false, 40.0, 20.0, &[(4, 10.0), (5, 20.0), (6, 30.0)]),
+            ],
+            [0.0, 0.0, 50.0, 20.0],
+            6,
+        )
+    }
+
+    fn multiline_field(text: &str, width: f32) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let field = UiElement {
+            origin: [0.0; 2],
+            size: [width / 200.0, 1.0],
+            color: [0.0; 4],
+            layer: 0,
+            enabled: true,
+            action: None,
+            text: Some(UiText {
+                font: "interface".into(),
+                content: text.into(),
+                size: 20.0,
+                color: [1.0; 4],
+            }),
+        };
+        scene.insert_component(owner, field).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes: 64,
+                    line_type: UiTextInputLineType::MultiLineNewline,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    fn click(ui: &mut SceneUiRuntime, point: [f32; 2]) -> bool {
+        ui.pointer_move(Some(point));
+        let consumed = ui.pointer_press_with_shift(false).unwrap();
+        let _ = ui.pointer_release();
+        consumed
+    }
+
+    #[test]
+    fn fallback_multiline_click_uses_hard_newline_rows() {
+        let (scene, owner) = multiline_field("ab\ncd", 200.0);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        // 20 px font => 24 px fallback row height, 11 px per scalar advance.
+        assert!(!ui.focused_text_input_enter_inserts_newline());
+        assert!(click(&mut ui, [5.0, 30.0]));
+        assert_eq!(ui.text_focus(), Some(owner));
+        assert_eq!(ui.text_cursor(owner), Some(3), "row 2 starts at byte 3");
+        assert!(click(&mut ui, [5.0, 5.0]));
+        assert_eq!(ui.text_cursor(owner), Some(0));
+        assert!(click(&mut ui, [15.0, 5.0]));
+        assert_eq!(ui.text_cursor(owner), Some(1));
+        assert!(click(&mut ui, [15.0, 30.0]));
+        assert_eq!(ui.text_cursor(owner), Some(4));
+        // Shift-click extends from the caret across rows.
+        ui.set_text_selection(owner, 1, 1);
+        ui.pointer_move(Some([15.0, 30.0]));
+        ui.pointer_press_with_shift(true).unwrap();
+        let _ = ui.pointer_release();
+        assert_eq!(ui.text_selection(owner), Some((1, 4)));
+    }
+
+    #[test]
+    fn fallback_multiline_wraps_long_lines_without_prepared_metrics() {
+        let (scene, owner) = multiline_field("abcd", 20.0);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        // 20 px clip / 11 px per scalar => one scalar per fallback row.
+        assert!(click(&mut ui, [5.0, 5.0]));
+        assert_eq!(ui.text_cursor(owner), Some(0));
+        assert!(click(&mut ui, [5.0, 30.0]));
+        assert_eq!(ui.text_cursor(owner), Some(1));
+        assert!(click(&mut ui, [5.0, 80.0]));
+        assert_eq!(ui.text_cursor(owner), Some(3));
+        // Out-of-clip y clamps to the last row in the pure layout mapping.
+        assert_eq!(ui.clicked_text_caret(owner, [5.0, 1000.0]), Some(3));
     }
 }

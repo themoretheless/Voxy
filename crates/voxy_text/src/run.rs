@@ -6,9 +6,10 @@ use crate::{
     TextError,
 };
 pub use checkpoint::{
-    PlacedGlyphCheckpoint, TextFontCheckpoint, TextLineMetricCheckpoint, TextRunCheckpoint,
+    EditableTextLayoutCheckpoint, EditableTextLineCheckpoint, PlacedGlyphCheckpoint,
+    TextFontCheckpoint, TextLineMetricCheckpoint, TextRunCheckpoint,
 };
-pub use editable::EditableLine;
+pub use editable::{EditableLine, EditableParagraph, EditableTextLayout, EditableTextLine};
 pub use sized::TextLineMetric;
 use sized::{FontRun, measure_fallback, shape_fallback_groups};
 use std::collections::{BTreeMap, btree_map::Entry};
@@ -329,6 +330,9 @@ pub struct TextRun {
     advance: [f32; 2],
     spans: Vec<ShapedSpan>,
     lines: Vec<TextLineMetric>,
+    /// Row geometry of a multiline editable field layout; `None` for every
+    /// other run (legacy runs keep the exact old representation).
+    editable: Option<Box<EditableTextLayout>>,
 }
 impl TextRun {
     #[must_use]
@@ -348,6 +352,14 @@ impl TextRun {
     #[must_use]
     pub fn lines(&self) -> &[TextLineMetric] {
         &self.lines
+    }
+
+    /// Row geometry when this run was produced by
+    /// [`TextFont::prepare_editable_multiline_with_spacing`]. Legacy labels,
+    /// paragraphs and single-line editable runs return `None`.
+    #[must_use]
+    pub fn editable_layout(&self) -> Option<&EditableTextLayout> {
+        self.editable.as_deref()
     }
 
     /// Logical caret boundaries in visual x (relative to the shaping baseline)
@@ -1383,6 +1395,7 @@ impl TextFont {
             advance: finite_pixels(max_advance)?,
             spans,
             lines,
+            editable: None,
         })
     }
 }

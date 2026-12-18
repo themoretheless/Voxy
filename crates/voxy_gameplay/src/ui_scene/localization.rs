@@ -2203,6 +2203,7 @@ mod tests {
                     placeholder_color: [0.5, 0.5, 0.5, 1.0],
                     content_type: crate::UiTextInputContentType::Standard,
                     character_limit: None,
+                    line_type: crate::UiTextInputLineType::SingleLine,
                 },
             )
             .unwrap();

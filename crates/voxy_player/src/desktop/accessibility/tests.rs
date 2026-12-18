@@ -537,3 +537,71 @@ fn character_limit_changes_invalidate_queued_accessibility_values() {
     state.update_with_runtime(Some(&ui), &snapshot, Some(owner), None);
     assert!(state.take_actions().is_empty());
 }
+
+#[test]
+fn multiline_accessibility_values_accept_newlines_only_where_allowed() {
+    // Multiline standard: SetValue with newlines is admitted and replaces the
+    // full value; other control characters are still rejected pre-dispatch.
+    let (mut scene, owner, mut ui) =
+        limited_input(UiTextInputContentType::Standard, "ab", 32, None);
+    scene
+        .component_mut::<UiTextInput>(owner)
+        .unwrap()
+        .unwrap()
+        .line_type = voxy_gameplay::UiTextInputLineType::MultiLineNewline;
+    ui.refresh(&scene, [320., 200.]).unwrap();
+    ui.focus_text(Some(owner));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "a\nb\n"));
+    let actions = state.take_actions();
+    assert_eq!(actions.len(), 1, "multiline newline value must be admitted");
+    let Some(ActionData::Value(text)) = &actions[0].request.data else {
+        panic!("SetValue request must carry its text");
+    };
+    ui.replace_text(owner, text).unwrap();
+    assert_eq!(ui.text_value(owner), Some("a\nb\n"));
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "a\rb"));
+    assert!(
+        state.take_actions().is_empty(),
+        "non-newline control characters still reject before dispatch"
+    );
+
+    // Multiline numeric: newline input is filtered (not a dispatch rejection):
+    // "1\n2" is accepted as "12" and the runtime applies the same subset.
+    let (mut scene, owner, mut ui) =
+        limited_input(UiTextInputContentType::IntegerNumber, "12", 32, None);
+    scene
+        .component_mut::<UiTextInput>(owner)
+        .unwrap()
+        .unwrap()
+        .line_type = voxy_gameplay::UiTextInputLineType::MultiLineNewline;
+    ui.refresh(&scene, [320., 200.]).unwrap();
+    ui.focus_text(Some(owner));
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "1\n2"));
+    let actions = state.take_actions();
+    assert_eq!(actions.len(), 1);
+    let Some(ActionData::Value(text)) = &actions[0].request.data else {
+        panic!("SetValue request must carry its text");
+    };
+    ui.replace_text(owner, text).unwrap();
+    assert_eq!(ui.text_value(owner), Some("12"));
+
+    // Single-line standard fields still reject a value containing a newline
+    // before dispatch, exactly as before line_type existed.
+    let (_scene, owner, ui) = limited_input(UiTextInputContentType::Standard, "ab", 32, None);
+    let mut state = State::default();
+    state.update_with_runtime(Some(&ui), ui.snapshot().unwrap(), Some(owner), None);
+    let id = state.tree.as_ref().unwrap().nodes[1].0;
+    state.enqueue(value_request(id, Action::SetValue, "a\nb"));
+    assert!(
+        state.take_actions().is_empty(),
+        "single-line newline values stay rejected"
+    );
+}

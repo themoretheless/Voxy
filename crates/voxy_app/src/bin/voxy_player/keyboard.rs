@@ -147,8 +147,20 @@ impl WindowedPlayer {
             }
         }
         match code {
-            KeyCode::Escape | KeyCode::Enter => {
+            KeyCode::Escape => {
                 self.runtime.ui.focus_text(None);
+                true
+            }
+            KeyCode::Enter => {
+                if self.runtime.ui.focused_text_input_enter_inserts_newline() {
+                    if let Err(error) = self.runtime.ui.insert_text("\n") {
+                        eprintln!("voxy_player: text input rejected: {error}");
+                    }
+                } else {
+                    // Legacy single-line and multi_line_submit Enter: clear
+                    // text focus (the existing submit/blur path).
+                    self.runtime.ui.focus_text(None);
+                }
                 true
             }
             KeyCode::Backspace => {
@@ -184,9 +196,16 @@ impl WindowedPlayer {
                 true
             }
             _ => {
+                let line_type = self
+                    .runtime
+                    .ui
+                    .focused_text_input_line_type()
+                    .unwrap_or_default();
                 if let Some(text) = text
                     && !text.is_empty()
-                    && !text.chars().any(char::is_control)
+                    && text
+                        .chars()
+                        .all(|character| line_type.allows_text_char(character))
                 {
                     if let Err(error) = self.runtime.ui.insert_text(text) {
                         eprintln!("voxy_player: text input rejected: {error}");
@@ -383,5 +402,171 @@ mod tests {
         assert!(player.text_input_key(KeyCode::KeyZ, ElementState::Pressed, None));
         player.modifiers = winit::keyboard::ModifiersState::empty();
         assert_eq!(player.runtime.ui.text_value(owner), Some("ab"));
+    }
+
+    fn native_multiline_player(
+        text: &str,
+        line_type: voxy_gameplay::UiTextInputLineType,
+        content_type: voxy_gameplay::UiTextInputContentType,
+        character_limit: Option<u32>,
+    ) -> (WindowedPlayer, voxy_scene::NodeId) {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&path, &registry).unwrap();
+        let runtime = StandaloneRuntime::start(registry, project, true).unwrap();
+        let mut player = WindowedPlayer::new(
+            runtime,
+            None,
+            None,
+            std::env::temp_dir(),
+            "quick".into(),
+            960,
+            540,
+            false,
+            false,
+        );
+        let owner = player
+            .runtime
+            .project
+            .loaded
+            .graph
+            .spawn(None, voxy_scene::Transform::default())
+            .unwrap();
+        player
+            .runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiElement {
+                    origin: [0.2, 0.2],
+                    size: [0.6, 0.2],
+                    color: [0.0, 0.0, 0.0, 0.0],
+                    layer: 40,
+                    enabled: true,
+                    action: None,
+                    text: Some(voxy_gameplay::UiText {
+                        font: "interface".into(),
+                        content: text.into(),
+                        size: 24.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        player
+            .runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextInput {
+                    text: text.into(),
+                    max_bytes: 32,
+                    content_type,
+                    character_limit,
+                    line_type,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [960.0, 540.0];
+        player
+            .runtime
+            .ui
+            .refresh(&player.runtime.project.loaded.graph, viewport)
+            .unwrap();
+        player.runtime.ui.focus_text(Some(owner));
+        (player, owner)
+    }
+
+    #[test]
+    fn native_enter_inserts_multiline_newline_and_submit_blurs() {
+        let (mut player, owner) = native_multiline_player(
+            "ab",
+            voxy_gameplay::UiTextInputLineType::MultiLineNewline,
+            voxy_gameplay::UiTextInputContentType::Standard,
+            None,
+        );
+        assert!(player.text_input_key(KeyCode::Enter, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab\n"));
+        assert_eq!(player.runtime.ui.text_focus(), Some(owner));
+        assert_eq!(player.runtime.ui.text_cursor(owner), Some(3));
+        assert!(player.text_input_key(KeyCode::Enter, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab\n\n"));
+        assert!(player.text_input_key(KeyCode::KeyX, ElementState::Pressed, Some("x")));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab\n\nx"));
+        assert!(player.text_input_key(KeyCode::Home, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_cursor(owner), Some(4));
+        assert!(player.text_input_key(KeyCode::End, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_cursor(owner), Some(5));
+        // Text payloads containing a hard newline route through the edit path.
+        assert!(player.text_input_key(KeyCode::KeyY, ElementState::Pressed, Some("y\nz")));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab\n\nxy\nz"));
+        // Escape still blurs the multiline field.
+        assert!(player.text_input_key(KeyCode::Escape, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_focus(), None);
+
+        let (mut player, owner) = native_multiline_player(
+            "ab",
+            voxy_gameplay::UiTextInputLineType::MultiLineSubmit,
+            voxy_gameplay::UiTextInputContentType::Standard,
+            None,
+        );
+        assert!(player.text_input_key(KeyCode::Enter, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_focus(), None);
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab"));
+
+        let (mut player, owner) = native_multiline_player(
+            "ab",
+            voxy_gameplay::UiTextInputLineType::SingleLine,
+            voxy_gameplay::UiTextInputContentType::Standard,
+            None,
+        );
+        assert!(player.text_input_key(KeyCode::Enter, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_focus(), None);
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab"));
+        assert!(!player.text_input_key(KeyCode::KeyY, ElementState::Pressed, Some("y\nz")));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab"));
+    }
+
+    #[test]
+    fn native_multiline_newline_enter_respects_filter_limit_and_read_only() {
+        let (mut player, owner) = native_multiline_player(
+            "ab",
+            voxy_gameplay::UiTextInputLineType::MultiLineNewline,
+            voxy_gameplay::UiTextInputContentType::Standard,
+            Some(2),
+        );
+        assert!(player.text_input_key(KeyCode::Enter, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("ab"));
+        assert_eq!(player.runtime.ui.text_focus(), Some(owner));
+
+        let (mut player, owner) = native_multiline_player(
+            "12",
+            voxy_gameplay::UiTextInputLineType::MultiLineNewline,
+            voxy_gameplay::UiTextInputContentType::IntegerNumber,
+            None,
+        );
+        assert!(player.text_input_key(KeyCode::Enter, ElementState::Pressed, None));
+        assert_eq!(player.runtime.ui.text_value(owner), Some("12"));
+        assert_eq!(player.runtime.ui.text_focus(), Some(owner));
+
+        let (mut player, owner) = native_multiline_player(
+            "ab",
+            voxy_gameplay::UiTextInputLineType::MultiLineNewline,
+            voxy_gameplay::UiTextInputContentType::Password,
+            None,
+        );
+        assert!(player.text_input_key(KeyCode::Enter, ElementState::Pressed, None));
+        assert_eq!(
+            player.runtime.ui.text_value(owner),
+            Some("ab"),
+            "password strips newline input"
+        );
+        assert_eq!(player.runtime.ui.text_focus(), Some(owner));
     }
 }

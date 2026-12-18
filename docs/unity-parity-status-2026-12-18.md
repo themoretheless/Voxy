@@ -51,8 +51,8 @@ query API (raycast/path/status/sample), NavMeshLinkData metadata, **auto-bake**
 `SceneNavMesh::bake`/`bake_with_group` с `NavMeshBakeSettings` (grid → convex
 polygons, risers, areas, agent radius/height).
 
-Остаётся: auto-bake — API-only (NavigationRuntime/editor ещё используют
-authored polygons или grid; нет settings component/inspector/overlay);
+Остаётся: auto-bake API + NavigationRuntime integration есть (builder/from_scene_with_bake),
+но editor/native/web hosts ещё не opt-in; нет settings component/inspector/overlay;
 max_jump_across_distance/ledge_drop не дают polygon portals; crossing boundary
 profiles → ошибка; raycast straight-segment planar.
 
@@ -63,7 +63,7 @@ preserve aspect, aspect-fit), sprites/atlas, `UiSpriteImage`/`UiSpriteTransition
 (normal/hover/pressed/disabled), button color transitions, text shadow/outline/
 rich text colors + `<u>/<s>/<b>/<i>/<size>`, text alignment, text scale, UiAspectRatioFitter, UiTextSpacing
 (line/character/word), UiTextBestFit, UiTextOverflow (max lines/ellipsis),
-input placeholder/read-only/content types/password masking/character_limit, dropdown/tabs/
+input placeholder/read-only/content types/password masking/character_limit/line_type multiline, dropdown/tabs/
 checkbox/radio/slider (direction), scroll inertia+elasticity, CanvasGroup,
 layout groups, tooltip, accessibility labels; keyboard/pointer/scrollbar.
 

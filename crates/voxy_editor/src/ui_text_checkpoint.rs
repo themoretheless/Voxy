@@ -5,8 +5,8 @@ use std::sync::Arc;
 use voxy_assets::{ImportedArchiveLimits, ImportedAsset};
 use voxy_scene::{NodeId, ObjectId};
 use voxy_text::{
-    FontLimits, GlyphAtlasCheckpoint, PlacedGlyphCheckpoint, TextFontCheckpoint, TextRun,
-    TextRunCheckpoint,
+    EditableTextLayoutCheckpoint, EditableTextLineCheckpoint, FontLimits, GlyphAtlasCheckpoint,
+    PlacedGlyphCheckpoint, TextFontCheckpoint, TextRun, TextRunCheckpoint,
 };
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
@@ -120,6 +120,80 @@ impl From<LineWire> for voxy_text::TextLineMetricCheckpoint {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct EditableLineWire {
+    start: usize,
+    end: usize,
+    newline: bool,
+    top: u32,
+    height: u32,
+    advance: u32,
+    boundaries: Vec<(usize, u32)>,
+}
+impl From<EditableTextLineCheckpoint> for EditableLineWire {
+    fn from(value: EditableTextLineCheckpoint) -> Self {
+        let EditableTextLineCheckpoint {
+            start,
+            end,
+            newline,
+            top,
+            height,
+            advance,
+            boundaries,
+        } = value;
+        Self {
+            start,
+            end,
+            newline,
+            top,
+            height,
+            advance,
+            boundaries,
+        }
+    }
+}
+impl From<EditableLineWire> for EditableTextLineCheckpoint {
+    fn from(value: EditableLineWire) -> Self {
+        let EditableLineWire {
+            start,
+            end,
+            newline,
+            top,
+            height,
+            advance,
+            boundaries,
+        } = value;
+        Self {
+            start,
+            end,
+            newline,
+            top,
+            height,
+            advance,
+            boundaries,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditableLayoutWire {
+    lines: Vec<EditableLineWire>,
+}
+impl From<EditableTextLayoutCheckpoint> for EditableLayoutWire {
+    fn from(value: EditableTextLayoutCheckpoint) -> Self {
+        Self {
+            lines: value.lines.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+impl From<EditableLayoutWire> for EditableTextLayoutCheckpoint {
+    fn from(value: EditableLayoutWire) -> Self {
+        Self {
+            lines: value.lines.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RunWire {
     version: u32,
     atlas: AtlasWire,
@@ -128,6 +202,10 @@ struct RunWire {
     /// Mixed-size per-line metrics; omitted for uniform runs (legacy bytes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     lines: Vec<LineWire>,
+    /// Multiline editable row geometry; omitted for every other run so legacy
+    /// payloads stay byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    editable: Option<EditableLayoutWire>,
 }
 impl From<&TextRun> for RunWire {
     fn from(value: &TextRun) -> Self {
@@ -137,6 +215,7 @@ impl From<&TextRun> for RunWire {
             glyphs,
             advance,
             lines,
+            editable,
         } = value.checkpoint();
         Self {
             version,
@@ -144,6 +223,7 @@ impl From<&TextRun> for RunWire {
             glyphs: glyphs.into_iter().map(Into::into).collect(),
             advance,
             lines: lines.into_iter().map(Into::into).collect(),
+            editable: editable.map(Into::into),
         }
     }
 }
@@ -155,6 +235,7 @@ impl From<RunWire> for TextRunCheckpoint {
             glyphs,
             advance,
             lines,
+            editable,
         } = value;
         Self {
             version,
@@ -162,6 +243,7 @@ impl From<RunWire> for TextRunCheckpoint {
             glyphs: glyphs.into_iter().map(Into::into).collect(),
             advance,
             lines: lines.into_iter().map(Into::into).collect(),
+            editable: editable.map(Into::into),
         }
     }
 }
@@ -606,7 +688,12 @@ fn decode_inner_with_runs(
                     action: None,
                     text: Some(source.clone()),
                 };
-                if !descriptor.valid()
+                let line_type = if run.editable_layout().is_some() {
+                    voxy_gameplay::UiTextInputLineType::MultiLineNewline
+                } else {
+                    voxy_gameplay::UiTextInputLineType::SingleLine
+                };
+                if !descriptor.valid_for_text_input(line_type)
                     || !font_size.is_finite()
                     || !(1.0..=128.0).contains(&font_size)
                     || !fonts.contains_key(&AssetId(source.font.clone()))
@@ -659,6 +746,10 @@ fn decode_inner_with_runs(
 /// metadata existed: recovers rows from glyph baseline geometry with the
 /// default paragraph line height (the archive does not carry line spacing).
 fn archived_line_count(run: &TextRun, font_size: f32, text: &str) -> usize {
+    // Multiline editable runs carry exact row geometry (including blank rows).
+    if let Some(layout) = run.editable_layout() {
+        return layout.lines.len();
+    }
     // Mixed-size runs carry exact per-glyph line indexes.
     if !run.lines().is_empty() {
         if let Some(line) = run.glyphs().iter().map(|glyph| glyph.line).max() {
@@ -1494,6 +1585,103 @@ mod tests {
         let mut bad_wire: serde_json::Value =
             serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
         bad_wire["runs"][run_index]["glyphs"][0]["line"] = serde_json::json!(99u32);
+        let bad_bytes = publication
+            .to_checkpoint_bytes(
+                |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),
+                limits().imported,
+            )
+            .unwrap();
+        assert!(decode(&bad_bytes, &scene, resolve, limits()).is_err());
+    }
+
+    #[test]
+    fn multiline_editable_publication_roundtrips_row_geometry() {
+        let (temp, mut scene, nodes, _legacy) = fixture();
+        let owner = nodes[0];
+        let mut element = scene
+            .component::<voxy_gameplay::UiElement>(owner)
+            .unwrap()
+            .unwrap()
+            .clone();
+        element.size = [0.45, 1.0];
+        element.text.as_mut().unwrap().content = "ab\ncd".into();
+        scene.insert_component(owner, element).unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextInput {
+                    text: "ab\ncd".into(),
+                    max_bytes: 64,
+                    line_type: voxy_gameplay::UiTextInputLineType::MultiLineNewline,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let project = AuthoringProject::new(
+            &temp.0.join("source"),
+            &crate::InputRecipe::Manifest(AssetId("assets.json".into())),
+        )
+        .unwrap();
+        let publication = UiTextPreparation::prepare_import(&scene, &project, [512.; 2]).unwrap();
+        let original = publication
+            .value()
+            .runs
+            .iter()
+            .find(|label| label.owner == owner)
+            .unwrap();
+        let original_layout = original
+            .run
+            .editable_layout()
+            .expect("multiline editable layout")
+            .clone();
+        assert_eq!(original.line_count, original_layout.lines.len());
+        assert!(original_layout.lines.len() >= 2);
+        let bytes = encode(&publication, |node| identify(&nodes, node), limits()).unwrap();
+        let wire = payload(&bytes);
+        let run_index = wire
+            .runs
+            .iter()
+            .position(|run| run.editable.is_some())
+            .expect("multiline run keeps its editable row wire");
+        assert_eq!(
+            wire.runs[run_index].editable.as_ref().unwrap().lines.len(),
+            original_layout.lines.len()
+        );
+        // Every other run in the fixture is a legacy static label without the
+        // editable sidecar, so its wire stays byte-identical to before.
+        assert!(
+            wire.runs
+                .iter()
+                .enumerate()
+                .all(|(index, run)| index == run_index || run.editable.is_none())
+        );
+        let resolve = |id: &ObjectId| {
+            nodes
+                .iter()
+                .enumerate()
+                .find(|(i, _)| id.0 == format!("owner-{i}"))
+                .map(|(_, node)| *node)
+        };
+        let restored = decode(&bytes, &scene, resolve, limits()).unwrap();
+        let restored_label = restored
+            .value()
+            .runs
+            .iter()
+            .find(|label| label.owner == owner)
+            .unwrap();
+        assert_eq!(restored_label.run.editable_layout(), Some(&original_layout));
+        assert_eq!(restored_label.line_count, original.line_count);
+        assert_eq!(restored_label.visible_text, original.visible_text);
+        assert_eq!(restored_label.run.checkpoint(), original.run.checkpoint());
+        assert_eq!(
+            encode(&restored, |node| identify(&nodes, node), limits()).unwrap(),
+            bytes
+        );
+        // A tampered boundary x rejects on restore through checkpoint validation.
+        let mut bad_wire: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        bad_wire["runs"][run_index]["editable"]["lines"][0]["boundaries"][0][1] =
+            serde_json::json!(f32::NAN.to_bits());
         let bad_bytes = publication
             .to_checkpoint_bytes(
                 |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),

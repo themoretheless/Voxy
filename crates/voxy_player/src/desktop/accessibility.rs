@@ -41,6 +41,7 @@ struct TextInputLimits {
     max_bytes: usize,
     character_limit: Option<u32>,
     content_type: UiTextInputContentType,
+    line_type: voxy_gameplay::UiTextInputLineType,
 }
 
 impl TextInputLimits {
@@ -49,6 +50,7 @@ impl TextInputLimits {
             max_bytes: input.max_bytes,
             character_limit: input.character_limit,
             content_type: input.content_type,
+            line_type: input.line_type,
         }
     }
 }
@@ -102,7 +104,10 @@ impl Target {
         value: &str,
     ) -> Option<String> {
         let limits = self.input_limit?;
-        if value.chars().any(char::is_control) {
+        if value
+            .chars()
+            .any(|character| !limits.line_type.allows_text_char(character))
+        {
             return None;
         }
         let current = node.value().unwrap_or_default();
@@ -113,10 +118,13 @@ impl Target {
                 .and_then(|selection| self.selection_bytes(current, *selection))
                 .unwrap_or((current.len(), current.len()))
         };
-        let accepted =
-            limits
-                .content_type
-                .accept_insert(limits.character_limit, current, range, value);
+        let accepted = limits.content_type.accept_insert_for_line_type(
+            limits.line_type,
+            limits.character_limit,
+            current,
+            range,
+            value,
+        );
         let result_bytes = if limits.content_type == UiTextInputContentType::Password {
             accepted.len()
         } else {

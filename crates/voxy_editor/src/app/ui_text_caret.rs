@@ -90,6 +90,21 @@ pub(super) fn append(
                 selected: None,
             });
         };
+        if label.run.editable_layout().is_some() {
+            let Some(layout) = voxy_gameplay::TextCaretLayout::from_prepared(label) else {
+                continue;
+            };
+            let Some(rects) = layout.multiline_rects(cursor, selection, label.font_size) else {
+                continue;
+            };
+            for rect in rects.selection {
+                push(rect, [0.2, 0.45, 0.85, 0.35]);
+            }
+            if let Some(rect) = rects.caret {
+                push(rect, [0.95, 0.97, 1.0, 0.95]);
+            }
+            continue;
+        }
         if let Some((start, end)) = selection {
             let x0 = (base_x + caret_offset(label, start)).clamp(clip[0], right);
             let x1 = (base_x + caret_offset(label, end)).clamp(clip[0], right);
@@ -360,6 +375,109 @@ mod tests {
             caret[0] >= clip[0] && (caret[0] - expected).abs() < 0.01,
             "caret={caret:?} expected={expected} clip={clip:?} advance={}",
             label.run.advance()[0]
+        );
+    }
+
+    #[test]
+    fn multiline_caret_and_selection_rects_are_appended_per_row_and_drawable() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping multiline caret overlay test: no Unicode system font");
+            return;
+        };
+        let text = "ab\ncd";
+        let make_scene = || {
+            let mut scene = SceneGraph::new(1);
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiElement {
+                        origin: [0.0; 2],
+                        size: [0.8, 0.6],
+                        color: [0.0; 4],
+                        layer: 0,
+                        enabled: true,
+                        action: None,
+                        text: Some(UiText {
+                            font: "interface".into(),
+                            content: text.into(),
+                            size: 20.0,
+                            color: [1.0; 4],
+                        }),
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiTextInput {
+                        text: text.into(),
+                        max_bytes: 64,
+                        line_type: voxy_gameplay::UiTextInputLineType::MultiLineNewline,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let (scene, owner) = make_scene();
+        let mut snapshot = extract_scene_ui(&scene, [200.0, 100.0], 128).unwrap();
+        let runs = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((owner, 2))).unwrap();
+        let label = runs.iter().find(|label| label.owner == owner).unwrap();
+        assert!(label.run.editable_layout().is_some());
+        let base_len = snapshot.elements.len();
+        append(&mut snapshot, &runs, |id| {
+            (id == owner).then_some((2, Some((1, 4))))
+        });
+        let additions = &snapshot.elements[base_len..];
+        let caret_color = [0.95, 0.97, 1.0, 0.95];
+        let selection_color = [0.2, 0.45, 0.85, 0.35];
+        let carets = additions
+            .iter()
+            .filter(|element| element.descriptor.color == caret_color)
+            .collect::<Vec<_>>();
+        let selections = additions
+            .iter()
+            .filter(|element| element.descriptor.color == selection_color)
+            .collect::<Vec<_>>();
+        assert_eq!(carets.len(), 1, "one caret rectangle");
+        assert_eq!(selections.len(), 2, "selection spans two rows");
+        assert!(
+            selections[1].rect[1] > selections[0].rect[1],
+            "selection rows stack downwards: {:?}",
+            selections.iter().map(|s| s.rect).collect::<Vec<_>>()
+        );
+        assert!(
+            carets[0].rect[1] < selections[1].rect[1],
+            "the caret is on the first row"
+        );
+        assert!(carets[0].rect[0] >= label.origin[0] - 0.01);
+        // Synthetic caret/selection elements stay valid and drawable; the
+        // multiline field uses line-type-aware descriptor validation.
+        for element in &snapshot.elements {
+            let line_type = element
+                .text_input
+                .as_ref()
+                .map_or(voxy_gameplay::UiTextInputLineType::SingleLine, |input| {
+                    input.line_type
+                });
+            assert!(element.descriptor.valid_for_text_input(line_type));
+        }
+        crate::ui_draw::build(&snapshot, &runs).expect("multiline overlay mesh build");
+
+        // A caret on the second row is pushed below the first row.
+        let mut second = extract_scene_ui(&scene, [200.0, 100.0], 128).unwrap();
+        append(&mut second, &runs, |id| (id == owner).then_some((4, None)));
+        let caret = second
+            .elements
+            .iter()
+            .find(|element| element.descriptor.color == caret_color)
+            .expect("second-row caret");
+        assert!(
+            caret.rect[1] > carets[0].rect[1],
+            "second-row caret top {} vs first {}",
+            caret.rect[1],
+            carets[0].rect[1]
         );
     }
 }

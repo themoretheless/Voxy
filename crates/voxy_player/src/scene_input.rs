@@ -471,6 +471,7 @@ mod tests {
             clip: [0.0, 0.0, 100.0, 100.0],
             boundaries: vec![(0, 0.0), (1, 15.0), (2, 30.0), (3, 50.0), (4, 60.0)],
             text_len: 4,
+            lines: Vec::new(),
         };
         let mut ui = SceneUiRuntime::new(1);
         let viewport = [100.0; 2];

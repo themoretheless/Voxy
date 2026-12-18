@@ -283,8 +283,8 @@ pub use ui_runtime::video::{
     VideoTimeUpdateMode, validate_video_player_descriptors,
 };
 pub use ui_runtime::{
-    FocusDirection, SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, TextCaretLayout,
-    UiActionEvent, UiControlEvent,
+    FocusDirection, MultilineCaretRects, SceneUiCheckpoint, SceneUiRuntime,
+    SceneUiSnapshotCheckpoint, TextCaretLayout, TextCaretLine, UiActionEvent, UiControlEvent,
 };
 pub use ui_runtime::{TextCursorMove, UiTextEvent};
 pub use ui_scene::canvas_group::{MAX_UI_CANVAS_GROUPS, UI_CANVAS_GROUP_SCHEMA};
@@ -314,13 +314,13 @@ pub use ui_scene::{
     UiImageMode, UiImagePatch, UiRichText, UiRichTextDecoration, UiRichTextDecorationKind,
     UiRichTextSpan, UiRichTextStyle, UiRole, UiScroll, UiSpriteElement, UiSpriteImage,
     UiSpriteTransition, UiTabPage, UiText, UiTextAlign, UiTextAlignment, UiTextBestFit,
-    UiTextEffectPass, UiTextInput, UiTextInputContentType, UiTextOutline, UiTextOverflow,
-    UiTextScale, UiTextShadow, UiTextSpacing, UiTextVAlign, UiTooltip, UiTooltipView,
-    append_focus_ring, control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
-    parse_ui_rich_text, resolve_all_scene_ui_localized_font_keys,
-    resolve_all_scene_ui_localized_image_keys, rich_text_spans_valid, rich_text_tag_len,
-    rich_text_valid, ui_image_patches, ui_rich_text_italic_shift, ui_rich_text_thickness,
-    ui_rich_text_underline_offset,
+    UiTextEffectPass, UiTextInput, UiTextInputContentType, UiTextInputLineType, UiTextOutline,
+    UiTextOverflow, UiTextScale, UiTextShadow, UiTextSpacing, UiTextVAlign, UiTooltip,
+    UiTooltipView, append_focus_ring, control_overlay_rects, extract_scene_ui,
+    extract_scene_ui_with_localization, parse_ui_rich_text,
+    resolve_all_scene_ui_localized_font_keys, resolve_all_scene_ui_localized_image_keys,
+    rich_text_spans_valid, rich_text_tag_len, rich_text_valid, ui_image_patches,
+    ui_rich_text_italic_shift, ui_rich_text_thickness, ui_rich_text_underline_offset,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{

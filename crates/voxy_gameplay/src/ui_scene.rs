@@ -35,6 +35,16 @@ fn color_valid(color: [f32; 4]) -> bool {
 impl UiElement {
     #[must_use]
     pub fn valid(&self) -> bool {
+        self.valid_for_text_input(UiTextInputLineType::SingleLine)
+    }
+
+    /// Descriptor validation for an element that may own a multiline
+    /// `UiTextInput`: `text.content` may contain hard `\n` line breaks for
+    /// `multi_line_submit` / `multi_line_newline`, exactly like the input's
+    /// own text/placeholder, while every other control character still
+    /// rejects. `valid()` keeps the legacy single-line rule.
+    #[must_use]
+    pub fn valid_for_text_input(&self, line_type: UiTextInputLineType) -> bool {
         self.origin
             .iter()
             .all(|x| x.is_finite() && (-2.0..=2.0).contains(x))
@@ -51,7 +61,10 @@ impl UiElement {
                     && text.font.len() <= 1024
                     && !text.font.chars().any(char::is_control)
                     && text.content.len() <= 4096
-                    && !text.content.chars().any(char::is_control)
+                    && text
+                        .content
+                        .chars()
+                        .all(|character| line_type.allows_text_char(character))
                     && text.size.is_finite()
                     && (1.0..=128.0).contains(&text.size)
                     && color_valid(text.color)
@@ -113,7 +126,7 @@ pub use text_effects::{
 };
 pub use text_input::{
     DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, MAX_UI_TEXT_INPUT_CHARACTER_LIMIT,
-    UI_TEXT_INPUT_PASSWORD_MASK, UiTextInput, UiTextInputContentType,
+    UI_TEXT_INPUT_PASSWORD_MASK, UiTextInput, UiTextInputContentType, UiTextInputLineType,
 };
 pub(crate) use text_overflow::label_max_lines;
 pub use text_overflow::{
@@ -551,7 +564,10 @@ fn collect_ui_descriptors(
         if descriptors.elements.len() >= capacity {
             return Err("scene UI element capacity".into());
         }
-        if !authored.valid() {
+        let line_type = scene
+            .component::<UiTextInput>(owner)?
+            .map_or(UiTextInputLineType::SingleLine, |input| input.line_type);
+        if !authored.valid_for_text_input(line_type) {
             return Err("invalid scene UI descriptor".into());
         }
         let mut descriptor = authored.clone();
@@ -3465,6 +3481,7 @@ mod text_input_schema_tests {
             placeholder_color: [0.25, 0.5, 0.75, 1.0],
             content_type: UiTextInputContentType::Standard,
             character_limit: None,
+            line_type: crate::UiTextInputLineType::SingleLine,
         });
         let snapshot = extract_scene_ui(&scene, [100.0; 2], 1).unwrap();
         let element = snapshot

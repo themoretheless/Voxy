@@ -1883,6 +1883,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   truncate 1..=4096, undo/prune/checkpoint, host prechecks). MCP каталог 119
   схем; подробности —
   [unity-parity-round-39-2026-12-19.md](unity-parity-round-39-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 40: навигация —
+  `NavigationRuntime` auto-bake integration (`with_bake_settings`,
+  `from_scene_with_bake`, fingerprint/refresh/routes); UI — `UiTextInput.
+  line_type` multiline (shaping/caret/click/selection, Enter-семантика,
+  content filter). MCP каталог 119 схем; подробности —
+  [unity-parity-round-40-2026-12-19.md](unity-parity-round-40-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

@@ -179,9 +179,20 @@ fn route_text_key(
         return text_shortcut(ui, event.code, shift);
     }
     let consumed = match event.code {
-        // Single-line UiTextInput: Enter/Escape blur the field like native.
-        "Escape" | "Enter" | "NumpadEnter" => {
+        // Escape always blurs the field like native.
+        "Escape" => {
             ui.focus_text(None);
+            true
+        }
+        // MultiLineNewline inserts a newline through the normal edit path
+        // (content filter / character_limit / max_bytes); single-line and
+        // MultiLineSubmit keep the legacy submit/blur behavior.
+        "Enter" | "NumpadEnter" => {
+            if ui.focused_text_input_enter_inserts_newline() {
+                let _ = ui.insert_text("\n");
+            } else {
+                ui.focus_text(None);
+            }
             true
         }
         "Backspace" => {
@@ -363,7 +374,8 @@ mod tests {
     use super::*;
     use voxy_gameplay::{
         SceneUiSnapshot, UiControl, UiControlDirection, UiElement, UiText, UiTextAlign,
-        UiTextAlignment, UiTextInput, UiTextInputContentType, UiTextVAlign, extract_scene_ui,
+        UiTextAlignment, UiTextInput, UiTextInputContentType, UiTextInputLineType, UiTextVAlign,
+        extract_scene_ui,
     };
     use voxy_scene::{SceneGraph, Transform};
 
@@ -1749,6 +1761,261 @@ mod tests {
                 .unwrap()
                 .character_limit,
             Some(2)
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers Enter insertion, releases, per-line Home/End and arrow navigation"
+    )]
+    fn multiline_newline_enter_inserts_text_and_stays_focused() {
+        let (mut scene, _button, field, _checkbox) = form_scene();
+        scene
+            .component_mut::<UiTextInput>(field)
+            .unwrap()
+            .unwrap()
+            .line_type = UiTextInputLineType::MultiLineNewline;
+        let mut ui = SceneUiRuntime::new(16);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        let mut activation = 0;
+
+        let routed = press(
+            &mut ui,
+            &mut activation,
+            &mut scene,
+            key("Enter", "Enter", true),
+        );
+        assert!(routed.consumed);
+        assert!(routed.action.is_none());
+        assert_eq!(ui.text_focus(), Some(field));
+        assert_eq!(focused_text(&ui, field), "Pilot\n");
+        assert_eq!(ui.text_cursor(field), Some(6));
+        let routed = press(
+            &mut ui,
+            &mut activation,
+            &mut scene,
+            key("NumpadEnter", "Enter", true),
+        );
+        assert!(routed.consumed);
+        assert_eq!(focused_text(&ui, field), "Pilot\n\n");
+        // The key release stays text-owned, matching native/editor routing.
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("Enter", "Enter", false)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_focus(), Some(field));
+
+        // Type on the empty third line, then exercise per-hard-line Home/End
+        // and Shift selection in the web path.
+        assert!(press(&mut ui, &mut activation, &mut scene, key("KeyX", "x", true)).consumed);
+        assert_eq!(focused_text(&ui, field), "Pilot\n\nx");
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("Home", "Home", true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_cursor(field), Some(7));
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                with_modifiers("End", "End", MODIFIER_SHIFT, true),
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_selection(field), Some((7, 8)));
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("End", "End", true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_selection(field), None);
+        assert_eq!(ui.text_cursor(field), Some(8));
+        // ArrowLeft crosses the newline bytes one scalar at a time.
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("ArrowLeft", "ArrowLeft", true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_cursor(field), Some(7));
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("ArrowLeft", "ArrowLeft", true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_cursor(field), Some(6));
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("ArrowLeft", "ArrowLeft", true)
+            )
+            .consumed
+        );
+        assert_eq!(ui.text_cursor(field), Some(5));
+    }
+
+    #[test]
+    fn multiline_newline_enter_respects_limit_content_filter_and_read_only() {
+        // Character limit counts the inserted newline scalar.
+        let (mut scene, _button, field, _checkbox) = form_scene();
+        {
+            let input = scene.component_mut::<UiTextInput>(field).unwrap().unwrap();
+            input.line_type = UiTextInputLineType::MultiLineNewline;
+            input.character_limit = Some(6);
+        }
+        let mut ui = SceneUiRuntime::new(16);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        let mut activation = 0;
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("Enter", "Enter", true)
+            )
+            .consumed
+        );
+        assert_eq!(focused_text(&ui, field), "Pilot\n");
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("Enter", "Enter", true)
+            )
+            .consumed
+        );
+        assert_eq!(
+            focused_text(&ui, field),
+            "Pilot\n",
+            "limit blocks the second newline"
+        );
+        assert_eq!(ui.text_focus(), Some(field));
+
+        // Numeric multiline fields filter newline input as a silent no-op.
+        let (mut scene, _button, field, _checkbox) = form_scene();
+        {
+            let input = scene.component_mut::<UiTextInput>(field).unwrap().unwrap();
+            input.line_type = UiTextInputLineType::MultiLineNewline;
+            input.content_type = UiTextInputContentType::IntegerNumber;
+        }
+        let mut ui = SceneUiRuntime::new(16);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        let mut activation = 0;
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("Enter", "Enter", true)
+            )
+            .consumed
+        );
+        assert_eq!(focused_text(&ui, field), "Pilot");
+        assert_eq!(ui.text_focus(), Some(field));
+
+        // Read-only multiline fields stay focused but never edit.
+        let (mut scene, _button, field, _checkbox) = form_scene();
+        {
+            let input = scene.component_mut::<UiTextInput>(field).unwrap().unwrap();
+            input.line_type = UiTextInputLineType::MultiLineNewline;
+            input.read_only = true;
+        }
+        let mut ui = SceneUiRuntime::new(16);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        let mut activation = 0;
+        assert!(
+            press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key("Enter", "Enter", true)
+            )
+            .consumed
+        );
+        assert_eq!(focused_text(&ui, field), "Pilot");
+        assert_eq!(ui.text_focus(), Some(field));
+
+        // Pasting line breaks goes through the multiline runtime filter.
+        let (mut scene, _button, field, _checkbox) = form_scene();
+        scene
+            .component_mut::<UiTextInput>(field)
+            .unwrap()
+            .unwrap()
+            .line_type = UiTextInputLineType::MultiLineNewline;
+        let mut ui = SceneUiRuntime::new(16);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        assert!(route_paste(&mut ui, "p\nq"));
+        assert_eq!(focused_text(&ui, field), "Pilotp\nq");
+        assert!(route_ime_commit(&mut ui, "\nr"));
+        assert_eq!(focused_text(&ui, field), "Pilotp\nq\nr");
+    }
+
+    #[test]
+    fn multiline_submit_enter_keeps_the_legacy_blur_and_accepts_pasted_newlines() {
+        let (mut scene, _button, field, _checkbox) = form_scene();
+        scene
+            .component_mut::<UiTextInput>(field)
+            .unwrap()
+            .unwrap()
+            .line_type = UiTextInputLineType::MultiLineSubmit;
+        let mut ui = SceneUiRuntime::new(16);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        let mut activation = 0;
+        assert!(route_paste(&mut ui, "p\nq"));
+        assert_eq!(focused_text(&ui, field), "Pilotp\nq");
+        let routed = press(
+            &mut ui,
+            &mut activation,
+            &mut scene,
+            key("Enter", "Enter", true),
+        );
+        assert!(routed.consumed);
+        assert!(routed.action.is_none());
+        assert_eq!(
+            ui.text_focus(),
+            None,
+            "multi_line_submit Enter blurs like single line"
+        );
+        assert_eq!(focused_text(&ui, field), "Pilotp\nq");
+        // The release falls back to generic activation only if a control is
+        // focused; the button was never focused, so nothing activates.
+        let _ = press(
+            &mut ui,
+            &mut activation,
+            &mut scene,
+            key("Enter", "Enter", false),
         );
     }
 }

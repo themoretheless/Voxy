@@ -39,6 +39,10 @@ pub(crate) struct CaretGeometry {
 pub(crate) struct CaretLayout {
     owner: NodeId,
     geometry: CaretGeometry,
+    /// Multiline editable row layout when the field wraps; `None` keeps the
+    /// legacy single-line caret/selection path.
+    multiline: Option<voxy_gameplay::TextCaretLayout>,
+    font_size: f32,
 }
 
 impl CaretLayout {
@@ -72,6 +76,11 @@ impl CaretLayout {
                 carets,
                 positions,
             },
+            multiline: label
+                .run
+                .editable_layout()
+                .and_then(|_| voxy_gameplay::TextCaretLayout::from_prepared(label)),
+            font_size: label.font_size,
         }
     }
 
@@ -86,6 +95,17 @@ impl CaretLayout {
             return;
         }
         let selection = ui.text_input_display_selection(self.owner);
+        if let Some(layout) = &self.multiline
+            && let Some(geometry) = layout.multiline_rects(cursor, selection, self.font_size)
+        {
+            if let Some(caret) = geometry.caret {
+                rects.push((caret, [0.95, 0.97, 1.0, 0.95]));
+            }
+            for rect in geometry.selection {
+                rects.push((rect, [0.2, 0.45, 0.85, 0.35]));
+            }
+            return;
+        }
         append_caret_rects(&self.geometry, cursor, selection, rects);
     }
 }
@@ -515,6 +535,87 @@ mod tests {
         assert!(
             rects[0].0[3] > 20.0,
             "the authored 20 px descriptor size must not cap the chosen-size caret"
+        );
+    }
+
+    #[test]
+    fn multiline_caret_layout_draws_caret_and_selection_per_row() {
+        let Some(font) = test_font() else {
+            eprintln!("skipping browser multiline caret layout test: no axis.ttf fixture");
+            return;
+        };
+        let text = "ab\ncd";
+        let (mut scene, field) = text_scene(text);
+        scene
+            .component_mut::<UiTextInput>(field)
+            .unwrap()
+            .unwrap()
+            .line_type = voxy_gameplay::UiTextInputLineType::MultiLineNewline;
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        let snapshot = ui.snapshot_with_text().expect("UI snapshot");
+        let label = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((field, 5)))
+            .unwrap()
+            .into_iter()
+            .find(|label| label.owner == field)
+            .expect("prepared multiline field label");
+        assert!(label.run.editable_layout().is_some());
+        let layout = CaretLayout::new(&label);
+        assert!(layout.multiline.is_some());
+
+        // Caret at byte 2 before the newline is on row 0.
+        ui.set_text_selection(field, 2, 2);
+        let mut row0 = Vec::new();
+        layout.append(&mut row0, &ui);
+        assert_eq!(row0.len(), 1);
+        let row0_top = row0[0].0[1];
+
+        // Caret at byte 4 is on row 1 and is drawn lower.
+        ui.set_text_selection(field, 4, 4);
+        let mut row1 = Vec::new();
+        layout.append(&mut row1, &ui);
+        assert_eq!(row1.len(), 1);
+        assert!(
+            row1[0].0[1] > row0_top + 1.0,
+            "row 1 caret {} vs row 0 {row0_top}",
+            row1[0].0[1]
+        );
+
+        // Selecting across the newline draws one rectangle per row.
+        ui.set_text_selection(field, 1, 4);
+        let mut rects = Vec::new();
+        layout.append(&mut rects, &ui);
+        let selections = rects
+            .iter()
+            .filter(|(rect, _)| rect[2] > 2.0)
+            .collect::<Vec<_>>();
+        assert_eq!(selections.len(), 2, "selection spans two rows: {rects:?}");
+        assert!(selections[1].0[1] > selections[0].0[1]);
+
+        // The legacy single-line constructor still takes the old path.
+        let (single_scene, single_field) = text_scene("Pilot");
+        let mut single_ui = SceneUiRuntime::new(8);
+        single_ui.refresh(&single_scene, VIEWPORT).unwrap();
+        assert!(single_ui.focus_owner(single_field));
+        let single_snapshot = single_ui.snapshot_with_text().unwrap();
+        let single_label =
+            prepare_ui_text_at_cursor(&single_snapshot, |_| Some(&font), Some((single_field, 5)))
+                .unwrap()
+                .into_iter()
+                .find(|label| label.owner == single_field)
+                .unwrap();
+        let single_layout = CaretLayout::new(&single_label);
+        assert!(single_layout.multiline.is_none());
+        single_ui.set_text_selection(single_field, 0, 5);
+        let mut single_rects = Vec::new();
+        single_layout.append(&mut single_rects, &single_ui);
+        assert_eq!(
+            single_rects
+                .iter()
+                .filter(|(rect, _)| rect[2] > 2.0)
+                .count(),
+            1
         );
     }
 }

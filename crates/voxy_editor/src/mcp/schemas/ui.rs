@@ -10,8 +10,8 @@ use voxy_gameplay::{
     UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints,
     UiLocalizedText, UiLocalizedTooltip, UiRichText, UiRole, UiScroll, UiSpriteElement,
     UiSpriteImage, UiSpriteTransition, UiTabPage, UiTextAlignment, UiTextBestFit, UiTextInput,
-    UiTextInputContentType, UiTextOutline, UiTextOverflow, UiTextScale, UiTextShadow,
-    UiTextSpacing, UiTooltip, VideoAspectRatio, VideoPlayerElement,
+    UiTextInputContentType, UiTextInputLineType, UiTextOutline, UiTextOverflow, UiTextScale,
+    UiTextShadow, UiTextSpacing, UiTooltip, VideoAspectRatio, VideoPlayerElement,
 };
 
 #[expect(
@@ -270,7 +270,7 @@ fn widget_entries() -> Vec<SchemaEntry> {
         entry(
             "game.ui-text-input.v1",
             "ui",
-            "Single-line editable field. Attach to an element with text and a valid font. Optional placeholder (<= max_bytes, control-free, not localized) is painted in placeholder_color (default [0.6, 0.6, 0.6, 0.8]) while the runtime value is empty and the field is unfocused; read_only (default false) blocks inserts, deletes, paste, cut, undo/redo and accessibility value replacement while keeping focus, caret movement, selection and copy. content_type (default standard) selects Unity InputField content/character-validation parity: standard, password (display and accessibility mask each raw scalar as *, raw value preserved), integer_number (ASCII digits and optional single leading -), decimal_number (one . or , normalized to ., optional leading -), alphanumeric (Unicode letters/digits), name (letters/digits, space, - _ . '), email_address (ASCII local/domain characters with at most one @). Typing, IME, paste and value replacement accept the filtered subset; rejected-only edits are silent no-ops while deletion, undo and redo are unchanged. Optional character_limit (1..=4096 Unicode scalars; omitted means unlimited and 0 is rejected) caps the raw runtime value like Unity InputField.characterLimit: content-type filtering runs first, then accepted inserted text is truncated so the resulting value holds at most character_limit scalars (the placeholder is not counted); max_bytes remains a separate UTF-8 byte budget, both limits apply, and undo/redo snapshots over a tightened limit are dropped.",
+            "Editable field (single-line by default). Attach to an element with text and a valid font. Optional placeholder (<= max_bytes, control-free except multiline \\n, not localized) is painted in placeholder_color (default [0.6, 0.6, 0.6, 0.8]) while the runtime value is empty and the field is unfocused; read_only (default false) blocks inserts, deletes, paste, cut, undo/redo and accessibility value replacement while keeping focus, caret movement, selection and copy. content_type (default standard) selects Unity InputField content/character-validation parity: standard, password (display and accessibility mask each raw scalar as *, raw value preserved), integer_number (ASCII digits and optional single leading -), decimal_number (one . or , normalized to ., optional leading -), alphanumeric (Unicode letters/digits), name (letters/digits, space, - _ . '), email_address (ASCII local/domain characters with at most one @). Typing, IME, paste and value replacement accept the filtered subset; rejected-only edits are silent no-ops while deletion, undo and redo are unchanged. Optional character_limit (1..=4096 Unicode scalars; omitted means unlimited and 0 is rejected) caps the raw runtime value like Unity InputField.characterLimit: content-type filtering runs first, then accepted inserted text is truncated so the resulting value holds at most character_limit scalars (the placeholder is not counted); max_bytes remains a separate UTF-8 byte budget, both limits apply, and undo/redo snapshots over a tightened limit are dropped. line_type (default single_line; skipped in JSON) selects Unity InputField.lineType parity: single_line is the legacy field; multi_line_submit and multi_line_newline lay the field out as multiline with hard \\n rows and clip-width wrapping instead of a single-line scrolling window, allow \\n in authored text/placeholder/paste/accessibility replacement and count it as one scalar (only content_type standard accepts newline input; password and the filtered types reject it, and other control characters stay invalid). multi_line_submit keeps the legacy Enter submit/blur path (text focus is cleared), while multi_line_newline routes Enter through the text-insert path so content filtering, character_limit and max_bytes apply to the inserted newline. Multiline fields support per-line caret/click/selection layout and per-hard-line Home/End; they ignore UiTextOverflow like other editable fields.",
             &UiTextInput {
                 text: String::new(),
                 max_bytes: 256,
@@ -279,6 +279,7 @@ fn widget_entries() -> Vec<SchemaEntry> {
                 placeholder_color: [0.72, 0.76, 0.82, 0.65],
                 content_type: UiTextInputContentType::IntegerNumber,
                 character_limit: Some(8),
+                line_type: UiTextInputLineType::MultiLineNewline,
             },
         ),
         entry(

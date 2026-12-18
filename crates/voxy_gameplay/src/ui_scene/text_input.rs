@@ -15,6 +15,65 @@ pub const UI_TEXT_INPUT_PASSWORD_MASK: char = '*';
 /// sentinel can never be confused with the omitted/no-limit representation.
 pub const MAX_UI_TEXT_INPUT_CHARACTER_LIMIT: u32 = 4096;
 
+/// Unity `InputField.lineType` parity for [`UiTextInput`].
+///
+/// `SingleLine` is the legacy default: authored/runtime text rejects every
+/// control character (including `\n`) and Enter keeps the legacy submit/blur
+/// path. Both multiline variants accept hard `\n` line breaks in authored text,
+/// placeholders, paste and accessibility replacements (but no other control
+/// characters), wrap at the field's clip width and lay out each newline as a
+/// hard row. `MultiLineSubmit` keeps the same Enter behavior as `SingleLine`
+/// (text focus is cleared, matching the existing submit/blur path), while
+/// `MultiLineNewline` routes Enter through the normal text insertion path so
+/// content filtering, `character_limit` and `max_bytes` apply to the newline
+/// scalar. Content types other than `standard` still reject newline input for
+/// multiline fields (`password` masks one `*` per raw scalar, including `\n`).
+/// Enter never publishes a separate submit event: exactly like the legacy
+/// single-line path, `MultiLineSubmit` clears `SceneUiRuntime::text_focus()`
+/// (and leaves the value as authored/edited); `UiTextEvent` remains the
+/// edit-only event. `MultiLineNewline` returns the same edit event as any
+/// other accepted insertion.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiTextInputLineType {
+    /// Legacy single-line field (default; skipped in JSON).
+    #[default]
+    SingleLine,
+    /// Multiline layout; Enter keeps the legacy submit/blur path.
+    MultiLineSubmit,
+    /// Multiline layout; Enter inserts a `\n` through the text-edit path.
+    MultiLineNewline,
+}
+
+impl UiTextInputLineType {
+    /// Whether this is the legacy default `single_line` value (skipped in JSON).
+    #[must_use]
+    pub fn is_single_line(&self) -> bool {
+        *self == Self::SingleLine
+    }
+
+    /// Whether this line type lays out as multiline (explicit newlines and
+    /// wrapping at the field's clip width).
+    #[must_use]
+    pub fn is_multiline(self) -> bool {
+        self != Self::SingleLine
+    }
+
+    /// Whether `character` is a legal authored/runtime text scalar for this
+    /// line type: every non-control scalar plus `\n` for multiline fields.
+    #[must_use]
+    pub fn allows_text_char(self, character: char) -> bool {
+        !character.is_control() || (character == '\n' && self.is_multiline())
+    }
+
+    /// Whether Enter inserts a newline through the text-insert path rather
+    /// than clearing text focus (the legacy submit/blur behavior).
+    #[must_use]
+    pub fn enter_inserts_newline(self) -> bool {
+        self == Self::MultiLineNewline
+    }
+}
+
 fn default_ui_text_input_placeholder_color() -> [f32; 4] {
     DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR
 }
@@ -77,6 +136,15 @@ impl UiTextInputContentType {
         }
     }
 
+    /// Whether this content type accepts `\n` input when the field is
+    /// multiline. Only the unfiltered `standard` type does; `password` strips
+    /// newline input like every other filtered type (authored/restored text is
+    /// never rewritten).
+    #[must_use]
+    pub fn allows_newline(self) -> bool {
+        self == Self::Standard
+    }
+
     /// Filter a replacement of the UTF-8 byte `range` in `current` by `value`.
     ///
     /// `range` is the selection being replaced, or `(cursor, cursor)` for a
@@ -103,6 +171,31 @@ impl UiTextInputContentType {
         }
     }
 
+    /// [`Self::filter_insert`] for a field with the given line type.
+    ///
+    /// Multiline `standard` fields keep `\n` input; single-line fields keep
+    /// the exact legacy content-type filter (the runtime rejects control
+    /// characters before filtering). Multiline non-`standard` types reject
+    /// newline input before their own character-class filter runs, so a pasted
+    /// line break never survives as an accepted scalar.
+    #[must_use]
+    pub fn filter_insert_for_line_type(
+        self,
+        line_type: UiTextInputLineType,
+        current: &str,
+        range: (usize, usize),
+        value: &str,
+    ) -> String {
+        if line_type.is_multiline() && !self.allows_newline() && value.contains('\n') {
+            let stripped: String = value
+                .chars()
+                .filter(|character| *character != '\n')
+                .collect();
+            return self.filter_insert(current, range, &stripped);
+        }
+        self.filter_insert(current, range, value)
+    }
+
     /// Filter a replacement by this content type and then clamp the accepted
     /// text to `character_limit` raw Unicode scalars.
     ///
@@ -121,6 +214,33 @@ impl UiTextInputContentType {
         value: &str,
     ) -> String {
         let filtered = self.filter_insert(current, range, value);
+        self.clamp_accepted_insert(character_limit, current, range, filtered)
+    }
+
+    /// [`Self::accept_insert`] for a field with the given line type: the
+    /// line-type-aware filter runs first (newline input only for multiline
+    /// `standard`), then the optional character limit truncates the accepted
+    /// scalars.
+    #[must_use]
+    pub fn accept_insert_for_line_type(
+        self,
+        line_type: UiTextInputLineType,
+        character_limit: Option<u32>,
+        current: &str,
+        range: (usize, usize),
+        value: &str,
+    ) -> String {
+        let filtered = self.filter_insert_for_line_type(line_type, current, range, value);
+        self.clamp_accepted_insert(character_limit, current, range, filtered)
+    }
+
+    fn clamp_accepted_insert(
+        self,
+        character_limit: Option<u32>,
+        current: &str,
+        range: (usize, usize),
+        filtered: String,
+    ) -> String {
         let Some(limit) = character_limit else {
             return filtered;
         };
@@ -238,6 +358,15 @@ fn filter_email_insert(current: &str, range: (usize, usize), value: &str) -> Str
 /// separate UTF-8 byte budget. Deleting, undo/redo and authored text are
 /// never rewritten by a content filter; the placeholder is display-only and
 /// is not constrained by `character_limit`.
+/// `line_type` (default `single_line`, skipped in JSON) selects Unity
+/// `InputField.lineType` parity: single-line fields keep the legacy
+/// control-character rejection and horizontally scrolling window;
+/// `multi_line_submit`/`multi_line_newline` accept hard `\n` rows in text,
+/// placeholder, paste and accessibility replacement (standard content type
+/// only; other control characters stay invalid), wrap at the clip width and
+/// use per-row caret/click/selection geometry. Enter on a `multi_line_newline`
+/// field inserts a newline through the normal filtered/limited edit path,
+/// while `multi_line_submit` keeps the legacy submit/blur path.
 /// The legacy shape (`{"text": ..., "max_bytes": ...}`) serializes unchanged
 /// because new default fields are skipped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -258,6 +387,8 @@ pub struct UiTextInput {
     pub content_type: UiTextInputContentType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character_limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "UiTextInputLineType::is_single_line")]
+    pub line_type: UiTextInputLineType,
 }
 
 impl Default for UiTextInput {
@@ -270,6 +401,7 @@ impl Default for UiTextInput {
             placeholder_color: DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR,
             content_type: UiTextInputContentType::Standard,
             character_limit: None,
+            line_type: UiTextInputLineType::SingleLine,
         }
     }
 }
@@ -280,9 +412,15 @@ impl UiTextInput {
         self.max_bytes > 0
             && self.max_bytes <= 4096
             && self.text.len() <= self.max_bytes
-            && !self.text.chars().any(char::is_control)
+            && !self
+                .text
+                .chars()
+                .any(|character| !self.line_type.allows_text_char(character))
             && self.placeholder.as_ref().is_none_or(|placeholder| {
-                placeholder.len() <= self.max_bytes && !placeholder.chars().any(char::is_control)
+                placeholder.len() <= self.max_bytes
+                    && !placeholder
+                        .chars()
+                        .any(|character| !self.line_type.allows_text_char(character))
             })
             && self.character_limit.is_none_or(|limit| {
                 (1..=MAX_UI_TEXT_INPUT_CHARACTER_LIMIT).contains(&limit)
@@ -296,7 +434,8 @@ impl UiTextInput {
     /// [`UiTextInputContentType::filter_insert`].
     #[must_use]
     pub fn filter_insert(&self, current: &str, range: (usize, usize), value: &str) -> String {
-        self.content_type.filter_insert(current, range, value)
+        self.content_type
+            .filter_insert_for_line_type(self.line_type, current, range, value)
     }
 
     /// Accepted subset of `value` when replacing the UTF-8 byte `range` in
@@ -307,8 +446,13 @@ impl UiTextInput {
     /// selection untouched). See [`UiTextInputContentType::accept_insert`].
     #[must_use]
     pub fn accept_insert(&self, current: &str, range: (usize, usize), value: &str) -> String {
-        self.content_type
-            .accept_insert(self.character_limit, current, range, value)
+        self.content_type.accept_insert_for_line_type(
+            self.line_type,
+            self.character_limit,
+            current,
+            range,
+            value,
+        )
     }
 
     /// Whether `text` fits this descriptor's optional raw scalar limit.
@@ -323,6 +467,19 @@ impl UiTextInput {
     #[must_use]
     pub fn masks_text(&self) -> bool {
         self.content_type == UiTextInputContentType::Password
+    }
+
+    /// Whether this field lays out as multiline (see [`UiTextInputLineType`]).
+    #[must_use]
+    pub fn is_multiline(&self) -> bool {
+        self.line_type.is_multiline()
+    }
+
+    /// Whether Enter inserts a newline through the text-edit path rather than
+    /// taking the legacy submit/blur path.
+    #[must_use]
+    pub fn enter_inserts_newline(&self) -> bool {
+        self.line_type.enter_inserts_newline()
     }
 }
 
@@ -845,5 +1002,276 @@ mod tests {
         };
         assert_eq!(input.accept_insert("", (0, 0), "x-3y4z"), "-3");
         assert_eq!(input.filter_insert("", (0, 0), "x-3y4z"), "-34");
+    }
+
+    #[test]
+    fn line_type_serde_is_snake_case_legacy_exact_and_skips_only_default() {
+        for (name, expected) in [
+            ("single_line", UiTextInputLineType::SingleLine),
+            ("multi_line_submit", UiTextInputLineType::MultiLineSubmit),
+            ("multi_line_newline", UiTextInputLineType::MultiLineNewline),
+        ] {
+            let parsed: UiTextInputLineType = serde_json::from_str(&format!("\"{name}\"")).unwrap();
+            assert_eq!(parsed, expected, "{name}");
+            assert_eq!(
+                serde_json::to_string(&expected).unwrap(),
+                format!("\"{name}\"")
+            );
+        }
+        for invalid in [
+            "\"SingleLine\"",
+            "\"multiLineNewline\"",
+            "\"multi-line-newline\"",
+            "\"multiline_newline\"",
+            "\"multi_line\"",
+            "1",
+        ] {
+            assert!(
+                serde_json::from_str::<UiTextInputLineType>(invalid).is_err(),
+                "{invalid} must be rejected"
+            );
+        }
+        assert_eq!(
+            UiTextInputLineType::default(),
+            UiTextInputLineType::SingleLine
+        );
+        assert!(UiTextInputLineType::default().is_single_line());
+        assert!(!UiTextInputLineType::MultiLineSubmit.is_single_line());
+        assert!(UiTextInputLineType::MultiLineSubmit.is_multiline());
+        assert!(UiTextInputLineType::MultiLineNewline.is_multiline());
+        assert!(!UiTextInputLineType::SingleLine.is_multiline());
+        assert!(
+            !UiTextInputLineType::SingleLine.enter_inserts_newline()
+                && !UiTextInputLineType::MultiLineSubmit.enter_inserts_newline()
+                && UiTextInputLineType::MultiLineNewline.enter_inserts_newline()
+        );
+
+        let legacy: UiTextInput = serde_json::from_str(r#"{"text":"AB","max_bytes":64}"#).unwrap();
+        assert_eq!(legacy.line_type, UiTextInputLineType::SingleLine);
+        assert_eq!(
+            serde_json::to_string(&legacy).unwrap(),
+            r#"{"text":"AB","max_bytes":64}"#,
+            "omitted line_type keeps the legacy JSON byte-identical"
+        );
+        let explicit: UiTextInput =
+            serde_json::from_str(r#"{"text":"AB","max_bytes":64,"line_type":"single_line"}"#)
+                .unwrap();
+        assert_eq!(explicit, legacy);
+        assert_eq!(
+            serde_json::to_string(&explicit).unwrap(),
+            r#"{"text":"AB","max_bytes":64}"#,
+            "explicit single_line normalizes back to the legacy shape"
+        );
+        let multiline: UiTextInput = serde_json::from_str(
+            r#"{"text":"a\nb","max_bytes":64,"line_type":"multi_line_newline"}"#,
+        )
+        .unwrap();
+        assert_eq!(multiline.line_type, UiTextInputLineType::MultiLineNewline);
+        assert!(multiline.valid());
+        assert!(multiline.is_multiline());
+        assert!(multiline.enter_inserts_newline());
+        assert_eq!(
+            serde_json::to_value(&multiline).unwrap()["line_type"],
+            serde_json::json!("multi_line_newline")
+        );
+        let back: UiTextInput =
+            serde_json::from_value(serde_json::to_value(&multiline).unwrap()).unwrap();
+        assert_eq!(back, multiline);
+        let submit: UiTextInput = serde_json::from_str(
+            r#"{"text":"a\nb","max_bytes":64,"line_type":"multi_line_submit"}"#,
+        )
+        .unwrap();
+        assert!(submit.valid() && submit.is_multiline());
+        assert!(!submit.enter_inserts_newline());
+        assert!(
+            serde_json::from_str::<UiTextInput>(
+                r#"{"text":"","max_bytes":8,"line_type":"MultiLineNewline"}"#
+            )
+            .is_err(),
+            "unknown line_type variants must fail deserialization"
+        );
+        assert!(
+            serde_json::from_str::<UiTextInput>(
+                r#"{"text":"","max_bytes":8,"lineType":"multi_line_newline"}"#
+            )
+            .is_err(),
+            "unknown fields stay rejected"
+        );
+    }
+
+    #[test]
+    fn validation_allows_newline_only_for_multiline_text_and_placeholder() {
+        let mut input = UiTextInput {
+            text: "a\nb".into(),
+            max_bytes: 16,
+            ..Default::default()
+        };
+        assert!(!input.valid(), "single-line rejects newline as before");
+        for line_type in [
+            UiTextInputLineType::MultiLineSubmit,
+            UiTextInputLineType::MultiLineNewline,
+        ] {
+            input.line_type = line_type;
+            input.text = "a\nb".into();
+            input.max_bytes = 16;
+            assert!(input.valid(), "{line_type:?} accepts a newline in text");
+            input.max_bytes = 3;
+            assert!(input.valid(), "three bytes fit a three-byte max_bytes");
+            input.max_bytes = 2;
+            assert!(!input.valid(), "max_bytes still counts newline bytes");
+            input.max_bytes = 16;
+            for control in ['\r', '\t', '\0', '\u{1b}'] {
+                input.text = format!("a{control}b");
+                assert!(!input.valid(), "{control:?} stays rejected in text");
+                input.text = "ab".into();
+                input.placeholder = Some(format!("x{control}y"));
+                assert!(
+                    !input.valid(),
+                    "{control:?} stays rejected in the placeholder"
+                );
+                input.placeholder = None;
+            }
+            input.text = "ab".into();
+            input.placeholder = Some("one\ntwo".into());
+            assert!(input.valid(), "multiline placeholder accepts newline");
+            input.placeholder = Some("x".repeat(17));
+            assert!(!input.valid(), "placeholder max_bytes unchanged");
+            input.placeholder = None;
+        }
+        let single = UiTextInput {
+            placeholder: Some("a\nb".into()),
+            ..Default::default()
+        };
+        assert!(
+            !single.valid(),
+            "single-line placeholder still rejects newline"
+        );
+        let multiline = UiTextInput {
+            text: "\n\n".into(),
+            max_bytes: 16,
+            line_type: UiTextInputLineType::MultiLineNewline,
+            ..Default::default()
+        };
+        assert!(multiline.valid(), "empty rows are legal multiline text");
+    }
+
+    #[test]
+    fn newline_counts_as_one_scalar_for_limit_masks_and_max_bytes() {
+        let mut input = UiTextInput {
+            text: "a\nb".into(),
+            max_bytes: 16,
+            character_limit: Some(3),
+            line_type: UiTextInputLineType::MultiLineNewline,
+            ..Default::default()
+        };
+        assert!(input.valid(), "newline is one Unicode scalar");
+        assert!(input.within_character_limit("a\nb"));
+        assert!(!input.within_character_limit("a\nbc"));
+        for limit in [1, 2] {
+            input.character_limit = Some(limit);
+            assert!(!input.valid(), "limit {limit} is below the scalar count");
+        }
+        input.character_limit = Some(3);
+        assert_eq!(input.accept_insert("a", (1, 1), "\nbc"), "\nb");
+        assert_eq!(input.accept_insert("a", (1, 1), "\n"), "\n");
+        assert_eq!(input.accept_insert("a\nb", (3, 3), "c"), "");
+        assert_eq!(input.accept_insert("", (0, 0), "a\nb\nc"), "a\nb");
+        assert_eq!(
+            UiTextInputContentType::Password.display_text("a\nb"),
+            "***",
+            "password masks exactly one scalar per newline"
+        );
+        assert_eq!(
+            UiTextInputContentType::Standard.display_text("a\nb"),
+            "a\nb"
+        );
+        let password = UiTextInput {
+            text: "a\nb".into(),
+            max_bytes: 16,
+            content_type: UiTextInputContentType::Password,
+            line_type: UiTextInputLineType::MultiLineNewline,
+            ..Default::default()
+        };
+        assert!(password.valid(), "authored password text keeps its newline");
+        assert!(password.masks_text());
+        assert_eq!(password.text.chars().count(), 3);
+        // A newline occupies one UTF-8 byte and one character but every byte
+        // still counts against max_bytes.
+        let mut bytes = UiTextInput {
+            text: "a\nb".into(),
+            max_bytes: 3,
+            line_type: UiTextInputLineType::MultiLineNewline,
+            ..Default::default()
+        };
+        assert!(bytes.valid());
+        bytes.max_bytes = 2;
+        assert!(!bytes.valid());
+    }
+
+    #[test]
+    fn newline_input_is_accepted_for_multiline_standard_only_and_limit_clamps_it() {
+        for line_type in [
+            UiTextInputLineType::MultiLineSubmit,
+            UiTextInputLineType::MultiLineNewline,
+        ] {
+            let standard = UiTextInput {
+                line_type,
+                ..Default::default()
+            };
+            assert_eq!(standard.filter_insert("", (0, 0), "a\nb"), "a\nb");
+            assert_eq!(standard.accept_insert("", (0, 0), "a\nb"), "a\nb");
+        }
+        // Legacy single-line content filters are unchanged; the runtime
+        // rejects control characters before they run.
+        let single = UiTextInput::default();
+        assert_eq!(single.filter_insert("", (0, 0), "a\nb"), "a\nb");
+        assert_eq!(single.accept_insert("", (0, 0), "a\nb"), "a\nb");
+
+        let expected = [
+            (UiTextInputContentType::Password, "ab"),
+            (UiTextInputContentType::IntegerNumber, "12"),
+            (UiTextInputContentType::DecimalNumber, "12"),
+            (UiTextInputContentType::Alphanumeric, "ab"),
+            (UiTextInputContentType::Name, "ab"),
+            (UiTextInputContentType::EmailAddress, "a@b"),
+        ];
+        let values = [
+            (UiTextInputContentType::Password, "a\nb"),
+            (UiTextInputContentType::IntegerNumber, "1\n2"),
+            (UiTextInputContentType::DecimalNumber, "1\n2"),
+            (UiTextInputContentType::Alphanumeric, "a\nb"),
+            (UiTextInputContentType::Name, "a\nb"),
+            (UiTextInputContentType::EmailAddress, "a\n@b"),
+        ];
+        for ((kind, value), (_, expected)) in values.into_iter().zip(expected) {
+            let input = UiTextInput {
+                content_type: kind,
+                line_type: UiTextInputLineType::MultiLineNewline,
+                ..Default::default()
+            };
+            assert_eq!(input.filter_insert("", (0, 0), value), expected, "{kind:?}");
+            assert!(!input.filter_insert("", (0, 0), value).contains('\n'));
+        }
+
+        let limited = UiTextInput {
+            line_type: UiTextInputLineType::MultiLineNewline,
+            character_limit: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(limited.accept_insert("", (0, 0), "a\nbc"), "a\n");
+        assert_eq!(limited.accept_insert("", (0, 0), "\nabc"), "\na");
+        assert_eq!(limited.accept_insert("a", (1, 1), "\nbc"), "\n");
+        let limited_int = UiTextInput {
+            content_type: UiTextInputContentType::IntegerNumber,
+            line_type: UiTextInputLineType::MultiLineNewline,
+            character_limit: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(limited_int.accept_insert("", (0, 0), "a\n1b2"), "1");
+        assert_eq!(
+            limited_int.accept_insert("", (0, 0), "\n\n"),
+            "",
+            "no accepted scalar means the edit is a silent no-op"
+        );
     }
 }

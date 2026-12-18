@@ -364,7 +364,13 @@ pub(super) fn build(
     let mut draws = Vec::new();
     let mut glyphs = 0_usize;
     for element in &snapshot.elements {
-        if !element.descriptor.valid() {
+        let line_type = element
+            .text_input
+            .as_ref()
+            .map_or(voxy_gameplay::UiTextInputLineType::SingleLine, |input| {
+                input.line_type
+            });
+        if !element.descriptor.valid_for_text_input(line_type) {
             return Err("invalid UI draw descriptor".into());
         }
         let Some(clip) = element.clip else {

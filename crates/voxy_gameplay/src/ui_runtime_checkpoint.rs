@@ -316,12 +316,18 @@ impl SceneUiCheckpoint {
         let mut last_layer = None;
         let mut text_bytes = 0_usize;
         for saved in &self.elements {
+            let element_line_type = saved
+                .text_input
+                .as_ref()
+                .map_or(crate::UiTextInputLineType::SingleLine, |input| {
+                    input.line_type
+                });
             if saved.id == 0
                 || saved.id >= self.next
                 || !ids.insert(saved.id)
                 || saved.owner.0.is_empty()
                 || !owners.insert(saved.owner.clone())
-                || !saved.descriptor.valid()
+                || !saved.descriptor.valid_for_text_input(element_line_type)
                 || last_layer.is_some_and(|layer| layer > saved.descriptor.layer)
             {
                 return Err("invalid UI checkpoint element".into());

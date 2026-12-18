@@ -757,20 +757,32 @@ impl TextInput {
         }
     }
 
+    /// Moves the caret to the start of the current hard line: byte 0 for a
+    /// single-line value, or the byte after the previous `\n` for multiline
+    /// text. `select` extends the selection from the existing anchor.
     pub fn home(&mut self, select: bool) {
         if self.enabled {
-            self.cursor = 0;
+            let start = self.text[..self.cursor]
+                .rfind('\n')
+                .map_or(0, |newline| newline + 1);
+            self.cursor = start;
             if !select {
-                self.anchor = 0;
+                self.anchor = start;
             }
         }
     }
 
+    /// Moves the caret to the end of the current hard line: the next `\n`
+    /// (exclusive) or the end of the value. `select` extends the selection
+    /// from the existing anchor.
     pub fn end(&mut self, select: bool) {
         if self.enabled {
-            self.cursor = self.text.len();
+            let end = self.text[self.cursor..]
+                .find('\n')
+                .map_or(self.text.len(), |newline| self.cursor + newline);
+            self.cursor = end;
             if !select {
-                self.anchor = self.cursor;
+                self.anchor = end;
             }
         }
     }
@@ -999,5 +1011,73 @@ mod tests {
         assert!(text.set_text("猫😊").is_ok());
         text.set_character_limit(Some(1)).unwrap_err();
         assert_eq!(text.text(), "猫😊");
+    }
+
+    #[test]
+    fn text_input_home_end_move_within_the_current_hard_line() {
+        let mut input = TextInput::new(64);
+        input.set_text("ab\ncd\nef").unwrap();
+        assert_eq!(input.cursor(), 8);
+        input.home(false);
+        assert_eq!(input.cursor(), 6, "Home goes after the previous newline");
+        input.end(false);
+        assert_eq!(input.cursor(), 8, "End stops before the next newline");
+        input.home(false);
+        input.move_left(false); // before the newline at byte 5
+        assert_eq!(input.cursor(), 5);
+        input.home(false);
+        assert_eq!(input.cursor(), 3);
+        input.end(false);
+        assert_eq!(input.cursor(), 5, "End stays before the newline");
+        input.set_selection(3, 3);
+        input.end(true);
+        assert_eq!(input.selected_text(), Some("cd"));
+        input.home(true);
+        assert_eq!(input.cursor(), 3);
+        assert_eq!(input.selected_text(), None);
+        // Empty lines are addressed byte-exactly.
+        input.set_text("a\n\nb").unwrap();
+        input.set_selection(2, 2);
+        input.home(false);
+        assert_eq!(input.cursor(), 2);
+        input.end(false);
+        assert_eq!(input.cursor(), 2);
+        input.set_selection(3, 3);
+        input.home(false);
+        assert_eq!(input.cursor(), 3);
+        input.end(false);
+        assert_eq!(input.cursor(), 4);
+        // Trailing newline has an empty final line whose Home/End is its start.
+        input.set_text("ab\n").unwrap();
+        input.home(false);
+        assert_eq!(input.cursor(), 3);
+        input.end(false);
+        assert_eq!(input.cursor(), 3);
+        input.set_selection(1, 1);
+        input.end(false);
+        assert_eq!(input.cursor(), 2);
+        // Legacy single-line values are unchanged.
+        input.set_text("alpha beta gamma").unwrap();
+        input.home(false);
+        assert_eq!(input.cursor(), 0);
+        input.end(false);
+        assert_eq!(input.cursor(), input.text().len());
+        // Left/Right cross a newline as one character and keep selecting.
+        input.set_text("a\nb").unwrap();
+        input.set_selection(1, 1);
+        input.move_right(false);
+        assert_eq!(input.cursor(), 2);
+        input.move_right(false);
+        assert_eq!(input.cursor(), 3);
+        input.move_left(false);
+        assert_eq!(input.cursor(), 2);
+        input.move_left(false);
+        assert_eq!(input.cursor(), 1);
+        input.move_left(false);
+        assert_eq!(input.cursor(), 0);
+        input.set_selection(0, 0);
+        input.move_right(true);
+        input.move_right(true);
+        assert_eq!(input.selected_text(), Some("a\n"));
     }
 }

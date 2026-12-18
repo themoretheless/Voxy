@@ -108,6 +108,11 @@ pub(crate) fn rendered_line_count(
     line_height: f32,
     content: &str,
 ) -> usize {
+    // Multiline editable runs carry exact row geometry (including blank
+    // rows), which no glyph-geometry heuristic can recover.
+    if let Some(layout) = run.editable_layout() {
+        return layout.lines.len();
+    }
     // Mixed-size runs carry exact per-glyph line indexes: a glyph's recorded
     // line is its wrapped row, so no ink-geometry rounding is needed.
     if !run.lines().is_empty() {

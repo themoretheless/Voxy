@@ -1,6 +1,6 @@
 //! Per-owner field state, selection, focus and text overlays.
 use super::{GameplayError, NodeId, SceneUiRuntime, SceneUiSnapshot, TextCursorMove, UiTextEvent};
-use crate::UiTextInputContentType;
+use crate::{UiTextInputContentType, UiTextInputLineType};
 
 impl SceneUiRuntime {
     fn text_input_descriptor(&self, owner: NodeId) -> Option<&crate::UiTextInput> {
@@ -16,6 +16,29 @@ impl SceneUiRuntime {
     fn text_input_content_type(&self, owner: NodeId) -> UiTextInputContentType {
         self.text_input_descriptor(owner)
             .map_or(UiTextInputContentType::Standard, |input| input.content_type)
+    }
+
+    /// Line type of a tracked editable field (`None` for unknown owners).
+    #[must_use]
+    pub fn text_input_line_type(&self, owner: NodeId) -> Option<UiTextInputLineType> {
+        self.text_input_descriptor(owner)
+            .map(|input| input.line_type)
+    }
+
+    /// Line type of the focused field, or `None` when no text field owns focus.
+    #[must_use]
+    pub fn focused_text_input_line_type(&self) -> Option<UiTextInputLineType> {
+        self.text_input_line_type(self.text_focus?)
+    }
+
+    /// Whether Enter on the focused field inserts a newline through the normal
+    /// text-edit path (`multi_line_newline`). For `single_line` and
+    /// `multi_line_submit` Enter keeps the legacy submit/blur behavior and
+    /// this returns `false`.
+    #[must_use]
+    pub fn focused_text_input_enter_inserts_newline(&self) -> bool {
+        self.focused_text_input_line_type()
+            .is_some_and(UiTextInputLineType::enter_inserts_newline)
     }
 
     /// Display value without placeholder substitution: password content is
@@ -317,7 +340,11 @@ impl SceneUiRuntime {
         let Some(input) = self.text_inputs.get_mut(&owner) else {
             return Err("unknown UI text input".into());
         };
-        if !input.enabled() || value.chars().any(char::is_control) {
+        if !input.enabled()
+            || value
+                .chars()
+                .any(|character| !descriptor.line_type.allows_text_char(character))
+        {
             return Err("invalid UI text input".into());
         }
         let accepted = descriptor.accept_insert(input.text(), (0, input.text().len()), value);
@@ -375,7 +402,11 @@ impl SceneUiRuntime {
         let Some(input) = self.text_inputs.get_mut(&owner) else {
             return Ok(None);
         };
-        if !input.enabled() || value.chars().any(char::is_control) {
+        if !input.enabled()
+            || value
+                .chars()
+                .any(|character| !descriptor.line_type.allows_text_char(character))
+        {
             return Err("invalid UI text input".into());
         }
         let changed = if value.is_empty() {
@@ -966,8 +997,8 @@ mod content_type_tests {
     fn clicked_text_caret_maps_masked_display_boundaries_to_raw_bytes() {
         let (_scene, owner, mut ui) = runtime_for(UiTextInputContentType::Password, "a猫b", 32);
         // Fallback logical layout reads the masked display text.
-        assert_eq!(ui.clicked_text_caret(owner, 0.0), Some(0));
-        assert_eq!(ui.clicked_text_caret(owner, 200.0), Some(5));
+        assert_eq!(ui.clicked_text_caret(owner, [0.0, 10.0]), Some(0));
+        assert_eq!(ui.clicked_text_caret(owner, [200.0, 10.0]), Some(5));
         // Published glyph boundaries are display byte offsets and map back.
         ui.set_text_caret_layout(
             owner,
@@ -977,11 +1008,12 @@ mod content_type_tests {
                 clip: [0.0, 0.0, 200.0, 100.0],
                 boundaries: vec![(0, 0.0), (1, 10.0), (2, 20.0), (3, 30.0)],
                 text_len: 3,
+                lines: Vec::new(),
             },
         );
-        assert_eq!(ui.clicked_text_caret(owner, 9.0), Some(1));
-        assert_eq!(ui.clicked_text_caret(owner, 19.0), Some(4));
-        assert_eq!(ui.clicked_text_caret(owner, 30.0), Some(5));
+        assert_eq!(ui.clicked_text_caret(owner, [9.0, 10.0]), Some(1));
+        assert_eq!(ui.clicked_text_caret(owner, [19.0, 10.0]), Some(4));
+        assert_eq!(ui.clicked_text_caret(owner, [30.0, 10.0]), Some(5));
 
         // Standard fields keep the legacy raw byte mapping.
         let (_s, standard, mut standard_ui) =
@@ -994,10 +1026,17 @@ mod content_type_tests {
                 clip: [0.0, 0.0, 200.0, 100.0],
                 boundaries: vec![(0, 0.0), (1, 10.0), (4, 20.0), (5, 30.0)],
                 text_len: 5,
+                lines: Vec::new(),
             },
         );
-        assert_eq!(standard_ui.clicked_text_caret(standard, 19.0), Some(4));
-        assert_eq!(standard_ui.clicked_text_caret(standard, 30.0), Some(5));
+        assert_eq!(
+            standard_ui.clicked_text_caret(standard, [19.0, 10.0]),
+            Some(4)
+        );
+        assert_eq!(
+            standard_ui.clicked_text_caret(standard, [30.0, 10.0]),
+            Some(5)
+        );
     }
 
     #[test]
@@ -1678,5 +1717,470 @@ mod character_limit_tests {
         let (scene, _) =
             limited_scene(UiTextInputContentType::Standard, "猫😊", 16, Some(2), false);
         assert!(extract_scene_ui(&scene, VIEWPORT, 1).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod multiline_edit_tests {
+    use super::*;
+    use crate::ui_scene::tests::element;
+    use crate::{
+        SceneUiCheckpoint, UiText, UiTextInput, UiTextInputContentType, UiTextInputLineType,
+    };
+    use voxy_scene::{ObjectId, SceneGraph, Transform};
+
+    const VIEWPORT: [f32; 2] = [200.0, 100.0];
+
+    fn multiline_scene(
+        kind: UiTextInputContentType,
+        line_type: UiTextInputLineType,
+        text: &str,
+        max_bytes: usize,
+        character_limit: Option<u32>,
+        read_only: bool,
+    ) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut ui = element(None);
+        ui.origin = [0.0, 0.0];
+        ui.size = [1.0, 1.0];
+        ui.text = Some(UiText {
+            font: "interface".into(),
+            content: text.into(),
+            size: 20.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, ui).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes,
+                    character_limit,
+                    content_type: kind,
+                    line_type,
+                    read_only,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    fn multiline_runtime(
+        kind: UiTextInputContentType,
+        line_type: UiTextInputLineType,
+        text: &str,
+        max_bytes: usize,
+        character_limit: Option<u32>,
+    ) -> (SceneGraph, NodeId, SceneUiRuntime) {
+        let (scene, owner) =
+            multiline_scene(kind, line_type, text, max_bytes, character_limit, false);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        (scene, owner, ui)
+    }
+
+    #[test]
+    fn enter_newline_accessors_and_insertion_for_each_line_type() {
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "ab",
+            64,
+            None,
+        );
+        assert_eq!(
+            ui.text_input_line_type(owner),
+            Some(UiTextInputLineType::MultiLineNewline)
+        );
+        assert_eq!(
+            ui.focused_text_input_line_type(),
+            Some(UiTextInputLineType::MultiLineNewline)
+        );
+        assert!(ui.focused_text_input_enter_inserts_newline());
+        let event = ui.insert_text("\n").unwrap().unwrap();
+        assert_eq!(event.owner, owner);
+        assert_eq!(event.text, "ab\n");
+        assert_eq!(event.cursor, 3);
+        assert_eq!(event.selection, None);
+        assert_eq!(ui.text_value(owner), Some("ab\n"));
+        let event = ui.insert_text("cd").unwrap().unwrap();
+        assert_eq!(event.text, "ab\ncd");
+        assert_eq!(event.cursor, 5);
+
+        let (_scene, _owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineSubmit,
+            "ab",
+            64,
+            None,
+        );
+        assert_eq!(
+            ui.focused_text_input_line_type(),
+            Some(UiTextInputLineType::MultiLineSubmit)
+        );
+        assert!(!ui.focused_text_input_enter_inserts_newline());
+        // Paste still accepts a line break in a multi_line_submit field; only
+        // the Enter key keeps the submit/blur semantics.
+        let event = ui.paste_text("x\ny").unwrap().unwrap();
+        assert_eq!(event.text, "abx\ny");
+        assert_eq!(event.cursor, 5);
+
+        // Single-line text still rejects newline insertion exactly as before.
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::SingleLine,
+            "ab",
+            64,
+            None,
+        );
+        assert_eq!(
+            ui.text_input_line_type(owner),
+            Some(UiTextInputLineType::SingleLine)
+        );
+        assert!(!ui.focused_text_input_enter_inserts_newline());
+        assert!(ui.insert_text("\n").is_err());
+        assert_eq!(ui.text_value(owner), Some("ab"));
+    }
+
+    #[test]
+    fn multiline_enter_newline_is_filtered_clamped_and_byte_budgeted() {
+        // Filtered content type rejects the newline as a silent no-op.
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::IntegerNumber,
+            UiTextInputLineType::MultiLineNewline,
+            "12",
+            64,
+            None,
+        );
+        assert!(ui.insert_text("\n").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("12"));
+
+        // Password multiline strips newline input (authored text is untouched).
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Password,
+            UiTextInputLineType::MultiLineNewline,
+            "ab",
+            64,
+            None,
+        );
+        assert!(ui.insert_text("\n").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("ab"));
+        let event = ui.insert_text("x").unwrap().unwrap();
+        assert_eq!(event.text, "abx");
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("***"));
+
+        // Character limit counts the newline scalar.
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "ab",
+            64,
+            Some(2),
+        );
+        assert!(ui.insert_text("\n").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("ab"));
+        let (_scene, _owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "a",
+            64,
+            Some(2),
+        );
+        let event = ui.insert_text("\n").unwrap().unwrap();
+        assert_eq!(event.text, "a\n");
+        assert_eq!(event.cursor, 2);
+
+        // max_bytes stays the raw UTF-8 byte budget.
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "ab",
+            2,
+            None,
+        );
+        assert!(ui.insert_text("\n").is_err());
+        assert_eq!(ui.text_value(owner), Some("ab"));
+
+        // Read-only multiline fields consume Enter without editing.
+        let (_scene, owner, mut ui) = {
+            let (scene, owner) = multiline_scene(
+                UiTextInputContentType::Standard,
+                UiTextInputLineType::MultiLineNewline,
+                "ab",
+                64,
+                None,
+                true,
+            );
+            let mut ui = SceneUiRuntime::new(1);
+            ui.refresh(&scene, VIEWPORT).unwrap();
+            ui.focus_text(Some(owner));
+            (scene, owner, ui)
+        };
+        assert!(ui.insert_text("\n").unwrap().is_none());
+        assert_eq!(ui.text_value(owner), Some("ab"));
+
+        // A pasted multiline value is filtered and truncated in one go.
+        let (_scene, _owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Alphanumeric,
+            UiTextInputLineType::MultiLineNewline,
+            "",
+            64,
+            Some(3),
+        );
+        let event = ui.paste_text("a\nb\nc\nd").unwrap().unwrap();
+        assert_eq!(event.text, "abc");
+        let (_scene, _owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "",
+            64,
+            Some(4),
+        );
+        let event = ui.paste_text("ab\ncd").unwrap().unwrap();
+        assert_eq!(event.text, "ab\nc");
+        assert_eq!(event.cursor, 4);
+    }
+
+    #[test]
+    fn home_end_move_per_hard_line_and_left_right_cross_newlines() {
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "ab\ncd\nef",
+            64,
+            None,
+        );
+        assert_eq!(ui.text_cursor(owner), Some(8));
+        ui.move_text_cursor(TextCursorMove::Home, false);
+        assert_eq!(ui.text_cursor(owner), Some(6));
+        ui.move_text_cursor(TextCursorMove::End, false);
+        assert_eq!(ui.text_cursor(owner), Some(8));
+        ui.move_text_cursor(TextCursorMove::Home, false);
+        ui.move_text_cursor(TextCursorMove::Left, false);
+        assert_eq!(ui.text_cursor(owner), Some(5));
+        ui.move_text_cursor(TextCursorMove::Home, false);
+        assert_eq!(ui.text_cursor(owner), Some(3));
+        ui.move_text_cursor(TextCursorMove::End, false);
+        assert_eq!(ui.text_cursor(owner), Some(5));
+        // Shift+Home/End select within the hard line.
+        assert!(ui.set_text_selection(owner, 3, 3));
+        ui.move_text_cursor(TextCursorMove::End, true);
+        assert_eq!(ui.text_selection(owner), Some((3, 5)));
+        assert_eq!(ui.copy_text().as_deref(), Some("cd"));
+        ui.move_text_cursor(TextCursorMove::Home, true);
+        assert_eq!(ui.text_selection(owner), None);
+
+        // Left/Right cross newline scalars one character at a time; shift
+        // selection can cover only the newline byte.
+        assert!(ui.set_text_selection(owner, 2, 2));
+        ui.move_text_cursor(TextCursorMove::Right, true);
+        assert_eq!(ui.text_selection(owner), Some((2, 3)));
+        assert_eq!(ui.copy_text().as_deref(), Some("\n"));
+        ui.move_text_cursor(TextCursorMove::Right, true);
+        assert_eq!(ui.text_selection(owner), Some((2, 4)));
+        ui.move_text_cursor(TextCursorMove::Left, false);
+        assert_eq!(ui.text_cursor(owner), Some(2));
+        ui.move_text_cursor(TextCursorMove::Right, false);
+        assert_eq!(ui.text_cursor(owner), Some(3));
+    }
+
+    #[test]
+    fn multiline_replace_text_and_cut_paste_keep_newlines_where_allowed() {
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "ab",
+            64,
+            None,
+        );
+        let event = ui.replace_text(owner, "x\ny\n").unwrap().unwrap();
+        assert_eq!(event.text, "x\ny\n");
+        assert_eq!(event.cursor, 4);
+        assert_eq!(ui.text_value(owner), Some("x\ny\n"));
+
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "a\nb",
+            64,
+            None,
+        );
+        assert!(ui.set_text_selection(owner, 1, 3));
+        let (cut, event) = ui.cut_text().unwrap().unwrap();
+        assert_eq!(cut, "\nb");
+        assert_eq!(event.text, "a");
+        let event = ui.paste_text("X\nY").unwrap().unwrap();
+        assert_eq!(event.text, "aX\nY");
+        assert_eq!(ui.copy_text(), None);
+
+        // Single-line accessibility replacement still rejects newline text.
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::SingleLine,
+            "ab",
+            64,
+            None,
+        );
+        assert!(ui.replace_text(owner, "x\ny").is_err());
+        assert_eq!(ui.text_value(owner), Some("ab"));
+
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Password,
+            UiTextInputLineType::MultiLineNewline,
+            "ab",
+            64,
+            None,
+        );
+        let event = ui.replace_text(owner, "a\nb").unwrap().unwrap();
+        assert_eq!(event.text, "ab");
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("**"));
+
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::IntegerNumber,
+            UiTextInputLineType::MultiLineNewline,
+            "12",
+            64,
+            None,
+        );
+        let event = ui.replace_text(owner, "1\n2").unwrap().unwrap();
+        assert_eq!(event.text, "12");
+    }
+
+    #[test]
+    fn multiline_undo_redo_and_snapshots_roundtrip_newlines() {
+        let (_scene, owner, mut ui) = multiline_runtime(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "ab",
+            64,
+            None,
+        );
+        ui.insert_text("\n").unwrap();
+        ui.insert_text("cd").unwrap();
+        assert_eq!(ui.text_value(owner), Some("ab\ncd"));
+        assert_eq!(ui.undo_text().unwrap().text, "ab\n");
+        assert_eq!(ui.undo_text().unwrap().text, "ab");
+        assert_eq!(ui.redo_text().unwrap().text, "ab\n");
+        assert_eq!(ui.redo_text().unwrap().text, "ab\ncd");
+        assert!(ui.backspace_text().is_some());
+        assert_eq!(ui.text_value(owner), Some("ab\nc"));
+        ui.move_text_cursor(TextCursorMove::Home, false);
+        assert_eq!(ui.text_cursor(owner), Some(3));
+        assert!(ui.delete_text().is_some());
+        assert_eq!(ui.text_value(owner), Some("ab\n"));
+
+        let snapshot = ui.snapshot_with_text().unwrap();
+        let label = snapshot.elements[0].descriptor.text.as_ref().unwrap();
+        assert_eq!(label.content, "ab\n");
+        assert_eq!(
+            snapshot.elements[0].text_input.as_ref().unwrap().text,
+            "ab\n"
+        );
+        let overlay = ui.text_overlay_snapshot().unwrap();
+        assert_eq!(
+            overlay.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "ab\n"
+        );
+
+        let (scene, owner, ui) = multiline_runtime(
+            UiTextInputContentType::Password,
+            UiTextInputLineType::MultiLineNewline,
+            "a\nb",
+            64,
+            None,
+        );
+        assert_eq!(ui.text_value(owner), Some("a\nb"));
+        assert_eq!(ui.text_input_display(owner).as_deref(), Some("***"));
+        assert_eq!(ui.text_input_display_cursor(owner), Some(3));
+        assert_eq!(ui.text_input_raw_cursor(owner, 3), Some(3));
+        assert_eq!(
+            ui.snapshot_with_text().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "***"
+        );
+        let _ = (scene, owner);
+    }
+
+    #[test]
+    fn checkpoint_roundtrip_preserves_line_type_and_newline_text() {
+        let (scene, owner) = multiline_scene(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::MultiLineNewline,
+            "a\nb",
+            32,
+            Some(8),
+            false,
+        );
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        ui.focus_text(Some(owner));
+        ui.insert_text("c").unwrap();
+        assert_eq!(ui.text_value(owner), Some("a\nbc"));
+        let id = ObjectId("multiline".into());
+        let saved = ui.checkpoint(|_| Some(id.clone()), 100_000).unwrap();
+        let json = saved.to_json(100_000).unwrap();
+        assert!(
+            json.contains(r#""line_type":"multi_line_newline""#),
+            "{json}"
+        );
+        let loaded = SceneUiCheckpoint::from_json(&json, 100_000).unwrap();
+        let mut restored = loaded.prepare(&scene, |_| Some(owner), 1, 100_000).unwrap();
+        assert_eq!(
+            restored.text_input_line_type(owner),
+            Some(UiTextInputLineType::MultiLineNewline)
+        );
+        assert_eq!(restored.text_value(owner), Some("a\nbc"));
+        assert_eq!(restored.text_cursor(owner), Some(4));
+        restored.focus_text(Some(owner));
+        assert!(restored.focused_text_input_enter_inserts_newline());
+        let event = restored.insert_text("\n").unwrap().unwrap();
+        assert_eq!(event.text, "a\nbc\n");
+        assert_eq!(
+            restored.snapshot().unwrap().elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .line_type,
+            UiTextInputLineType::MultiLineNewline
+        );
+
+        // Legacy checkpoints omit the single_line default and stay byte-exact.
+        let (legacy_scene, legacy_owner) = multiline_scene(
+            UiTextInputContentType::Standard,
+            UiTextInputLineType::SingleLine,
+            "legacy",
+            32,
+            None,
+            false,
+        );
+        let mut legacy = SceneUiRuntime::new(1);
+        legacy.refresh(&legacy_scene, VIEWPORT).unwrap();
+        let legacy_json = legacy
+            .checkpoint(|_| Some(ObjectId("legacy".into())), 100_000)
+            .unwrap()
+            .to_json(100_000)
+            .unwrap();
+        assert!(!legacy_json.contains("line_type"), "{legacy_json}");
+        let parsed: serde_json::Value = serde_json::from_str(&legacy_json).unwrap();
+        assert_eq!(parsed["elements"][0]["text_input"].get("line_type"), None);
+        let _ = legacy_owner;
+
+        // Unknown line_type names reject at JSON decode time.
+        let mut tampered: serde_json::Value = serde_json::from_str(&json).unwrap();
+        tampered["elements"][0]["text_input"]["line_type"] = serde_json::json!("MultiLineNewline");
+        assert!(SceneUiCheckpoint::from_json(&tampered.to_string(), 100_000).is_err());
     }
 }

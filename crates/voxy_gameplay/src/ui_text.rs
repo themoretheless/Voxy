@@ -1,7 +1,9 @@
 //! Unicode run preparation reuses the existing shaper/rasterizer and input owner.
 mod tooltip;
 use crate::GameplayError;
-use crate::{SceneUiSnapshot, UI_TEXT_ELLIPSIS, UiText, UiTextAlign, UiTextOverflow};
+use crate::{
+    SceneUiSnapshot, UI_TEXT_ELLIPSIS, UiText, UiTextAlign, UiTextInputLineType, UiTextOverflow,
+};
 use std::{collections::BTreeMap, sync::Arc};
 use voxy_assets::{AssetId, ImportInputs};
 use voxy_scene::NodeId;
@@ -141,7 +143,11 @@ fn validate_text_source(snapshot: &SceneUiSnapshot) -> Result<(), GameplayError>
     }
     let mut text_bytes = 0_usize;
     for element in &snapshot.elements {
-        if !element.descriptor.valid()
+        let line_type = element
+            .text_input
+            .as_ref()
+            .map_or(UiTextInputLineType::SingleLine, |input| input.line_type);
+        if !element.descriptor.valid_for_text_input(line_type)
             || !crate::rich_text_valid(element)
             || element.text_spacing.is_some_and(|spacing| !spacing.valid())
             || element
@@ -216,6 +222,10 @@ fn prepare<'a>(
     for (order, element, text, clip) in labels.into_iter().chain(fields) {
         let primary = font(&text.font).ok_or_else(|| format!("missing UI font {}", text.font))?;
         let editable = element.text_input.is_some() && !element.text_input_placeholder_active;
+        let multiline = element
+            .text_input
+            .as_ref()
+            .is_some_and(|input| input.line_type != UiTextInputLineType::SingleLine);
         let caret = editable.then(|| {
             cursor
                 .filter(|(id, _)| *id == element.owner)
@@ -229,8 +239,9 @@ fn prepare<'a>(
             1024
         };
         let spacing = text_spacing(element.text_spacing);
-        // Editable single-line scrolling fields keep their window; overflow
-        // applies to static labels and display-only placeholders.
+        // Editable fields keep their legacy scrolling window (single line) or
+        // wrapped rows (multiline); UiTextOverflow applies only to static
+        // labels and display-only placeholders.
         let overflow = crate::ui_scene::label_max_lines(element).and(element.text_overflow);
         let max_width = clip[2].max(1.0);
         let cache_key = |size: f32, sizes: Option<&[f32]>| {
@@ -240,6 +251,7 @@ fn prepare<'a>(
                 size.to_bits(),
                 max_width.to_bits(),
                 caret,
+                multiline,
                 max_glyphs,
                 element.text_spacing.map(|spacing| {
                     (
@@ -287,6 +299,7 @@ fn prepare<'a>(
                 spacing,
                 overflow,
                 sizes.as_deref(),
+                multiline,
             )?);
             if element.text_best_fit.is_none()
                 || index + 1 == candidates.len()
@@ -416,6 +429,7 @@ fn shape_prepared_run(
     spacing: TextSpacing,
     overflow: Option<UiTextOverflow>,
     sizes: Option<&[f32]>,
+    multiline: bool,
 ) -> Result<ShapedUiRun, GameplayError> {
     let options = ui_run_options(size, max_glyphs);
     let line_height = spacing.line_height(size);
@@ -428,6 +442,28 @@ fn shape_prepared_run(
         );
     }
     if let Some(cursor) = caret {
+        if multiline {
+            let run = primary
+                .prepare_editable_multiline_with_spacing(
+                    voxy_text::EditableParagraph {
+                        text: &text.content,
+                        cursor,
+                        width: max_width,
+                    },
+                    [0., size],
+                    options,
+                    fallbacks,
+                    spacing,
+                )
+                .map_err(|error| format!("UI field: {error}"))?;
+            let line_count = run.editable_layout().map_or(1, |layout| layout.lines.len());
+            return Ok(ShapedUiRun {
+                run: Arc::new(run),
+                line_count,
+                truncated: false,
+                visible_text: text.content.clone(),
+            });
+        }
         let run = primary
             .prepare_editable_with_spacing(
                 voxy_text::EditableLine {
@@ -3095,5 +3131,431 @@ mod tests {
             "ellipsis underline thickness {} must match the 30 px span",
             underline.rect[3]
         );
+    }
+}
+
+#[cfg(test)]
+mod multiline_ui_text_tests {
+    use super::*;
+    use crate::{
+        SceneUiRuntime, TextCaretLayout, UiElement, UiTextInput, UiTextInputLineType,
+        UiTextOverflow, extract_scene_ui,
+    };
+    use voxy_scene::{SceneGraph, Transform};
+
+    fn unicode_font() -> Option<TextFont> {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())?;
+        TextFont::parse(
+            &bytes,
+            FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .ok()
+    }
+
+    fn multiline_scene(
+        content: &str,
+        width: f32,
+        line_type: UiTextInputLineType,
+        overflow: Option<UiTextOverflow>,
+    ) -> (SceneGraph, voxy_scene::NodeId) {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [width / 200.0, 1.0],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: content.into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: content.into(),
+                    max_bytes: 256,
+                    line_type,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        if let Some(overflow) = overflow {
+            scene.insert_component(owner, overflow).unwrap();
+        }
+        (scene, owner)
+    }
+
+    #[test]
+    fn multiline_field_prepares_wrapped_rows_and_per_row_caret_layout() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping multiline field prepare test: no Unicode system font");
+            return;
+        };
+        let text = "one two three\nfour five six seven";
+        let (scene, owner) =
+            multiline_scene(text, 90.0, UiTextInputLineType::MultiLineNewline, None);
+        let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+        let runs = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((owner, 5))).unwrap();
+        let label = runs.iter().find(|label| label.owner == owner).unwrap();
+        let layout = label
+            .run
+            .editable_layout()
+            .expect("multiline editable layout");
+        assert!(
+            layout.lines.len() > 2,
+            "both wrap and hard newline rows: {layout:?}"
+        );
+        assert_eq!(label.line_count, layout.lines.len());
+        assert!(!label.truncated);
+        assert_eq!(label.visible_text, text);
+        assert!(
+            label.run.lines().is_empty(),
+            "uniform multiline keeps lines() empty"
+        );
+        assert_eq!(
+            layout.lines.last().unwrap().end,
+            text.len(),
+            "layout covers the whole value"
+        );
+        let heights: Vec<f32> = layout.lines.iter().map(|line| line.height).collect();
+        assert!(
+            heights
+                .iter()
+                .all(|h| (*h - voxy_text::paragraph_line_height(20.0)).abs() < 0.01)
+        );
+
+        let caret = TextCaretLayout::from_prepared(label).expect("multiline caret layout");
+        assert_eq!(caret.lines.len(), layout.lines.len());
+        assert_eq!(
+            caret.boundaries.len(),
+            caret
+                .lines
+                .iter()
+                .map(|line| line.boundaries.len())
+                .sum::<usize>()
+        );
+        assert_eq!(caret.text_len, text.len());
+        // Rows stack downwards and every row starts at the same block x.
+        for pair in caret.lines.windows(2) {
+            assert!(pair[1].top > pair[0].top);
+            assert_eq!(pair[1].origin_x, pair[0].origin_x);
+        }
+        // Clicking a boundary on each row selects that row's byte, not the
+        // same x on the first row.
+        for (index, row) in caret.lines.iter().enumerate() {
+            // Omitted spaces reuse the next glyph's x, so pick an x that only
+            // one boundary on this row claims (the row ends always qualify).
+            let (byte, x) = row
+                .boundaries
+                .iter()
+                .find(|(_, x)| {
+                    row.boundaries
+                        .iter()
+                        .filter(|(_, other)| other == x)
+                        .count()
+                        == 1
+                })
+                .copied()
+                .expect("a unique boundary x");
+            let y = row.top + row.height * 0.5;
+            assert_eq!(
+                caret.caret_byte_at(x + 0.01, y, &label.visible_text),
+                Some(byte),
+                "row {index} click maps to its own boundary"
+            );
+        }
+        // A wrapped boundary byte is reachable by clicking the end of the
+        // previous row and the start of the next row.
+        let wrapped = caret
+            .lines
+            .windows(2)
+            .find(|pair| !pair[0].newline && pair[0].end == pair[1].start)
+            .expect("the sample wraps");
+        let boundary = wrapped[0].end;
+        assert_eq!(wrapped[0].boundaries.last().unwrap().0, boundary);
+        assert_eq!(wrapped[1].boundaries.first().unwrap().0, boundary);
+
+        // The same text on a legacy single-line field keeps the old scrolling
+        // window path: no multiline layout sidecar or rows.
+        let (single_scene, single_owner) = multiline_scene(
+            "one two three four five six seven",
+            90.0,
+            UiTextInputLineType::SingleLine,
+            None,
+        );
+        let single_snapshot = extract_scene_ui(&single_scene, [200.0, 100.0], 4).unwrap();
+        let single_runs =
+            prepare_ui_text_at_cursor(&single_snapshot, |_| Some(&font), Some((single_owner, 5)))
+                .unwrap();
+        let single_label = single_runs
+            .iter()
+            .find(|label| label.owner == single_owner)
+            .unwrap();
+        assert!(single_label.run.editable_layout().is_none());
+        let single_caret = TextCaretLayout::from_prepared(single_label).unwrap();
+        assert!(single_caret.lines.is_empty());
+        assert!(!single_caret.boundaries.is_empty());
+    }
+
+    #[test]
+    fn multiline_editable_fields_ignore_overflow_and_placeholders_stay_labels() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping multiline overflow test: no Unicode system font");
+            return;
+        };
+        let overflow = UiTextOverflow {
+            max_lines: 1,
+            ellipsis: true,
+        };
+        let (scene, owner) = multiline_scene(
+            "a\nb\nc\nd",
+            90.0,
+            UiTextInputLineType::MultiLineSubmit,
+            Some(overflow),
+        );
+        let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+        let runs = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((owner, 0))).unwrap();
+        let label = runs.iter().find(|label| label.owner == owner).unwrap();
+        let layout = label
+            .run
+            .editable_layout()
+            .expect("multiline editable layout");
+        assert_eq!(layout.lines.len(), 4, "overflow never clips editable rows");
+        assert_eq!(label.line_count, 4);
+        assert!(!label.truncated);
+
+        // An unfocused multiline placeholder is a display-only static label
+        // and therefore uses the normal paragraph/overflow pipeline.
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [0.45, 1.0],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: String::new(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: String::new(),
+                    max_bytes: 256,
+                    placeholder: Some("one two three\nfour".into()),
+                    line_type: UiTextInputLineType::MultiLineNewline,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        let snapshot = ui.snapshot_with_text().unwrap();
+        assert!(snapshot.elements[0].text_input_placeholder_active);
+        let runs = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = runs.iter().find(|label| label.owner == owner).unwrap();
+        assert!(label.run.editable_layout().is_none());
+        assert!(label.visible_text.contains('\n'));
+        assert!(label.line_count >= 2);
+        assert_eq!(label.source.content, "one two three\nfour");
+        assert_eq!(
+            label.source.color,
+            crate::DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR
+        );
+    }
+
+    #[test]
+    fn multiline_published_caret_layout_maps_pointer_clicks_per_row() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping multiline pointer click test: no Unicode system font");
+            return;
+        };
+        let text = "Ping\nPong";
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0, 0.8],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: text.into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes: 64,
+                    line_type: UiTextInputLineType::MultiLineNewline,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [200.0, 100.0];
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, viewport).unwrap();
+        let snapshot = ui.snapshot_with_text().unwrap();
+        let runs = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((owner, 0))).unwrap();
+        let label = runs.iter().find(|label| label.owner == owner).unwrap();
+        let caret = TextCaretLayout::from_prepared(label).unwrap();
+        assert_eq!(caret.lines.len(), 2);
+        ui.set_text_caret_layout(owner, caret.clone());
+
+        // Click the middle boundary of row 2 (after 'Po'): byte 7.
+        let row = &caret.lines[1];
+        let (byte, x) = row.boundaries[2];
+        assert_eq!(byte, 7);
+        ui.pointer_move(Some([x + 0.01, row.top + row.height * 0.5]));
+        ui.pointer_press_with_shift(false).unwrap();
+        let _ = ui.pointer_release();
+        assert_eq!(ui.text_focus(), Some(owner));
+        assert_eq!(ui.text_cursor(owner), Some(7));
+
+        // Shift-click at the start of row 2 extends from the caret to byte 5.
+        let start_x = row.boundaries[0].1;
+        ui.pointer_move(Some([start_x, row.top + row.height * 0.5]));
+        ui.pointer_press_with_shift(true).unwrap();
+        let _ = ui.pointer_release();
+        assert_eq!(ui.text_selection(owner), Some((5, 7)));
+
+        // A click on row 1 resolves against row 1 even at the same x.
+        let (byte0, x0) = caret.lines[0].boundaries[2];
+        ui.pointer_move(Some([x0 + 0.01, caret.lines[0].top + 5.0]));
+        ui.pointer_press_with_shift(false).unwrap();
+        let _ = ui.pointer_release();
+        assert_eq!(ui.text_cursor(owner), Some(byte0));
+        assert_eq!(ui.text_selection(owner), None);
+    }
+
+    #[test]
+    fn single_line_default_and_explicit_descriptors_prepare_bit_identically() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping single-line default parity test: no Unicode system font");
+            return;
+        };
+        let text = "Pilot";
+        let (scene_default, owner_default) = {
+            let mut scene = SceneGraph::new(1);
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiElement {
+                        origin: [0.0; 2],
+                        size: [0.8, 0.5],
+                        color: [0.0; 4],
+                        layer: 0,
+                        enabled: true,
+                        action: None,
+                        text: Some(UiText {
+                            font: "interface".into(),
+                            content: text.into(),
+                            size: 20.0,
+                            color: [1.0; 4],
+                        }),
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiTextInput {
+                        text: text.into(),
+                        max_bytes: 64,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let (scene_explicit, owner_explicit) =
+            multiline_scene(text, 160.0, UiTextInputLineType::SingleLine, None);
+        let snapshot_default = extract_scene_ui(&scene_default, [200.0, 100.0], 4).unwrap();
+        let snapshot_explicit = extract_scene_ui(&scene_explicit, [200.0, 100.0], 4).unwrap();
+        assert_eq!(
+            snapshot_default.elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .line_type,
+            UiTextInputLineType::SingleLine
+        );
+        assert_eq!(
+            snapshot_default.elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .line_type,
+            snapshot_explicit.elements[0]
+                .text_input
+                .as_ref()
+                .unwrap()
+                .line_type
+        );
+        let runs_default =
+            prepare_ui_text_at_cursor(&snapshot_default, |_| Some(&font), Some((owner_default, 3)))
+                .unwrap();
+        let runs_explicit = prepare_ui_text_at_cursor(
+            &snapshot_explicit,
+            |_| Some(&font),
+            Some((owner_explicit, 3)),
+        )
+        .unwrap();
+        let a = runs_default
+            .iter()
+            .find(|label| label.owner == owner_default)
+            .unwrap();
+        let b = runs_explicit
+            .iter()
+            .find(|label| label.owner == owner_explicit)
+            .unwrap();
+        assert!(a.run.editable_layout().is_none());
+        assert_eq!(a.run.checkpoint(), b.run.checkpoint());
+        assert_eq!(a.origin.map(f32::to_bits), b.origin.map(f32::to_bits));
+        assert_eq!(a.line_count, b.line_count);
     }
 }

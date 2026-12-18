@@ -1073,6 +1073,9 @@ mod tests {
         assert!(schema.summary.contains("read_only"));
         assert!(schema.summary.contains("content_type"));
         assert!(schema.summary.contains("character_limit"));
+        assert!(schema.summary.contains("line_type"));
+        assert!(schema.summary.contains("multi_line_newline"));
+        assert!(schema.summary.contains("multi_line_submit"));
         assert!(schema.summary.contains("Unicode scalars"));
         assert!(schema.summary.contains("4096"));
         for content_type in [
@@ -1107,6 +1110,10 @@ mod tests {
             voxy_gameplay::UiTextInputContentType::IntegerNumber
         );
         assert_eq!(roundtrip.character_limit, Some(8));
+        assert_eq!(
+            roundtrip.line_type,
+            voxy_gameplay::UiTextInputLineType::MultiLineNewline
+        );
         assert!(!roundtrip.read_only);
         assert_eq!(roundtrip.placeholder_color, [0.72, 0.76, 0.82, 0.65]);
         assert!(roundtrip.valid());

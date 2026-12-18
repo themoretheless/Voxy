@@ -13,6 +13,10 @@ pub(super) struct CaretLayout {
     carets: Vec<(usize, f32)>,
     /// Legacy cluster geometry retained as a fallback for unmapped text.
     positions: Vec<(u32, f32)>,
+    /// Multiline editable row layout when the field wraps; `None` keeps the
+    /// legacy single-line caret/selection path below.
+    multiline: Option<voxy_gameplay::TextCaretLayout>,
+    font_size: f32,
 }
 
 impl CaretLayout {
@@ -41,6 +45,11 @@ impl CaretLayout {
                 .iter()
                 .map(|g| (g.cluster, g.origin[0]))
                 .collect(),
+            multiline: label
+                .run
+                .editable_layout()
+                .and_then(|_| voxy_gameplay::TextCaretLayout::from_prepared(label)),
+            font_size: label.font_size,
         }
     }
     pub(super) fn append(
@@ -54,6 +63,18 @@ impl CaretLayout {
         };
         if focus != owner {
             return;
+        }
+        if let Some(layout) = &self.multiline {
+            let selection = ui.text_input_display_selection(owner);
+            if let Some(geometry) = layout.multiline_rects(cursor, selection, self.font_size) {
+                if let Some(caret) = geometry.caret {
+                    rects.push((caret, [0.95, 0.97, 1.0, 0.95]));
+                }
+                for rect in geometry.selection {
+                    rects.push((rect, [0.2, 0.45, 0.85, 0.35]));
+                }
+                return;
+            }
         }
         let glyph_x = |offset: usize| {
             self.carets
@@ -295,6 +316,118 @@ mod tests {
         assert!(
             caret[0] >= clip[0] && (caret[0] - expected).abs() < 0.01,
             "caret={caret:?} expected={expected} clip={clip:?}"
+        );
+    }
+
+    #[test]
+    fn multiline_caret_and_selection_rects_follow_rows() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping native multiline caret overlay test: no Unicode system font");
+            return;
+        };
+        let text = "ab\ncd";
+        let mut scene = SceneGraph::new(1);
+        let field = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                field,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [0.8, 0.6],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: text.into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                field,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes: 64,
+                    line_type: voxy_gameplay::UiTextInputLineType::MultiLineNewline,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let viewport = [200.0, 100.0];
+        let snapshot = extract_scene_ui(&scene, viewport, 128).unwrap();
+        let label = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((field, 2)))
+            .unwrap()
+            .into_iter()
+            .find(|label| label.owner == field)
+            .unwrap();
+        assert!(label.run.editable_layout().is_some());
+        let layout = CaretLayout::new(&label);
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, viewport).unwrap();
+        ui.focus_text(Some(field));
+
+        // Caret at byte 2 sits before the newline on row 0.
+        ui.set_text_selection(field, 2, 2);
+        let mut caret_row0 = Vec::new();
+        layout.append(&mut caret_row0, &ui);
+        assert_eq!(caret_row0.len(), 1);
+        let first_top = caret_row0[0].0[1];
+
+        // Caret at byte 4 is on row 1 and is drawn lower.
+        ui.set_text_selection(field, 4, 4);
+        let mut caret_row1 = Vec::new();
+        layout.append(&mut caret_row1, &ui);
+        assert_eq!(caret_row1.len(), 1);
+        assert!(
+            caret_row1[0].0[1] > first_top + 1.0,
+            "row1 caret {} vs row0 {first_top}",
+            caret_row1[0].0[1]
+        );
+        assert!(caret_row1[0].0[0] < caret_row0[0].0[0] + 100.0);
+
+        // Selection (1, 4) covers the rest of row 0 (including its newline)
+        // and the first char of row 1: one selection rectangle per row.
+        ui.set_text_selection(field, 1, 4);
+        let mut rects = Vec::new();
+        layout.append(&mut rects, &ui);
+        let selections = rects
+            .iter()
+            .filter(|(rect, _)| rect[2] > 2.0)
+            .collect::<Vec<_>>();
+        assert_eq!(selections.len(), 2, "selection spans two rows: {rects:?}");
+        assert!(
+            selections[1].0[1] > selections[0].0[1],
+            "selection rows stack: {selections:?}"
+        );
+        // Single-line fields keep exactly one caret/selection span.
+        let (single_scene, _single_owner, single_field) = rtl_scene("Pilot", 200.0);
+        let single_snapshot = extract_scene_ui(&single_scene, viewport, 128).unwrap();
+        let single_label =
+            prepare_ui_text_at_cursor(&single_snapshot, |_| Some(&font), Some((single_field, 5)))
+                .unwrap()
+                .into_iter()
+                .find(|label| label.owner == single_field)
+                .unwrap();
+        assert!(single_label.run.editable_layout().is_none());
+        let single_layout = CaretLayout::new(&single_label);
+        let mut single_ui = SceneUiRuntime::new(8);
+        single_ui.refresh(&single_scene, viewport).unwrap();
+        single_ui.focus_text(Some(single_field));
+        single_ui.set_text_selection(single_field, 0, 5);
+        let mut single_rects = Vec::new();
+        single_layout.append(&mut single_rects, &single_ui);
+        assert_eq!(
+            single_rects
+                .iter()
+                .filter(|(rect, _)| rect[2] > 2.0)
+                .count(),
+            1,
+            "legacy single-line selection remains one span"
         );
     }
 }

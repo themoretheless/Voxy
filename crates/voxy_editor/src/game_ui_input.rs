@@ -615,7 +615,14 @@ impl GameUiInput {
             // budget/control checks so the no-op edit cannot surface an error.
             return Ok(());
         }
-        if text.chars().any(char::is_control) {
+        let line_type = self
+            .runtime
+            .focused_text_input_line_type()
+            .unwrap_or_default();
+        if text
+            .chars()
+            .any(|character| !line_type.allows_text_char(character))
+        {
             return Err("UI text input rejects control characters".into());
         }
         let Some(descriptor) = scene.component::<voxy_gameplay::UiTextInput>(owner)? else {
@@ -699,8 +706,19 @@ impl GameUiInput {
             return Ok(consumed);
         }
         match key {
-            KeyCode::Escape | KeyCode::Enter => {
+            KeyCode::Escape => {
                 self.runtime.focus_text(None);
+                Ok(true)
+            }
+            KeyCode::Enter => {
+                if self.runtime.focused_text_input_enter_inserts_newline() {
+                    self.ensure_text_insertable(scene, "\n")?;
+                    self.runtime.insert_text("\n")?;
+                } else {
+                    // Legacy single-line and multi_line_submit Enter: clear
+                    // text focus (the existing submit/blur path).
+                    self.runtime.focus_text(None);
+                }
                 Ok(true)
             }
             KeyCode::Backspace => {
@@ -732,9 +750,15 @@ impl GameUiInput {
                 Ok(true)
             }
             _ => {
+                let line_type = self
+                    .runtime
+                    .focused_text_input_line_type()
+                    .unwrap_or_default();
                 if let Some(text) = text
                     && !text.is_empty()
-                    && !text.chars().any(char::is_control)
+                    && text
+                        .chars()
+                        .all(|character| line_type.allows_text_char(character))
                 {
                     self.ensure_text_insertable(scene, text)?;
                     self.runtime.insert_text(text)?;
@@ -2712,6 +2736,7 @@ mod tests {
                     placeholder_color,
                     content_type: voxy_gameplay::UiTextInputContentType::Standard,
                     character_limit: None,
+                    line_type: voxy_gameplay::UiTextInputLineType::SingleLine,
                 },
             )
             .unwrap();
@@ -3630,3 +3655,233 @@ mod direction_tests {
 
 #[path = "game_ui_input_checkpoint.rs"]
 pub(crate) mod checkpoint;
+
+#[cfg(test)]
+mod multiline_text_tests {
+    use super::*;
+    use voxy_gameplay::{
+        UiElement, UiText, UiTextInput, UiTextInputContentType, UiTextInputLineType,
+    };
+    use voxy_scene::{NodeId, Transform};
+
+    const VIEWPORT: [f32; 2] = [100.0; 2];
+
+    fn field_scene(
+        text: &str,
+        line_type: UiTextInputLineType,
+        content_type: UiTextInputContentType,
+        character_limit: Option<u32>,
+        read_only: bool,
+    ) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: text.into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes: 32,
+                    content_type,
+                    character_limit,
+                    line_type,
+                    read_only,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    fn focused_input(scene: &SceneGraph, owner: NodeId) -> GameUiInput {
+        let mut input = GameUiInput::new();
+        input.pointer(scene, VIEWPORT, [50.0; 2], true).unwrap();
+        input.pointer(scene, VIEWPORT, [50.0; 2], false).unwrap();
+        assert_eq!(input.runtime.text_focus(), Some(owner));
+        input
+    }
+
+    fn key(input: &mut GameUiInput, scene: &SceneGraph, code: KeyCode, text: Option<&str>) -> bool {
+        input
+            .text_key(scene, VIEWPORT, code, ElementState::Pressed, text)
+            .unwrap()
+    }
+
+    #[test]
+    fn enter_on_multiline_newline_inserts_through_the_text_edit_path() {
+        let (scene, owner) = field_scene(
+            "ab",
+            UiTextInputLineType::MultiLineNewline,
+            UiTextInputContentType::Standard,
+            None,
+            false,
+        );
+        let mut input = focused_input(&scene, owner);
+        assert!(key(&mut input, &scene, KeyCode::Enter, None));
+        assert_eq!(input.runtime.text_value(owner), Some("ab\n"));
+        assert_eq!(input.runtime.text_cursor(owner), Some(3));
+        assert_eq!(input.runtime.text_focus(), Some(owner));
+        assert!(key(&mut input, &scene, KeyCode::Enter, None));
+        assert_eq!(input.runtime.text_value(owner), Some("ab\n\n"));
+        // Home/End route through the per-hard-line runtime cursor movement.
+        assert!(key(&mut input, &scene, KeyCode::ArrowLeft, None));
+        assert_eq!(input.runtime.text_cursor(owner), Some(3));
+        assert!(key(&mut input, &scene, KeyCode::Home, None));
+        assert_eq!(input.runtime.text_cursor(owner), Some(3));
+        assert!(key(&mut input, &scene, KeyCode::KeyX, Some("x")));
+        assert_eq!(input.runtime.text_value(owner), Some("ab\nx\n"));
+        assert!(key(&mut input, &scene, KeyCode::End, None));
+        assert_eq!(input.runtime.text_cursor(owner), Some(4));
+        // Escape still blurs a multiline field.
+        assert!(key(&mut input, &scene, KeyCode::Escape, None));
+        assert_eq!(input.runtime.text_focus(), None);
+        // A text payload carrying a hard newline is accepted by the routed
+        // text path for multiline fields (single-line stays rejected below).
+        input.runtime.focus_text(Some(owner));
+        input.runtime.set_text_selection(owner, 4, 4);
+        assert!(key(&mut input, &scene, KeyCode::KeyY, Some("y\nz")));
+        assert_eq!(input.runtime.text_value(owner), Some("ab\nxy\nz\n"));
+    }
+
+    #[test]
+    fn enter_newline_edit_is_filtered_clamped_and_read_only_in_editor_routing() {
+        // Character limit counts the newline scalar; a full field is a no-op
+        // and Enter stays consumed with text focus intact.
+        let (scene, owner) = field_scene(
+            "ab",
+            UiTextInputLineType::MultiLineNewline,
+            UiTextInputContentType::Standard,
+            Some(2),
+            false,
+        );
+        let mut input = focused_input(&scene, owner);
+        assert!(key(&mut input, &scene, KeyCode::Enter, None));
+        assert_eq!(input.runtime.text_value(owner), Some("ab"));
+        assert_eq!(input.runtime.text_focus(), Some(owner));
+
+        // Numeric multiline fields reject the newline input through the
+        // content-type filter.
+        let (scene, owner) = field_scene(
+            "12",
+            UiTextInputLineType::MultiLineNewline,
+            UiTextInputContentType::IntegerNumber,
+            None,
+            false,
+        );
+        let mut input = focused_input(&scene, owner);
+        assert!(key(&mut input, &scene, KeyCode::Enter, None));
+        assert_eq!(input.runtime.text_value(owner), Some("12"));
+        assert_eq!(input.runtime.text_focus(), Some(owner));
+
+        // Read-only fields consume Enter without editing.
+        let (scene, owner) = field_scene(
+            "ab",
+            UiTextInputLineType::MultiLineNewline,
+            UiTextInputContentType::Standard,
+            None,
+            true,
+        );
+        let mut input = focused_input(&scene, owner);
+        assert!(key(&mut input, &scene, KeyCode::Enter, None));
+        assert_eq!(input.runtime.text_value(owner), Some("ab"));
+        assert_eq!(input.runtime.text_focus(), Some(owner));
+    }
+
+    #[test]
+    fn enter_on_multiline_submit_and_single_line_keeps_the_legacy_submit_blur() {
+        let (scene, owner) = field_scene(
+            "ab",
+            UiTextInputLineType::MultiLineSubmit,
+            UiTextInputContentType::Standard,
+            None,
+            false,
+        );
+        let mut input = focused_input(&scene, owner);
+        // Paste/IME line breaks are accepted by multiline submit fields.
+        assert!(input.ime(&scene, VIEWPORT, "x\ny").unwrap());
+        assert_eq!(input.runtime.text_value(owner), Some("abx\ny"));
+        assert!(key(&mut input, &scene, KeyCode::Enter, None));
+        assert_eq!(
+            input.runtime.text_focus(),
+            None,
+            "submit Enter blurs the field"
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("abx\ny"));
+
+        let (scene, owner) = field_scene(
+            "ab",
+            UiTextInputLineType::SingleLine,
+            UiTextInputContentType::Standard,
+            None,
+            false,
+        );
+        let mut input = focused_input(&scene, owner);
+        assert!(key(&mut input, &scene, KeyCode::Enter, None));
+        assert_eq!(input.runtime.text_focus(), None);
+        assert_eq!(input.runtime.text_value(owner), Some("ab"));
+        // The single-line text route still ignores a payload containing a
+        // control character (it falls through rather than editing).
+        input.runtime.focus_text(Some(owner));
+        assert!(!key(&mut input, &scene, KeyCode::KeyY, Some("y\nz")));
+        assert_eq!(input.runtime.text_value(owner), Some("ab"));
+    }
+
+    #[test]
+    fn shift_home_end_and_left_right_work_per_hard_line_through_editor_keys() {
+        let (scene, owner) = field_scene(
+            "ab\ncd",
+            UiTextInputLineType::MultiLineNewline,
+            UiTextInputContentType::Standard,
+            None,
+            false,
+        );
+        let mut input = focused_input(&scene, owner);
+        assert_eq!(input.runtime.text_cursor(owner), Some(5));
+        assert!(key(&mut input, &scene, KeyCode::Home, None));
+        assert_eq!(input.runtime.text_cursor(owner), Some(3));
+        assert!(key(&mut input, &scene, KeyCode::End, None));
+        assert_eq!(input.runtime.text_cursor(owner), Some(5));
+        assert!(input.runtime.set_text_selection(owner, 3, 3));
+        input
+            .text_key_with_clipboard(
+                &scene,
+                VIEWPORT,
+                KeyCode::End,
+                ElementState::Pressed,
+                None,
+                false,
+                true,
+                &mut String::new(),
+            )
+            .unwrap();
+        assert_eq!(input.runtime.text_selection(owner), Some((3, 5)));
+        assert!(key(&mut input, &scene, KeyCode::ArrowLeft, None));
+        assert_eq!(input.runtime.text_cursor(owner), Some(3));
+        assert!(key(&mut input, &scene, KeyCode::ArrowLeft, None));
+        assert_eq!(
+            input.runtime.text_cursor(owner),
+            Some(2),
+            "Left crosses the newline byte"
+        );
+        assert!(key(&mut input, &scene, KeyCode::ArrowRight, None));
+        assert_eq!(input.runtime.text_cursor(owner), Some(3));
+    }
+}

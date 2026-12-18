@@ -817,6 +817,7 @@ mod tests {
                         placeholder_color,
                         content_type: voxy_gameplay::UiTextInputContentType::Standard,
                         character_limit: None,
+                        line_type: voxy_gameplay::UiTextInputLineType::SingleLine,
                     },
                 )
                 .unwrap();
