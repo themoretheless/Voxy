@@ -1,14 +1,14 @@
-# Unity parity: текущий статус после 35 раундов
+# Unity parity: текущий статус после 41 раунда
 
-Дата: 18 декабря 2026 года. Это снимок покрытия после раунда 35
-([unity-parity-round-35-2026-12-18.md](unity-parity-round-35-2026-12-18.md)).
+Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 41
+([unity-parity-round-41-2026-12-19.md](unity-parity-round-41-2026-12-19.md)).
 Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
-описывает состояние до раундов и во многом устарел; раунды 1–35 закрыли
+описывает состояние до раундов и во многом устарел; раунды 1–41 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **119** схем. Полный test suite: **8036 passed, 0 failed, 433
+- MCP-каталог: **119** схем. Полный test suite: **8198 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
-- Раунды 1–35 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+- Раунды 1–41 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
 
 ## Частицы
@@ -67,8 +67,8 @@ input placeholder/read-only/content types/password masking/character_limit/line_
 checkbox/radio/slider (direction), scroll inertia+elasticity, CanvasGroup,
 layout groups, tooltip, accessibility labels; keyboard/pointer/scrollbar.
 
-Остаётся/ограничения: no `UiText` mixed-size `<size>` tag; overflow не
-применяется к focused editable input; CanvasScaler/anchors система —
+Остаётся/ограничения: overflow не применяется к focused editable input;
+многострочный input без вертикального скролла/Up-Down caret; CanvasScaler/anchors система —
 относительные rect; нет GPU pixel-diff для некоторых host-функций.
 
 ## Локализация
@@ -123,10 +123,21 @@ direction, scroll elasticity, etc.
 
 ## Явно не сделано (крупные пункты)
 
-1. Реальные video-кодеки (FFmpeg/platform backend), audio-tracks.
+1. Реальные video-контейнеры (mp4/webm/mov) и audio-tracks; GIF atlas-codec
+   slice есть (раунд 41).
 2. Microphone/WebCam capture и измеренный HRTF/SOFA spatializer plug-in.
 3. GPU particle simulation/jobs, particle lights rendering.
 4. Unity-бит-точные AudioReverb/AudioReverbFilter presets (Voxy approximations).
 5. Полный Unity SmartFormat и все CLDR nuances.
-6. Auto-bake navmesh runtime/editor integration, NavMeshData pipeline.
+6. Auto-bake NavigationRuntime integration есть (раунд 40); host opt-in/editor
+   settings/inspector и NavMeshData pipeline — нет.
 7. Часть хостовых GPU render target/camera plane путей VideoPlayer.
+
+## Раунды 36–41
+
+- 36: ui_probe italic visibleBounds; первый status/audit snapshot.
+- 37: textured mesh particles (template UVs + emitter texture, per-texture batches).
+- 38: UiAspectRatioFitter; VideoPlayer audio output/track metadata.
+- 39: rich-text `<size=N>` mixed-size layout; UiTextInput.character_limit.
+- 40: NavigationRuntime auto-bake integration; UiTextInput.line_type multiline.
+- 41: animated GIF → sprite-sheet atlas (ImageAsset GIF decode).

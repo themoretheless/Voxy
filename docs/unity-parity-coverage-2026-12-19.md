@@ -1,0 +1,26 @@
+# Unity parity: матрица покрытия REA-областей (раунд 41)
+
+Дата: 19 декабря 2026 года. Сводка по [статусу](unity-parity-status-2026-12-18.md)
+и раундам [1–41]. Полный suite: **8198 passed / 0 failed / 433 ignored**,
+MCP-каталог **119** схем, `origin/main` на `c7282c98` (после раунда 41).
+
+| REA-область | Реализовано (сжато) | Раунды | Остаётся |
+| --- | --- | --- | --- |
+| ParticleSystemModule | emission/lifecycle/shapes, prewarm/speed, simulation space, forces, lifetime speed, collision/trigger, trails texture/UV, texture sheet, render modes, sorting/fudge/size, Play/Pause/Stop/Emit, CustomData, Lights (list), mesh particles all hosts (UV+texture) | 7–12, 17–20, 22, 25, 31–32, 37 | GPU jobs, lights host rendering, flat unlit mesh (no normals/lighting), no particle jobs |
+| AudioModule | source/listener fields, rolloff custom curve, mixer groups/snapshots/runtime, 24 AudioReverbZone presets + AudioReverbFilter presets, low-pass custom cutoff curve, reverb mix/bypass, velocity modes, spatial ITD/head-shadow/pinna/air/occlusion, filters, range/random container/priority/seek | 13–16, 20, 23–24, 27–29, 33, 38 | Microphone, WebCam, measured HRTF/SOFA/spatializer plug-in, AudioSampleProvider, AudioMixer effects/ducking; presets approximate |
+| AIModule / Navigation | grid + polygon navmesh, NavAgent params/avoidance/repath, Play integration, NavGroup/build settings/link data, query API, area costs/filters, obstacles, auto-bake API + NavigationRuntime integration | 13–19, 29, 40 | host opt-in/editor settings/inspector/overlay for bake; NavMeshData pipeline; jump/ledge portals; straight-segment raycast |
+| UnityEngine.UI | image modes/9-slice/tiled/filled/aspect fit, sprites/atlas, sprite transitions, button transitions, text shadow/outline, rich text color/u/s/b/i/size, spacing line/char/word, best fit, overflow ellipsis, alignment/scale, aspect ratio fitter, content types/password masking/character limit/multiline, dropdowns/tabs/controls/slider direction, scroll inertia/elasticity, canvas group, layout groups, tooltip, accessibility | 13–16, 19, 21–23, 25–27, 30, 32, 34–36, 38–40 | overflow not in focused editable; multiline no vertical scroll/Up-Down caret/per-row bidi; no CanvasScaler/anchor model; limited GPU pixel diff |
+| Localization | tables/fallback chain, startup locale, change events, pseudo-locale, named tables, date/time/currency, CLDR cardinal 30+ языков, ordinal/selectordinal, localized texts/tooltips/dropdowns/hints/assets/fonts/audio | 14–15, 17, 21, 26 | full SmartFormat, all CLDR nuances (compact decimal), full table collections |
+| VideoModule | image-sequence player (loop/autoplay/start/fps/speed/seek/step/time), events/state/checkpoint, aspect fit, time_update_mode, sprite-sheet atlas, render/time_ref/wait/skip metadata, audio metadata, GIF→atlas decode | 15, 21, 24, 28, 34, 38, 41 | mp4/webm/mov containers & audio tracks; URL/streaming; render targets/camera planes; GIF delays metadata only, cap 240 |
+| Web/native/editor hosts | pointer hover, wheel, drag-scroll, scrollbar, tooltip, keyboard dispatch, control indicators, caret/selection, focus ring, mesh particles, UI codecs, locale, text features, image/GIF decode | 16–18, 21, 24, 30, 32, 37, 41 | web pixel E2E not all features; no device microphone/camera; audio devices playback-only on native |
+
+## Приоритетные незакрытые пункты
+
+1. Реальные video-контейнеры (FFmpeg/платформенный backend), audio-tracks.
+2. Microphone/WebCam capture; измеренный HRTF/SOFA spatializer plug-in.
+3. GPU particle simulation/jobs; particle lights rendering.
+4. Точные Unity-пресеты AudioReverb/AudioReverbFilter (сейчас — аппроксимации).
+5. Полный SmartFormat/CLDR; host opt-in для auto-bake; NavMeshData pipeline.
+
+Каждый раунд имеет отчёт `docs/unity-parity-round-<N>-*.md`; подробности —
+в [status-документе](unity-parity-status-2026-12-18.md).
