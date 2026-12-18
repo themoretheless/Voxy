@@ -102,5 +102,10 @@ MCP-каталог 108 → **109** схем (1 UI button transition).
 - `cargo test -p voxy_gameplay --lib` — 1288 passed, 0 failed.
 - `cargo test -p voxy_navigation --lib` — 43 passed.
 - `cargo test -p voxy_editor --lib mcp::schemas::tests` — 7 passed (109 схем).
-- editor game_ui_input 29 passed; web wasm check — после интеграции.
-- Финальный чистый worktree — после интеграции.
+- editor game_ui_input 29 passed; web wasm check OK.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7319 passed, 0 failed,
+  432 ignored**. Button runtime вынесен в
+  `ui_runtime/button_transitions.rs` для line budget.
