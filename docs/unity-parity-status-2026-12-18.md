@@ -21,7 +21,8 @@ Pause/Stop/clear + Emit API, `CustomData` + `Lights` (bounded list), mesh partic
 (`ParticleMeshRenderer3D` templates) в editor/native/web.
 
 Остаётся/ограничения: Lights — API-only (хосты их не рендерят); mesh particles
-flat unlit vertex colour, без normals/UV sampling/GPU instancing; нет particle
+flat unlit vertex colour/texture (template UVs + emitter texture, texture_sheet
+к mesh не применяется), без normals/lighting/GPU instancing; нет particle
 jobs/GPU-симуляции; CustomData без curves/modes; Lights без ratio/prefab.
 
 ## Аудио
@@ -106,7 +107,7 @@ direction, scroll elasticity, etc.
 
 1. Реальные video-кодеки (FFmpeg/platform backend), audio-tracks.
 2. Microphone/WebCam capture и измеренный HRTF/SOFA spatializer plug-in.
-3. GPU particle simulation/jobs, particle lights rendering, mesh texture UV.
+3. GPU particle simulation/jobs, particle lights rendering.
 4. Unity-бит-точные AudioReverb/AudioReverbFilter presets (Voxy approximations).
 5. Полный Unity SmartFormat и все CLDR nuances.
 6. Auto-bake navmesh runtime/editor integration, NavMeshData pipeline.

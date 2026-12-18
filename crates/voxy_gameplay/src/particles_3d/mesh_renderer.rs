@@ -10,9 +10,28 @@
 //!   `triangles` (`1..=128` index triples into `vertices`, each with a
 //!   non-degenerate area greater than [`MIN_PARTICLE_MESH_TRIANGLE_AREA`]) and
 //!   optional `uvs` (exactly one finite `[u, v]` per vertex). Unknown fields
-//!   are rejected. UVs are validated and carried on [`ParticleMesh3D`] but no
-//!   host samples a mesh texture: the editor, native player and browser player
-//!   all emit `SceneVertex::uv = [0, 0]` and draw through their white fallback.
+//!   are rejected.
+//!
+//! Textured mesh particles sample the template `uvs` per vertex exactly as
+//! authored (the per-particle transform, rotation and size never alter UVs)
+//! when **both** the template has `uvs` and the owning emitter has a
+//! [`ParticleEmitter3D::texture`] key. The key comes from
+//! [`ParticleSystem::particle_texture`] and is exposed together with the UVs
+//! by [`ParticleSystem::particle_mesh_texture`] /
+//! [`ParticleSystem::particle_mesh_uvs`]. Hosts batch mesh particles by that
+//! key after the shared sort (contiguous same-key runs in first-occurrence
+//! order), keep `texture: None` for untextured particles and resolve a
+//! missing or undecodable key through the same white fallback as billboards,
+//! retaining the template UVs and tint. `texture_sheet` is billboard-only:
+//! template UVs are final for mesh particles and no sprite-sheet frame is
+//! applied.
+//!
+//! Without template `uvs`, or without an emitter `texture` key, a mesh
+//! particle stays on the legacy untextured path: every corner keeps
+//! `SceneVertex::uv = [0, 0]`, its batch has `texture: None` and an emitter
+//! texture is ignored. That keeps the pre-texture mesh output bit-identical:
+//! an emitter texture without template UVs is not sampled, and template UVs
+//! without a texture key change nothing.
 //! * a live particle's world-space vertices are
 //!   `position + Rz(rotation) * (vertex * size)`: template units are scaled by
 //!   the live [`Particle3D::size`] field (so one template unit is
@@ -34,8 +53,9 @@
 //!   corner through [`project_particle_point`] (all-or-nothing clipping: any
 //!   clipped/behind/non-finite corner drops the triangle, and screen area
 //!   `<= 1e-4` px² is skipped), every corner takes the flat
-//!   [`particle_render_color`] with `uv = [0, 0]`, and the batch is appended
-//!   last, after every trail and billboard batch.
+//!   [`particle_render_color`] plus the template UVs for a textured particle
+//!   (`uv = [0, 0]` on the legacy untextured path), and the mesh batches are
+//!   appended last, after every trail and billboard batch.
 //!
 //! [`ParticleRenderer3D`] is optional for a mesh-renderer emitter. When one is
 //! authored, its `sort_mode` / `sorting_fudge` still choose the painter order
@@ -94,8 +114,11 @@ pub struct ParticleMeshRenderer3D {
     /// non-degenerate (area `> MIN_PARTICLE_MESH_TRIANGLE_AREA`).
     pub triangles: Vec<[u32; 3]>,
     /// Optional per-vertex UVs; when present its length must equal
-    /// [`Self::vertices`]. Reserved for a future textured mesh path; the first
-    /// slice validates it but emits `[0, 0]` UVs.
+    /// [`Self::vertices`] and every value must be finite. They are sampled
+    /// per vertex for a mesh particle whose owning emitter also has a
+    /// `texture` key; a `texture_sheet` does not apply to mesh UVs. Without
+    /// `uvs` (or without an emitter texture) the legacy untextured
+    /// `uv = [0, 0]` path is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uvs: Option<Vec<[f32; 2]>>,
 }
@@ -226,6 +249,8 @@ impl ParticleMesh3D {
     }
 
     /// Optional per-vertex UVs, parallel to [`Self::vertices`] when present.
+    /// Sampled only for textured mesh particles; see
+    /// [`ParticleSystem::particle_mesh_uvs`].
     #[must_use]
     pub fn uvs(&self) -> Option<&[[f32; 2]]> {
         self.uvs.as_deref()
@@ -356,6 +381,50 @@ impl ParticleSystem {
     pub fn particle_mesh_world_vertices(&self, index: usize) -> Option<Vec<[f32; 3]>> {
         self.particle_mesh_for_particle(index)
             .map(|(mesh, particle)| mesh.transformed_vertices(particle))
+    }
+
+    /// Whether the mesh particle at `index` takes the textured mesh path.
+    ///
+    /// Requires a mesh template with per-vertex `uvs` **and** a texture key
+    /// ([`ParticleEmitter3D::texture`]) on the particle's owning emitter.
+    /// `texture_sheet` frames never change mesh UVs: the template UVs are
+    /// final. `false` when `index` is out of range, is not a mesh particle,
+    /// its template has no `uvs`, or its emitter has no texture key; hosts
+    /// then keep the legacy untextured `uv = [0, 0]` / `texture: None` output.
+    #[must_use]
+    pub fn particle_mesh_is_textured(&self, index: usize) -> bool {
+        self.particle_mesh_uvs(index).is_some()
+    }
+
+    /// Logical texture key for a textured mesh particle, or `None` on the
+    /// legacy untextured mesh path.
+    ///
+    /// `Some` only when the particle's owning emitter has a mesh template
+    /// with `uvs` and that emitter has a texture key (validated non-empty).
+    /// The template UVs are used as-is; a [`ParticleEmitter3D::texture_sheet`]
+    /// applies to billboards only and is never sampled for mesh particles.
+    /// Hosts batch by this key and resolve it through their particle texture
+    /// cache, keeping the same white fallback (with the template UVs and
+    /// tint) as textured billboards when the key is missing or undecodable.
+    #[must_use]
+    pub fn particle_mesh_texture(&self, index: usize) -> Option<&str> {
+        self.particle_mesh_uvs(index)?;
+        self.particle_texture(index)
+    }
+
+    /// Per-vertex template UVs for a textured mesh particle.
+    ///
+    /// Returns the template's `uvs` slice only when the particle is a mesh
+    /// particle, its template has `uvs` and its owning emitter has a texture
+    /// key (see [`Self::particle_mesh_texture`]); otherwise `None`, meaning
+    /// hosts must write the legacy `uv = [0, 0]` into a `texture: None`
+    /// batch. UVs are unaffected by the per-particle transform.
+    #[must_use]
+    pub fn particle_mesh_uvs(&self, index: usize) -> Option<&[[f32; 2]]> {
+        let (mesh, _) = self.particle_mesh_for_particle(index)?;
+        let uvs = mesh.uvs()?;
+        self.particle_texture(index)?;
+        Some(uvs)
     }
 
     /// Whether any live particle's emitter has a mesh template. Hosts use this
@@ -808,6 +877,154 @@ mod tests {
         assert!(plain_system.particle_mesh_for_particle(0).is_none());
         assert!(plain_system.particle_mesh_template(plain_owner).is_none());
         assert!(plain_system.particle_mesh_world_vertices(0).is_none());
+    }
+
+    #[test]
+    fn textured_mesh_queries_require_template_uvs_and_emitter_texture() {
+        let uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+        let mut scene = SceneGraph::new(8);
+
+        // Template uvs + emitter texture: the textured mesh path.
+        let mut textured = emitter();
+        textured.texture = Some("fx/mesh".into());
+        let textured_owner = add_emitter(&mut scene, [0.0; 3], textured);
+        let mut with_uvs = template();
+        with_uvs.uvs = Some(uvs.clone());
+        scene
+            .insert_component(textured_owner, with_uvs.clone())
+            .unwrap();
+
+        // Template uvs without an emitter texture: legacy untextured path.
+        let plain_owner = add_emitter(&mut scene, [1.0, 0.0, 0.0], emitter());
+        scene
+            .insert_component(plain_owner, with_uvs.clone())
+            .unwrap();
+
+        // Emitter texture without template uvs: the texture is ignored and
+        // the particle stays on the legacy untextured path.
+        let mut texture_only = emitter();
+        texture_only.texture = Some("fx/ignored".into());
+        let no_uv_owner = add_emitter(&mut scene, [2.0, 0.0, 0.0], texture_only);
+        scene.insert_component(no_uv_owner, template()).unwrap();
+
+        // A textured billboard emitter without a mesh component is no mesh
+        // particle at all.
+        let mut billboard = emitter();
+        billboard.texture = Some("fx/billboard".into());
+        add_emitter(&mut scene, [3.0, 0.0, 0.0], billboard);
+
+        let system = ParticleSystem::build(&scene, 16).unwrap();
+        let index_at = |x: f32| {
+            system
+                .particles()
+                .iter()
+                .position(|particle| (particle.position[0] - x).abs() < 1e-5)
+                .unwrap()
+        };
+
+        let textured_index = index_at(0.0);
+        assert!(system.particle_mesh_is_textured(textured_index));
+        assert_eq!(
+            system.particle_mesh_texture(textured_index),
+            Some("fx/mesh")
+        );
+        assert_eq!(
+            system.particle_mesh_uvs(textured_index),
+            Some(uvs.as_slice())
+        );
+
+        let plain_index = index_at(1.0);
+        assert!(system.particle_is_mesh(plain_index));
+        assert!(!system.particle_mesh_is_textured(plain_index));
+        assert_eq!(system.particle_mesh_texture(plain_index), None);
+        assert_eq!(system.particle_mesh_uvs(plain_index), None);
+
+        let no_uv_index = index_at(2.0);
+        assert!(system.particle_is_mesh(no_uv_index));
+        assert!(!system.particle_mesh_is_textured(no_uv_index));
+        assert_eq!(system.particle_mesh_texture(no_uv_index), None);
+        assert_eq!(system.particle_mesh_uvs(no_uv_index), None);
+
+        let billboard_index = index_at(3.0);
+        assert!(!system.particle_is_mesh(billboard_index));
+        assert!(!system.particle_mesh_is_textured(billboard_index));
+        assert_eq!(system.particle_mesh_texture(billboard_index), None);
+        assert_eq!(system.particle_mesh_uvs(billboard_index), None);
+        assert_eq!(system.particle_mesh_texture(99), None);
+        assert_eq!(system.particle_mesh_uvs(99), None);
+
+        // The mesh texture key is already part of the preload key set (the
+        // emitter texture is shared with billboard texturing).
+        let keys = system.particle_texture_keys();
+        assert!(keys.contains("fx/mesh"), "{keys:?}");
+        assert!(keys.contains("fx/ignored"), "{keys:?}");
+        assert!(keys.contains("fx/billboard"), "{keys:?}");
+    }
+
+    #[test]
+    fn textured_mesh_uvs_ignore_texture_sheet_and_follow_sync() {
+        let uvs = vec![[0.25, 0.25], [0.75, 0.25], [0.25, 0.75]];
+        let mut sheet_emitter = emitter();
+        sheet_emitter.texture = Some("fx/sheet".into());
+        sheet_emitter.texture_sheet =
+            Some(serde_json::from_str(r#"{"tiles_x":2,"tiles_y":2,"frame_count":4}"#).unwrap());
+        let mut scene = SceneGraph::new(4);
+        let owner = add_emitter(&mut scene, [0.0; 3], sheet_emitter.clone());
+        let mut authored = template();
+        authored.uvs = Some(uvs.clone());
+        scene.insert_component(owner, authored.clone()).unwrap();
+        let mut system = ParticleSystem::build(&scene, 8).unwrap();
+
+        // The billboard sprite sheet selects a tile, but mesh UVs stay the
+        // authored template UVs: template UVs take precedence.
+        let sheet_rect = system.sprite_frame(0).unwrap();
+        assert_ne!(sheet_rect, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(system.particle_mesh_texture(0), Some("fx/sheet"));
+        assert_eq!(system.particle_mesh_uvs(0), Some(uvs.as_slice()));
+        let template_rect = [uvs[0][0], uvs[0][1], uvs[1][0], uvs[1][1]];
+        assert_ne!(sheet_rect, template_rect);
+
+        // Removing the emitter texture on sync returns to the legacy
+        // untextured mesh path (template UVs stay carried but unsampled).
+        let mut untextured_emitter = sheet_emitter.clone();
+        untextured_emitter.texture = None;
+        untextured_emitter.texture_sheet = None;
+        scene.insert_component(owner, untextured_emitter).unwrap();
+        system.sync(&scene).unwrap();
+        assert!(!system.particle_mesh_is_textured(0));
+        assert_eq!(system.particle_mesh_texture(0), None);
+        assert_eq!(system.particle_mesh_uvs(0), None);
+        assert!(
+            system
+                .particle_mesh_for_particle(0)
+                .unwrap()
+                .0
+                .uvs()
+                .is_some()
+        );
+
+        // Restoring the texture but removing template uvs also stays legacy:
+        // a texture without template UVs is not sampled for mesh particles.
+        scene.insert_component(owner, sheet_emitter).unwrap();
+        scene.insert_component(owner, template()).unwrap();
+        system.sync(&scene).unwrap();
+        assert!(
+            system
+                .particle_mesh_for_particle(0)
+                .unwrap()
+                .0
+                .uvs()
+                .is_none()
+        );
+        assert!(!system.particle_mesh_is_textured(0));
+        assert_eq!(system.particle_mesh_texture(0), None);
+        assert_eq!(system.particle_mesh_uvs(0), None);
+
+        // Adding the uvs back on sync restores the textured path.
+        scene.insert_component(owner, authored).unwrap();
+        system.sync(&scene).unwrap();
+        assert_eq!(system.particle_mesh_texture(0), Some("fx/sheet"));
+        assert_eq!(system.particle_mesh_uvs(0), Some(uvs.as_slice()));
     }
 
     #[test]

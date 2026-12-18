@@ -553,13 +553,18 @@ fn particle_quad_runs(
 /// per-quad UV rectangle, rotation and interpolated tint.
 ///
 /// Finally, mesh-renderer particles — which never produce billboard quads —
-/// contribute one depth-sorted triangle batch appended **last**, after every
-/// trail and billboard batch, mirroring the editor overlay. That batch carries
-/// `texture: None` and `uv = [0, 0]` per corner (template UVs are not sampled;
-/// it draws through the white fallback). A mesh system with untextured
-/// billboards/trails also enters this path: those sprites become `None`-key
-/// runs whose geometry stays bit-identical to the legacy quad geometry, so
-/// the mesh triangles can paint on top of them.
+/// contribute depth-sorted, texture-coalesced triangle batches appended
+/// **last**, after every trail and billboard batch, mirroring the editor
+/// overlay. Sorted mesh particles are split into contiguous runs sharing one
+/// `ParticleSystem::particle_mesh_texture` key: a textured mesh particle
+/// carries its per-vertex template UVs and a `Some(key)` batch (resolved
+/// through the shared texture cache, white fallback on a missing key with the
+/// UVs and tint retained), while the legacy untextured path keeps
+/// `texture: None` and `uv = [0, 0]`. Template UVs take precedence over
+/// `texture_sheet` frames, which are billboard-only. A mesh system with
+/// untextured billboards/trails also enters this path: those sprites become
+/// `None`-key runs whose geometry stays bit-identical to the legacy quad
+/// geometry, so the mesh triangles can paint on top of them.
 fn particle_quad_batches(
     particles: &voxy_gameplay::ParticleSystem,
     view_projection: Mat4,
@@ -629,14 +634,13 @@ fn particle_quad_batches(
         });
     }
     batches.extend(particle_quad_runs(keyed, viewport)?);
-    // The mesh triangle batch paints last (the editor overlay order): after
-    // every trail and billboard batch, through the white fallback texture.
-    if let Some(mesh) =
-        super::particle_mesh::particle_mesh_geometry(particles, view_projection, viewport)?
+    // The mesh triangle batches paint last (the editor overlay order): after
+    // every trail and billboard batch, coalesced by texture key.
+    for batch in super::particle_mesh::particle_mesh_batches(particles, view_projection, viewport)?
     {
         batches.push(ui_images::UiImageBatch {
-            texture: None,
-            mesh,
+            texture: batch.texture,
+            mesh: batch.mesh,
         });
     }
     Ok(Some(batches))
@@ -1724,25 +1728,18 @@ mod tests {
             assert!((vertex.position[0] - x).abs() <= 1.0e-4, "{vertex:?}");
             assert!((vertex.position[1] - y).abs() <= 1.0e-4, "{vertex:?}");
             assert_eq!(vertex.position[2], 0.0);
-            // Template UVs are not sampled in this slice.
+            // No template uvs and no emitter texture: legacy [0, 0] kept.
             assert_eq!(vertex.uv, [0.0, 0.0]);
             assert_eq!(
                 vertex.color,
                 voxy_gameplay::ParticleEmitter3D::default().color
             );
         }
-        assert_eq!(
-            mesh_bits(
-                &super::super::particle_mesh::particle_mesh_geometry(
-                    &system,
-                    Mat4::IDENTITY,
-                    viewport
-                )
-                .unwrap()
-                .unwrap()
-            ),
-            mesh_bits(&batches[0].mesh)
-        );
+        let direct =
+            super::super::particle_mesh::particle_mesh_batches(&system, Mat4::IDENTITY, viewport)
+                .unwrap();
+        assert_eq!(direct.len(), 1);
+        assert_eq!(mesh_bits(&direct[0].mesh), mesh_bits(&batches[0].mesh));
 
         // A texture on a mesh-only emitter does not switch to the textured
         // billboard path: the same single `None` mesh batch is produced.
@@ -1776,9 +1773,9 @@ mod tests {
             legacy
         );
         assert!(
-            super::super::particle_mesh::particle_mesh_geometry(&plain, Mat4::IDENTITY, viewport)
+            super::super::particle_mesh::particle_mesh_batches(&plain, Mat4::IDENTITY, viewport)
                 .unwrap()
-                .is_none()
+                .is_empty()
         );
     }
 
@@ -1960,5 +1957,126 @@ mod tests {
         assert_eq!(legacy_trails.len(), 3);
         let legacy = overlay_rects(&runtime, viewport, None, false).unwrap();
         assert_eq!(legacy.len(), baseline.len() + legacy_trails.len());
+    }
+
+    /// One-burst mesh emitters with the standard 10 px triangle and non-trivial
+    /// per-vertex template UVs.
+    fn uv_mesh_system(emitters: &[(&str, [f32; 3])]) -> voxy_gameplay::ParticleSystem {
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        for (json, translation) in emitters {
+            let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(json).unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    voxy_scene::Transform {
+                        translation: Vec3::from_array(*translation),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, emitter).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    voxy_gameplay::ParticleMeshRenderer3D {
+                        vertices: vec![[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.0, 0.2, 0.0]],
+                        triangles: vec![[0, 1, 2]],
+                        uvs: Some(vec![[0.25, 0.5], [0.75, 0.5], [0.25, 0.75]]),
+                    },
+                )
+                .unwrap();
+        }
+        voxy_gameplay::ParticleSystem::build(&scene, 16).unwrap()
+    }
+
+    #[test]
+    fn native_textured_mesh_batches_coalesce_by_texture_and_retain_template_uvs() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let fx_a = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":1.0,
+            "initial_burst":1,"texture":"fx/a"}"#;
+        let fx_b = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":1.0,
+            "initial_burst":1,"texture":"fx/b"}"#;
+        // Far -> near: fx/a (x = 0.5 -> 75 px), fx/b (x = 0 -> 50 px), fx/a
+        // (x = -0.5 -> 25 px). The fx/a runs are not adjacent.
+        let system = uv_mesh_system(&[
+            (fx_a, [-0.5, 0.0, 0.2]),
+            (fx_b, [0.0, 0.0, 0.5]),
+            (fx_a, [0.5, 0.0, 0.8]),
+        ]);
+        assert!(system.has_mesh_particles());
+        assert!(
+            !system.has_textured_particles(),
+            "textured mesh particles do not enter the billboard path"
+        );
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("textured mesh system produces batches");
+        assert_eq!(batches.len(), 3);
+        assert_eq!(
+            batches
+                .iter()
+                .map(|batch| batch.texture.as_deref())
+                .collect::<Vec<_>>(),
+            vec![Some("fx/a"), Some("fx/b"), Some("fx/a")]
+        );
+        for (batch, center_x) in batches.iter().zip([75.0, 50.0, 25.0]) {
+            assert_eq!(batch.mesh.vertices().len(), 3);
+            assert_eq!(batch.mesh.indices(), &[0, 1, 2]);
+            assert!((batch.mesh.vertices()[0].position[0] - center_x).abs() < 1.0e-4);
+            for (vertex, uv) in
+                batch
+                    .mesh
+                    .vertices()
+                    .iter()
+                    .zip([[0.25, 0.5], [0.75, 0.5], [0.25, 0.75]])
+            {
+                assert_eq!(vertex.uv, uv);
+            }
+        }
+        assert_eq!(
+            ui_images::particle_texture_keys(&system)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["fx/a".to_owned(), "fx/b".to_owned()]
+        );
+    }
+
+    #[test]
+    fn native_textured_mesh_ignores_sheet_and_missing_key_keeps_uvs_for_fallback() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let sheeted = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":1.0,
+            "initial_burst":1,"texture":"fx/sheet",
+            "texture_sheet":{"tiles_x":2,"tiles_y":2,"frame_count":4}}"#;
+        let missing = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":1.0,
+            "initial_burst":1,"texture":"fx/missing"}"#;
+        let system = uv_mesh_system(&[(sheeted, [0.0, 0.0, 0.5])]);
+        assert_ne!(system.sprite_frame(0).unwrap(), [0.0, 0.0, 1.0, 1.0]);
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/sheet"));
+        assert_eq!(
+            uv_range(batches[0].mesh.vertices()),
+            [0.25, 0.5, 0.75, 0.75],
+            "a billboard sheet frame does not replace the template UVs"
+        );
+        assert_eq!(batches[0].mesh.vertices()[0].uv, [0.25, 0.5]);
+
+        // Missing key: the batch keeps the key and template UVs; the shared
+        // texture cache resolves an unknown key to the white fallback (see
+        // `ui_images::tests::missing_particle_texture_keys_stay_on_the_white_fallback`).
+        let system = uv_mesh_system(&[(missing, [0.0, 0.0, 0.5])]);
+        assert!(ui_images::particle_texture_keys(&system).contains("fx/missing"));
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/missing"));
+        assert_eq!(batches[0].mesh.vertices()[0].uv, [0.25, 0.5]);
+        assert_eq!(
+            batches[0].mesh.vertices()[0].color,
+            voxy_gameplay::ParticleEmitter3D::default().color
+        );
     }
 }

@@ -188,11 +188,11 @@ fn ui_image_meshes(
 
 /// One uploaded particle overlay batch: logical texture key plus geometry.
 ///
-/// `texture: None` covers trails, untextured billboards, the projected mesh
-/// particle triangle batch and the legacy untextured mesh; it paints through
-/// the white fallback. `Some(key)` resolves through the shared UI image
-/// texture cache in [`Display::append`]; missing or undecodable keys also fall
-/// back to white with the quad's UVs and tint.
+/// `texture: None` covers trails, untextured billboards, the legacy untextured
+/// mesh and untextured mesh-particle runs; it paints through the white
+/// fallback. `Some(key)` resolves through the shared UI image texture cache in
+/// [`Display::append`]; missing or undecodable keys also fall back to white
+/// with the quad's or template UVs and tint retained.
 #[derive(Debug)]
 pub(super) struct ParticleDraw {
     pub(super) texture: Option<String>,
@@ -203,10 +203,14 @@ pub(super) struct ParticleDraw {
 /// ribbons first, then texture-coalesced billboards in the shared per-particle
 /// painter order (`by_distance` far-to-near by default; `sort_mode` and
 /// `sorting_fudge` come from each emitter's `ParticleRenderer3D`), then the
-/// projected mesh-particle triangles as one `texture: None` batch last, or the
-/// legacy single untextured mesh when no live particle is textured and no mesh
-/// template is authored. Mesh particles never become billboards; template UVs
-/// are not sampled and the batch uses the white fallback with `uv = [0, 0]`.
+/// projected mesh-particle triangles as texture-coalesced batches last (a
+/// contiguous same-key run per mesh texture; untextured runs keep
+/// `texture: None` and `uv = [0, 0]`), or the legacy single untextured mesh
+/// when no live particle is textured and no mesh template is authored. Mesh
+/// particles never become billboards; a textured mesh particle carries its
+/// per-vertex template UVs (emitter `texture` key, template UVs take precedence
+/// over any `texture_sheet` frame) and a missing key falls back to white with
+/// those UVs and tint retained.
 /// Uses the resolved scene camera before the opaque-depth fit (matching the
 /// native/editor billboard and mesh path) and the same logical-pixel viewport
 /// as the HUD. An empty or fully culled system returns no draws so
@@ -764,11 +768,12 @@ impl Display {
 
     /// Appends this HUD layer in painter order. `particles` are the
     /// screen-space particle batches (trail ribbons first, then billboards,
-    /// then mesh-particle triangles last), painted after panels and before UI
-    /// images/text to match the native overlay ordering. Each batch's logical
-    /// key resolves through the shared UI image texture cache; `None` (trails,
-    /// untextured billboards, mesh triangles, legacy mesh) and
-    /// missing/undecodable keys use the white fallback texture.
+    /// then texture-coalesced mesh-particle triangle batches last), painted
+    /// after panels and before UI images/text to match the native overlay
+    /// ordering. Each batch's logical key resolves through the shared UI image
+    /// texture cache; `None` (trails, untextured billboards, untextured mesh
+    /// runs, legacy mesh) and missing/undecodable keys use the white fallback
+    /// texture with the batch UVs and tint retained.
     pub(super) fn append<'a>(
         &'a self,
         white: &'a SceneTexture,

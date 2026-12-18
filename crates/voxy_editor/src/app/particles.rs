@@ -320,11 +320,14 @@ pub(crate) fn build_textured_trail_batches(
 /// viewport's white fallback.
 ///
 /// Mesh-renderer emitters are skipped by the billboard/trail-sprite paths and
-/// their triangles are appended last as one extra `texture: None` batch (see
-/// [`super::particle_mesh::build_mesh_particles`]): the sprite batches stay
-/// exactly as before and the mesh geometry paints on top of them. A system
-/// without mesh particles takes the same path and returns the same bytes as
-/// before the mesh slice.
+/// their triangles are appended last as depth-sorted, texture-coalesced
+/// batches (see [`super::particle_mesh::build_mesh_particles`]): contiguous
+/// runs sharing one [`ParticleSystem::particle_mesh_texture`] key become one
+/// batch, untextured runs keep `texture: None` and `uv = [0, 0]`, and a
+/// missing key still resolves through the white fallback with the template
+/// UVs. The sprite batches stay exactly as before and the mesh geometry paints
+/// on top of them. A system without mesh particles takes the same path and
+/// returns the same bytes as before the mesh slice.
 pub(crate) fn build_overlay_batches(
     system: &ParticleSystem,
     trails: &[ParticleTrailStrip3D],
@@ -332,14 +335,11 @@ pub(crate) fn build_overlay_batches(
     viewport: Vec2,
 ) -> Result<Vec<ParticleSpriteBatch>, EditorError> {
     let mut batches = sprite_overlay_batches(system, trails, view_projection, viewport)?;
-    if let Some(mesh) =
-        super::particle_mesh::build_mesh_particles(system, view_projection, viewport)?
-    {
-        batches.push(ParticleSpriteBatch {
-            texture: None,
-            mesh,
-        });
-    }
+    batches.extend(super::particle_mesh::build_mesh_particles(
+        system,
+        view_projection,
+        viewport,
+    )?);
     Ok(batches)
 }
 
@@ -1187,6 +1187,50 @@ mod tests {
         );
         assert!(textures.uploaded(Some("fx/broken")).is_none());
         assert!(textures.uploaded(Some("fx/missing")).is_none());
+    }
+
+    #[test]
+    fn editor_textured_mesh_missing_key_falls_back_retaining_template_uvs_and_tint() {
+        let mut scene = voxy_scene::SceneGraph::new(4);
+        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":1.0,
+                "initial_burst":1,"texture":"fx/missing",
+                "color":[1.0,0.5,0.25,1.0]}"#,
+        )
+        .unwrap();
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::ParticleMeshRenderer3D {
+                    vertices: vec![[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.0, 0.2, 0.0]],
+                    triangles: vec![[0, 1, 2]],
+                    uvs: Some(vec![[0.25, 0.5], [0.75, 0.5], [0.25, 0.75]]),
+                },
+            )
+            .unwrap();
+        let system = ParticleSystem::build(&scene, 8).unwrap();
+        assert_eq!(
+            particle_texture_keys(&system)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["fx/missing".to_owned()]
+        );
+        // Missing keys stay unuploaded in the shared cache, so the viewport's
+        // `ParticleTextures::texture` selects the white fallback texture.
+        let textures = ParticleTextures::default();
+        assert!(textures.uploaded(Some("fx/missing")).is_none());
+        let batches =
+            build_overlay_batches(&system, &[], Mat4::IDENTITY, Vec2::new(100.0, 100.0)).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/missing"));
+        let mesh = &batches[0].mesh;
+        assert_eq!(mesh.vertices().len(), 3);
+        assert_eq!(mesh.vertices()[0].uv, [0.25, 0.5]);
+        assert_eq!(mesh.vertices()[1].uv, [0.75, 0.5]);
+        assert_eq!(mesh.vertices()[2].uv, [0.25, 0.75]);
+        assert_eq!(mesh.vertices()[0].color, [1.0, 0.5, 0.25, 1.0]);
     }
 
     #[test]

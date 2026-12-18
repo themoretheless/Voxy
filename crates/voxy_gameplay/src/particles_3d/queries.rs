@@ -55,7 +55,10 @@ impl ParticleSystem {
     /// and the legacy untextured path (whose geometry is left bit-for-bit
     /// unchanged). Mesh-renderer emitters are excluded: their particles never
     /// produce billboards, so a texture authored on a mesh emitter must not
-    /// switch the host to the textured billboard path.
+    /// switch the host to the textured billboard path. Textured mesh batching
+    /// is independent: see [`Self::particle_mesh_texture`] and
+    /// [`Self::particle_mesh_uvs`], which require both a template `uvs` list
+    /// and an emitter `texture` key.
     #[must_use]
     pub fn has_textured_particles(&self) -> bool {
         let textured: std::collections::BTreeSet<u32> = self

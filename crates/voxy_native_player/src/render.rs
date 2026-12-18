@@ -1046,7 +1046,7 @@ fn particle_sprites(
 /// carries a `game.particle-mesh-renderer-3d.v1` template are skipped here:
 /// treating them as billboards would be wrong, and their projected triangles
 /// are built separately by
-/// [`particle_mesh::particle_mesh_geometry`] (appended after every trail and
+/// [`particle_mesh::particle_mesh_batches`] (appended after every trail and
 /// billboard batch by `ui_cache::particle_quad_batches`).
 fn particle_sprites_for_system(
     system: &voxy_gameplay::ParticleSystem,
