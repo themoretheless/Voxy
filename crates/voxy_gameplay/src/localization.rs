@@ -46,6 +46,12 @@ pub const AUDIO_LOCALIZED_CLIP_SCHEMA: &str = "game.audio-localized-clip.v1";
 
 pub const MAX_LOCALIZATION_ENTRIES: usize = 4096;
 pub const MAX_LOCALIZATION_LOCALES: usize = 64;
+/// Maximum number of optional fallback tags on one [`LocalizationLocale`].
+pub const MAX_LOCALIZATION_FALLBACK_LOCALES: usize = 8;
+/// Hard cap for one resolved locale lookup chain: the selected locale, up to
+/// [`MAX_LOCALIZATION_FALLBACK_LOCALES`] selector fallbacks, the legacy table
+/// fallback and the table default.
+pub const MAX_LOCALIZATION_LOCALE_CHAIN: usize = MAX_LOCALIZATION_FALLBACK_LOCALES + 3;
 pub const MAX_LOCALIZATION_KEY_BYTES: usize = 128;
 pub const MAX_LOCALIZATION_LOCALE_BYTES: usize = 35;
 pub const MAX_LOCALIZATION_TEXT_BYTES: usize = 4096;
@@ -108,10 +114,19 @@ pub struct LocalizationAssetEntry {
 
 /// Active locale selection owned by the scene. The most recently authored
 /// active component wins only after duplicate active selections are rejected.
+///
+/// Lookup starts with `locale`, then visits `fallback_locales` in authored
+/// order before the legacy table `fallback_locale` and `default_locale`.
+/// Fallback tags are validated like `locale`, bounded by
+/// [`MAX_LOCALIZATION_FALLBACK_LOCALES`], unique case-insensitively and never
+/// equal to the selected locale. A fallback missing from the table's declared
+/// locales is harmless: lookup simply finds no translation for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalizationLocale {
     pub locale: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_locales: Vec<String>,
 }
 
 /// Selects the localization key for the same-owner [`UiElement`].
@@ -314,6 +329,20 @@ fn same_locale(left: &str, right: &str) -> bool {
     left.eq_ignore_ascii_case(right)
 }
 
+fn valid_locale_fallbacks(locale: &str, fallback_locales: &[String]) -> bool {
+    fallback_locales.len() <= MAX_LOCALIZATION_FALLBACK_LOCALES
+        && fallback_locales
+            .iter()
+            .enumerate()
+            .all(|(index, fallback)| {
+                valid_locale(fallback)
+                    && !same_locale(fallback, locale)
+                    && !fallback_locales[..index]
+                        .iter()
+                        .any(|seen| same_locale(seen, fallback))
+            })
+}
+
 fn valid_locale_declarations(
     default_locale: &str,
     fallback_locale: Option<&str>,
@@ -348,12 +377,41 @@ fn locale_chain<'a>(
     fallback_locale: Option<&'a str>,
     requested_locale: Option<&'a str>,
 ) -> Vec<&'a str> {
+    locale_chain_with_fallbacks(default_locale, fallback_locale, requested_locale, &[])
+}
+
+fn locale_chain_with_fallbacks<'a>(
+    default_locale: &'a str,
+    fallback_locale: Option<&'a str>,
+    requested_locale: Option<&'a str>,
+    fallback_locales: &'a [String],
+) -> Vec<&'a str> {
     let requested = requested_locale.unwrap_or(default_locale);
-    let mut chain: Vec<&str> = Vec::with_capacity(3);
-    for locale in [Some(requested), fallback_locale, Some(default_locale)]
-        .into_iter()
-        .flatten()
+    let mut chain: Vec<&str> = Vec::with_capacity(MAX_LOCALIZATION_LOCALE_CHAIN);
+    for locale in std::iter::once(requested)
+        .chain(fallback_locales.iter().map(String::as_str))
+        .chain(fallback_locale)
+        .chain(std::iter::once(default_locale))
     {
+        if chain.len() >= MAX_LOCALIZATION_LOCALE_CHAIN {
+            break;
+        }
+        if !chain.iter().any(|seen| same_locale(seen, locale)) {
+            chain.push(locale);
+        }
+    }
+    chain
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn selector_locale_chain(selection: &LocalizationLocale) -> Vec<&str> {
+    let mut chain: Vec<&str> = Vec::with_capacity(MAX_LOCALIZATION_LOCALE_CHAIN);
+    for locale in std::iter::once(selection.locale.as_str())
+        .chain(selection.fallback_locales.iter().map(String::as_str))
+    {
+        if chain.len() >= MAX_LOCALIZATION_LOCALE_CHAIN {
+            break;
+        }
         if !chain.iter().any(|seen| same_locale(seen, locale)) {
             chain.push(locale);
         }
@@ -424,6 +482,30 @@ impl LocalizationTable {
         )
     }
 
+    /// Full lookup order for an active [`LocalizationLocale`] selection:
+    /// selected locale, the selector's `fallback_locales` in order, the legacy
+    /// table fallback and the table default. Repeated tags are removed
+    /// case-insensitively and the chain is capped at
+    /// [`MAX_LOCALIZATION_LOCALE_CHAIN`]. A fallback tag that is not declared in
+    /// the table stays in the chain but is skipped by lookup.
+    #[must_use]
+    pub fn locale_chain_for<'a>(
+        &'a self,
+        selection: Option<&'a LocalizationLocale>,
+    ) -> Vec<&'a str> {
+        selection.map_or_else(
+            || self.locale_chain(None),
+            |selection| {
+                locale_chain_with_fallbacks(
+                    &self.default_locale,
+                    self.fallback_locale.as_deref(),
+                    Some(selection.locale.as_str()),
+                    &selection.fallback_locales,
+                )
+            },
+        )
+    }
+
     /// Looks up a key through [`Self::locale_chain`]. Returns `None` when no
     /// locale in the chain has a translation; callers keep authored fallback text.
     #[must_use]
@@ -441,8 +523,44 @@ impl LocalizationTable {
         key: &str,
         requested_locale: Option<&str>,
     ) -> Option<(&str, &str)> {
+        self.resolve_in_chain(key, requested_locale, &[])
+    }
+
+    /// Looks up a key through [`Self::locale_chain_for`], honoring the
+    /// selector's `fallback_locales` before the legacy table fallback.
+    #[must_use]
+    pub fn resolve_for(&self, key: &str, selection: Option<&LocalizationLocale>) -> Option<&str> {
+        self.resolve_in_locale_for(key, selection)
+            .map(|(text, _)| text)
+    }
+
+    /// Like [`Self::resolve_in_locale`] but honors the selector's
+    /// `fallback_locales`, returning `(text, locale)` of the supplying entry.
+    #[must_use]
+    pub fn resolve_in_locale_for(
+        &self,
+        key: &str,
+        selection: Option<&LocalizationLocale>,
+    ) -> Option<(&str, &str)> {
+        let requested_locale = selection.map(|locale| locale.locale.as_str());
+        let fallback_locales: &[String] =
+            selection.map_or(&[], |locale| locale.fallback_locales.as_slice());
+        self.resolve_in_chain(key, requested_locale, fallback_locales)
+    }
+
+    fn resolve_in_chain(
+        &self,
+        key: &str,
+        requested_locale: Option<&str>,
+        fallback_locales: &[String],
+    ) -> Option<(&str, &str)> {
         let entry = self.entries.iter().find(|entry| entry.key == key)?;
-        for locale in self.locale_chain(requested_locale) {
+        for locale in locale_chain_with_fallbacks(
+            &self.default_locale,
+            self.fallback_locale.as_deref(),
+            requested_locale,
+            fallback_locales,
+        ) {
             if let Some((matched, text)) = entry
                 .translations
                 .iter()
@@ -463,6 +581,23 @@ impl LocalizationTable {
         arguments: &BTreeMap<String, String>,
     ) -> Option<String> {
         let (template, locale) = self.resolve_in_locale(key, requested_locale)?;
+        Some(format_localized_text_for_locale(
+            template,
+            arguments,
+            Some(locale),
+        ))
+    }
+
+    /// Resolves and formats a translation using the locale that supplied it
+    /// after honoring the selector's `fallback_locales`.
+    #[must_use]
+    pub fn format_localized_for(
+        &self,
+        key: &str,
+        selection: Option<&LocalizationLocale>,
+        arguments: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        let (template, locale) = self.resolve_in_locale_for(key, selection)?;
         Some(format_localized_text_for_locale(
             template,
             arguments,
@@ -534,6 +669,30 @@ impl LocalizationAssetTable {
         )
     }
 
+    /// Full lookup order for an active [`LocalizationLocale`] selection:
+    /// selected locale, the selector's `fallback_locales` in order, the legacy
+    /// table fallback and the table default. Repeated tags are removed
+    /// case-insensitively and the chain is capped at
+    /// [`MAX_LOCALIZATION_LOCALE_CHAIN`]. A fallback tag that is not declared in
+    /// the table stays in the chain but is skipped by lookup.
+    #[must_use]
+    pub fn locale_chain_for<'a>(
+        &'a self,
+        selection: Option<&'a LocalizationLocale>,
+    ) -> Vec<&'a str> {
+        selection.map_or_else(
+            || self.locale_chain(None),
+            |selection| {
+                locale_chain_with_fallbacks(
+                    &self.default_locale,
+                    self.fallback_locale.as_deref(),
+                    Some(selection.locale.as_str()),
+                    &selection.fallback_locales,
+                )
+            },
+        )
+    }
+
     /// Looks up a key through [`Self::locale_chain`]. Returns `None` when no
     /// locale in the chain has an asset key; callers keep the authored texture.
     #[must_use]
@@ -550,8 +709,44 @@ impl LocalizationAssetTable {
         key: &str,
         requested_locale: Option<&str>,
     ) -> Option<(&str, &str)> {
+        self.resolve_in_chain(key, requested_locale, &[])
+    }
+
+    /// Looks up an asset key through [`Self::locale_chain_for`], honoring the
+    /// selector's `fallback_locales` before the legacy table fallback.
+    #[must_use]
+    pub fn resolve_for(&self, key: &str, selection: Option<&LocalizationLocale>) -> Option<&str> {
+        self.resolve_in_locale_for(key, selection)
+            .map(|(asset_key, _)| asset_key)
+    }
+
+    /// Like [`Self::resolve_in_locale`] but honors the selector's
+    /// `fallback_locales`, returning `(asset_key, locale)`.
+    #[must_use]
+    pub fn resolve_in_locale_for(
+        &self,
+        key: &str,
+        selection: Option<&LocalizationLocale>,
+    ) -> Option<(&str, &str)> {
+        let requested_locale = selection.map(|locale| locale.locale.as_str());
+        let fallback_locales: &[String] =
+            selection.map_or(&[], |locale| locale.fallback_locales.as_slice());
+        self.resolve_in_chain(key, requested_locale, fallback_locales)
+    }
+
+    fn resolve_in_chain(
+        &self,
+        key: &str,
+        requested_locale: Option<&str>,
+        fallback_locales: &[String],
+    ) -> Option<(&str, &str)> {
         let entry = self.entries.iter().find(|entry| entry.key == key)?;
-        for locale in self.locale_chain(requested_locale) {
+        for locale in locale_chain_with_fallbacks(
+            &self.default_locale,
+            self.fallback_locale.as_deref(),
+            requested_locale,
+            fallback_locales,
+        ) {
             if let Some((matched, asset_key)) = entry
                 .translations
                 .iter()
@@ -567,10 +762,11 @@ impl LocalizationAssetTable {
 impl LocalizationLocale {
     #[must_use]
     pub fn valid(&self) -> bool {
-        valid_locale(&self.locale)
+        valid_locale(&self.locale) && valid_locale_fallbacks(&self.locale, &self.fallback_locales)
     }
 
-    /// Replaces this descriptor's locale tag after validating it.
+    /// Replaces this descriptor's locale tag after validating it. A fallback
+    /// equal to the new locale is dropped so the descriptor stays valid.
     ///
     /// # Errors
     /// Rejects a malformed BCP 47-like tag and leaves the descriptor unchanged.
@@ -580,6 +776,8 @@ impl LocalizationLocale {
         }
         self.locale.clear();
         self.locale.push_str(locale);
+        self.fallback_locales
+            .retain(|fallback| !same_locale(fallback, locale));
         Ok(())
     }
 }
@@ -637,11 +835,11 @@ impl AudioLocalizedClip {
 
 /// Resolves an asset key through the scene's active [`LocalizationAssetTable`].
 ///
-/// Uses the active [`LocalizationLocale`] (when present) and the table's
-/// requested → fallback → default chain. Returns `None` when no asset table is
-/// active or the key has no translation in the chain, so callers keep the
-/// authored asset, font or texture. Shared by localized UI images, UI fonts
-/// and audio clips.
+/// Uses the active [`LocalizationLocale`] (when present), including its
+/// `fallback_locales`, then the table's legacy fallback and default. Returns
+/// `None` when no asset table is active or the key has no translation in the
+/// chain, so callers keep the authored asset, font or texture. Shared by
+/// localized UI images, UI fonts and audio clips.
 ///
 /// Malformed metadata and conflicting active localization components are
 /// rejected by [`validate_localization_metadata`], which snapshot extraction
@@ -649,11 +847,11 @@ impl AudioLocalizedClip {
 #[must_use]
 pub fn resolve_scene_localized_asset<'a>(scene: &'a SceneGraph, key: &str) -> Option<&'a str> {
     let (_, table) = scene.active_components::<LocalizationAssetTable>().next()?;
-    let requested = scene
+    let selection = scene
         .active_components::<LocalizationLocale>()
         .next()
-        .map(|(_, locale)| locale.locale.as_str());
-    table.resolve(key, requested)
+        .map(|(_, locale)| locale);
+    table.resolve_for(key, selection)
 }
 
 /// Switches the scene's active locale without editing a component by hand.
@@ -661,6 +859,8 @@ pub fn resolve_scene_localized_asset<'a>(scene: &'a SceneGraph, key: &str) -> Op
 /// Updates the existing active [`LocalizationLocale`], or adds one at a new
 /// root node when the scene uses only the table's default locale. Lookup still
 /// follows the table's locale chain, so an undeclared tag falls back normally.
+/// Existing `fallback_locales` are preserved, except an entry equal to the
+/// newly selected locale is removed to keep the selector valid.
 ///
 /// # Errors
 /// Rejects malformed locale tags, conflicting active locale selections and a
@@ -687,9 +887,176 @@ pub fn switch_scene_locale(scene: &mut SceneGraph, locale: &str) -> Result<(), G
         owner,
         LocalizationLocale {
             locale: locale.to_owned(),
+            fallback_locales: Vec::new(),
         },
     )?;
     Ok(())
+}
+
+/// Returns the full locale lookup chain for the scene's active text table (or
+/// the active asset table when no text table is active): the active selector's
+/// `locale`, its `fallback_locales` in authored order, the legacy table
+/// `fallback_locale` and the table `default_locale`, deduplicated
+/// case-insensitively and capped at [`MAX_LOCALIZATION_LOCALE_CHAIN`].
+///
+/// With no active table only the selector chain is returned; with no active
+/// selector the chain is the table's default → legacy fallback order. Tags not
+/// declared by the selected table stay in the chain; lookup skips them because
+/// no translation can match them.
+#[must_use]
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn scene_locale_chain(scene: &SceneGraph) -> Vec<&str> {
+    let selection = scene
+        .active_components::<LocalizationLocale>()
+        .next()
+        .map(|(_, locale)| locale);
+    if let Some((_, table)) = scene.active_components::<LocalizationTable>().next() {
+        return table.locale_chain_for(selection);
+    }
+    if let Some((_, table)) = scene.active_components::<LocalizationAssetTable>().next() {
+        return table.locale_chain_for(selection);
+    }
+    selection.map_or_else(Vec::new, selector_locale_chain)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn push_declared_locale<'a>(declared: &[&'a str], preference: &mut Vec<&'a str>, tag: &str) {
+    let Some(locale) = declared
+        .iter()
+        .copied()
+        .find(|locale| same_locale(locale, tag))
+    else {
+        return;
+    };
+    if !preference.iter().any(|seen| same_locale(seen, locale)) {
+        preference.push(locale);
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn scene_locale_match_preference(scene: &SceneGraph) -> Vec<&str> {
+    let mut declared: Vec<&str> = Vec::new();
+    for locales in scene
+        .active_components::<LocalizationTable>()
+        .map(|(_, table)| &table.locales)
+        .chain(
+            scene
+                .active_components::<LocalizationAssetTable>()
+                .map(|(_, table)| &table.locales),
+        )
+    {
+        for locale in locales {
+            if !declared.iter().any(|seen| same_locale(seen, locale)) {
+                declared.push(locale);
+            }
+        }
+    }
+    let mut preference: Vec<&str> = Vec::with_capacity(declared.len());
+    if let Some((_, selection)) = scene.active_components::<LocalizationLocale>().next() {
+        push_declared_locale(&declared, &mut preference, &selection.locale);
+        for fallback in &selection.fallback_locales {
+            push_declared_locale(&declared, &mut preference, fallback);
+        }
+    }
+    if let Some((_, table)) = scene.active_components::<LocalizationTable>().next() {
+        if let Some(fallback) = table.fallback_locale.as_deref() {
+            push_declared_locale(&declared, &mut preference, fallback);
+        }
+        push_declared_locale(&declared, &mut preference, &table.default_locale);
+    }
+    if let Some((_, table)) = scene.active_components::<LocalizationAssetTable>().next() {
+        if let Some(fallback) = table.fallback_locale.as_deref() {
+            push_declared_locale(&declared, &mut preference, fallback);
+        }
+        push_declared_locale(&declared, &mut preference, &table.default_locale);
+    }
+    for locale in &declared {
+        push_declared_locale(&declared, &mut preference, locale);
+    }
+    preference
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn locale_match_candidates(tag: &str) -> Vec<&str> {
+    let mut candidates = Vec::new();
+    let mut end = tag.len();
+    loop {
+        candidates.push(&tag[..end]);
+        match tag[..end].rfind('-') {
+            Some(index) if index > 0 => end = index,
+            _ => break,
+        }
+    }
+    candidates
+}
+
+/// Matches a host-requested BCP 47-like tag against the scene's localization
+/// tables without mutating the scene.
+///
+/// The requested tag is compared case-insensitively. The full tag is tried
+/// first, then progressively shorter hyphen-delimited prefixes (for example
+/// `zh-Hans-CN`, `zh-Hans`, `zh`), so an exact match in any active table wins
+/// over a shorter primary-subtag match. Within one candidate the scene's
+/// preference order is used: the active [`LocalizationLocale`] `locale`, its
+/// `fallback_locales`, each active table's legacy `fallback_locale` and
+/// `default_locale` (text table first), then the remaining declared locales in
+/// table order. Only locales declared by an active text or asset table are
+/// candidates, and the result is normalized to the declared table spelling
+/// (the text table's spelling wins when both tables declare the same tag).
+///
+/// A malformed, oversized or unmatched tag returns `Ok(None)` without changing
+/// the scene. A scene without an active localization table also returns
+/// `Ok(None)`. Leading and trailing whitespace is ignored.
+///
+/// # Errors
+/// Rejects malformed or conflicting localization metadata in the scene.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn match_scene_locale(
+    scene: &SceneGraph,
+    requested_tag: &str,
+) -> Result<Option<String>, GameplayError> {
+    validate_localization_metadata(scene)?;
+    let requested = requested_tag.trim();
+    if !valid_locale(requested) {
+        return Ok(None);
+    }
+    let preference = scene_locale_match_preference(scene);
+    if preference.is_empty() {
+        return Ok(None);
+    }
+    for candidate in locale_match_candidates(requested) {
+        if let Some(locale) = preference
+            .iter()
+            .copied()
+            .find(|locale| same_locale(locale, candidate))
+        {
+            return Ok(Some(locale.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+/// Switches the scene to the locale matched by a host-requested tag.
+///
+/// Runs [`match_scene_locale`] and, when a table locale matches, calls
+/// [`switch_scene_locale`] with the normalized table spelling. On no match the
+/// scene is left untouched and `Ok(None)` is returned. Existing
+/// `fallback_locales` are preserved, except an entry equal to the newly
+/// selected locale is removed to keep the selector valid.
+///
+/// # Errors
+/// Rejects malformed or conflicting localization metadata, and a full scene
+/// graph when a new selector must be added.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn switch_scene_locale_for_tag(
+    scene: &mut SceneGraph,
+    requested_tag: &str,
+) -> Result<Option<String>, GameplayError> {
+    let Some(locale) = match_scene_locale(scene, requested_tag)? else {
+        return Ok(None);
+    };
+    switch_scene_locale(scene, &locale)?;
+    Ok(Some(locale))
 }
 
 /// Validates all localization metadata in `scene`.
@@ -884,6 +1251,48 @@ mod tests {
                 entry("both", &[("en", "English"), ("fr", "French")]),
                 entry("default_only", &[("en", "Default only")]),
                 entry("fallback_only", &[("fr", "Fallback only")]),
+            ],
+        }
+    }
+
+    fn fallback_table() -> LocalizationTable {
+        let mut table = table();
+        table.entries[0]
+            .translations
+            .insert("ru".into(), "Привет, {name}!".into());
+        table.entries[0]
+            .translations
+            .insert("zh-Hans".into(), "你好，{name}！".into());
+        table.entries.extend([
+            entry("ru_only", &[("ru", "Только русский")]),
+            entry("ru_or_fr", &[("ru", "Русский"), ("fr", "Français")]),
+            entry("ru_or_de", &[("ru", "Русский"), ("de", "Deutsch")]),
+        ]);
+        table
+    }
+
+    fn matching_table() -> LocalizationTable {
+        LocalizationTable {
+            default_locale: "en".into(),
+            fallback_locale: Some("fr".into()),
+            locales: [
+                "en",
+                "en-US",
+                "fr",
+                "fr-CA",
+                "pt-BR",
+                "pt",
+                "ru",
+                "zh-Hans",
+                "zh-Hans-CN",
+                "de",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            entries: vec![
+                entry("greeting", &[("en", "Hello"), ("ru", "Привет")]),
+                entry("both", &[("en", "English"), ("fr", "French")]),
             ],
         }
     }
@@ -1569,7 +1978,8 @@ mod tests {
         ] {
             assert!(
                 LocalizationLocale {
-                    locale: locale.into()
+                    locale: locale.into(),
+                    fallback_locales: Vec::new(),
                 }
                 .valid(),
                 "{locale}"
@@ -1589,7 +1999,8 @@ mod tests {
         ] {
             assert!(
                 !LocalizationLocale {
-                    locale: locale.into()
+                    locale: locale.into(),
+                    fallback_locales: Vec::new(),
                 }
                 .valid(),
                 "{locale}"
@@ -1597,7 +2008,8 @@ mod tests {
         }
         assert!(
             !LocalizationLocale {
-                locale: "e".repeat(MAX_LOCALIZATION_LOCALE_BYTES + 1)
+                locale: "e".repeat(MAX_LOCALIZATION_LOCALE_BYTES + 1),
+                fallback_locales: Vec::new(),
             }
             .valid()
         );
@@ -1695,6 +2107,470 @@ mod tests {
         };
         assert_eq!(cyclic.locale_chain(Some("en")), vec!["en"]);
         assert_eq!(cyclic.locale_chain(None), vec!["en"]);
+    }
+
+    #[test]
+    fn locale_fallback_chain_orders_selected_fallbacks_legacy_and_default() {
+        let table = fallback_table();
+        let selection = LocalizationLocale {
+            locale: "de".into(),
+            fallback_locales: vec!["ru".into()],
+        };
+        assert!(selection.valid());
+        assert_eq!(
+            table.locale_chain_for(Some(&selection)),
+            vec!["de", "ru", "fr", "en"]
+        );
+        assert_eq!(
+            table.resolve_in_locale_for("ru_or_fr", Some(&selection)),
+            Some(("Русский", "ru"))
+        );
+        assert_eq!(
+            table.resolve_for("ru_or_fr", Some(&selection)),
+            Some("Русский")
+        );
+        let ru_fallback = LocalizationLocale {
+            locale: "es".into(),
+            fallback_locales: vec!["ru".into()],
+        };
+        assert_eq!(
+            table.format_localized_for(
+                "greeting",
+                Some(&ru_fallback),
+                &format_args(&[("name", "Ada")])
+            ),
+            Some("Привет, Ada!".to_owned())
+        );
+
+        // A fallback missing from the table stays in the chain and is skipped
+        // by lookup; legacy fallback and default still apply afterwards.
+        let missing = LocalizationLocale {
+            locale: "de".into(),
+            fallback_locales: vec!["es".into(), "ru".into()],
+        };
+        assert!(missing.valid());
+        assert_eq!(
+            table.locale_chain_for(Some(&missing)),
+            vec!["de", "es", "ru", "fr", "en"]
+        );
+        assert_eq!(
+            table.resolve_for("ru_or_fr", Some(&missing)),
+            Some("Русский")
+        );
+        assert_eq!(
+            table.resolve_for("fallback_only", Some(&missing)),
+            Some("Fallback only")
+        );
+        assert_eq!(
+            table.resolve_for("default_only", Some(&missing)),
+            Some("Default only")
+        );
+
+        // Authored fallback order is respected.
+        let french_first = LocalizationLocale {
+            locale: "de".into(),
+            fallback_locales: vec!["fr".into(), "ru".into()],
+        };
+        assert_eq!(
+            table.resolve_for("ru_or_fr", Some(&french_first)),
+            Some("Français")
+        );
+        assert_eq!(
+            table.resolve_for("ru_only", Some(&french_first)),
+            Some("Только русский")
+        );
+
+        // A selector without fallback_locales reproduces the legacy chain.
+        let plain = LocalizationLocale {
+            locale: "de".into(),
+            fallback_locales: Vec::new(),
+        };
+        assert_eq!(table.locale_chain_for(Some(&plain)), vec!["de", "fr", "en"]);
+        assert_eq!(
+            table.resolve_for("fallback_only", Some(&plain)),
+            Some("Fallback only")
+        );
+        assert_eq!(table.locale_chain_for(None), vec!["en", "fr"]);
+        assert_eq!(table.locale_chain_for(None), table.locale_chain(None));
+
+        // Chain entries are deduplicated case-insensitively in preference order.
+        let repeated = LocalizationLocale {
+            locale: "de".into(),
+            fallback_locales: vec!["FR".into(), "ru".into(), "EN".into()],
+        };
+        assert_eq!(
+            table.locale_chain_for(Some(&repeated)),
+            vec!["de", "FR", "ru", "EN"]
+        );
+
+        // The scene helper exposes the active text table's chain.
+        let mut scene = SceneGraph::new(4);
+        spawn_table(&mut scene, fallback_table());
+        assert_eq!(scene_locale_chain(&scene), vec!["en", "fr"]);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, selection).unwrap();
+        assert_eq!(scene_locale_chain(&scene), vec!["de", "ru", "fr", "en"]);
+    }
+
+    #[test]
+    fn locale_fallback_locales_validate_serialize_and_respect_chain_caps() {
+        let legacy_value = json!({"locale": "fr"});
+        let legacy: LocalizationLocale = serde_json::from_value(legacy_value.clone()).unwrap();
+        assert!(legacy.fallback_locales.is_empty());
+        assert!(legacy.valid());
+        assert_eq!(serde_json::to_value(&legacy).unwrap(), legacy_value);
+        assert!(
+            serde_json::from_value::<LocalizationLocale>(json!({
+                "locale": "fr", "extra": true
+            }))
+            .is_err()
+        );
+        assert_eq!(
+            serde_json::to_value(LocalizationLocale {
+                locale: "fr".into(),
+                fallback_locales: Vec::new(),
+            })
+            .unwrap(),
+            legacy_value
+        );
+
+        let extended_value = json!({"locale": "fr", "fallback_locales": ["en", "de"]});
+        let extended: LocalizationLocale = serde_json::from_value(extended_value.clone()).unwrap();
+        assert!(extended.valid());
+        assert_eq!(
+            extended.fallback_locales,
+            vec!["en".to_owned(), "de".to_owned()]
+        );
+        assert_eq!(serde_json::to_value(&extended).unwrap(), extended_value);
+
+        let mut invalid = extended.clone();
+        invalid.fallback_locales.push("FR".into());
+        assert!(!invalid.valid(), "fallback equal to selected locale");
+        let mut invalid = extended.clone();
+        invalid.fallback_locales.push("EN".into());
+        assert!(!invalid.valid(), "duplicate fallback tag");
+        let mut invalid = extended.clone();
+        invalid.fallback_locales[0] = "en_US".into();
+        assert!(!invalid.valid(), "malformed fallback tag");
+        let mut invalid = extended.clone();
+        invalid.fallback_locales[0] = "e".into();
+        assert!(!invalid.valid(), "too-short fallback tag");
+
+        assert_eq!(
+            MAX_LOCALIZATION_LOCALE_CHAIN,
+            MAX_LOCALIZATION_FALLBACK_LOCALES + 3
+        );
+        let fallback_tag = |index: usize| {
+            format!(
+                "fr-{}{}",
+                char::from(b'a' + (index / 26) as u8),
+                char::from(b'a' + (index % 26) as u8)
+            )
+        };
+        let mut at_limit = LocalizationLocale {
+            locale: "de".into(),
+            fallback_locales: (0..MAX_LOCALIZATION_FALLBACK_LOCALES)
+                .map(fallback_tag)
+                .collect(),
+        };
+        assert!(at_limit.valid());
+        assert_eq!(
+            fallback_table().locale_chain_for(Some(&at_limit)).len(),
+            MAX_LOCALIZATION_LOCALE_CHAIN
+        );
+        at_limit
+            .fallback_locales
+            .push(fallback_tag(MAX_LOCALIZATION_FALLBACK_LOCALES));
+        assert!(!at_limit.valid());
+
+        let overfull = LocalizationLocale {
+            locale: "de".into(),
+            fallback_locales: (0..MAX_LOCALIZATION_FALLBACK_LOCALES + 4)
+                .map(fallback_tag)
+                .collect(),
+        };
+        assert!(!overfull.valid());
+        assert_eq!(
+            fallback_table().locale_chain_for(Some(&overfull)).len(),
+            MAX_LOCALIZATION_LOCALE_CHAIN
+        );
+
+        // Invalid fallback metadata rejects through the shared validator.
+        let mut scene = SceneGraph::new(4);
+        spawn_table(&mut scene, fallback_table());
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                LocalizationLocale {
+                    locale: "de".into(),
+                    fallback_locales: vec!["DE".into()],
+                },
+            )
+            .unwrap();
+        assert!(validate_localization_metadata(&scene).is_err());
+    }
+
+    #[test]
+    fn match_scene_locale_prefers_exact_then_shorter_prefixes_case_insensitively() {
+        let mut scene = SceneGraph::new(4);
+        spawn_table(&mut scene, matching_table());
+
+        assert_eq!(
+            match_scene_locale(&scene, "zh-hans-cn").unwrap(),
+            Some("zh-Hans-CN".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "PT-br").unwrap(),
+            Some("pt-BR".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "ru-RU").unwrap(),
+            Some("ru".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "de-AT").unwrap(),
+            Some("de".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "zh-Hans-SG").unwrap(),
+            Some("zh-Hans".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "fr-CA").unwrap(),
+            Some("fr-CA".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "fr-BE").unwrap(),
+            Some("fr".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "en-GB").unwrap(),
+            Some("en".to_owned())
+        );
+        assert_eq!(match_scene_locale(&scene, "es-MX").unwrap(), None);
+        assert_eq!(match_scene_locale(&scene, "ja").unwrap(), None);
+        assert_eq!(
+            match_scene_locale(&scene, " en-US ").unwrap(),
+            Some("en-US".to_owned())
+        );
+        let oversized = "e".repeat(MAX_LOCALIZATION_LOCALE_BYTES + 1);
+        for garbage in [
+            "",
+            "not a locale",
+            "en_US",
+            "en_US.UTF-8",
+            "e",
+            "en--US",
+            "en-",
+            "x-private",
+            oversized.as_str(),
+        ] {
+            assert_eq!(
+                match_scene_locale(&scene, garbage).unwrap(),
+                None,
+                "{garbage:?}"
+            );
+        }
+        // A match is a pure query: no selector is installed.
+        assert_eq!(scene.active_components::<LocalizationLocale>().count(), 0);
+        assert_eq!(scene_locale_chain(&scene), vec!["en", "fr"]);
+    }
+
+    #[test]
+    fn match_scene_locale_uses_selector_chain_and_declared_table_union() {
+        let mut scene = SceneGraph::new(4);
+        spawn_table(&mut scene, matching_table());
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                LocalizationLocale {
+                    locale: "pt".into(),
+                    fallback_locales: vec!["pt-BR".into()],
+                },
+            )
+            .unwrap();
+        // Exact table match wins over a shorter match preferred by the chain.
+        assert_eq!(
+            match_scene_locale(&scene, "pt-BR").unwrap(),
+            Some("pt-BR".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "pt-PT").unwrap(),
+            Some("pt".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "pt").unwrap(),
+            Some("pt".to_owned())
+        );
+        assert_eq!(
+            scene
+                .active_components::<LocalizationLocale>()
+                .next()
+                .unwrap()
+                .1
+                .locale,
+            "pt"
+        );
+
+        // Locales declared only by the asset table join the declared set.
+        spawn_asset_table(&mut scene, asset_table());
+        assert_eq!(
+            match_scene_locale(&scene, "ja-JP").unwrap(),
+            Some("ja".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&scene, "fr-CA").unwrap(),
+            Some("fr-CA".to_owned())
+        );
+
+        let mut asset_only = SceneGraph::new(4);
+        spawn_asset_table(&mut asset_only, asset_table());
+        assert_eq!(
+            match_scene_locale(&asset_only, "ja-JP").unwrap(),
+            Some("ja".to_owned())
+        );
+        assert_eq!(
+            match_scene_locale(&asset_only, "de-AT").unwrap(),
+            Some("de".to_owned())
+        );
+        let empty = SceneGraph::new(4);
+        assert_eq!(match_scene_locale(&empty, "en").unwrap(), None);
+
+        // Malformed/conflicting metadata still reports through the shared
+        // validator instead of silently matching.
+        let mut conflicting = SceneGraph::new(4);
+        spawn_table(&mut conflicting, matching_table());
+        spawn_table(&mut conflicting, matching_table());
+        assert!(match_scene_locale(&conflicting, "ru").is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers matched, normalized, preserved-fallback and no-op switch cases"
+    )]
+    fn switch_scene_locale_for_tag_switches_normalized_locale_and_noops_on_miss() {
+        let mut scene = SceneGraph::new(8);
+        spawn_table(&mut scene, fallback_table());
+        let label = spawn_ui(&mut scene);
+        scene
+            .component_mut::<UiElement>(label)
+            .unwrap()
+            .unwrap()
+            .text = Some(crate::UiText {
+            font: "body".into(),
+            content: "Authored".into(),
+            size: 18.0,
+            color: [1.0; 4],
+        });
+        scene
+            .insert_component(
+                label,
+                UiLocalizedText {
+                    key: "greeting".into(),
+                    arguments: format_args(&[("name", "Ada")]),
+                },
+            )
+            .unwrap();
+        let text = |scene: &SceneGraph| {
+            extract_scene_ui(scene, [800.0, 600.0], 8).unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content
+                .clone()
+        };
+
+        // A miss on an unselected scene is a no-op, not an error.
+        assert_eq!(
+            switch_scene_locale_for_tag(&mut scene, "es-MX").unwrap(),
+            None
+        );
+        assert_eq!(scene.active_components::<LocalizationLocale>().count(), 0);
+        assert_eq!(text(&scene), "Hello, Ada!");
+
+        assert_eq!(
+            switch_scene_locale_for_tag(&mut scene, "RU-ru").unwrap(),
+            Some("ru".to_owned())
+        );
+        assert_eq!(scene.active_components::<LocalizationLocale>().count(), 1);
+        assert_eq!(text(&scene), "Привет, Ada!");
+        let (owner, selector) = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap();
+        assert_eq!(selector.locale, "ru");
+        assert!(selector.fallback_locales.is_empty());
+
+        // Normalizes to the table spelling and preserves other fallbacks while
+        // dropping a fallback that duplicates the newly selected locale.
+        scene
+            .component_mut::<LocalizationLocale>(owner)
+            .unwrap()
+            .unwrap()
+            .fallback_locales = vec!["de".into(), "fr".into()];
+        assert_eq!(
+            switch_scene_locale_for_tag(&mut scene, "de-AT").unwrap(),
+            Some("de".to_owned())
+        );
+        let selector = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap()
+            .1;
+        assert_eq!(selector.locale, "de");
+        assert_eq!(selector.fallback_locales, vec!["fr".to_owned()]);
+        assert_eq!(text(&scene), "Hallo, Ada!");
+
+        assert_eq!(
+            switch_scene_locale_for_tag(&mut scene, "zh-hans-cn").unwrap(),
+            Some("zh-Hans".to_owned())
+        );
+        let selector = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap()
+            .1;
+        assert_eq!(selector.locale, "zh-Hans");
+        assert_eq!(selector.fallback_locales, vec!["fr".to_owned()]);
+        assert_eq!(text(&scene), "你好，Ada！");
+
+        // A later miss and garbage leave the selection and snapshot untouched.
+        for requested in ["es-MX", "not a locale"] {
+            assert_eq!(
+                switch_scene_locale_for_tag(&mut scene, requested).unwrap(),
+                None
+            );
+            let selector = scene
+                .active_components::<LocalizationLocale>()
+                .next()
+                .unwrap()
+                .1;
+            assert_eq!(selector.locale, "zh-Hans");
+            assert_eq!(selector.fallback_locales, vec!["fr".to_owned()]);
+            assert_eq!(text(&scene), "你好，Ada！");
+        }
+
+        // A requested region reaches the default locale through a prefix match.
+        assert_eq!(
+            switch_scene_locale_for_tag(&mut scene, "en-US").unwrap(),
+            Some("en".to_owned())
+        );
+        assert_eq!(text(&scene), "Hello, Ada!");
+        assert_eq!(
+            switch_scene_locale_for_tag(&mut scene, "fr-CA").unwrap(),
+            Some("fr".to_owned())
+        );
+        let selector = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap()
+            .1;
+        assert_eq!(selector.locale, "fr");
+        assert!(selector.fallback_locales.is_empty());
     }
 
     #[test]
@@ -1812,6 +2688,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "de".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -1834,6 +2711,7 @@ mod tests {
                 second_locale,
                 LocalizationLocale {
                     locale: "fr".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -2455,11 +3333,21 @@ mod tests {
         );
         let mut selector = LocalizationLocale {
             locale: "en".into(),
+            fallback_locales: vec!["fr".into(), "PT-br".into(), "de".into()],
         };
         selector.set_locale("pt-BR").unwrap();
         assert_eq!(selector.locale, "pt-BR");
+        assert_eq!(
+            selector.fallback_locales,
+            vec!["fr".to_owned(), "de".to_owned()]
+        );
+        assert!(selector.valid());
         assert!(selector.set_locale("bad tag").is_err());
         assert_eq!(selector.locale, "pt-BR");
+        assert_eq!(
+            selector.fallback_locales,
+            vec!["fr".to_owned(), "de".to_owned()]
+        );
     }
 
     #[test]
@@ -2534,6 +3422,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "de".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();

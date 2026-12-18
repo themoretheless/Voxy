@@ -256,6 +256,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "de".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -279,6 +280,66 @@ mod tests {
         assert_eq!(
             font_ids(&scene),
             BTreeSet::from(["fonts/body.ttf".to_owned()])
+        );
+    }
+
+    #[test]
+    fn scene_font_ids_follow_selector_fallback_locales_before_legacy_fallback() {
+        let mut scene = SceneGraph::new(8);
+        let localized = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(localized, label("fonts/body.ttf"))
+            .unwrap();
+        scene
+            .insert_component(
+                localized,
+                UiLocalizedFont {
+                    key: "font.hero".into(),
+                },
+            )
+            .unwrap();
+        let mut table = font_table("en");
+        table.locales.push("ru".into());
+        table.entries[0]
+            .translations
+            .insert("ru".into(), "fonts/hero-ru.ttf".into());
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(table_owner, table).unwrap();
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "es".into(),
+                    fallback_locales: vec!["ru".into()],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned(), "fonts/hero-ru.ttf".to_owned()])
+        );
+
+        // Authored fallback order beats the legacy table fallback.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .fallback_locales = vec!["de".into(), "ru".into()];
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned(), "fonts/hero-de.ttf".to_owned()])
+        );
+
+        // A missing fallback tag is skipped; legacy French applies afterwards.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .fallback_locales = vec!["xx".into()];
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned(), "fonts/hero-fr.ttf".to_owned()])
         );
     }
 

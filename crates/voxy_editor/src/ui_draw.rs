@@ -7,6 +7,10 @@ use voxy_render::{SceneMesh, Sprite, SpriteBatch};
 use voxy_scene::NodeId;
 use voxy_text::TextRun;
 
+/// Aggregate UI text draw glyph budget; decoration passes may emit up to six
+/// copies (one shadow, four outline neighbours, main) of a prepared run.
+const MAX_UI_TEXT_DRAW_GLYPHS: usize = 8192 * 6;
+
 // Both the renderer and non-visual layout diagnostics use this crop.
 pub(super) fn glyph_geometry(
     rect: [f32; 4],
@@ -211,44 +215,45 @@ pub(super) fn build(
             if dimensions.iter().any(|value| *value == 0 || *value > 16384) {
                 return Err("invalid UI atlas dimensions".into());
             }
-            let mut batch = SpriteBatch::new(8192);
-            let mut visible = 0_usize;
-            for glyph in label.run.glyphs() {
-                let Some([origin, size, crop_min, crop_max]) =
-                    glyph_geometry(element.rect, label, glyph, clip)
-                else {
-                    continue;
-                };
-                let mut sprite = Sprite::from_logical_rect(
-                    origin,
-                    size,
-                    viewport,
-                    element
-                        .descriptor
-                        .text
-                        .as_ref()
-                        .ok_or("missing UI text")?
-                        .color,
-                )?;
-                let atlas_size = Vec2::new(dimensions[0] as f32, dimensions[1] as f32);
-                sprite.uv_min =
-                    Vec2::new(glyph.region.origin[0] as f32, glyph.region.origin[1] as f32)
-                        / atlas_size;
-                sprite.uv_max = sprite.uv_min + size / atlas_size;
-                batch.push(sprite.cropped(crop_min, crop_max)?)?;
-                visible += 1;
-                glyphs += 1;
-                if glyphs > 8192 {
-                    return Err("UI mesh glyph capacity".into());
+            // Shadow, then the four outline copies, then the main text. A
+            // legacy element yields exactly the single main pass, preserving
+            // its draw output bit-for-bit.
+            for pass in element.text_effect_passes() {
+                let pass_rect = [
+                    element.rect[0] + pass.offset[0],
+                    element.rect[1] + pass.offset[1],
+                    element.rect[2],
+                    element.rect[3],
+                ];
+                let mut batch = SpriteBatch::new(8192);
+                let mut visible = 0_usize;
+                for glyph in label.run.glyphs() {
+                    let Some([origin, size, crop_min, crop_max]) =
+                        glyph_geometry(pass_rect, label, glyph, clip)
+                    else {
+                        continue;
+                    };
+                    let mut sprite = Sprite::from_logical_rect(origin, size, viewport, pass.color)?;
+                    let atlas_size = Vec2::new(dimensions[0] as f32, dimensions[1] as f32);
+                    sprite.uv_min =
+                        Vec2::new(glyph.region.origin[0] as f32, glyph.region.origin[1] as f32)
+                            / atlas_size;
+                    sprite.uv_max = sprite.uv_min + size / atlas_size;
+                    batch.push(sprite.cropped(crop_min, crop_max)?)?;
+                    visible += 1;
+                    glyphs += 1;
+                    if glyphs > MAX_UI_TEXT_DRAW_GLYPHS {
+                        return Err("UI mesh glyph capacity".into());
+                    }
                 }
-            }
-            if visible > 0 {
-                draws.push(UiDrawMesh {
-                    owner: element.owner,
-                    mesh: batch.mesh()?,
-                    atlas: Some(Arc::clone(&label.run)),
-                    image: None,
-                });
+                if visible > 0 {
+                    draws.push(UiDrawMesh {
+                        owner: element.owner,
+                        mesh: batch.mesh()?,
+                        atlas: Some(Arc::clone(&label.run)),
+                        image: None,
+                    });
+                }
             }
         }
     }
@@ -289,6 +294,56 @@ mod tests {
     use super::*;
     use voxy_gameplay::{UiControl, UiElement, UiText};
     use voxy_scene::{SceneGraph, Transform};
+
+    fn fixture_font() -> voxy_text::TextFont {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .expect("Unicode font fixture");
+        voxy_text::TextFont::parse(
+            &bytes,
+            voxy_text::FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .unwrap()
+    }
+
+    fn logical_vertex(vertex: &voxy_render::SceneVertex, viewport: [f32; 2]) -> [f32; 2] {
+        [
+            (vertex.position[0] + 1.0) * viewport[0] * 0.5,
+            (1.0 - vertex.position[1]) * viewport[1] * 0.5,
+        ]
+    }
+
+    fn text_draws(draws: &[UiDrawMesh]) -> Vec<&UiDrawMesh> {
+        draws.iter().filter(|draw| draw.atlas.is_some()).collect()
+    }
+
+    fn assert_vertex_offset(
+        effect: &UiDrawMesh,
+        main: &UiDrawMesh,
+        viewport: [f32; 2],
+        offset: [f32; 2],
+    ) {
+        assert_eq!(effect.mesh.vertices().len(), main.mesh.vertices().len());
+        for (vertex, main_vertex) in effect.mesh.vertices().iter().zip(main.mesh.vertices()) {
+            let actual = logical_vertex(vertex, viewport);
+            let origin = logical_vertex(main_vertex, viewport);
+            assert!(
+                (actual[0] - origin[0] - offset[0]).abs() < 0.01
+                    && (actual[1] - origin[1] - offset[1]).abs() < 0.01,
+                "{actual:?} != {origin:?} + {offset:?}"
+            );
+        }
+    }
+
     #[test]
     fn full_tab_bar_and_dropdown_draw_on_the_authored_background() {
         for (control, layers) in [
@@ -713,6 +768,226 @@ mod tests {
         assert_eq!(draws[2].owner, owner);
         assert!(draws[2].image.is_none());
         assert!(draws[2].atlas.is_some());
+    }
+
+    #[test]
+    fn text_shadow_and_outline_draw_in_order_with_offsets_colors_and_clip() {
+        let font = fixture_font();
+        let viewport = [128.0; 2];
+        let text_color = [1.0, 1.0, 1.0, 1.0];
+        let shadow_color = [0.25, 0.5, 0.75, 0.5];
+        let outline_color = [0.0, 0.25, 0.5, 0.75];
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.1, 0.1],
+                    size: [0.8, 0.8],
+                    color: [0.1, 0.2, 0.3, 1.0],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "font".into(),
+                        content: "Hi".into(),
+                        size: 24.0,
+                        color: text_color,
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextAlignment {
+                    align: voxy_gameplay::UiTextAlign::Center,
+                    vertical: voxy_gameplay::UiTextVAlign::Center,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextShadow {
+                    offset: [2.0, 3.0],
+                    color: shadow_color,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextOutline {
+                    color: outline_color,
+                    distance: 1.5,
+                },
+            )
+            .unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, viewport, 1).unwrap();
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let draws = build(&snapshot, &labels).unwrap();
+        assert!(draws[0].atlas.is_none());
+        let text = text_draws(&draws);
+        assert_eq!(text.len(), 6);
+        assert_eq!(text[0].mesh.vertices()[0].color, shadow_color);
+        for draw in &text[1..5] {
+            assert_eq!(draw.mesh.vertices()[0].color, outline_color);
+        }
+        assert_eq!(text[5].mesh.vertices()[0].color, text_color);
+        for draw in &text {
+            assert!(Arc::ptr_eq(draw.atlas.as_ref().unwrap(), &labels[0].run));
+            assert_eq!(draw.owner, owner);
+        }
+        let offsets = [[2.0, 3.0], [-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]];
+        for (draw, offset) in text[..5].iter().zip(offsets) {
+            assert_vertex_offset(draw, text[5], viewport, offset);
+        }
+
+        // The same text clip crops every decoration copy as well as the main
+        // glyphs: a large shadow offset is clipped to the label clip.
+        let mut clipped = snapshot.clone();
+        clipped.elements[0].clip = Some([50.0, 50.0, 40.0, 40.0]);
+        clipped.elements[0].text_shadow = Some(voxy_gameplay::UiTextShadow {
+            offset: [25.0, 0.0],
+            color: shadow_color,
+        });
+        let labels = voxy_gameplay::prepare_ui_text(&clipped, |_| Some(&font)).unwrap();
+        let draws = build(&clipped, &labels).unwrap();
+        let text = text_draws(&draws);
+        assert!(text.len() >= 2, "main text and at least one decoration");
+        for draw in text {
+            for vertex in draw.mesh.vertices() {
+                let [x, y] = logical_vertex(vertex, viewport);
+                assert!(
+                    x >= 50.0 - 0.01 && x <= 90.0 + 0.01 && y >= 50.0 - 0.01 && y <= 90.0 + 0.01,
+                    "decoration vertex outside text clip: {x}, {y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fixture covers localization, alignment and every effect pass"
+    )]
+    fn localized_text_and_alignment_drive_every_effect_copy() {
+        use std::collections::BTreeMap;
+        let font = fixture_font();
+        let viewport = [128.0; 2];
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "font".into(),
+                        content: "untranslated".into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextAlignment {
+                    align: voxy_gameplay::UiTextAlign::Center,
+                    vertical: voxy_gameplay::UiTextVAlign::Center,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::LocalizationTable {
+                    default_locale: "en-US".into(),
+                    fallback_locale: None,
+                    locales: vec!["en-US".into()],
+                    entries: vec![voxy_gameplay::LocalizationEntry {
+                        key: "menu.play".into(),
+                        translations: BTreeMap::from([("en-US".into(), "PLAY".into())]),
+                    }],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiLocalizedText {
+                    key: "menu.play".into(),
+                    arguments: BTreeMap::new(),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextShadow {
+                    offset: [2.0, 3.0],
+                    color: [0.0, 0.0, 0.0, 0.5],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTextOutline {
+                    color: [0.0, 0.0, 0.0, 1.0],
+                    distance: 1.0,
+                },
+            )
+            .unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, viewport, 1).unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "PLAY"
+        );
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        assert_eq!(labels[0].source.content, "PLAY");
+        let rect = snapshot.elements[0].rect;
+        assert!(
+            labels[0].origin[0] > rect[0] + 1.0,
+            "center alignment must move the label origin"
+        );
+        let draws = build(&snapshot, &labels).unwrap();
+        let text = text_draws(&draws);
+        assert_eq!(text.len(), 6);
+        let offsets = [[2.0, 3.0], [-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]];
+        for (draw, offset) in text[..5].iter().zip(offsets) {
+            assert_vertex_offset(draw, text[5], viewport, offset);
+        }
+
+        // End alignment moves the same prepared run to the trailing edge; the
+        // decoration passes are computed from that aligned origin.
+        scene
+            .component_mut::<voxy_gameplay::UiTextAlignment>(owner)
+            .unwrap()
+            .unwrap()
+            .align = voxy_gameplay::UiTextAlign::End;
+        let end_snapshot = voxy_gameplay::extract_scene_ui(&scene, viewport, 1).unwrap();
+        let end_labels = voxy_gameplay::prepare_ui_text(&end_snapshot, |_| Some(&font)).unwrap();
+        assert!(end_labels[0].origin[0] > labels[0].origin[0]);
+        let end_draws = build(&end_snapshot, &end_labels).unwrap();
+        assert!(
+            text_draws(&end_draws).len() >= 2,
+            "aligned localized effects still draw"
+        );
     }
 }
 

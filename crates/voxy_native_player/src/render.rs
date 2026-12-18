@@ -116,6 +116,8 @@ pub fn overlay_line(
         control_state: None,
         accessibility: None,
         text_input: None,
+        text_shadow: None,
+        text_outline: None,
         text_align,
         text_valign: voxy_gameplay::UiTextVAlign::Center,
         rect,
@@ -746,26 +748,52 @@ fn build_ui_text_draw(
     element: &voxy_gameplay::UiElementSnapshot,
     viewport: Vec2,
 ) -> Result<Option<UiTextDraw>, String> {
+    Ok(
+        build_ui_text_draws(renderer, device, queue, label, element, viewport)?
+            .into_iter()
+            .last(),
+    )
+}
+
+/// Logical origin and colour of each text pass in paint order: shadow, the
+/// four outline neighbours, then the main text at offset `[0, 0]`.
+fn ui_text_pass_layouts(
+    label: &voxy_gameplay::PreparedUiText,
+    element: &voxy_gameplay::UiElementSnapshot,
+) -> Vec<([f32; 2], [f32; 4])> {
+    element
+        .text_effect_passes()
+        .into_iter()
+        .map(|pass| {
+            (
+                [
+                    label.origin[0] + pass.offset[0],
+                    label.origin[1] + pass.offset[1],
+                ],
+                pass.color,
+            )
+        })
+        .collect()
+}
+
+fn build_ui_text_draws(
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &voxy_gameplay::PreparedUiText,
+    element: &voxy_gameplay::UiElementSnapshot,
+    viewport: Vec2,
+) -> Result<Vec<UiTextDraw>, String> {
     let Some(clip) = element.text_clip() else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let Some(text) = &element.descriptor.text else {
-        return Ok(None);
-    };
+    if element.descriptor.text.is_none() {
+        return Ok(Vec::new());
+    }
     let atlas = label.run.atlas();
-    voxy_render::upload_ui_label(
-        renderer,
-        device,
-        queue,
-        voxy_render::LabelAtlas {
-            dimensions: atlas.dimensions(),
-            alpha: atlas.alpha(),
-            origin: label.origin,
-            color: text.color,
-            clip,
-            viewport,
-        },
-        label
+    let mut draws = Vec::new();
+    for (origin, color) in ui_text_pass_layouts(label, element) {
+        let glyphs = label
             .run
             .glyphs()
             .iter()
@@ -773,8 +801,25 @@ fn build_ui_text_draw(
                 origin: glyph.origin,
                 offset: glyph.region.origin,
                 size: glyph.region.size,
-            }),
-    )
+            });
+        if let Some(draw) = voxy_render::upload_ui_label(
+            renderer,
+            device,
+            queue,
+            voxy_render::LabelAtlas {
+                dimensions: atlas.dimensions(),
+                alpha: atlas.alpha(),
+                origin,
+                color,
+                clip,
+                viewport,
+            },
+            glyphs,
+        )? {
+            draws.push(draw);
+        }
+    }
+    Ok(draws)
 }
 
 struct ViewSetup {
@@ -2865,5 +2910,119 @@ mod control_tests {
                 .zip(b.vertices())
                 .any(|(a, b)| a.position != b.position)
         }));
+    }
+}
+
+#[cfg(test)]
+mod text_effect_tests {
+    use super::*;
+    use voxy_gameplay::{UiCanvasGroup, UiElement, UiText, UiTextOutline, UiTextShadow};
+
+    fn effect_scene(with_outline: bool) -> voxy_scene::SceneGraph {
+        let mut scene = voxy_scene::SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: "PLAY".into(),
+                        size: 20.0,
+                        color: [1.0, 0.9, 0.8, 1.0],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiCanvasGroup {
+                    alpha: 0.5,
+                    interactable: true,
+                    blocks_raycasts: true,
+                    ignore_parent_groups: false,
+                },
+            )
+            .unwrap();
+        if with_outline {
+            scene
+                .insert_component(
+                    owner,
+                    UiTextShadow {
+                        offset: [2.0, 3.0],
+                        color: [0.25, 0.5, 0.75, 0.8],
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiTextOutline {
+                        color: [0.0, 0.0, 0.0, 1.0],
+                        distance: 1.5,
+                    },
+                )
+                .unwrap();
+        }
+        scene
+    }
+
+    #[test]
+    fn native_text_passes_follow_shadow_outline_main_order_offsets_alpha_and_clip() {
+        let font = crate::runtime::load_controls_font().unwrap();
+        let scene = effect_scene(true);
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        assert_eq!(label.clip, element.text_clip().unwrap());
+        let layouts = ui_text_pass_layouts(label, element);
+        assert_eq!(layouts.len(), 6);
+        let offsets = [
+            [2.0, 3.0],
+            [-1.5, 0.0],
+            [1.5, 0.0],
+            [0.0, -1.5],
+            [0.0, 1.5],
+            [0.0, 0.0],
+        ];
+        for (layout, offset) in layouts.iter().zip(offsets) {
+            assert!((layout.0[0] - (label.origin[0] + offset[0])).abs() < 1e-6);
+            assert!((layout.0[1] - (label.origin[1] + offset[1])).abs() < 1e-6);
+        }
+        // CanvasGroup alpha multiplies shadow (0.8 * 0.5), outline (1.0 * 0.5)
+        // and main text (1.0 * 0.5), but not the element fill which is zero.
+        assert!((layouts[0].1[3] - 0.4).abs() < 1e-6, "{:?}", layouts[0].1);
+        for layout in &layouts[1..5] {
+            assert!((layout.1[3] - 0.5).abs() < 1e-6, "{:?}", layout.1);
+            assert_eq!(layout.1, [0.0, 0.0, 0.0, 0.5]);
+        }
+        assert_eq!(layouts[5].1, [1.0, 0.9, 0.8, 0.5]);
+        assert_eq!(layouts[0].1, [0.25, 0.5, 0.75, 0.4]);
+    }
+
+    #[test]
+    fn native_legacy_label_keeps_one_main_pass_without_effect_fields() {
+        let font = crate::runtime::load_controls_font().unwrap();
+        let scene = effect_scene(false);
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let element = &snapshot.elements[0];
+        assert!(element.text_shadow.is_none());
+        assert!(element.text_outline.is_none());
+        let layouts = ui_text_pass_layouts(&labels[0], element);
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(layouts[0].0, labels[0].origin);
+        assert_eq!(
+            layouts[0].1,
+            element.descriptor.text.as_ref().unwrap().color
+        );
     }
 }

@@ -1743,6 +1743,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   частицы — `simulation_space` Local/World (следование за emitter transform,
   trails, prewarm). MCP каталог 109 схем (без изменений); подробности —
   [unity-parity-round-14-2026-12-18.md](unity-parity-round-14-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 15: UI —
+  `UiTextShadow`/`UiTextOutline` (shadow→outline×4→main, все три хоста,
+  checkpoint, схемы 111); локализация — `fallback_locales` цепочка,
+  `match_scene_locale`/`switch_scene_locale_for_tag` BCP47 startup matching.
+  Подробности —
+  [unity-parity-round-15-2026-12-18.md](unity-parity-round-15-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

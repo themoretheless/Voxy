@@ -551,7 +551,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 109);
+        assert_eq!(schemas.len(), 111);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -603,6 +603,66 @@ mod tests {
                 entry.schema
             );
         }
+    }
+
+    #[test]
+    fn text_effect_schemas_expose_defaults_and_roundtrip_on_same_owner_element() {
+        let registry = crate::editor_component_registry().unwrap();
+        let shadow = find_schema("game.ui-text-shadow.v1").unwrap();
+        let outline = find_schema("game.ui-text-outline.v1").unwrap();
+        for entry in [&shadow, &outline] {
+            assert_eq!(entry.category, "ui");
+            assert_eq!(
+                registry.default_component_json(entry.schema),
+                Some(entry.sample.clone()),
+                "{} schema default mismatch",
+                entry.schema
+            );
+        }
+        assert_eq!(
+            shadow.sample,
+            serde_json::to_value(voxy_gameplay::UiTextShadow::default()).unwrap()
+        );
+        assert_eq!(
+            outline.sample,
+            serde_json::to_value(voxy_gameplay::UiTextOutline::default()).unwrap()
+        );
+        let mut element = find_schema("game.ui-element.v1").unwrap().sample;
+        element["text"] = json!({
+            "font": "interface",
+            "content": "PLAY",
+            "size": 20.0,
+            "color": [1.0, 1.0, 1.0, 1.0]
+        });
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![SceneObject {
+                id: ObjectId("menu".into()),
+                parent: None,
+                name: "Menu".into(),
+                active: true,
+                translation: [0.0; 3],
+                precise_translation_bits: None,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                components: BTreeMap::from([
+                    ("game.ui-element.v1".into(), element),
+                    (shadow.schema.into(), shadow.sample.clone()),
+                    (outline.schema.into(), outline.sample.clone()),
+                ]),
+            }],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&loaded.graph, [100.0; 2], 8).unwrap();
+        assert_eq!(
+            snapshot.elements[0].text_shadow,
+            Some(voxy_gameplay::UiTextShadow::default())
+        );
+        assert_eq!(
+            snapshot.elements[0].text_outline,
+            Some(voxy_gameplay::UiTextOutline::default())
+        );
+        assert_eq!(loaded.capture(&registry).unwrap(), doc);
     }
 
     #[test]

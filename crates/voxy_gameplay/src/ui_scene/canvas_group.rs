@@ -6,10 +6,11 @@
 //! descriptors are never mutated.
 //!
 //! Semantics:
-//! - `alpha` multiplies `UiElement::color[3]`, `UiText::color[3]` and
-//!   `UiImage::tint[3]` in the extracted [`super::UiElementSnapshot`]. Nested
-//!   groups multiply. Geometry and clipping are unchanged, and a zero alpha
-//!   still leaves the element visible to layout, focus and hit testing.
+//! - `alpha` multiplies `UiElement::color[3]`, `UiText::color[3]`,
+//!   `UiTextShadow::color[3]`, `UiTextOutline::color[3]` and `UiImage::tint[3]`
+//!   in the extracted [`super::UiElementSnapshot`]. Nested groups multiply.
+//!   Geometry and clipping are unchanged, and a zero alpha still leaves the
+//!   element visible to layout, focus and hit testing.
 //! - `interactable` is combined with logical AND along the node ancestry. When
 //!   `false`, the subtree is excluded from focus order, pointer activation,
 //!   text focus/editing, scroll and hover input. Its hit regions stay in the
@@ -31,7 +32,7 @@
 //! its own node's `UiElement` participates when present (Unity's `CanvasGroup`
 //! also affects its own graphic). A group whose subtree contains no UI
 //! element is valid but inert.
-use super::{UiElement, UiImage};
+use super::{UiElement, UiImage, UiTextOutline, UiTextShadow};
 use crate::GameplayError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -168,6 +169,8 @@ pub(crate) fn resolve_canvas_group_effect(
 pub(crate) fn apply_canvas_alpha(
     descriptor: &mut UiElement,
     image: Option<&mut UiImage>,
+    text_shadow: Option<&mut UiTextShadow>,
+    text_outline: Option<&mut UiTextOutline>,
     alpha: f32,
 ) {
     if alpha == 1.0 {
@@ -179,6 +182,12 @@ pub(crate) fn apply_canvas_alpha(
     }
     if let Some(image) = image {
         image.tint[3] *= alpha;
+    }
+    if let Some(shadow) = text_shadow {
+        shadow.color[3] *= alpha;
+    }
+    if let Some(outline) = text_outline {
+        outline.color[3] *= alpha;
     }
 }
 
@@ -534,6 +543,8 @@ mod tests {
                 control_state: None,
                 accessibility: None,
                 text_input: None,
+                text_shadow: None,
+                text_outline: None,
                 text_align: UiTextAlign::Start,
                 text_valign: UiTextVAlign::Top,
                 rect: [100.0, 100.0, 200.0, 50.0],

@@ -263,6 +263,12 @@ pub use sprite::{
     MAX_UI_SPRITE_NAME_BYTES, MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES,
     UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA, UiSpriteElement, UiSpriteImage,
 };
+mod text_effects;
+pub use text_effects::{
+    MAX_UI_TEXT_OUTLINE_DISTANCE, MAX_UI_TEXT_SHADOW_OFFSET, MIN_UI_TEXT_OUTLINE_DISTANCE,
+    UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UiTextEffectPass,
+    UiTextOutline, UiTextShadow,
+};
 
 /// Authored content offset for a scrollable UI container. Children keep their
 /// normal relative layout budget but are translated by `-offset` inside the
@@ -525,6 +531,12 @@ pub struct UiElementSnapshot {
     pub accessibility: Option<UiAccessibility>,
     /// Optional editable-text descriptor attached to the same node.
     pub text_input: Option<UiTextInput>,
+    /// Optional Unity-style text shadow; its alpha already includes the effective
+    /// `UiCanvasGroup` multiplier. `None` when no `game.ui-text-shadow.v1` exists.
+    pub text_shadow: Option<UiTextShadow>,
+    /// Optional Unity-style text outline; its alpha already includes the effective
+    /// `UiCanvasGroup` multiplier. `None` when no `game.ui-text-outline.v1` exists.
+    pub text_outline: Option<UiTextOutline>,
     /// Horizontal alignment for this element's text.
     pub text_align: UiTextAlign,
     /// Vertical alignment for this element's text.
@@ -541,7 +553,8 @@ pub struct UiElementSnapshot {
     pub scrollable: bool,
     pub enabled: bool,
     /// Effective `UiCanvasGroup` alpha multiplier applied to this snapshot's
-    /// `descriptor.color`, text color and image tint (one when unaffected).
+    /// `descriptor.color`, text color, text shadow/outline colors and image
+    /// tint (one when unaffected).
     pub group_alpha: f32,
     /// Effective `UiCanvasGroup` interactability: `false` removes this element
     /// from UI input dispatch while its visuals and state remain.
@@ -678,6 +691,7 @@ fn collect_ui_descriptors(
         canvas_groups: canvas_group::collect_canvas_groups(scene)?,
         ..UiDescriptors::default()
     };
+    text_effects::validate(scene)?;
     let mut text_bytes = 0_usize;
     let resolved_localization = localization::resolve_scene_ui_localization(scene)?;
     let sprites = sprite::collect_sprites(scene)?;
@@ -1378,7 +1392,15 @@ pub fn extract_scene_ui(
         // and the descriptors map stay untouched.
         let mut descriptor = (*descriptor).clone();
         let mut image = descriptors.images.get(&owner).cloned();
-        canvas_group::apply_canvas_alpha(&mut descriptor, image.as_mut(), canvas.alpha);
+        let mut text_shadow = scene.component::<UiTextShadow>(owner)?.copied();
+        let mut text_outline = scene.component::<UiTextOutline>(owner)?.copied();
+        canvas_group::apply_canvas_alpha(
+            &mut descriptor,
+            image.as_mut(),
+            text_shadow.as_mut(),
+            text_outline.as_mut(),
+            canvas.alpha,
+        );
         elements.push(UiElementSnapshot {
             owner,
             descriptor,
@@ -1387,6 +1409,8 @@ pub fn extract_scene_ui(
             control_state: control.map(|control| (control.value, control.checked)),
             accessibility: descriptors.accessibility.get(&owner).cloned(),
             text_input: descriptors.text_inputs.get(&owner).cloned(),
+            text_shadow,
+            text_outline,
             text_align: descriptors
                 .text_alignments
                 .get(&owner)

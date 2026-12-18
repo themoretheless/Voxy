@@ -108,6 +108,8 @@ impl UiTooltipView {
             control_state: None,
             accessibility: None,
             text_input: None,
+            text_shadow: None,
+            text_outline: None,
             text_align: UiTextAlign::Center,
             text_valign: UiTextVAlign::Center,
             rect,

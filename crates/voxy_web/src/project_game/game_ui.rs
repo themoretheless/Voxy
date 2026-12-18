@@ -519,42 +519,7 @@ impl Display {
             let geometry = gpu.renderer.upload_mesh(gpu.device, &mesh).map_err(error)?;
             images.push(UiImageDraw { texture, geometry });
         }
-        let mut labels = Vec::new();
-        let mut bytes = 32 * 1024 * 1024_usize;
-        let mut display = std::borrow::Cow::Borrowed(&snapshot);
-        if interface.touch_buttons {
-            display.to_mut().apply_input_hints_with_extras(
-                graph,
-                interface.ui.localized_extras(),
-                voxy_gameplay::UiHintSource::TouchButtons,
-            );
-        }
-        for label in prepare_ui_text_at_cursor(&display, |id| interface.fonts.get(id), cursor)
-            .map_err(error)?
-        {
-            let atlas = label.run.atlas();
-            bytes = bytes
-                .checked_sub(atlas.alpha().len() * 4)
-                .ok_or_else(|| error("browser UI texture budget exceeded"))?;
-            let layout = LabelAtlas {
-                dimensions: atlas.dimensions(),
-                alpha: atlas.alpha(),
-                origin: label.origin,
-                color: label.source.color,
-                clip: label.clip,
-                viewport,
-            };
-            let glyphs = label.run.glyphs().iter().map(|glyph| LabelGlyph {
-                origin: glyph.origin,
-                offset: glyph.region.origin,
-                size: glyph.region.size,
-            });
-            if let Some(draw) = upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs)
-                .map_err(error)?
-            {
-                labels.push(draw);
-            }
-        }
+        let labels = upload_ui_text_labels(gpu, graph, interface, &snapshot, cursor, viewport)?;
         self.last = Some((snapshot, focus, cursor, interface.touch_buttons));
         self.panels = panels;
         self.images = images;
@@ -617,6 +582,66 @@ impl Display {
             });
         }
     }
+}
+
+/// Shapes and uploads every visible label pass: shadow, four outline
+/// neighbours, then the main glyphs, clipped and coloured like the main text.
+fn upload_ui_text_labels(
+    gpu: Gpu<'_>,
+    graph: &SceneGraph,
+    interface: &Interface,
+    snapshot: &SceneUiSnapshot,
+    cursor: Option<(NodeId, usize)>,
+    viewport: Vec2,
+) -> Result<Vec<UiTextDraw>, JsValue> {
+    let mut labels = Vec::new();
+    let mut bytes = 32 * 1024 * 1024_usize;
+    let mut display = std::borrow::Cow::Borrowed(snapshot);
+    if interface.touch_buttons {
+        display.to_mut().apply_input_hints_with_extras(
+            graph,
+            interface.ui.localized_extras(),
+            voxy_gameplay::UiHintSource::TouchButtons,
+        );
+    }
+    for label in
+        prepare_ui_text_at_cursor(&display, |id| interface.fonts.get(id), cursor).map_err(error)?
+    {
+        let element = display
+            .elements
+            .iter()
+            .find(|element| element.owner == label.owner)
+            .ok_or_else(|| error("stale UI text owner"))?;
+        let atlas = label.run.atlas();
+        // A legacy label has exactly one pass, so its upload is unchanged.
+        for pass in element.text_effect_passes() {
+            bytes = bytes
+                .checked_sub(atlas.alpha().len() * 4)
+                .ok_or_else(|| error("browser UI texture budget exceeded"))?;
+            let layout = LabelAtlas {
+                dimensions: atlas.dimensions(),
+                alpha: atlas.alpha(),
+                origin: [
+                    label.origin[0] + pass.offset[0],
+                    label.origin[1] + pass.offset[1],
+                ],
+                color: pass.color,
+                clip: label.clip,
+                viewport,
+            };
+            let glyphs = label.run.glyphs().iter().map(|glyph| LabelGlyph {
+                origin: glyph.origin,
+                offset: glyph.region.origin,
+                size: glyph.region.size,
+            });
+            if let Some(draw) = upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs)
+                .map_err(error)?
+            {
+                labels.push(draw);
+            }
+        }
+    }
+    Ok(labels)
 }
 
 #[cfg(test)]

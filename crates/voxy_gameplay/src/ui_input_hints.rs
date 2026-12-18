@@ -334,6 +334,7 @@ mod tests {
                 locale_owner,
                 crate::LocalizationLocale {
                     locale: "ru".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();

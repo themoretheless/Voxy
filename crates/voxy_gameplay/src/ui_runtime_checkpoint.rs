@@ -39,6 +39,10 @@ struct Element {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_input: Option<crate::UiTextInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_shadow: Option<crate::UiTextShadow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_outline: Option<crate::UiTextOutline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Layout>,
@@ -155,6 +159,8 @@ impl SceneUiRuntime {
                 checked: value.is_some_and(|state| state.checked),
                 accessibility: element.accessibility.clone(),
                 text_input: element.text_input.clone(),
+                text_shadow: element.text_shadow,
+                text_outline: element.text_outline,
                 layout: Layout::capture(element),
                 text: self
                     .text_inputs
@@ -415,6 +421,11 @@ impl SceneUiCheckpoint {
             if saved.image.as_ref().is_some_and(|image| !image.valid()) {
                 return Err("invalid UI checkpoint image".into());
             }
+            if saved.text_shadow.as_ref().is_some_and(|s| !s.valid())
+                || saved.text_outline.as_ref().is_some_and(|o| !o.valid())
+            {
+                return Err("invalid UI checkpoint text effect".into());
+            }
             if let Some(state) = button_state_from_checkpoint(scene, owner, saved.button)? {
                 runtime.button_transitions.insert(owner, state);
             }
@@ -428,6 +439,8 @@ impl SceneUiCheckpoint {
                     .map(|_| (f32::from_bits(saved.value), saved.checked)),
                 accessibility: saved.accessibility.clone(),
                 text_input: saved.text_input.clone(),
+                text_shadow: saved.text_shadow,
+                text_outline: saved.text_outline,
                 text_align: layout.alignment.align,
                 text_valign: layout.alignment.vertical,
                 rect,
@@ -549,6 +562,8 @@ impl SceneUiSnapshot {
                     checked: element.control_state.is_some_and(|(_, checked)| checked),
                     accessibility: element.accessibility.clone(),
                     text_input: element.text_input.clone(),
+                    text_shadow: element.text_shadow,
+                    text_outline: element.text_outline,
                     layout: Layout::capture(element),
                     text: None,
                     rect: element.rect.map(f32::to_bits),
@@ -803,6 +818,93 @@ mod tests {
         bad["layout"]["elements"][0]["id"] = serde_json::json!(9);
         let bad = SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).unwrap();
         assert!(bad.prepare(&target, resolve, 4, 100000).is_err());
+    }
+
+    #[test]
+    fn checkpoints_preserve_text_effects_and_legacy_json_omits_the_new_fields() {
+        let mut graph = SceneGraph::new(2);
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        let mut value = element(Some("next"));
+        value.text = Some(crate::UiText {
+            font: "font.logical".into(),
+            content: "Текст".into(),
+            size: 14.,
+            color: [1.0, 0.5, 0.25, 1.0],
+        });
+        graph.insert_component(owner, value).unwrap();
+        graph
+            .insert_component(
+                owner,
+                crate::UiTextShadow {
+                    offset: [2.0, -3.0],
+                    color: [0.25, 0.5, 0.75, 0.5],
+                },
+            )
+            .unwrap();
+        graph
+            .insert_component(
+                owner,
+                crate::UiTextOutline {
+                    color: [0.0, 0.0, 0.0, 0.75],
+                    distance: 2.0,
+                },
+            )
+            .unwrap();
+        let snapshot = crate::extract_scene_ui(&graph, [100.0; 2], 4).unwrap();
+        let id = ObjectId("text".into());
+        let saved = snapshot.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let json = saved.to_json(100000).unwrap();
+        assert!(json.contains("\"text_shadow\""));
+        assert!(json.contains("\"text_outline\""));
+        let restored = saved.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored, snapshot);
+        assert_eq!(
+            restored.elements[0].text_shadow,
+            snapshot.elements[0].text_shadow
+        );
+        assert_eq!(
+            restored.elements[0].text_outline,
+            snapshot.elements[0].text_outline
+        );
+
+        // Runtime checkpoints capture and validate the same accepted effects.
+        let mut runtime = SceneUiRuntime::new(4);
+        runtime.refresh(&graph, [100.0; 2]).unwrap();
+        let checkpoint = runtime.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let runtime_json = checkpoint.to_json(100000).unwrap();
+        assert!(runtime_json.contains("\"text_shadow\""));
+        let loaded = SceneUiCheckpoint::from_json(&runtime_json, 100000).unwrap();
+        let restored_runtime = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored_runtime.snapshot(), runtime.snapshot());
+
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["layout"]["elements"][0]["text_shadow"]["offset"][0] = serde_json::json!(2048.0);
+        let bad = SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).unwrap();
+        assert!(bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err());
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["layout"]["elements"][0]["text_outline"]["distance"] = serde_json::json!(0.25);
+        let bad = SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).unwrap();
+        assert!(bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err());
+
+        // A legacy scene carries no new JSON keys and roundtrips unchanged.
+        let mut legacy_graph = SceneGraph::new(1);
+        let legacy_owner = legacy_graph.spawn(None, Transform::default()).unwrap();
+        legacy_graph
+            .insert_component(legacy_owner, element(Some("legacy")))
+            .unwrap();
+        let legacy = crate::extract_scene_ui(&legacy_graph, [100.0; 2], 4).unwrap();
+        assert!(legacy.elements[0].text_shadow.is_none());
+        assert!(legacy.elements[0].text_outline.is_none());
+        let saved = legacy
+            .checkpoint(|_| Some(ObjectId("legacy".into())), 100000)
+            .unwrap();
+        let json = saved.to_json(100000).unwrap();
+        assert!(!json.contains("text_shadow"));
+        assert!(!json.contains("text_outline"));
+        let restored = saved
+            .prepare(&legacy_graph, |_| Some(legacy_owner), 4, 100000)
+            .unwrap();
+        assert_eq!(restored, legacy);
     }
 
     #[test]

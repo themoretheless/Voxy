@@ -8,8 +8,8 @@ use voxy_gameplay::{
     UiDropdownOption, UiImage, UiImageFillMethod, UiImageMode, UiInputHints, UiLayoutChild,
     UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
     UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRole, UiScroll, UiSpriteElement,
-    UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput, UiTextScale, UiTooltip,
-    VideoPlayerElement,
+    UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput, UiTextOutline, UiTextScale,
+    UiTextShadow, UiTooltip, VideoPlayerElement,
 };
 
 #[expect(
@@ -96,9 +96,10 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.localization-locale.v1",
             "ui",
-            "Active locale selection for one localization table; falls back through fallback_locale and default_locale.",
+            "Active locale selection: selected locale, ordered fallback_locales, then legacy fallback_locale and default_locale; match host tags case-insensitively from exact to shorter BCP 47 prefixes via match_scene_locale / switch_scene_locale_for_tag.",
             &LocalizationLocale {
                 locale: "fr-FR".into(),
+                fallback_locales: vec!["en-US".into()],
             },
         ),
         entry(
@@ -319,6 +320,18 @@ fn layout_and_text() -> Vec<SchemaEntry> {
             &UiTextScale {
                 reference: [960, 540],
             },
+        ),
+        entry(
+            "game.ui-text-shadow.v1",
+            "ui",
+            "Unity Shadow-style single offset copy of a same-owner game.ui-element.v1 label: offset in logical pixels (-1024..=1024, default [1,1]) and own RGBA colour (0..=1, default 50% black) painted behind the outline and main text; CanvasGroup alpha multiplies, textless elements are no-ops.",
+            &UiTextShadow::default(),
+        ),
+        entry(
+            "game.ui-text-outline.v1",
+            "ui",
+            "Unity Outline-style four-neighbour ring (left, right, up, down copies at ±distance logical pixels) behind a same-owner game.ui-element.v1 label, above the shadow and below the main text: own RGBA colour (0..=1, default opaque black) and distance 0.5..=16 (default 1.0); CanvasGroup alpha multiplies, textless elements are no-ops.",
+            &UiTextOutline::default(),
         ),
         entry(
             "game.ui-input-hints.v1",

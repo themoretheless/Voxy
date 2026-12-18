@@ -33,10 +33,10 @@ pub(super) fn resolve_scene_ui_localization(
     scene: &SceneGraph,
 ) -> Result<ResolvedSceneUiLocalization, GameplayError> {
     validate_localization_metadata(scene)?;
-    let requested = scene
+    let selection = scene
         .active_components::<LocalizationLocale>()
         .next()
-        .map(|(_, locale)| locale.locale.as_str());
+        .map(|(_, locale)| locale);
     let mut text = HashMap::new();
     if let Some((_, table)) = scene.active_components::<LocalizationTable>().next() {
         for (owner, localized) in scene.components::<UiLocalizedText>() {
@@ -48,7 +48,7 @@ pub(super) fn resolve_scene_ui_localization(
             let Some(authored) = element.text.as_ref() else {
                 continue;
             };
-            let Some((template, locale)) = table.resolve_in_locale(&localized.key, requested)
+            let Some((template, locale)) = table.resolve_in_locale_for(&localized.key, selection)
             else {
                 continue;
             };
@@ -65,8 +65,8 @@ pub(super) fn resolve_scene_ui_localization(
             );
         }
     }
-    let image_textures = resolve_scene_ui_image_textures(scene, requested);
-    let fonts = resolve_scene_ui_fonts(scene, requested)?;
+    let image_textures = resolve_scene_ui_image_textures(scene, selection);
+    let fonts = resolve_scene_ui_fonts(scene, selection)?;
     Ok(ResolvedSceneUiLocalization {
         text,
         image_textures,
@@ -80,14 +80,14 @@ pub(super) fn resolve_scene_ui_localization(
 /// sprite texture remains visible.
 fn resolve_scene_ui_image_textures(
     scene: &SceneGraph,
-    requested: Option<&str>,
+    selection: Option<&LocalizationLocale>,
 ) -> HashMap<NodeId, String> {
     let Some((_, table)) = scene.active_components::<LocalizationAssetTable>().next() else {
         return HashMap::new();
     };
     let mut resolved = HashMap::new();
     for (owner, localized) in scene.components::<UiLocalizedImage>() {
-        if let Some((asset_key, _)) = table.resolve_in_locale(&localized.key, requested) {
+        if let Some((asset_key, _)) = table.resolve_in_locale_for(&localized.key, selection) {
             resolved.insert(owner, asset_key.to_owned());
         }
     }
@@ -100,7 +100,7 @@ fn resolve_scene_ui_image_textures(
 /// remains visible. Textless elements are validated no-ops.
 fn resolve_scene_ui_fonts(
     scene: &SceneGraph,
-    requested: Option<&str>,
+    selection: Option<&LocalizationLocale>,
 ) -> Result<HashMap<NodeId, String>, GameplayError> {
     let Some((_, table)) = scene.active_components::<LocalizationAssetTable>().next() else {
         return Ok(HashMap::new());
@@ -115,7 +115,7 @@ fn resolve_scene_ui_fonts(
         if element.text.is_none() {
             continue;
         }
-        if let Some((font, _)) = table.resolve_in_locale(&localized.key, requested) {
+        if let Some((font, _)) = table.resolve_in_locale_for(&localized.key, selection) {
             fonts.insert(owner, font.to_owned());
         }
     }
@@ -136,11 +136,11 @@ pub fn resolve_all_scene_ui_localized_image_keys(
     scene: &SceneGraph,
 ) -> Result<BTreeSet<String>, GameplayError> {
     validate_localization_metadata(scene)?;
-    let requested = scene
+    let selection = scene
         .active_components::<LocalizationLocale>()
         .next()
-        .map(|(_, locale)| locale.locale.as_str());
-    Ok(resolve_scene_ui_image_textures(scene, requested)
+        .map(|(_, locale)| locale);
+    Ok(resolve_scene_ui_image_textures(scene, selection)
         .into_values()
         .collect())
 }
@@ -161,11 +161,11 @@ pub fn resolve_all_scene_ui_localized_font_keys(
     scene: &SceneGraph,
 ) -> Result<BTreeSet<String>, GameplayError> {
     validate_localization_metadata(scene)?;
-    let requested = scene
+    let selection = scene
         .active_components::<LocalizationLocale>()
         .next()
-        .map(|(_, locale)| locale.locale.as_str());
-    Ok(resolve_scene_ui_fonts(scene, requested)?
+        .map(|(_, locale)| locale);
+    Ok(resolve_scene_ui_fonts(scene, selection)?
         .into_values()
         .collect())
 }
@@ -225,10 +225,10 @@ pub fn resolve_scene_ui_localized_extras(
     let Some((_, table)) = scene.active_components::<LocalizationTable>().next() else {
         return Ok(extras);
     };
-    let requested = scene
+    let selection = scene
         .active_components::<LocalizationLocale>()
         .next()
-        .map(|(_, locale)| locale.locale.as_str());
+        .map(|(_, locale)| locale);
     for (owner, localized) in scene.components::<UiLocalizedTooltip>() {
         let Some(tooltip) = scene.component::<UiTooltip>(owner)? else {
             return Err(
@@ -236,7 +236,7 @@ pub fn resolve_scene_ui_localized_extras(
             );
         };
         let text = table
-            .resolve_in_locale(&localized.key, requested)
+            .resolve_in_locale_for(&localized.key, selection)
             .map_or_else(
                 || tooltip.text.clone(),
                 |(template, locale)| {
@@ -261,15 +261,15 @@ pub fn resolve_scene_ui_localized_extras(
                     .options
                     .get(index)
                     .and_then(|option| {
-                        table
-                            .resolve_in_locale(&option.key, requested)
-                            .map(|(template, locale)| {
+                        table.resolve_in_locale_for(&option.key, selection).map(
+                            |(template, locale)| {
                                 format_localized_text_for_locale(
                                     template,
                                     &option.arguments,
                                     Some(locale),
                                 )
-                            })
+                            },
+                        )
                     })
                     .unwrap_or_else(|| authored.clone())
             })
@@ -285,7 +285,7 @@ pub fn resolve_scene_ui_localized_extras(
         };
         let resolve = |fallback: &str, localized: &UiLocalizedText| {
             table
-                .resolve_in_locale(&localized.key, requested)
+                .resolve_in_locale_for(&localized.key, selection)
                 .map_or_else(
                     || fallback.to_owned(),
                     |(template, locale)| {
@@ -606,6 +606,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "fr".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -625,6 +626,7 @@ mod tests {
                     locale_owner,
                     LocalizationLocale {
                         locale: locale.into(),
+                        fallback_locales: Vec::new(),
                     },
                 )
                 .unwrap();
@@ -645,6 +647,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "de".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -674,6 +677,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "fr".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -695,6 +699,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "de".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -910,6 +915,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "ru".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -1206,6 +1212,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "fr".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -1459,6 +1466,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "de".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -1553,6 +1561,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "ja".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -1714,6 +1723,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "de".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -1913,6 +1923,152 @@ mod tests {
                 .unwrap()
                 .sprite,
             "panel"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers selector fallback_locales in text, image, font, extras and preload resolution"
+    )]
+    fn selector_fallback_locales_extend_text_image_font_and_companion_resolution() {
+        let mut scene = voxy_scene::SceneGraph::new(24);
+        let mut text_table = table();
+        text_table.entries.extend([
+            entry("ru_only", &[("ru", "Только русский")]),
+            entry("ru_or_fr", &[("ru", "Русский"), ("fr", "Français")]),
+            entry("tip.fallback", &[("ru", "Подсказка для {name}")]),
+        ]);
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(table_owner, text_table).unwrap();
+
+        let mut assets = font_asset_table();
+        assets.locales.push("ru".into());
+        for item in &mut assets.entries {
+            match item.key.as_str() {
+                "hero" => {
+                    item.translations.insert("ru".into(), "ui/hero-ru".into());
+                }
+                "font.both" => {
+                    item.translations
+                        .insert("ru".into(), "fonts/both-ru.ttf".into());
+                }
+                _ => {}
+            }
+        }
+        assets.entries.push(asset_entry(
+            "both",
+            &[
+                ("en", "ui/both-en"),
+                ("fr", "ui/both-fr"),
+                ("ru", "ui/both-ru"),
+            ],
+        ));
+        let asset_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(asset_owner, assets).unwrap();
+
+        let ru_only = add_localized_label(&mut scene, "Authored ru", "ru_only", &[]);
+        let ru_or_fr = add_localized_label(&mut scene, "Authored choice", "ru_or_fr", &[]);
+        let legacy_only = add_localized_label(&mut scene, "Authored legacy", "french_only", &[]);
+        let image_both = add_localized_image(&mut scene, "ui/authored-both", "both");
+        let image_hero = add_localized_image(&mut scene, "ui/authored-hero", "hero");
+        let font_both = localized_font_label(&mut scene, "Authored font", "font.both");
+        let font_hero = localized_font_label(&mut scene, "Authored font", "font.hero");
+        let tip_owner = add_localized_label(&mut scene, "Authored tip", "ru_only", &[]);
+        scene
+            .insert_component(
+                tip_owner,
+                UiTooltip {
+                    text: "Authored tip".into(),
+                    font: "body".into(),
+                    delay: 0.5,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                tip_owner,
+                UiLocalizedTooltip {
+                    key: "tip.fallback".into(),
+                    arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+                },
+            )
+            .unwrap();
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "de".into(),
+                    fallback_locales: vec!["ru".into()],
+                },
+            )
+            .unwrap();
+
+        let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(text_of(&snapshot, ru_only), "Только русский");
+        assert_eq!(text_of(&snapshot, ru_or_fr), "Русский");
+        assert_eq!(text_of(&snapshot, legacy_only), "Secours");
+        assert_eq!(texture_of(&snapshot, image_both), "ui/both-ru");
+        assert_eq!(texture_of(&snapshot, image_hero), "ui/hero-de");
+        assert_eq!(font_of(&snapshot, font_both), "fonts/both-ru.ttf");
+        assert_eq!(font_of(&snapshot, font_hero), "fonts/hero-de.ttf");
+        let (_, extras) = extract_scene_ui_with_localization(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(
+            extras.tooltips.get(&tip_owner).map(String::as_str),
+            Some("Подсказка для Ada")
+        );
+        assert!(
+            resolve_all_scene_ui_localized_image_keys(&scene)
+                .unwrap()
+                .is_superset(&BTreeSet::from([
+                    "ui/both-ru".to_owned(),
+                    "ui/hero-de".to_owned()
+                ]))
+        );
+        assert!(
+            resolve_all_scene_ui_localized_font_keys(&scene)
+                .unwrap()
+                .is_superset(&BTreeSet::from([
+                    "fonts/both-ru.ttf".to_owned(),
+                    "fonts/hero-de.ttf".to_owned()
+                ]))
+        );
+
+        // Fallback order beats the legacy table fallback: French comes first.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .fallback_locales = vec!["fr".into(), "ru".into()];
+        let french_first = extract_scene_ui(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(text_of(&french_first, ru_or_fr), "Français");
+        assert_eq!(text_of(&french_first, ru_only), "Только русский");
+        assert_eq!(texture_of(&french_first, image_both), "ui/both-fr");
+        assert_eq!(font_of(&french_first, font_both), "fonts/both-fr.ttf");
+
+        // Without selector fallbacks the legacy chain is unchanged.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .fallback_locales
+            .clear();
+        let legacy = extract_scene_ui(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(text_of(&legacy, ru_only), "Authored ru");
+        assert_eq!(text_of(&legacy, ru_or_fr), "Français");
+        assert_eq!(texture_of(&legacy, image_both), "ui/both-fr");
+        assert_eq!(
+            scene
+                .component::<UiElement>(ru_only)
+                .unwrap()
+                .unwrap()
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Authored ru"
         );
     }
 

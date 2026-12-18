@@ -5003,6 +5003,7 @@ mod tests {
                 locale_owner,
                 LocalizationLocale {
                     locale: "de".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -5069,6 +5070,103 @@ mod tests {
         assert_eq!(
             scene.component::<AudioSource>(hero).unwrap().unwrap(),
             &authored
+        );
+    }
+
+    #[test]
+    fn audio_localized_clip_uses_selector_fallback_locales_before_legacy_fallback() {
+        let mut scene = SceneGraph::new(16);
+        let mut table = localized_audio_table();
+        table.locales.push("ru".into());
+        for item in &mut table.entries {
+            match item.key.as_str() {
+                "both" => {
+                    item.translations
+                        .insert("ja".into(), "audio/both-ja.wav".into());
+                    item.translations
+                        .insert("ru".into(), "audio/both-ru.wav".into());
+                }
+                "fallback_only" => {
+                    item.translations
+                        .insert("ru".into(), "audio/fallback-only-ru.wav".into());
+                }
+                _ => {}
+            }
+        }
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(table_owner, table).unwrap();
+        let hero = localized_source(&mut scene, "hero");
+        let both = localized_source(&mut scene, "both");
+        let default_only = localized_source(&mut scene, "default_only");
+        let fallback_only = localized_source(&mut scene, "fallback_only");
+        let ja_only = localized_source(&mut scene, "ja_only");
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "de".into(),
+                    fallback_locales: vec!["ru".into()],
+                },
+            )
+            .unwrap();
+        let russian_fallback = extract_scene_audio(&scene, 8).unwrap();
+        for (owner, expected) in [
+            (hero, "audio/hero-de.wav"),
+            (both, "audio/both-ru.wav"),
+            (default_only, "audio/default-only.wav"),
+            (fallback_only, "audio/fallback-only-ru.wav"),
+            (ja_only, "audio/authored-ja_only.wav"),
+        ] {
+            assert_eq!(snapshot_asset(&russian_fallback, owner), expected);
+        }
+
+        // A missing (but valid) fallback tag is skipped without failing lookup.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .fallback_locales = vec!["es".into(), "ru".into()];
+        let missing_first = extract_scene_audio(&scene, 8).unwrap();
+        assert_eq!(snapshot_asset(&missing_first, both), "audio/both-ru.wav");
+        assert_eq!(
+            snapshot_asset(&missing_first, fallback_only),
+            "audio/fallback-only-ru.wav"
+        );
+
+        // Fallback order: Japanese wins for "both" when placed before Russian.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .fallback_locales = vec!["ja".into(), "ru".into()];
+        let japanese_first = extract_scene_audio(&scene, 8).unwrap();
+        assert_eq!(snapshot_asset(&japanese_first, both), "audio/both-ja.wav");
+        assert_eq!(
+            snapshot_asset(&japanese_first, ja_only),
+            "audio/ja-only.wav"
+        );
+        assert_eq!(
+            snapshot_asset(&japanese_first, fallback_only),
+            "audio/fallback-only-ru.wav"
+        );
+
+        // Without a matching selector fallback, legacy fallback still resolves.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .fallback_locales = vec!["es".into()];
+        let legacy = extract_scene_audio(&scene, 8).unwrap();
+        assert_eq!(snapshot_asset(&legacy, both), "audio/both-fr.wav");
+        assert_eq!(
+            snapshot_asset(&legacy, fallback_only),
+            "audio/fallback-only.wav"
+        );
+        assert_eq!(
+            snapshot_asset(&legacy, ja_only),
+            "audio/authored-ja_only.wav"
         );
     }
 

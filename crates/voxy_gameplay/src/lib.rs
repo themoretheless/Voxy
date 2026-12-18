@@ -233,15 +233,17 @@ pub use localization::{
     LocalizationAssetTable, LocalizationEntry, LocalizationLocale, LocalizationTable,
     MAX_LOCALIZATION_ARGUMENT_KEY_BYTES, MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES,
     MAX_LOCALIZATION_ARGUMENTS, MAX_LOCALIZATION_ASSET_KEY_BYTES,
-    MAX_LOCALIZATION_DROPDOWN_OPTIONS, MAX_LOCALIZATION_ENTRIES, MAX_LOCALIZATION_FORMAT_DEPTH,
-    MAX_LOCALIZATION_FORMATTED_BYTES, MAX_LOCALIZATION_KEY_BYTES, MAX_LOCALIZATION_LOCALE_BYTES,
-    MAX_LOCALIZATION_LOCALES, MAX_LOCALIZATION_TABLE_TEXT_BYTES, MAX_LOCALIZATION_TEXT_BYTES,
-    MAX_LOCALIZATION_TRANSLATIONS, PluralCategory, UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA,
-    UI_LOCALIZED_FONT_SCHEMA, UI_LOCALIZED_IMAGE_SCHEMA, UI_LOCALIZED_INPUT_HINTS_SCHEMA,
-    UI_LOCALIZED_TEXT_SCHEMA, UI_LOCALIZED_TOOLTIP_SCHEMA, UiLocalizedDropdownOptions,
-    UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
-    cardinal_plural_category, format_localized_text, format_localized_text_for_locale,
-    resolve_scene_localized_asset, switch_scene_locale, validate_localization_metadata,
+    MAX_LOCALIZATION_DROPDOWN_OPTIONS, MAX_LOCALIZATION_ENTRIES, MAX_LOCALIZATION_FALLBACK_LOCALES,
+    MAX_LOCALIZATION_FORMAT_DEPTH, MAX_LOCALIZATION_FORMATTED_BYTES, MAX_LOCALIZATION_KEY_BYTES,
+    MAX_LOCALIZATION_LOCALE_BYTES, MAX_LOCALIZATION_LOCALE_CHAIN, MAX_LOCALIZATION_LOCALES,
+    MAX_LOCALIZATION_TABLE_TEXT_BYTES, MAX_LOCALIZATION_TEXT_BYTES, MAX_LOCALIZATION_TRANSLATIONS,
+    PluralCategory, UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA, UI_LOCALIZED_FONT_SCHEMA,
+    UI_LOCALIZED_IMAGE_SCHEMA, UI_LOCALIZED_INPUT_HINTS_SCHEMA, UI_LOCALIZED_TEXT_SCHEMA,
+    UI_LOCALIZED_TOOLTIP_SCHEMA, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
+    UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, cardinal_plural_category,
+    format_localized_text, format_localized_text_for_locale, match_scene_locale,
+    resolve_scene_localized_asset, scene_locale_chain, switch_scene_locale,
+    switch_scene_locale_for_tag, validate_localization_metadata,
 };
 pub use triggers::{
     BoxTrigger, MAX_PAIRS as MAX_TRIGGER_PAIRS, TriggerEvent, TriggerPhase, TriggerTracker,
@@ -270,16 +272,18 @@ pub use ui_scene::canvas_group::{MAX_UI_CANVAS_GROUPS, UI_CANVAS_GROUP_SCHEMA};
 pub use ui_scene::{
     MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_PATCHES, MAX_UI_IMAGE_SOURCE_DIMENSION,
     MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE, MAX_UI_SPRITE_NAME_BYTES,
-    MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES, MIN_UI_IMAGE_TILE, SceneUiLocalizedExtras,
-    SceneUiSnapshot, UI_BUTTON_TRANSITION_SCHEMA, UI_IMAGE_SCHEMA, UI_SPRITE_IMAGE_SCHEMA,
-    UI_SPRITE_SCHEMA, UiAccessibility, UiAccessibilityNode, UiButtonTransition,
+    MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES, MAX_UI_TEXT_OUTLINE_DISTANCE,
+    MAX_UI_TEXT_SHADOW_OFFSET, MIN_UI_IMAGE_TILE, MIN_UI_TEXT_OUTLINE_DISTANCE,
+    SceneUiLocalizedExtras, SceneUiSnapshot, UI_BUTTON_TRANSITION_SCHEMA, UI_IMAGE_SCHEMA,
+    UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA, UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA,
+    UI_TEXT_SHADOW_SCHEMA, UiAccessibility, UiAccessibilityNode, UiButtonTransition,
     UiButtonVisualState, UiCanvasGroup, UiControl, UiControlKind, UiDropdown, UiDropdownOption,
     UiElement, UiElementSnapshot, UiImage, UiImageFillMethod, UiImageMode, UiImagePatch, UiRole,
     UiScroll, UiSpriteElement, UiSpriteImage, UiTabPage, UiText, UiTextAlign, UiTextAlignment,
-    UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView, append_focus_ring,
-    control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
-    resolve_all_scene_ui_localized_font_keys, resolve_all_scene_ui_localized_image_keys,
-    ui_image_patches,
+    UiTextEffectPass, UiTextInput, UiTextOutline, UiTextScale, UiTextShadow, UiTextVAlign,
+    UiTooltip, UiTooltipView, append_focus_ring, control_overlay_rects, extract_scene_ui,
+    extract_scene_ui_with_localization, resolve_all_scene_ui_localized_font_keys,
+    resolve_all_scene_ui_localized_image_keys, ui_image_patches,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -555,6 +559,8 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<UiTextAlignment>("game.ui-text-alignment.v1")?;
     registry.register::<UiInputHints>("game.ui-input-hints.v1")?;
     registry.register::<UiTextScale>("game.ui-text-scale.v1")?;
+    registry.register::<UiTextShadow>(UI_TEXT_SHADOW_SCHEMA)?;
+    registry.register::<UiTextOutline>(UI_TEXT_OUTLINE_SCHEMA)?;
     registry.register::<LocalizationTable>("game.localization-table.v1")?;
     registry.register::<LocalizationAssetTable>("game.localization-asset-table.v1")?;
     registry.register::<LocalizationLocale>("game.localization-locale.v1")?;

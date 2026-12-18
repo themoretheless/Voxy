@@ -323,11 +323,14 @@ impl StandaloneGraphics {
                     .iter()
                     .find(|e| e.owner == label.owner)
                     .ok_or("stale UI text owner")?;
-                if let Some(draw) =
-                    build_ui_text_draw(&self.renderer, device, queue, label, element, viewport)?
-                {
-                    draws.push(draw);
-                }
+                draws.extend(build_ui_text_draws(
+                    &self.renderer,
+                    device,
+                    queue,
+                    label,
+                    element,
+                    viewport,
+                )?);
             }
         }
         self.ui_cache.tooltip = labels.tooltip.as_ref().and_then(|tip| {
@@ -696,6 +699,12 @@ mod tests {
             voxy_gameplay::UiTextAlign::End => voxy_gameplay::UiTextAlign::Start,
             _ => voxy_gameplay::UiTextAlign::End,
         };
+        assert!(changed != original);
+        let mut changed = make();
+        changed.snapshot.elements[id].text_shadow = Some(voxy_gameplay::UiTextShadow::default());
+        assert!(changed != original);
+        let mut changed = make();
+        changed.snapshot.elements[id].text_outline = Some(voxy_gameplay::UiTextOutline::default());
         assert!(changed != original);
         let mut changed = make();
         changed.tooltip = Some(UiTooltipView {

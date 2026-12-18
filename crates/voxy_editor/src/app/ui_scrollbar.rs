@@ -26,6 +26,8 @@ pub(crate) fn append_elements(snapshot: &mut SceneUiSnapshot, scene: &SceneGraph
             control_state: None,
             accessibility: None,
             text_input: None,
+            text_shadow: None,
+            text_outline: None,
             text_align: voxy_gameplay::UiTextAlign::Start,
             text_valign: voxy_gameplay::UiTextVAlign::Top,
             rect,

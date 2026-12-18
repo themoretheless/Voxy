@@ -2620,6 +2620,7 @@ mod tests {
                 locale_owner,
                 crate::LocalizationLocale {
                     locale: "ru".into(),
+                    fallback_locales: Vec::new(),
                 },
             )
             .unwrap();
@@ -3356,7 +3357,9 @@ mod canvas_group_runtime_tests {
 #[cfg(test)]
 mod button_transition_runtime_tests {
     use super::*;
-    use crate::ui_scene::{UiButtonTransition, UiButtonVisualState, UiCanvasGroup};
+    use crate::ui_scene::{
+        UiButtonTransition, UiButtonVisualState, UiCanvasGroup, UiTextOutline, UiTextShadow,
+    };
     use crate::{UiElement, UiImage, UiText, UiTooltip, extract_scene_ui};
     use voxy_scene::Transform;
 
@@ -3804,6 +3807,59 @@ mod button_transition_runtime_tests {
         assert!(!ui.snapshot_matches_layout(&changed));
         assert!(!SceneUiRuntime::new(1).snapshot_matches_layout(&authored));
         assert_eq!(owner, ui.snapshot().unwrap().elements[0].owner);
+    }
+
+    #[test]
+    fn text_shadow_and_outline_are_independent_of_button_tint() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut value = button([0.0, 0.0], [1.0, 1.0], Some("play"));
+        value.text = Some(UiText {
+            font: "interface".into(),
+            content: "PLAY".into(),
+            size: 20.0,
+            color: [1.0, 0.5, 0.25, 1.0],
+        });
+        scene.insert_component(owner, value).unwrap();
+        scene.insert_component(owner, block(0.0)).unwrap();
+        let shadow = UiTextShadow {
+            offset: [2.0, 3.0],
+            color: [0.25, 0.5, 0.75, 0.8],
+        };
+        let outline = UiTextOutline {
+            color: [0.1, 0.2, 0.3, 1.0],
+            distance: 2.0,
+        };
+        scene.insert_component(owner, shadow).unwrap();
+        scene.insert_component(owner, outline).unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        let before = ui.snapshot().unwrap().elements[0].clone();
+        assert_eq!(before.text_shadow, Some(shadow));
+        assert_eq!(before.text_outline, Some(outline));
+        assert_eq!(before.descriptor.color, NORMAL);
+
+        ui.pointer_move(Some([50.0; 2]));
+        let after = ui.snapshot().unwrap().elements[0].clone();
+        assert_eq!(after.descriptor.color, HOVER);
+        // Button ColorTint changes only the fill. Text, shadow and outline
+        // keep their own colours and order.
+        assert_eq!(
+            after.descriptor.text.as_ref().unwrap().color,
+            [1.0, 0.5, 0.25, 1.0]
+        );
+        assert_eq!(after.text_shadow, Some(shadow));
+        assert_eq!(after.text_outline, Some(outline));
+        let passes = after.text_effect_passes();
+        assert_eq!(passes.len(), 6);
+        assert_eq!(passes[0].offset, [2.0, 3.0]);
+        assert_eq!(passes[0].color, shadow.color);
+        assert_eq!(passes[1].offset, [-2.0, 0.0]);
+        for pass in &passes[1..5] {
+            assert_eq!(pass.color, outline.color);
+        }
+        assert_eq!(passes[5].offset, [0.0, 0.0]);
+        assert_eq!(passes[5].color, [1.0, 0.5, 0.25, 1.0]);
     }
 }
 
