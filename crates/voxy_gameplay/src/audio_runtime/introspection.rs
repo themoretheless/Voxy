@@ -222,6 +222,43 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.rolloff_mode)
     }
 
+    /// Authored distance-rolloff power-law exponent of one active source
+    /// (`0.1..=10.0`, legacy default `1.0`; higher values fade faster).
+    #[must_use]
+    pub fn source_rolloff_factor(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.rolloff_factor)
+    }
+
+    /// Authored minimum distance attenuation of one active source
+    /// (`0.0..=1.0`, legacy default `0.0`). Applied before cone/occlusion.
+    #[must_use]
+    pub fn source_min_volume(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.min_volume)
+    }
+
+    /// Authored maximum distance attenuation of one active source
+    /// (`0.0..=1.0`, legacy default `1.0`). Applied before cone/occlusion.
+    #[must_use]
+    pub fn source_max_volume(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.max_volume)
+    }
+
+    /// Authored metadata-only Unity `velocityUpdateMode` of one active source
+    /// (`Auto` by default). Voxy derives Doppler velocity from synchronized
+    /// positions identically for all modes.
+    #[must_use]
+    pub fn source_velocity_update_mode(&self, owner: NodeId) -> Option<AudioVelocityUpdateMode> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.velocity_update_mode)
+    }
+
     /// Current spatial flag of one active source.
     #[must_use]
     pub fn source_spatial(&self, owner: NodeId) -> Option<bool> {

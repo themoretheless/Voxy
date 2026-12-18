@@ -7,7 +7,7 @@ use std::sync::Arc;
 use voxy_assets::{AssetId, AssetLocations, AssetSourceProvider, SourcePath, SourceStamp};
 use voxy_gameplay::{
     MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES,
-    MAX_DECAL_TEXTURES, ParticleSystem, ParticleTrailStrip3D,
+    MAX_DECAL_TEXTURES, ParticleSortItem, ParticleSystem, ParticleTrailStrip3D,
 };
 use voxy_render::{
     ImageAsset, ImageLimits, SceneGeometry, SceneMesh, SceneRenderer, SceneTexture, Sprite,
@@ -16,6 +16,11 @@ use voxy_render::{
 
 /// One depth-keyed logical-pixel quad: `(ndc_z, [x, y, width, height], rgba, rotation)`.
 type KeyedQuad = (f32, [f32; 4], [f32; 4], f32);
+
+/// One projected particle quad plus its shared painter-order key. The key
+/// carries the emitter's `sort_mode` / `sorting_fudge` and the live particle
+/// index, so mixed renderers are sorted globally and deterministically.
+type SortableQuad = (ParticleSortItem, KeyedQuad);
 
 /// Projects one particle quad for `renderer` to its depth-keyed logical-pixel
 /// rectangle.
@@ -64,15 +69,17 @@ pub(crate) fn build_mesh(
     view_projection: Mat4,
     viewport: Vec2,
 ) -> Result<Option<SceneMesh>, EditorError> {
-    let keyed: Vec<KeyedQuad> = particles
+    let keyed: Vec<SortableQuad> = particles
         .iter()
-        .filter_map(|particle| {
-            particle_quad(
-                particle,
-                voxy_gameplay::ParticleRenderer3D::default(),
-                view_projection,
-                viewport,
-            )
+        .enumerate()
+        .filter_map(|(index, particle)| {
+            let renderer = voxy_gameplay::ParticleRenderer3D::default();
+            particle_quad(particle, renderer, view_projection, viewport).map(|quad| {
+                (
+                    ParticleSortItem::new(index, quad.0, particle.age, renderer),
+                    quad,
+                )
+            })
         })
         .collect();
     build_mesh_from_quads(keyed, trails, view_projection, viewport)
@@ -89,20 +96,19 @@ pub(crate) fn build_mesh_for_system(
 ) -> Result<Option<SceneMesh>, EditorError> {
     let mut keyed = Vec::with_capacity(system.len());
     for (index, particle) in system.particles().iter().enumerate() {
-        if let Some(quad) = particle_quad(
-            particle,
-            system.particle_renderer(index).unwrap_or_default(),
-            view_projection,
-            viewport,
-        ) {
-            keyed.push(quad);
+        let renderer = system.particle_renderer(index).unwrap_or_default();
+        if let Some(quad) = particle_quad(particle, renderer, view_projection, viewport) {
+            keyed.push((
+                ParticleSortItem::new(index, quad.0, particle.age, renderer),
+                quad,
+            ));
         }
     }
     build_mesh_from_quads(keyed, trails, view_projection, viewport)
 }
 
 fn build_mesh_from_quads(
-    mut keyed: Vec<KeyedQuad>,
+    mut keyed: Vec<SortableQuad>,
     trails: &[ParticleTrailStrip3D],
     view_projection: Mat4,
     viewport: Vec2,
@@ -111,7 +117,9 @@ fn build_mesh_from_quads(
     if keyed.is_empty() && trail_keyed.is_empty() {
         return Ok(None);
     }
-    keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
+    // Global painter order with each particle's emitter sort mode / fudge.
+    // All-default `by_distance` items keep the legacy far-to-near order.
+    voxy_gameplay::sort_particles(&mut keyed, |(sort, _)| *sort);
     let mut batch = SpriteBatch::new(keyed.len() + trail_keyed.len());
     // Trails are drawn behind every sprite (painter order), depth-sorted among
     // themselves. With no trail strips this loop is empty and the legacy sprite
@@ -126,7 +134,7 @@ fn build_mesh_from_quads(
         sprite.rotation = rotation;
         batch.push(sprite)?;
     }
-    for (_, rect, color, rotation) in keyed {
+    for (_, (_, rect, color, rotation)) in keyed {
         let mut sprite = Sprite::from_logical_rect(
             Vec2::new(rect[0], rect[1]),
             Vec2::new(rect[2], rect[3]),
@@ -159,7 +167,7 @@ pub(crate) struct ParticleSpriteBatch {
 }
 
 struct TexturedQuad {
-    depth: f32,
+    sort: ParticleSortItem,
     texture: Option<String>,
     uv: [f32; 4],
     rect: [f32; 4],
@@ -173,7 +181,7 @@ fn coalesce_textured_quads(
     mut keyed: Vec<TexturedQuad>,
     viewport: Vec2,
 ) -> Result<Vec<ParticleSpriteBatch>, EditorError> {
-    keyed.sort_by(|left, right| right.depth.total_cmp(&left.depth));
+    voxy_gameplay::sort_particles(&mut keyed, |quad| quad.sort);
     let mut batches = Vec::new();
     let mut start = 0;
     while start < keyed.len() {
@@ -224,12 +232,10 @@ pub(crate) fn build_textured_batches(
     }
     let mut keyed = Vec::with_capacity(system.particles().len());
     for (index, particle) in system.particles().iter().enumerate() {
-        let Some((depth, rect, color, rotation)) = particle_quad(
-            particle,
-            system.particle_renderer(index).unwrap_or_default(),
-            view_projection,
-            viewport,
-        ) else {
+        let renderer = system.particle_renderer(index).unwrap_or_default();
+        let Some((depth, rect, color, rotation)) =
+            particle_quad(particle, renderer, view_projection, viewport)
+        else {
             continue;
         };
         let (texture, uv) = match system.sprite_frame(index) {
@@ -237,7 +243,7 @@ pub(crate) fn build_textured_batches(
             None => (None, [0.0, 0.0, 1.0, 1.0]),
         };
         keyed.push(TexturedQuad {
-            depth,
+            sort: ParticleSortItem::new(index, depth, particle.age, renderer),
             texture,
             uv,
             rect,
@@ -270,6 +276,7 @@ pub(crate) fn build_textured_trail_batches(
         return Ok(Vec::new());
     }
     let mut keyed = Vec::new();
+    let mut sort_index = 0_usize;
     for strip in trails {
         let settings = system.trail_texture_settings(strip.particle_index);
         let texture = settings.as_ref().map(|settings| settings.texture.clone());
@@ -280,13 +287,14 @@ pub(crate) fn build_textured_trail_batches(
             viewport,
         ) {
             keyed.push(TexturedQuad {
-                depth: quad.depth,
+                sort: ParticleSortItem::by_distance(sort_index, quad.depth),
                 texture: texture.clone(),
                 uv: quad.uv,
                 rect: quad.rect,
                 color: quad.color,
                 rotation: quad.rotation,
             });
+            sort_index += 1;
         }
     }
     coalesce_textured_quads(keyed, viewport)
@@ -1766,5 +1774,215 @@ mod tests {
             },
         );
         assert!(textures.uploaded(batches[0].texture.as_deref()).is_none());
+    }
+
+    const SORT_EMITTER: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,
+        "size":10.0,"initial_burst":1}"#;
+
+    /// Builds a system whose emitters sit at `(x, z)` with an optional
+    /// `game.particle-renderer-3d.v1` JSON override (identity projection makes
+    /// world `z` the `ndc.z` sort depth).
+    fn sort_overlay_system(emitters: &[(f32, f32, &str, Option<&str>)]) -> ParticleSystem {
+        let mut scene = voxy_scene::SceneGraph::new(16);
+        for (x, z, emitter_json, renderer_json) in emitters {
+            let owner = scene
+                .spawn(
+                    None,
+                    voxy_scene::Transform {
+                        translation: glam::Vec3::new(*x, 0.0, *z),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let emitter: voxy_gameplay::ParticleEmitter3D =
+                serde_json::from_str(emitter_json).unwrap();
+            scene.insert_component(owner, emitter).unwrap();
+            if let Some(json) = renderer_json {
+                scene
+                    .insert_component(owner, render_mode_renderer(json))
+                    .unwrap();
+            }
+        }
+        ParticleSystem::build(&scene, 16).unwrap()
+    }
+
+    /// Center x (logical px) of every quad in the single untextured overlay
+    /// batch, in painter order (first painted / bottom first).
+    fn overlay_centers_x(system: &ParticleSystem) -> Vec<f32> {
+        let viewport = Vec2::new(100.0, 100.0);
+        let batches = build_overlay_batches(system, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert!(batches[0].texture.is_none());
+        let vertices = batches[0].mesh.vertices();
+        assert_eq!(vertices.len() % 4, 0);
+        vertices
+            .chunks(4)
+            .map(|quad| {
+                let center = quad.iter().map(|v| logical(v, viewport).x).sum::<f32>() / 4.0;
+                (center * 100.0).round() / 100.0
+            })
+            .collect()
+    }
+
+    fn overlay_span_x(vertices: &[voxy_render::SceneVertex], viewport: Vec2) -> f32 {
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for vertex in vertices {
+            let x = logical(vertex, viewport).x;
+            min = min.min(x);
+            max = max.max(x);
+        }
+        max - min
+    }
+
+    /// Three emitters at screen x = 20 / 50 / 80, all at depth 0.5, whose
+    /// different `simulation_speed` values give ages 0.2 / 1.0 / 0.1 after one
+    /// 0.2 s step (so age order is not the emission order).
+    fn age_sort_system(mode: &str) -> ParticleSystem {
+        let mut scene = voxy_scene::SceneGraph::new(16);
+        for (x, speed) in [(-0.6_f32, 1.0_f32), (0.0, 5.0), (0.6, 0.5)] {
+            let owner = scene
+                .spawn(
+                    None,
+                    voxy_scene::Transform {
+                        translation: glam::Vec3::new(x, 0.0, 0.5),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let emitter = voxy_gameplay::ParticleEmitter3D {
+                initial_burst: 1,
+                lifetime: 10.0,
+                speed: 0.0,
+                gravity: 0.0,
+                size: 10.0,
+                simulation_speed: speed,
+                ..voxy_gameplay::ParticleEmitter3D::default()
+            };
+            scene.insert_component(owner, emitter).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    render_mode_renderer(&format!(r#"{{"sort_mode":"{mode}"}}"#)),
+                )
+                .unwrap();
+        }
+        let mut system = ParticleSystem::build(&scene, 16).unwrap();
+        system.step(&scene, 0.2).unwrap();
+        system
+    }
+
+    #[test]
+    fn editor_overlay_batches_follow_sort_modes_fudge_ties_and_mixed_renderers() {
+        // Emitter 0 is near (x=-0.5 -> 25 px, z=0.2); emitter 1 is far
+        // (x=0.5 -> 75 px, z=0.8).
+        let default = sort_overlay_system(&[
+            (-0.5, 0.2, SORT_EMITTER, None),
+            (0.5, 0.8, SORT_EMITTER, None),
+        ]);
+        // Legacy by_distance: far first, near last.
+        assert_eq!(overlay_centers_x(&default), vec![75.0, 25.0]);
+
+        // Positive fudge pushes the near emitter behind the far one.
+        let fudged = sort_overlay_system(&[
+            (-0.5, 0.2, SORT_EMITTER, Some(r#"{"sorting_fudge":1.0}"#)),
+            (0.5, 0.8, SORT_EMITTER, None),
+        ]);
+        assert_eq!(overlay_centers_x(&fudged), vec![25.0, 75.0]);
+        // Negative fudge pulls the far emitter closer (painted after the near).
+        let pulled = sort_overlay_system(&[
+            (-0.5, 0.2, SORT_EMITTER, None),
+            (0.5, 0.8, SORT_EMITTER, Some(r#"{"sorting_fudge":-1.0}"#)),
+        ]);
+        assert_eq!(overlay_centers_x(&pulled), vec![25.0, 75.0]);
+
+        // none keeps emission order even though depth would reorder it.
+        let unsorted = sort_overlay_system(&[
+            (-0.5, 0.2, SORT_EMITTER, Some(r#"{"sort_mode":"none"}"#)),
+            (0.5, 0.8, SORT_EMITTER, Some(r#"{"sort_mode":"none"}"#)),
+        ]);
+        assert_eq!(overlay_centers_x(&unsorted), vec![25.0, 75.0]);
+
+        // Mixed modes sort globally by mode group: the by_distance emitter
+        // (near, 25 px) paints before the none emitter (far, 75 px), unlike
+        // the all-default depth order.
+        let mixed = sort_overlay_system(&[
+            (-0.5, 0.2, SORT_EMITTER, Some("{}")),
+            (0.5, 0.8, SORT_EMITTER, Some(r#"{"sort_mode":"none"}"#)),
+        ]);
+        assert_eq!(overlay_centers_x(&mixed), vec![25.0, 75.0]);
+        let same_mixed = sort_overlay_system(&[
+            (-0.5, 0.2, SORT_EMITTER, Some("{}")),
+            (0.5, 0.8, SORT_EMITTER, Some(r#"{"sort_mode":"none"}"#)),
+        ]);
+        assert_eq!(
+            overlay_centers_x(&mixed),
+            overlay_centers_x(&same_mixed),
+            "mixed renderer order is deterministic"
+        );
+        let mixed_reverse = sort_overlay_system(&[
+            (-0.5, 0.2, SORT_EMITTER, Some(r#"{"sort_mode":"none"}"#)),
+            (0.5, 0.8, SORT_EMITTER, Some("{}")),
+        ]);
+        assert_eq!(overlay_centers_x(&mixed_reverse), vec![75.0, 25.0]);
+
+        // A fudge can create an effective-depth tie with another emitter's
+        // raw depth (0.25 + 0.5 == 0.75, all exact binary fractions); the
+        // live index then decides deterministically.
+        let tied = sort_overlay_system(&[
+            (-0.5, 0.25, SORT_EMITTER, Some(r#"{"sorting_fudge":0.5}"#)),
+            (0.5, 0.75, SORT_EMITTER, None),
+        ]);
+        assert_eq!(overlay_centers_x(&tied), vec![25.0, 75.0]);
+        // Equal raw depths tie by index as well.
+        let same_depth = sort_overlay_system(&[
+            (-0.5, 0.5, SORT_EMITTER, None),
+            (0.5, 0.5, SORT_EMITTER, None),
+        ]);
+        assert_eq!(overlay_centers_x(&same_depth), vec![25.0, 75.0]);
+    }
+
+    #[test]
+    fn editor_overlay_batches_order_age_sort_modes_globally() {
+        // Ages are index 0: 0.2 s, index 1: 1.0 s, index 2: 0.1 s.
+        assert_eq!(
+            overlay_centers_x(&age_sort_system("none")),
+            vec![20.0, 50.0, 80.0]
+        );
+        // by_distance ties all three at depth 0.5 -> index order.
+        assert_eq!(
+            overlay_centers_x(&age_sort_system("by_distance")),
+            vec![20.0, 50.0, 80.0]
+        );
+        // Oldest last/top: 0.1 s (80 px), 0.2 s (20 px), 1.0 s (50 px).
+        assert_eq!(
+            overlay_centers_x(&age_sort_system("oldest_in_front")),
+            vec![80.0, 20.0, 50.0]
+        );
+        // Youngest last/top: 1.0 s (50 px), 0.2 s (20 px), 0.1 s (80 px).
+        assert_eq!(
+            overlay_centers_x(&age_sort_system("youngest_in_front")),
+            vec![50.0, 20.0, 80.0]
+        );
+    }
+
+    #[test]
+    fn editor_overlay_batches_apply_per_emitter_size_clamps() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = sort_overlay_system(&[
+            (
+                -0.5,
+                0.5,
+                SORT_EMITTER,
+                Some(r#"{"min_particle_size":24.0}"#),
+            ),
+            (0.5, 0.5, SORT_EMITTER, Some(r#"{"max_particle_size":4.0}"#)),
+        ]);
+        let batches = build_overlay_batches(&system, &[], Mat4::IDENTITY, viewport).unwrap();
+        let vertices = batches[0].mesh.vertices();
+        assert_eq!(vertices.len(), 8);
+        // Equal depths keep index order: the 24 px floor first, the 4 px cap last.
+        assert!((overlay_span_x(&vertices[0..4], viewport) - 24.0).abs() < 1.0e-3);
+        assert!((overlay_span_x(&vertices[4..8], viewport) - 4.0).abs() < 1.0e-3);
     }
 }

@@ -357,12 +357,16 @@ fn effects() -> Vec<SchemaEntry> {
         entry(
             "game.particle-renderer-3d.v1",
             "effects",
-            "Optional ParticleSystemRenderer mode on a same-owner ParticleEmitter3D: billboard (legacy default), stretched_billboard (length_scale 0.1..20, velocity_scale 0..10, world-speed stretched screen quad), horizontal_billboard or vertical_billboard (camera_scale 0..10; logical-pixel size mapped to a world-space quad).",
+            "Optional ParticleSystemRenderer mode on a same-owner ParticleEmitter3D: billboard (legacy default), stretched_billboard (length_scale 0.1..20, velocity_scale 0..10, world-speed stretched screen quad), horizontal_billboard or vertical_billboard (camera_scale 0..10; logical-pixel size mapped to a world-space quad). sort_mode by_distance (legacy far-to-near), none, oldest_in_front or youngest_in_front; sorting_fudge -1000..1000 biases the by_distance depth (positive = farther, painted earlier); min_particle_size/max_particle_size 0..1000 clamp rendered logical size in every mode (0 = off; min <= max when max > 0).",
             &voxy_gameplay::ParticleRenderer3D {
                 render_mode: voxy_gameplay::ParticleRenderMode3D::StretchedBillboard,
                 length_scale: 2.0,
                 velocity_scale: 1.0,
                 camera_scale: 1.0,
+                sort_mode: voxy_gameplay::ParticleSortMode3D::OldestInFront,
+                sorting_fudge: -5.0,
+                min_particle_size: 2.0,
+                max_particle_size: 64.0,
             },
         ),
         entry(

@@ -15,7 +15,8 @@ use super::{
     AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M,
     AUDIO_SOURCE_DOPPLER_LEVEL_MAX, AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX,
     AUDIO_SOURCE_PAN_STEREO_MIN, AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN,
-    AUDIO_SOURCE_PRIORITY_DEFAULT, AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_SPATIAL_BLEND_MAX,
+    AUDIO_SOURCE_PRIORITY_DEFAULT, AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MAX,
+    AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPATIAL_BLEND_MAX,
     AUDIO_SOURCE_SPATIAL_BLEND_MIN, AUDIO_SOURCE_SPREAD_MAX, AUDIO_SOURCE_SPREAD_MIN,
 };
 
@@ -133,12 +134,36 @@ pub enum AudioRolloffMode {
     Logarithmic,
 }
 impl AudioRolloffMode {
-    /// Distance attenuation factor in `[0, 1]` for a valid source range and a
-    /// finite nonnegative `distance_m`. Invalid arguments defensively return
-    /// `0` rather than a nonfinite gain.
+    /// Base distance attenuation factor in `[0, 1]` for a valid source range
+    /// and a finite nonnegative `distance_m` with the legacy curve
+    /// (`rolloff_factor == 1.0`). Invalid arguments defensively return `0`
+    /// rather than a nonfinite gain.
     #[must_use]
     pub fn attenuation(self, distance_m: f64, near: f32, far: f32) -> f64 {
-        if !distance_m.is_finite()
+        self.attenuation_with_rolloff_factor(distance_m, near, far, 1.0)
+    }
+
+    /// Distance attenuation with the authored [`AudioSource::rolloff_factor`]
+    /// power-law exponent: `base(distance)^rolloff_factor`.
+    ///
+    /// `Legacy` and `Linear` use the windowed linear base
+    /// `clamp01((far - d) / (far - near))`; `Logarithmic` is `1` at or inside
+    /// `near` and `near / d` beyond it. A factor above `1` steepens the fade
+    /// and below `1` flattens it; `1.0` returns the base curve bit-exactly.
+    /// Authored validation bounds the factor to `0.1..=10.0` via
+    /// [`AudioSource::valid`]; nonfinite/nonpositive factors and invalid
+    /// geometry defensively return `0.0`.
+    #[must_use]
+    pub fn attenuation_with_rolloff_factor(
+        self,
+        distance_m: f64,
+        near: f32,
+        far: f32,
+        rolloff_factor: f32,
+    ) -> f64 {
+        if !rolloff_factor.is_finite()
+            || rolloff_factor <= 0.0
+            || !distance_m.is_finite()
             || distance_m < 0.0
             || !near.is_finite()
             || !far.is_finite()
@@ -147,7 +172,7 @@ impl AudioRolloffMode {
         {
             return 0.0;
         }
-        match self {
+        let base = match self {
             Self::Legacy | Self::Linear => {
                 ((f64::from(far) - distance_m) / f64::from(far - near)).clamp(0.0, 1.0)
             }
@@ -158,8 +183,36 @@ impl AudioRolloffMode {
                     (f64::from(near) / distance_m).clamp(0.0, 1.0)
                 }
             }
+        };
+        if rolloff_factor == 1.0 {
+            base
+        } else {
+            base.powf(f64::from(rolloff_factor))
         }
     }
+}
+
+/// How often Unity samples source/listener velocity for Doppler.
+///
+/// Voxy has no fixed/dynamic update split: the audio runtime derives Doppler
+/// velocities from positions and elapsed time on every `synchronize_at` call
+/// for all three settings. The value is authored metadata only (default
+/// `Auto`); it is validated, serialized in snapshot descriptors and checkpoints,
+/// and exposed for introspection without changing any calculation. JSON names
+/// are `auto`, `fixed_update` and `dynamic_update`; Unity's `fixed`/`dynamic`
+/// spellings are accepted as deserialization aliases.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioVelocityUpdateMode {
+    /// Unity auto mode (default; treated like the other two in Voxy).
+    #[default]
+    Auto,
+    /// Unity `FixedUpdate` velocity sampling metadata.
+    #[serde(alias = "fixed")]
+    FixedUpdate,
+    /// Unity dynamic `Update` velocity sampling metadata.
+    #[serde(alias = "dynamic")]
+    DynamicUpdate,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -191,6 +244,48 @@ pub struct AudioSource {
     /// windowed behaviour).
     #[serde(default)]
     pub rolloff_mode: AudioRolloffMode,
+    /// Distance-rolloff steepness exponent in `0.1..=10.0` (default `1.0`).
+    ///
+    /// Multiplies the fade slope as a power-law parameter: the `rolloff_mode`
+    /// base attenuation is raised to this exponent (`base^rolloff_factor`).
+    /// `1.0` is the exact legacy curve (bit-for-bit), larger values fade faster
+    /// and smaller values slower; all modes (`Legacy`, `Linear`, `Logarithmic`)
+    /// use it. `0.1..=10.0` is the validated authored range. The default is
+    /// omitted from JSON so legacy descriptors stay byte-identical.
+    #[serde(
+        default = "default_rolloff_factor",
+        skip_serializing_if = "is_default_rolloff_factor"
+    )]
+    pub rolloff_factor: f32,
+    /// Minimum distance attenuation in `0.0..=1.0` (default `0.0`).
+    ///
+    /// The distance-attenuation factor (after `rolloff_mode` and
+    /// `rolloff_factor`) is clamped to `[min_volume, max_volume]` before
+    /// `spread`, cone, occlusion, elevation ILD, `spatial_blend` and
+    /// `pan_stereo`; cone/occlusion can therefore multiply below this floor and
+    /// `max_volume` caps only the distance stage. `min_volume <= max_volume`
+    /// is required. `0.0` is omitted from JSON (legacy byte-identical).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub min_volume: f32,
+    /// Maximum distance attenuation in `0.0..=1.0` (default `1.0`).
+    ///
+    /// Clamps the distance-attenuation stage together with `min_volume`
+    /// (before `spread`/cone/occlusion/`spatial_blend`/pan; `gain`, mixer gain,
+    /// mute and pan are never capped by it). `1.0` is omitted from JSON
+    /// (legacy byte-identical).
+    #[serde(
+        default = "default_max_volume",
+        skip_serializing_if = "is_default_max_volume"
+    )]
+    pub max_volume: f32,
+    /// Unity `velocityUpdateMode` metadata: `auto` (default), `fixed_update`
+    /// or `dynamic_update` (aliases `fixed`/`dynamic`). Voxy has no separate
+    /// fixed/dynamic update phases, so this is metadata only: every
+    /// `synchronize` derives Doppler velocity from positions and elapsed time
+    /// identically regardless of the setting. Validated, checkpointed and
+    /// exposed via [`crate::SceneAudioRuntime::source_velocity_update_mode`].
+    #[serde(default, skip_serializing_if = "is_auto_velocity_update_mode")]
+    pub velocity_update_mode: AudioVelocityUpdateMode,
     /// Unity-style source priority, `0..=256` (default `128`, lower is more
     /// important). `SceneAudioRuntime` uses it for deterministic voice
     /// admission/stealing when more sources need voices than the mixer
@@ -327,6 +422,12 @@ fn default_source_priority() -> u16 {
 fn default_doppler_level() -> f32 {
     1.0
 }
+fn default_rolloff_factor() -> f32 {
+    1.0
+}
+fn default_max_volume() -> f32 {
+    1.0
+}
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_true(value: &bool) -> bool {
     *value
@@ -334,6 +435,22 @@ fn is_true(value: &bool) -> bool {
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_false(value: &bool) -> bool {
     !*value
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_default_rolloff_factor(value: &f32) -> bool {
+    *value == 1.0
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_zero_f32(value: &f32) -> bool {
+    *value == 0.0
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_default_max_volume(value: &f32) -> bool {
+    *value == 1.0
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_auto_velocity_update_mode(value: &AudioVelocityUpdateMode) -> bool {
+    *value == AudioVelocityUpdateMode::Auto
 }
 fn default_play_on_awake() -> bool {
     true
@@ -356,6 +473,10 @@ impl Default for AudioSource {
             pitch: 1.0,
             mute: false,
             rolloff_mode: AudioRolloffMode::Legacy,
+            rolloff_factor: 1.0,
+            min_volume: 0.0,
+            max_volume: 1.0,
+            velocity_update_mode: AudioVelocityUpdateMode::Auto,
             priority: AUDIO_SOURCE_PRIORITY_DEFAULT,
             bypass: false,
             mixer_group: None,
@@ -401,6 +522,14 @@ impl AudioSource {
             && self.doppler_level.is_finite()
             && (AUDIO_SOURCE_DOPPLER_LEVEL_MIN..=AUDIO_SOURCE_DOPPLER_LEVEL_MAX)
                 .contains(&self.doppler_level)
+            && self.rolloff_factor.is_finite()
+            && (AUDIO_SOURCE_ROLLOFF_FACTOR_MIN..=AUDIO_SOURCE_ROLLOFF_FACTOR_MAX)
+                .contains(&self.rolloff_factor)
+            && self.min_volume.is_finite()
+            && (0.0..=1.0).contains(&self.min_volume)
+            && self.max_volume.is_finite()
+            && (0.0..=1.0).contains(&self.max_volume)
+            && self.min_volume <= self.max_volume
             && self
                 .mixer_group
                 .as_deref()
@@ -426,6 +555,36 @@ impl AudioSource {
                 AUDIO_SOURCE_SPATIAL_BLEND_MAX,
             ),
             _ => 1.0,
+        }
+    }
+
+    /// Effective distance attenuation factor at `distance_m`: the
+    /// `rolloff_mode` base curve (raised to `rolloff_factor`) clamped to
+    /// `[min_volume, max_volume]`.
+    ///
+    /// The clamp happens in the distance stage, before `spread`, cone,
+    /// occlusion, elevation ILD, `spatial_blend` and `pan_stereo`: cone and
+    /// occlusion can still lower the final per-ear gain below `min_volume`,
+    /// while `max_volume` never caps authored `gain`, mixer gain, mute or pan.
+    /// Defaults (`1.0`, `0.0`, `1.0`) return the legacy factor bit-exactly.
+    #[must_use]
+    pub fn distance_attenuation(&self, distance_m: f64) -> f64 {
+        let attenuation = self.rolloff_mode.attenuation_with_rolloff_factor(
+            distance_m,
+            self.near,
+            self.far,
+            self.rolloff_factor,
+        );
+        if !attenuation.is_finite() || !self.min_volume.is_finite() || !self.max_volume.is_finite()
+        {
+            return 0.0;
+        }
+        let min = f64::from(self.min_volume).clamp(0.0, 1.0);
+        let max = f64::from(self.max_volume).clamp(0.0, 1.0);
+        if min <= max {
+            attenuation.clamp(min, max)
+        } else {
+            attenuation
         }
     }
 }

@@ -32,6 +32,18 @@
 //! whole quad when any corner is behind the camera or outside the clip volume
 //! or when the projected quad is degenerate (for example viewed edge-on).
 //!
+//! `sort_mode` selects the painter's order shared by every host (see the
+//! `sorting` module): `by_distance` (the default, legacy far-to-near
+//! `ndc.z`), `none` (stable emission order), `oldest_in_front` (oldest painted
+//! last/top) and `youngest_in_front` (youngest painted last/top).
+//! `sorting_fudge` is added to the `by_distance` depth key, so a positive
+//! value pushes the particle farther back (painted earlier) and a negative
+//! value pulls it closer (painted later), matching Unity's `sortingFudge`
+//! direction. `min_particle_size` and `max_particle_size` clamp the rendered
+//! logical-pixel size after the lifetime size interpolation in every render
+//! mode; `0` disables the floor or cap respectively and the simulation's
+//! `Particle3D::size` is never modified.
+//!
 //! One renderer exists per node because scene components are keyed by type;
 //! a renderer on an inactive node is ignored (it is not counted toward
 //! [`MAX_PARTICLE_RENDERERS`] and its emitter is not simulated), and a
@@ -58,6 +70,27 @@ pub enum ParticleRenderMode3D {
     HorizontalBillboard,
     /// World-space quad containing world +Y, facing the camera horizontally.
     VerticalBillboard,
+}
+
+/// Painter-order strategy for an emitter's particles.
+///
+/// Serialized as `snake_case`; `by_distance` is the legacy default (a whole
+/// frame of default renderers is ordered far-to-near exactly as before).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticleSortMode3D {
+    /// Legacy far-to-near clip depth: descending `ndc.z + sorting_fudge`,
+    /// with live-particle index as the deterministic tie-break.
+    #[default]
+    ByDistance,
+    /// Stable emission / live-particle order: no reorder.
+    None,
+    /// Oldest particles are painted last (top): painter order is age
+    /// ascending (youngest first), with index as the tie-break.
+    OldestInFront,
+    /// Youngest particles are painted last (top): painter order is age
+    /// descending (oldest first), with index as the tie-break.
+    YoungestInFront,
 }
 
 /// How one emitter's billboards are oriented by the host renderers.
@@ -88,6 +121,26 @@ pub struct ParticleRenderer3D {
     /// Ignored outside the two world-aligned modes.
     #[serde(default = "default_one", skip_serializing_if = "is_one")]
     pub camera_scale: f32,
+    /// Painter-order strategy for this emitter's particles (`by_distance`
+    /// default = legacy far-to-near). See [`ParticleSortMode3D`].
+    #[serde(default, skip_serializing_if = "is_by_distance")]
+    pub sort_mode: ParticleSortMode3D,
+    /// Depth bias added to the `by_distance` key (`-1000.0..=1000.0`, default
+    /// `0.0`). A positive value pushes the particle farther from the camera
+    /// (painted earlier); a negative value pulls it closer (painted later).
+    /// Ignored by the age/emission-order modes, which do not use depth.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sorting_fudge: f32,
+    /// Rendered logical-pixel size floor (`0.0..=1000.0`, default `0.0` =
+    /// off). Applied after the lifetime `size -> end_size` interpolation and
+    /// the legacy 0.5 px minimum, before [`Self::max_particle_size`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub min_particle_size: f32,
+    /// Rendered logical-pixel size cap (`0.0..=1000.0`, default `0.0` = no
+    /// cap). Applied after [`Self::min_particle_size`] in every render mode;
+    /// a positive cap has the last word even below the legacy 0.5 px floor.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_particle_size: f32,
 }
 
 fn default_length_scale() -> f32 {
@@ -113,6 +166,16 @@ fn is_one(value: &f32) -> bool {
     *value == default_one()
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_by_distance(mode: &ParticleSortMode3D) -> bool {
+    *mode == ParticleSortMode3D::ByDistance
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
 impl Default for ParticleRenderer3D {
     fn default() -> Self {
         Self {
@@ -120,6 +183,10 @@ impl Default for ParticleRenderer3D {
             length_scale: default_length_scale(),
             velocity_scale: default_one(),
             camera_scale: default_one(),
+            sort_mode: ParticleSortMode3D::ByDistance,
+            sorting_fudge: 0.0,
+            min_particle_size: 0.0,
+            max_particle_size: 0.0,
         }
     }
 }
@@ -133,6 +200,12 @@ impl ParticleRenderer3D {
     pub const MAX_VELOCITY_SCALE: f32 = 10.0;
     /// Largest accepted `camera_scale`.
     pub const MAX_CAMERA_SCALE: f32 = 10.0;
+    /// Smallest accepted `sorting_fudge`.
+    pub const MIN_SORTING_FUDGE: f32 = -1000.0;
+    /// Largest accepted `sorting_fudge`.
+    pub const MAX_SORTING_FUDGE: f32 = 1000.0;
+    /// Largest accepted `min_particle_size` / `max_particle_size`.
+    pub const MAX_PARTICLE_SIZE: f32 = 1000.0;
 
     /// Whether this renderer is the legacy `billboard` mode (all scale fields
     /// are ignored by the host geometry).
@@ -150,6 +223,13 @@ impl ParticleRenderer3D {
             && (0.0..=Self::MAX_VELOCITY_SCALE).contains(&self.velocity_scale)
             && self.camera_scale.is_finite()
             && (0.0..=Self::MAX_CAMERA_SCALE).contains(&self.camera_scale)
+            && self.sorting_fudge.is_finite()
+            && (Self::MIN_SORTING_FUDGE..=Self::MAX_SORTING_FUDGE).contains(&self.sorting_fudge)
+            && self.min_particle_size.is_finite()
+            && (0.0..=Self::MAX_PARTICLE_SIZE).contains(&self.min_particle_size)
+            && self.max_particle_size.is_finite()
+            && (0.0..=Self::MAX_PARTICLE_SIZE).contains(&self.max_particle_size)
+            && (self.max_particle_size == 0.0 || self.min_particle_size <= self.max_particle_size)
     }
 }
 
@@ -263,6 +343,7 @@ mod tests {
             length_scale: 3.0,
             velocity_scale: 2.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         }
     }
 
@@ -274,23 +355,50 @@ mod tests {
         assert_eq!(default.length_scale, 2.0);
         assert_eq!(default.velocity_scale, 1.0);
         assert_eq!(default.camera_scale, 1.0);
+        assert_eq!(default.sort_mode, ParticleSortMode3D::ByDistance);
+        assert_eq!(default.sorting_fudge, 0.0);
+        assert_eq!(default.min_particle_size, 0.0);
+        assert_eq!(default.max_particle_size, 0.0);
         assert_eq!(
             serde_json::to_value(default).unwrap(),
             serde_json::json!({})
         );
-
-        let full: ParticleRenderer3D = serde_json::from_str(
-            r#"{"render_mode":"stretched_billboard","length_scale":3.0,"velocity_scale":2.0,"camera_scale":1.5}"#,
+        // Explicit default values are accepted and serialize back to `{}`.
+        let explicit: ParticleRenderer3D = serde_json::from_str(
+            r#"{"sort_mode":"by_distance","sorting_fudge":0.0,"min_particle_size":0.0,"max_particle_size":0.0}"#,
         )
         .unwrap();
-        assert_eq!(full, stretched_with_camera(1.5));
+        assert_eq!(explicit, ParticleRenderer3D::default());
+        assert_eq!(
+            serde_json::to_value(explicit).unwrap(),
+            serde_json::json!({})
+        );
+
+        let full: ParticleRenderer3D = serde_json::from_str(
+            r#"{"render_mode":"stretched_billboard","length_scale":3.0,"velocity_scale":2.0,"camera_scale":1.5,"sort_mode":"youngest_in_front","sorting_fudge":-12.5,"min_particle_size":4.0,"max_particle_size":64.0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            full,
+            ParticleRenderer3D {
+                sort_mode: ParticleSortMode3D::YoungestInFront,
+                sorting_fudge: -12.5,
+                min_particle_size: 4.0,
+                max_particle_size: 64.0,
+                ..stretched_with_camera(1.5)
+            }
+        );
         assert_eq!(
             serde_json::to_value(full).unwrap(),
             serde_json::json!({
                 "render_mode": "stretched_billboard",
                 "length_scale": 3.0,
                 "velocity_scale": 2.0,
-                "camera_scale": 1.5
+                "camera_scale": 1.5,
+                "sort_mode": "youngest_in_front",
+                "sorting_fudge": -12.5,
+                "min_particle_size": 4.0,
+                "max_particle_size": 64.0
             })
         );
         let restored: ParticleRenderer3D =
@@ -307,6 +415,18 @@ mod tests {
                 serde_json::from_str(&format!(r#"{{"render_mode":"{mode}"}}"#)).unwrap();
             assert!(parsed.valid(), "{mode}");
         }
+        for (wire, expected) in [
+            ("by_distance", ParticleSortMode3D::ByDistance),
+            ("none", ParticleSortMode3D::None),
+            ("oldest_in_front", ParticleSortMode3D::OldestInFront),
+            ("youngest_in_front", ParticleSortMode3D::YoungestInFront),
+        ] {
+            let parsed: ParticleRenderer3D =
+                serde_json::from_str(&format!(r#"{{"sort_mode":"{wire}"}}"#)).unwrap();
+            assert_eq!(parsed.sort_mode, expected, "{wire}");
+            assert!(parsed.valid(), "{wire}");
+        }
+        assert!(serde_json::from_str::<ParticleRenderer3D>(r#"{"sort_mode":"oldest"}"#).is_err());
         assert!(
             serde_json::from_str::<ParticleRenderer3D>(
                 r#"{"render_mode":"stretched_billboard","bogus":1}"#
@@ -334,6 +454,7 @@ mod tests {
             length_scale: 0.1,
             velocity_scale: 0.0,
             camera_scale: 10.0,
+            ..ParticleRenderer3D::default()
         };
         assert!(valid.valid());
         let valid = ParticleRenderer3D {
@@ -350,17 +471,66 @@ mod tests {
             ("velocity_scale", 10.01),
             ("camera_scale", -0.01),
             ("camera_scale", 10.01),
+            ("sorting_fudge", -1000.01),
+            ("sorting_fudge", 1000.01),
+            ("min_particle_size", -0.01),
+            ("min_particle_size", 1000.01),
+            ("max_particle_size", -0.01),
+            ("max_particle_size", 1000.01),
             ("length_scale", f32::NAN),
             ("velocity_scale", f32::INFINITY),
             ("camera_scale", f32::NEG_INFINITY),
+            ("sorting_fudge", f32::NAN),
+            ("sorting_fudge", f32::INFINITY),
+            ("min_particle_size", f32::NAN),
+            ("max_particle_size", f32::INFINITY),
         ] {
             let mut renderer = ParticleRenderer3D::default();
             match field {
                 "length_scale" => renderer.length_scale = value,
                 "velocity_scale" => renderer.velocity_scale = value,
-                _ => renderer.camera_scale = value,
+                "camera_scale" => renderer.camera_scale = value,
+                "sorting_fudge" => renderer.sorting_fudge = value,
+                "min_particle_size" => renderer.min_particle_size = value,
+                _ => renderer.max_particle_size = value,
             }
             assert!(!renderer.valid(), "{field}={value}");
+        }
+        // Fudge bounds are inclusive and the size range accepts both limits.
+        let extremes = ParticleRenderer3D {
+            sorting_fudge: -1000.0,
+            min_particle_size: 0.0,
+            max_particle_size: 1000.0,
+            ..ParticleRenderer3D::default()
+        };
+        assert!(extremes.valid());
+        let extremes = ParticleRenderer3D {
+            sorting_fudge: 1000.0,
+            min_particle_size: 1000.0,
+            max_particle_size: 0.0,
+            ..ParticleRenderer3D::default()
+        };
+        assert!(extremes.valid());
+        // min <= max only matters when a positive cap is authored.
+        let equal = ParticleRenderer3D {
+            min_particle_size: 5.0,
+            max_particle_size: 5.0,
+            ..ParticleRenderer3D::default()
+        };
+        assert!(equal.valid());
+        let uncapped_floor = ParticleRenderer3D {
+            min_particle_size: 1000.0,
+            max_particle_size: 0.0,
+            ..ParticleRenderer3D::default()
+        };
+        assert!(uncapped_floor.valid());
+        for (min, max) in [(10.0_f32, 5.0_f32), (0.1, 0.05)] {
+            let inverted = ParticleRenderer3D {
+                min_particle_size: min,
+                max_particle_size: max,
+                ..ParticleRenderer3D::default()
+            };
+            assert!(!inverted.valid(), "min {min} > max {max}");
         }
 
         let mut registry = voxy_scene::ComponentRegistry::default();
@@ -397,6 +567,7 @@ mod tests {
             length_scale: 2.0,
             velocity_scale: 1.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         };
         let third = scene
             .spawn(
@@ -473,6 +644,28 @@ mod tests {
         let error = validate_authoring_game_descriptors(&scene, 64).unwrap_err();
         assert!(error.to_string().contains("game.particle-renderer-3d.v1"));
         assert!(ParticleSystem::build(&scene, 8).is_err());
+
+        // The new sort/size fields are metadata-validated as well (the same
+        // `valid()` check runs in `validate_particle_renderers`).
+        for invalid in [
+            ParticleRenderer3D {
+                sorting_fudge: 1000.5,
+                ..ParticleRenderer3D::default()
+            },
+            ParticleRenderer3D {
+                min_particle_size: 10.0,
+                max_particle_size: 5.0,
+                ..ParticleRenderer3D::default()
+            },
+            ParticleRenderer3D {
+                max_particle_size: 1000.5,
+                ..ParticleRenderer3D::default()
+            },
+        ] {
+            let (scene, _) = with_emitter(Some(invalid), true);
+            assert!(validate_authoring_game_descriptors(&scene, 64).is_err());
+            assert!(ParticleSystem::build(&scene, 8).is_err());
+        }
 
         // Renderer on a node without an emitter is rejected.
         let mut scene = SceneGraph::new(8);

@@ -44,15 +44,24 @@
 //! runtime ramps gain changes over the selected snapshot's bounded
 //! `transition_seconds` while re-applying bus routing without restarting voices.
 //! Authored [`AudioSource`] parity fields (`pitch` 0.01..=3, `mute`,
-//! `rolloff_mode` Legacy/Linear/Logarithmic, `priority` 0..=256, effect-filter
+//! `rolloff_mode` Legacy/Linear/Logarithmic, `rolloff_factor` 0.1..=10,
+//! `min_volume`/`max_volume` 0..=1, `velocity_update_mode`
+//! auto/fixed_update/dynamic_update, `priority` 0..=256, effect-filter
 //! `bypass`, `pan_stereo` -1..=1, `spatial_blend` optional 0..=1,
 //! `spread` 0..=360, `doppler_level` 0..=1) and [`AudioListener`] `volume`
 //! (0..=1) / `pause`
 //! travel in the descriptor and snapshot with serde defaults preserving legacy
-//! scenes (`pitch 1`, `mute false`, `Legacy` rolloff, `priority 128`,
+//! scenes (`pitch 1`, `mute false`, `Legacy` rolloff, `rolloff_factor 1`,
+//! `min_volume 0`, `max_volume 1`, `velocity_update_mode auto`, `priority 128`,
 //! `bypass false`, `pan_stereo 0`, `spatial_blend None`, `spread 0`,
-//! `doppler_level 1`,
-//! listener `volume 1`, `pause false`). `spatial_blend` is an opt-in continuous
+//! `doppler_level 1`, listener `volume 1`, `pause false`). `rolloff_factor`
+//! raises the mode's base distance attenuation to a power-law exponent
+//! (`base^rolloff_factor`; `1` is bit-identical legacy); `min_volume` and
+//! `max_volume` clamp that distance stage before spread, cone, occlusion,
+//! elevation ILD, `spatial_blend` and pan (cone/occlusion can multiply below
+//! `min_volume`; gain/mute are separate). `velocity_update_mode` is validated
+//! metadata only: Voxy derives Doppler velocity from synchronized positions
+//! identically for every mode. `spatial_blend` is an opt-in continuous
 //! 2D↔3D weight: `None` keeps the legacy boolean `spatial` semantics
 //! bit-exactly, while `Some(b)` (with `spatial == true`) blends the spatial
 //! route by `b`. Snapshot pinna/occlusion geometry is derived only for an
@@ -102,6 +111,7 @@ mod random_container;
 mod range;
 pub use components::{
     AudioBus, AudioCone, AudioListener, AudioReverb, AudioRolloffMode, AudioSource,
+    AudioVelocityUpdateMode,
 };
 pub use external_cache::{
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache,
@@ -361,6 +371,12 @@ pub const AUDIO_SOURCE_SPREAD_MAX: f32 = 360.0;
 pub const AUDIO_SOURCE_DOPPLER_LEVEL_MIN: f32 = 0.0;
 /// Maximum authored [`AudioSource::doppler_level`] (`1.0` = full acoustic shift).
 pub const AUDIO_SOURCE_DOPPLER_LEVEL_MAX: f32 = 1.0;
+/// Minimum authored [`AudioSource::rolloff_factor`] power-law exponent (`0.1`
+/// = a very slow fade; `1.0` is the exact legacy curve).
+pub const AUDIO_SOURCE_ROLLOFF_FACTOR_MIN: f32 = 0.1;
+/// Maximum authored [`AudioSource::rolloff_factor`] power-law exponent (`10.0`
+/// = a very steep fade).
+pub const AUDIO_SOURCE_ROLLOFF_FACTOR_MAX: f32 = 10.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioSourceSnapshot {
@@ -5433,6 +5449,273 @@ mod tests {
         assert!(
             error.contains("conflicting audio settings for one logical asset"),
             "{error}"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers serde defaults, bounds, velocity enum names and extraction validation"
+    )]
+    fn audio_source_rolloff_factor_volume_bounds_and_velocity_mode_defaults_validate() {
+        let legacy: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":true,"near":1.0,"far":10.0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.rolloff_factor, 1.0);
+        assert_eq!(legacy.min_volume, 0.0);
+        assert_eq!(legacy.max_volume, 1.0);
+        assert_eq!(legacy.velocity_update_mode, AudioVelocityUpdateMode::Auto);
+        assert!(legacy.valid());
+
+        let defaults = AudioSource::default();
+        assert_eq!(defaults.rolloff_factor, 1.0);
+        assert_eq!(defaults.min_volume, 0.0);
+        assert_eq!(defaults.max_volume, 1.0);
+        assert_eq!(defaults.velocity_update_mode, AudioVelocityUpdateMode::Auto);
+        let default_json = serde_json::to_value(&defaults).unwrap();
+        for field in [
+            "rolloff_factor",
+            "min_volume",
+            "max_volume",
+            "velocity_update_mode",
+        ] {
+            assert!(
+                default_json.get(field).is_none(),
+                "{field} must be omitted at its legacy default: {default_json}"
+            );
+        }
+
+        for (name, mode) in [
+            ("auto", AudioVelocityUpdateMode::Auto),
+            ("fixed_update", AudioVelocityUpdateMode::FixedUpdate),
+            ("dynamic_update", AudioVelocityUpdateMode::DynamicUpdate),
+            ("fixed", AudioVelocityUpdateMode::FixedUpdate),
+            ("dynamic", AudioVelocityUpdateMode::DynamicUpdate),
+        ] {
+            let json = format!(r#""{name}""#);
+            assert_eq!(
+                serde_json::from_str::<AudioVelocityUpdateMode>(&json).unwrap(),
+                mode,
+                "{name}"
+            );
+        }
+        assert!(serde_json::from_str::<AudioVelocityUpdateMode>(r#""bogus""#).is_err());
+        assert_eq!(
+            serde_json::to_string(&AudioVelocityUpdateMode::FixedUpdate).unwrap(),
+            r#""fixed_update""#
+        );
+        assert_eq!(
+            serde_json::to_string(&AudioVelocityUpdateMode::Auto).unwrap(),
+            r#""auto""#
+        );
+        assert!(
+            serde_json::from_str::<AudioSource>(r#"{"asset":"a","velocity_update_mode":"fast"}"#)
+                .is_err()
+        );
+
+        let mut source = legacy.clone();
+        for factor in [0.1, 0.25, 1.0, 2.5, 10.0] {
+            source.rolloff_factor = factor;
+            assert!(source.valid(), "rolloff_factor {factor}");
+        }
+        for factor in [0.0, 0.09, 10.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            source.rolloff_factor = factor;
+            assert!(!source.valid(), "rolloff_factor {factor}");
+        }
+        source.rolloff_factor = 1.0;
+        for (min_volume, max_volume) in
+            [(0.0, 1.0), (0.25, 0.25), (0.0, 0.0), (1.0, 1.0), (0.4, 0.6)]
+        {
+            source.min_volume = min_volume;
+            source.max_volume = max_volume;
+            assert!(source.valid(), "volumes {min_volume} {max_volume}");
+        }
+        for (min_volume, max_volume) in [
+            (0.6, 0.4),
+            (-0.01, 1.0),
+            (0.0, 1.01),
+            (f32::NAN, 1.0),
+            (0.0, f32::NAN),
+            (f32::INFINITY, 1.0),
+        ] {
+            source.min_volume = min_volume;
+            source.max_volume = max_volume;
+            assert!(!source.valid(), "volumes {min_volume} {max_volume}");
+        }
+        assert_eq!(AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, 0.1);
+        assert_eq!(AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, 10.0);
+
+        source.rolloff_factor = 2.5;
+        source.min_volume = 0.2;
+        source.max_volume = 0.7;
+        source.velocity_update_mode = AudioVelocityUpdateMode::FixedUpdate;
+        let json = serde_json::to_string(&source).unwrap();
+        assert!(json.contains(r#""rolloff_factor":2.5"#), "{json}");
+        assert!(json.contains(r#""min_volume":0.2"#), "{json}");
+        assert!(json.contains(r#""max_volume":0.7"#), "{json}");
+        assert!(
+            json.contains(r#""velocity_update_mode":"fixed_update""#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<AudioSource>(&json).unwrap(), source);
+
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(2.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let mut descriptor = audio_source(true);
+        descriptor.rolloff_factor = 2.0;
+        descriptor.min_volume = 0.2;
+        descriptor.max_volume = 0.8;
+        descriptor.velocity_update_mode = AudioVelocityUpdateMode::DynamicUpdate;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].descriptor, descriptor);
+        for (factor, min_volume, max_volume) in [
+            (0.05, 0.0, 1.0),
+            (10.5, 0.0, 1.0),
+            (1.0, -0.1, 1.0),
+            (1.0, 0.0, 1.1),
+            (1.0, 0.7, 0.6),
+        ] {
+            let mut bad = descriptor.clone();
+            bad.rolloff_factor = factor;
+            bad.min_volume = min_volume;
+            bad.max_volume = max_volume;
+            scene.insert_component(owner, bad).unwrap();
+            assert!(
+                extract_scene_audio(&scene, 1).is_err(),
+                "factor {factor} volumes {min_volume}/{max_volume}"
+            );
+        }
+        scene.insert_component(owner, descriptor).unwrap();
+        assert!(extract_scene_audio(&scene, 1).is_ok());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers power-law curves for all rolloff modes plus distance-stage min/max clamping"
+    )]
+    fn audio_source_distance_attenuation_rolls_off_and_clamps_volume_bounds() {
+        let (near, far) = (8.0_f32, 20.0_f32);
+        let mut source = audio_source(true);
+        source.near = near;
+        source.far = far;
+        source.rolloff_mode = AudioRolloffMode::Linear;
+        let base = AudioRolloffMode::Linear.attenuation(16.0, near, far);
+        assert!((base - 1.0 / 3.0).abs() < 1e-12);
+        assert_eq!(source.distance_attenuation(16.0), base);
+        for factor in [0.25_f32, 0.5, 1.0, 2.0, 4.0] {
+            source.rolloff_factor = factor;
+            let expected = base.powf(f64::from(factor));
+            let actual = source.distance_attenuation(16.0);
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "linear factor {factor}: {actual} vs {expected}"
+            );
+            assert_eq!(
+                actual,
+                AudioRolloffMode::Linear.attenuation_with_rolloff_factor(16.0, near, far, factor)
+            );
+            assert!(
+                source.distance_attenuation(10.0) > source.distance_attenuation(16.0),
+                "linear monotonic factor {factor}"
+            );
+            assert_eq!(source.distance_attenuation(f64::from(near)), 1.0);
+            assert_eq!(source.distance_attenuation(f64::from(far)), 0.0);
+        }
+        source.rolloff_factor = 1.0;
+        assert_eq!(
+            source.rolloff_mode,
+            AudioRolloffMode::Linear,
+            "linear baseline"
+        );
+        source.rolloff_mode = AudioRolloffMode::Legacy;
+        assert_eq!(source.distance_attenuation(16.0), base);
+        source.rolloff_factor = 2.0;
+        assert!(
+            (source.distance_attenuation(16.0) - base * base).abs() < 1e-12,
+            "legacy shares the linear base curve"
+        );
+
+        source.rolloff_mode = AudioRolloffMode::Logarithmic;
+        source.rolloff_factor = 1.0;
+        assert_eq!(source.distance_attenuation(16.0), 0.5);
+        for factor in [0.25_f32, 0.5, 1.0, 2.0, 4.0] {
+            source.rolloff_factor = factor;
+            let expected = 0.5_f64.powf(f64::from(factor));
+            let actual = source.distance_attenuation(16.0);
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "logarithmic factor {factor}: {actual} vs {expected}"
+            );
+            assert_eq!(
+                actual,
+                AudioRolloffMode::Logarithmic
+                    .attenuation_with_rolloff_factor(16.0, near, far, factor)
+            );
+            assert!(source.distance_attenuation(10.0) > source.distance_attenuation(16.0));
+            assert_eq!(source.distance_attenuation(f64::from(near)), 1.0);
+            assert!(
+                (source.distance_attenuation(32.0) - 0.25_f64.powf(f64::from(factor))).abs()
+                    < 1e-12
+            );
+        }
+        source.rolloff_mode = AudioRolloffMode::Linear;
+        source.rolloff_factor = 1.0;
+
+        // Distance-stage clamping runs after the curve; defaults are exact.
+        source.min_volume = 0.5;
+        source.max_volume = 0.5;
+        for distance in [near, 16.0, far, 25.0] {
+            assert_eq!(source.distance_attenuation(f64::from(distance)), 0.5);
+        }
+        source.min_volume = 0.4;
+        source.max_volume = 1.0;
+        assert!((source.distance_attenuation(16.0) - f64::from(0.4_f32)).abs() < 1e-12);
+        assert_eq!(source.distance_attenuation(f64::from(near)), 1.0);
+        source.min_volume = 0.0;
+        source.max_volume = 0.25;
+        assert_eq!(source.distance_attenuation(16.0), 0.25);
+        assert_eq!(source.distance_attenuation(f64::from(near)), 0.25);
+        source.max_volume = 0.8;
+        assert!((source.distance_attenuation(f64::from(near)) - f64::from(0.8_f32)).abs() < 1e-12);
+        source.min_volume = 0.0;
+        source.max_volume = 1.0;
+        source.rolloff_mode = AudioRolloffMode::Logarithmic;
+        source.min_volume = 0.3;
+        assert!((source.distance_attenuation(80.0) - f64::from(0.3_f32)).abs() < 1e-12);
+        assert_eq!(source.distance_attenuation(16.0), 0.5);
+        source.min_volume = 0.0;
+        source.max_volume = 0.75;
+        assert_eq!(source.distance_attenuation(4.0), 0.75);
+
+        for factor in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                AudioRolloffMode::Linear.attenuation_with_rolloff_factor(16.0, near, far, factor),
+                0.0,
+                "factor {factor}"
+            );
+        }
+        assert_eq!(
+            AudioRolloffMode::Linear.attenuation_with_rolloff_factor(16.0, near, far, 1.0),
+            base
+        );
+        assert_eq!(
+            AudioRolloffMode::Linear.attenuation_with_rolloff_factor(f64::NAN, near, far, 2.0),
+            0.0
         );
     }
 }

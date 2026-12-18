@@ -185,8 +185,10 @@ pub(super) struct ParticleDraw {
 }
 
 /// Builds and uploads the screen-space particle overlay for one frame: trail
-/// ribbons first, then far-to-near texture-coalesced billboards (or the legacy
-/// single untextured mesh when no live particle is textured). Uses the
+/// ribbons first, then texture-coalesced billboards in the shared per-particle
+/// painter order (`by_distance` far-to-near by default; `sort_mode` and
+/// `sorting_fudge` come from each emitter's `ParticleRenderer3D`), or the
+/// legacy single untextured mesh when no live particle is textured. Uses the
 /// resolved scene camera before the opaque-depth fit (matching the
 /// native/editor billboard path) and the same logical-pixel viewport as the
 /// HUD. An empty or fully culled system returns no draws so particle-free

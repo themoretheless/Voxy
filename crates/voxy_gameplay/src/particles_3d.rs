@@ -19,6 +19,7 @@ mod render_geometry;
 mod renderer;
 mod shapes;
 mod simulation_space;
+mod sorting;
 mod sub_emitter;
 mod texture_sheet;
 mod trails;
@@ -36,10 +37,12 @@ pub use render_geometry::{
     MAX_STRETCHED_BILLBOARD_LENGTH, ParticleRenderQuad, particle_render_quad,
 };
 pub use renderer::{
-    MAX_PARTICLE_RENDERERS, ParticleRenderMode3D, ParticleRenderer3D, validate_particle_renderers,
+    MAX_PARTICLE_RENDERERS, ParticleRenderMode3D, ParticleRenderer3D, ParticleSortMode3D,
+    validate_particle_renderers,
 };
 pub use shapes::{ParticleFieldShape3D, ParticleShape3D};
 pub use simulation_space::ParticleSimulationSpace3D;
+pub use sorting::{ParticleSortItem, sort_particle_items, sort_particles};
 pub use sub_emitter::ParticleSubEmitter3D;
 use texture_sheet::valid_particle_texture_key;
 pub use texture_sheet::{

@@ -394,7 +394,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass-filters, optional mixer_group routing, per-source reverb send (0..1, default 1 = full legacy send), play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play), and ignore_listener_pause / ignore_listener_volume (both default false, omitted from JSON; true keeps the source advancing while AudioListener.pause is set / exempts its contribution from AudioListener.volume attenuation).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, rolloff_factor 0.1..10 (default 1 = exact legacy curve; distance attenuation is the rolloff-mode base curve raised to rolloff_factor), min_volume/max_volume 0..1 (defaults 0/1, min<=max) clamping the distance-attenuation stage before spread/cone/occlusion/spatial_blend/pan (defaults omitted from JSON), velocity_update_mode auto|fixed_update|dynamic_update (default auto, omitted from JSON; aliases fixed/dynamic; metadata only, Doppler velocity derivation is unchanged), pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass-filters, optional mixer_group routing, per-source reverb send (0..1, default 1 = full legacy send), play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play), and ignore_listener_pause / ignore_listener_volume (both default false, omitted from JSON; true keeps the source advancing while AudioListener.pause is set / exempts its contribution from AudioListener.volume attenuation).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -984,11 +984,28 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers source schema sample defaults, roundtrip and validation"
+    )]
     fn audio_source_schema_defaults_validate_reverb_send_and_roundtrip() {
         let registry = crate::editor_component_registry().unwrap();
         let schema = find_schema("game.audio-source.v1").expect("source schema");
         assert_eq!(schema.category, "audio");
         assert!(schema.summary.contains("reverb send"));
+        for field in [
+            "rolloff_factor",
+            "min_volume",
+            "max_volume",
+            "velocity_update_mode",
+        ] {
+            assert!(
+                schema.summary.contains(field),
+                "{field}: {}",
+                schema.summary
+            );
+            assert!(schema.sample.get(field).is_none(), "{field}");
+        }
         assert_eq!(
             schema.sample,
             serde_json::to_value(AudioSource {

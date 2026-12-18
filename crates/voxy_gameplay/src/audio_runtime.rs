@@ -120,7 +120,14 @@
 //! `clamp(base * doppler, 0.25..=4.0)`; a local `set_source_pitch` override wins
 //! until the authored pitch changes), `mute` drives the voice gain to zero while
 //! the cursor keeps advancing, `rolloff_mode` selects the legacy/linear windowed
-//! curve or Unity's logarithmic `near / d`, `bypass` skips only the authored
+//! curve or Unity's logarithmic `near / d`, `rolloff_factor` raises that base
+//! curve to a power-law exponent (default `1` keeps exact legacy bits), and
+//! `min_volume`/`max_volume` clamp the distance attenuation stage before
+//! spread/cone/occlusion/spatial_blend/pan (`velocity_update_mode` is metadata
+//! only: Doppler velocity derivation is identical for every mode). Local
+//! `set_source_rolloff_factor`/`set_source_min_volume`/`set_source_max_volume`
+//! reapply the route without restarting the voice (sync applies authored
+//! changes the same way); `bypass` skips only the authored
 //! filter chain (spatial propagation and routing are unaffected). `priority`
 //! (0..=256, lower = more important, default 128) drives deterministic
 //! Unity-style voice admission against the fixed mixer voice capacity:
@@ -258,18 +265,17 @@
 //! override-free checkpoints, which stay byte-identical).
 use crate::GameplayError;
 use crate::audio_scene::{
-    AUDIO_SOURCE_SPREAD_MAX, AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode,
-    validate_snapshot_mixer,
+    AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPREAD_MAX,
+    AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode, validate_snapshot_mixer,
 };
 use crate::{
-    AudioCone, AudioListenerSnapshot, AudioSource, AudioSourceSnapshot, PinnaCue,
-    SceneAudioSnapshot, compute_doppler_pitch_shift,
+    AudioCone, AudioListenerSnapshot, AudioSource, AudioSourceSnapshot, AudioVelocityUpdateMode,
+    PinnaCue, SceneAudioSnapshot, compute_doppler_pitch_shift,
 };
 use std::collections::{HashMap, HashSet};
 use voxy_audio::{
     AudioError, Clip, MAX_INTERAURAL_DELAY_SECONDS, Mixer, ReverbSettings, VoiceId, VoiceRange,
     air_absorption_lowpass_cutoff_hz_at, directional_cone_gain, occlusion_muffle_cutoff_hz,
-    spatial_gains,
 };
 use voxy_scene::NodeId;
 
@@ -651,13 +657,7 @@ impl SceneAudioRuntime {
                     position: Some(source.position),
                     forward: source.forward,
                     cone: source.cone,
-                    spatial: d.spatial,
-                    spatial_blend: d.spatial_blend,
-                    pan_stereo: d.pan_stereo,
-                    spread: d.spread,
-                    near: d.near,
-                    far: d.far,
-                    rolloff_mode: d.rolloff_mode,
+                    descriptor: d,
                     occlusion_gain: source.occlusion_gain,
                     rate: self.rate,
                 })?;
@@ -8044,3 +8044,6 @@ mod tests {
 #[path = "audio_runtime_checkpoint.rs"]
 mod checkpoint;
 pub use checkpoint::{SceneAudioCheckpoint, SceneAudioCheckpointLimits};
+
+#[cfg(test)]
+mod rolloff_volume_tests;

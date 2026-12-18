@@ -493,48 +493,7 @@ impl SceneAudioRuntime {
             return Ok(false);
         };
         entry.descriptor.spatial = spatial;
-        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
-            spatial_route(SpatialRouteInput {
-                listener: self.listener,
-                position: self.positions.get(&owner).copied(),
-                forward: entry.forward,
-                cone: entry.cone,
-                spatial,
-                spatial_blend: entry.descriptor.spatial_blend,
-                pan_stereo: entry.descriptor.pan_stereo,
-                spread: entry.descriptor.spread,
-                near: entry.descriptor.near,
-                far: entry.descriptor.far,
-                rolloff_mode: entry.descriptor.rolloff_mode,
-                occlusion_gain: entry.occlusion_gain,
-                rate: self.rate,
-            })?;
-        entry.cone_gain = cone_gain;
-        entry.pinna = pinna;
-        entry.pinna_extended = pinna.is_some();
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .ramp_channel_gains(voice, channel_gains, 0)
-                .map_err(|error| error.to_string())?;
-            if self.mixer.voice_lowpass(voice) != lowpass {
-                self.mixer.set_voice_lowpass(voice, lowpass)?;
-            }
-            if self.mixer.voice_itd(voice) != Some(itd) {
-                self.mixer.set_voice_itd(voice, itd)?;
-            }
-            if self.mixer.head_shadow(voice) != Some(head_shadow) {
-                self.mixer.set_voice_head_shadow(voice, head_shadow)?;
-            }
-            let pinna_cutoff = pinna.map(|cue| cue.cutoff_hz);
-            if self.mixer.pinna(voice) != pinna_cutoff {
-                self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
-            }
-            let pinna_notch = pinna.map_or(0.0, |cue| cue.notch_depth);
-            if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
-                self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
-            }
-        }
-        Ok(true)
+        self.reapply_source_spatial_route(owner)
     }
 
     /// Changes spatial near/far range for one active source and re-applies gains,
@@ -557,48 +516,7 @@ impl SceneAudioRuntime {
         };
         entry.descriptor.near = near;
         entry.descriptor.far = far;
-        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
-            spatial_route(SpatialRouteInput {
-                listener: self.listener,
-                position: self.positions.get(&owner).copied(),
-                forward: entry.forward,
-                cone: entry.cone,
-                spatial: entry.descriptor.spatial,
-                spatial_blend: entry.descriptor.spatial_blend,
-                pan_stereo: entry.descriptor.pan_stereo,
-                spread: entry.descriptor.spread,
-                near,
-                far,
-                rolloff_mode: entry.descriptor.rolloff_mode,
-                occlusion_gain: entry.occlusion_gain,
-                rate: self.rate,
-            })?;
-        entry.cone_gain = cone_gain;
-        entry.pinna = pinna;
-        entry.pinna_extended = pinna.is_some();
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .ramp_channel_gains(voice, channel_gains, 0)
-                .map_err(|error| error.to_string())?;
-            if self.mixer.voice_lowpass(voice) != lowpass {
-                self.mixer.set_voice_lowpass(voice, lowpass)?;
-            }
-            if self.mixer.voice_itd(voice) != Some(itd) {
-                self.mixer.set_voice_itd(voice, itd)?;
-            }
-            if self.mixer.head_shadow(voice) != Some(head_shadow) {
-                self.mixer.set_voice_head_shadow(voice, head_shadow)?;
-            }
-            let pinna_cutoff = pinna.map(|cue| cue.cutoff_hz);
-            if self.mixer.pinna(voice) != pinna_cutoff {
-                self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
-            }
-            let pinna_notch = pinna.map_or(0.0, |cue| cue.notch_depth);
-            if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
-                self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
-            }
-        }
-        Ok(true)
+        self.reapply_source_spatial_route(owner)
     }
 
     /// Changes the Unity-style stereo spread of one active source in degrees
@@ -621,19 +539,117 @@ impl SceneAudioRuntime {
             return Ok(false);
         };
         entry.descriptor.spread = spread;
+        self.reapply_source_spatial_route(owner)
+    }
+
+    /// Changes the distance-rolloff power-law exponent in `0.1..=10.0` for one
+    /// active source and re-applies its spatial gains (the distance attenuation
+    /// stage, then cone/occlusion/spread/blend/pan) without restarting the
+    /// voice. `1.0` is the exact legacy curve. Returns `Ok(false)` when the
+    /// owner is absent.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range factors or mixer failures.
+    pub fn set_source_rolloff_factor(
+        &mut self,
+        owner: NodeId,
+        rolloff_factor: f32,
+    ) -> Result<bool, GameplayError> {
+        if !rolloff_factor.is_finite()
+            || !(AUDIO_SOURCE_ROLLOFF_FACTOR_MIN..=AUDIO_SOURCE_ROLLOFF_FACTOR_MAX)
+                .contains(&rolloff_factor)
+        {
+            return Err("audio source rolloff factor must be within 0.1..=10".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.rolloff_factor = rolloff_factor;
+        self.reapply_source_spatial_route(owner)
+    }
+
+    /// Changes the minimum distance attenuation floor in `0.0..=1.0` for one
+    /// active source and re-applies its spatial gains without restarting the
+    /// voice. The floor applies to the distance stage only (cone/occlusion can
+    /// multiply below it); it must not exceed the current `max_volume`.
+    /// Returns `Ok(false)` for an absent owner.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range values, `min_volume > max_volume` or
+    /// mixer failures.
+    pub fn set_source_min_volume(
+        &mut self,
+        owner: NodeId,
+        min_volume: f32,
+    ) -> Result<bool, GameplayError> {
+        if !min_volume.is_finite() || !(0.0..=1.0).contains(&min_volume) {
+            return Err("audio source min volume must be within 0..=1".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if min_volume > entry.descriptor.max_volume {
+            return Err("audio source min volume must not exceed max volume".into());
+        }
+        entry.descriptor.min_volume = min_volume;
+        self.reapply_source_spatial_route(owner)
+    }
+
+    /// Changes the maximum distance attenuation cap in `0.0..=1.0` for one
+    /// active source and re-applies its spatial gains without restarting the
+    /// voice. The cap applies to the distance stage only (authored gain, mute,
+    /// pan and mixer gain are never capped); it must not fall below the current
+    /// `min_volume`. Returns `Ok(false)` for an absent owner.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range values, `max_volume < min_volume` or
+    /// mixer failures.
+    pub fn set_source_max_volume(
+        &mut self,
+        owner: NodeId,
+        max_volume: f32,
+    ) -> Result<bool, GameplayError> {
+        if !max_volume.is_finite() || !(0.0..=1.0).contains(&max_volume) {
+            return Err("audio source max volume must be within 0..=1".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if max_volume < entry.descriptor.min_volume {
+            return Err("audio source max volume must not be below min volume".into());
+        }
+        entry.descriptor.max_volume = max_volume;
+        self.reapply_source_spatial_route(owner)
+    }
+
+    /// Changes the metadata-only Unity `velocityUpdateMode` of one active
+    /// source (`auto`, `fixed_update`, `dynamic_update`) without restarting the
+    /// voice. Voxy derives Doppler velocity from synchronized positions
+    /// identically for every mode, so the calculation is unchanged.
+    /// # Errors
+    /// Never fails for a known owner.
+    pub fn set_source_velocity_update_mode(
+        &mut self,
+        owner: NodeId,
+        mode: AudioVelocityUpdateMode,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.velocity_update_mode = mode;
+        Ok(true)
+    }
+
+    /// Recomputes and applies the full spatial route from the entry's current
+    /// descriptor (used by local spatial/range/spread/rolloff/volume setters).
+    fn reapply_source_spatial_route(&mut self, owner: NodeId) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
         let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
             spatial_route(SpatialRouteInput {
                 listener: self.listener,
                 position: self.positions.get(&owner).copied(),
                 forward: entry.forward,
                 cone: entry.cone,
-                spatial: entry.descriptor.spatial,
-                spatial_blend: entry.descriptor.spatial_blend,
-                pan_stereo: entry.descriptor.pan_stereo,
-                spread,
-                near: entry.descriptor.near,
-                far: entry.descriptor.far,
-                rolloff_mode: entry.descriptor.rolloff_mode,
+                descriptor: &entry.descriptor,
                 occlusion_gain: entry.occlusion_gain,
                 rate: self.rate,
             })?;

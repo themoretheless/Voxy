@@ -35,6 +35,17 @@
 //! rotation) and use the projected particle center's `ndc.z` as the depth key.
 //! Painting order, the lifetime fade, `size -> end_size` and
 //! `color -> end_color` interpolation are unchanged from the billboard path.
+//!
+//! `min_particle_size` / `max_particle_size` clamp the interpolated logical
+//! size after the lifetime `size -> end_size` ramp and the legacy 0.5 px
+//! floor, and before the render-mode scaling: billboard width/height, the
+//! stretched width and length and the world-aligned `camera_scale` target all
+//! use the clamped effective size. A floor of `0` is off and a cap of `0` is
+//! uncapped; the floor is applied first and the cap last (a positive cap wins
+//! even below the legacy 0.5 px floor). The simulation's `Particle3D::size`
+//! and `end_size` are never modified. The effective size stays finite and
+//! positive (and at least the degenerate-quad threshold) so extreme authored
+//! values cannot yield a NaN or zero-area quad.
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
@@ -82,7 +93,7 @@ pub fn particle_render_quad(
     viewport: Vec2,
 ) -> Option<ParticleRenderQuad> {
     let (screen, depth) = project_point(particle.position, view_projection, viewport)?;
-    let (size, color) = particle_size_color(particle);
+    let (size, color) = particle_size_color(particle, &renderer);
     match renderer.render_mode {
         ParticleRenderMode3D::Billboard => Some(billboard_quad(
             screen,
@@ -136,12 +147,29 @@ fn billboard_quad(
     }
 }
 
-/// `(interpolated size, interpolated + faded color)` — exactly the legacy
-/// formula, in the same operation order.
-fn particle_size_color(particle: &Particle3D) -> (f32, [f32; 4]) {
+/// `(effective clamped size, interpolated + faded color)`.
+///
+/// The color formula and the lifetime size interpolation are exactly the
+/// legacy formula, in the same operation order, so an all-default renderer is
+/// bit-identical. The optional floor (`min_particle_size > 0`) is applied
+/// after the legacy 0.5 px minimum and the optional cap
+/// (`max_particle_size > 0`) last. The result is always finite and at least
+/// [`MIN_QUAD_EXTENT`] pixels so a hostile cap cannot produce a degenerate
+/// quad.
+fn particle_size_color(particle: &Particle3D, renderer: &ParticleRenderer3D) -> (f32, [f32; 4]) {
     let progress = (particle.age / particle.lifetime).clamp(0.0, 1.0);
-    let size =
+    let mut size =
         (particle.size + (particle.end_size - particle.size) * progress).max(MIN_BILLBOARD_SIZE);
+    if renderer.min_particle_size > 0.0 {
+        size = size.max(renderer.min_particle_size);
+    }
+    if renderer.max_particle_size > 0.0 {
+        size = size.min(renderer.max_particle_size);
+    }
+    if !size.is_finite() || size <= 0.0 {
+        size = MIN_BILLBOARD_SIZE;
+    }
+    size = size.max(MIN_QUAD_EXTENT);
     let mut color = particle.color;
     for channel in 0..3 {
         color[channel] += (particle.end_color[channel] - particle.color[channel]) * progress;
@@ -468,6 +496,7 @@ mod tests {
             length_scale: 20.0,
             velocity_scale: 10.0,
             camera_scale: 0.0,
+            ..ParticleRenderer3D::default()
         };
         assert_eq!(
             particle_render_quad(&particle, ignored, Mat4::IDENTITY, viewport()).unwrap(),
@@ -510,6 +539,7 @@ mod tests {
             length_scale: 2.0,
             velocity_scale: 1.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         };
         // Identity projection: screen x velocity = +50 px/s, world speed 1.
         let quad = particle_render_quad(&particle, renderer, Mat4::IDENTITY, viewport()).unwrap();
@@ -559,6 +589,7 @@ mod tests {
             length_scale: 2.0,
             velocity_scale: 1.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         };
         let billboard = particle_render_quad(
             &particle,
@@ -599,6 +630,7 @@ mod tests {
             length_scale: 20.0,
             velocity_scale: 10.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         };
         let quad = particle_render_quad(&particle, renderer, Mat4::IDENTITY, viewport()).unwrap();
         assert_eq!(quad.rect[2], MAX_STRETCHED_BILLBOARD_LENGTH);
@@ -612,6 +644,7 @@ mod tests {
             length_scale: 2.0,
             velocity_scale: 1.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         };
         let mut centered = particle();
         centered.position = [0.0, 0.0, 0.0];
@@ -669,6 +702,7 @@ mod tests {
             length_scale: 2.0,
             velocity_scale: 1.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         };
         let quad = particle_render_quad(&particle(), renderer, front_vp(), viewport()).unwrap();
         assert_close(quad.rect[2], 10.0, "width");
@@ -707,6 +741,7 @@ mod tests {
             length_scale: 2.0,
             velocity_scale: 1.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         };
         // Near the right edge of the frustum: a 20 px quad has a corner outside.
         let mut edge = particle();
@@ -745,6 +780,7 @@ mod tests {
             length_scale: 2.0,
             velocity_scale: 1.0,
             camera_scale: 1.0,
+            ..ParticleRenderer3D::default()
         };
         let mut rotated = particle();
         rotated.rotation = 0.9;
@@ -753,5 +789,238 @@ mod tests {
             particle_render_quad(&rotated, renderer, front_vp(), viewport()).unwrap(),
             particle_render_quad(&plain, renderer, front_vp(), viewport()).unwrap()
         );
+    }
+
+    fn clamped_renderer(
+        render_mode: ParticleRenderMode3D,
+        min_particle_size: f32,
+        max_particle_size: f32,
+    ) -> ParticleRenderer3D {
+        ParticleRenderer3D {
+            render_mode,
+            min_particle_size,
+            max_particle_size,
+            ..ParticleRenderer3D::default()
+        }
+    }
+
+    #[test]
+    fn size_clamps_apply_to_the_rendered_quad_in_every_render_mode() {
+        // identity-projected billboard: a 10 px square centered at (50, 50).
+        let billboard_particle = particle();
+        let billboard = |min, max| {
+            particle_render_quad(
+                &billboard_particle,
+                clamped_renderer(ParticleRenderMode3D::Billboard, min, max),
+                Mat4::IDENTITY,
+                viewport(),
+            )
+            .unwrap()
+        };
+        let base = billboard(0.0, 0.0);
+        assert_close(base.rect[2], 10.0, "legacy width");
+        assert_close(base.rect[3], 10.0, "legacy height");
+        let floored = billboard(20.0, 0.0);
+        assert_close(floored.rect[2], 20.0, "billboard floor width");
+        assert_close(floored.rect[3], 20.0, "billboard floor height");
+        assert_close(floored.rect[0], 40.0, "billboard floor x");
+        let capped = billboard(0.0, 6.0);
+        assert_close(capped.rect[2], 6.0, "billboard cap width");
+        assert_close(capped.rect[3], 6.0, "billboard cap height");
+        let banded = billboard(20.0, 30.0);
+        assert_close(banded.rect[2], 20.0, "billboard floor inside band");
+        let mut large = billboard_particle;
+        large.size = 40.0;
+        large.end_size = 40.0;
+        let band_cap = particle_render_quad(
+            &large,
+            clamped_renderer(ParticleRenderMode3D::Billboard, 20.0, 30.0),
+            Mat4::IDENTITY,
+            viewport(),
+        )
+        .unwrap();
+        assert_close(band_cap.rect[2], 30.0, "billboard cap inside band");
+
+        // stretched billboard: width = size (height), length = size * 2 (speed 1).
+        let mut moving = particle();
+        moving.position = [0.0, 0.0, 0.0];
+        moving.velocity = [1.0, 0.0, 0.0];
+        let stretched = |min, max| {
+            particle_render_quad(
+                &moving,
+                clamped_renderer(ParticleRenderMode3D::StretchedBillboard, min, max),
+                Mat4::IDENTITY,
+                viewport(),
+            )
+            .unwrap()
+        };
+        let base = stretched(0.0, 0.0);
+        assert_close(base.rect[2], 20.0, "stretched legacy length");
+        assert_close(base.rect[3], 10.0, "stretched legacy width");
+        let floored = stretched(20.0, 0.0);
+        assert_close(floored.rect[2], 40.0, "stretched floor length");
+        assert_close(floored.rect[3], 20.0, "stretched floor width");
+        let capped = stretched(0.0, 6.0);
+        assert_close(capped.rect[2], 12.0, "stretched cap length");
+        assert_close(capped.rect[3], 6.0, "stretched cap width");
+
+        // horizontal billboard: top-down square of the effective size.
+        let mut centered = particle();
+        centered.position = [0.0, 0.0, 0.0];
+        let horizontal = |min, max| {
+            particle_render_quad(
+                &centered,
+                clamped_renderer(ParticleRenderMode3D::HorizontalBillboard, min, max),
+                top_down_vp(),
+                viewport(),
+            )
+            .unwrap()
+        };
+        assert_close(horizontal(0.0, 0.0).rect[2], 10.0, "horizontal legacy");
+        let floored = horizontal(20.0, 0.0);
+        assert_close(floored.rect[2], 20.0, "horizontal floor width");
+        assert_close(floored.rect[3], 20.0, "horizontal floor height");
+        let capped = horizontal(0.0, 6.0);
+        assert_close(capped.rect[2], 6.0, "horizontal cap width");
+        assert_close(capped.rect[3], 6.0, "horizontal cap height");
+
+        // vertical billboard: front-view square of the effective size.
+        let vertical = |min, max| {
+            particle_render_quad(
+                &particle(),
+                clamped_renderer(ParticleRenderMode3D::VerticalBillboard, min, max),
+                front_vp(),
+                viewport(),
+            )
+            .unwrap()
+        };
+        assert_close(vertical(0.0, 0.0).rect[2], 10.0, "vertical legacy");
+        let floored = vertical(20.0, 0.0);
+        assert_close(floored.rect[2], 20.0, "vertical floor width");
+        assert_close(floored.rect[3], 20.0, "vertical floor height");
+        let capped = vertical(0.0, 6.0);
+        assert_close(capped.rect[2], 6.0, "vertical cap width");
+        assert_close(capped.rect[3], 6.0, "vertical cap height");
+    }
+
+    #[test]
+    fn size_clamps_follow_lifetime_interpolation_without_touching_the_particle() {
+        let mut fading = particle();
+        fading.age = 0.5;
+        fading.size = 4.0;
+        fading.end_size = 16.0;
+        // Lifetime interpolation gives 4 + (16 - 4) * 0.5 = 10 px.
+        let banded = ParticleRenderer3D {
+            min_particle_size: 12.0,
+            max_particle_size: 20.0,
+            ..ParticleRenderer3D::default()
+        };
+        let quad = particle_render_quad(&fading, banded, Mat4::IDENTITY, viewport()).unwrap();
+        assert_close(quad.rect[2], 12.0, "interpolated size lifted to floor");
+        assert_close(quad.rect[3], 12.0, "interpolated height lifted to floor");
+        let capped = ParticleRenderer3D {
+            max_particle_size: 8.0,
+            ..ParticleRenderer3D::default()
+        };
+        let quad = particle_render_quad(&fading, capped, Mat4::IDENTITY, viewport()).unwrap();
+        assert_close(quad.rect[2], 8.0, "interpolated size capped");
+        assert_close(quad.rect[3], 8.0, "interpolated height capped");
+        // The simulation particle is untouched: only the rendered size changes.
+        assert_eq!(fading.size, 4.0);
+        assert_eq!(fading.end_size, 16.0);
+        assert_eq!(fading.age, 0.5);
+
+        // A stretched quad uses the clamped interpolated size for both axes.
+        fading.velocity = [1.0, 0.0, 0.0];
+        let stretched = ParticleRenderer3D {
+            render_mode: ParticleRenderMode3D::StretchedBillboard,
+            max_particle_size: 8.0,
+            ..ParticleRenderer3D::default()
+        };
+        let quad = particle_render_quad(&fading, stretched, Mat4::IDENTITY, viewport()).unwrap();
+        assert_close(quad.rect[2], 16.0, "clamped stretched length");
+        assert_close(quad.rect[3], 8.0, "clamped stretched width");
+        assert_eq!(fading.size, 4.0);
+        assert_eq!(fading.end_size, 16.0);
+    }
+
+    #[test]
+    fn zero_size_clamps_are_off_and_extreme_values_stay_finite_and_positive() {
+        let p = particle();
+        let legacy = particle_render_quad(
+            &p,
+            ParticleRenderer3D::default(),
+            Mat4::IDENTITY,
+            viewport(),
+        )
+        .unwrap();
+        let explicit_zero = ParticleRenderer3D {
+            min_particle_size: 0.0,
+            max_particle_size: 0.0,
+            ..ParticleRenderer3D::default()
+        };
+        assert_eq!(
+            particle_render_quad(&p, explicit_zero, Mat4::IDENTITY, viewport()).unwrap(),
+            legacy
+        );
+
+        // A floor below the legacy 0.5 px minimum cannot lower it; a cap can
+        // go below it because the cap is applied last.
+        let mut tiny = particle();
+        tiny.size = 0.01;
+        tiny.end_size = 0.01;
+        let floor_below_legacy = ParticleRenderer3D {
+            min_particle_size: 0.1,
+            ..ParticleRenderer3D::default()
+        };
+        let quad =
+            particle_render_quad(&tiny, floor_below_legacy, Mat4::IDENTITY, viewport()).unwrap();
+        assert_eq!(quad.rect[2], MIN_BILLBOARD_SIZE);
+        let cap_below_legacy = ParticleRenderer3D {
+            max_particle_size: 0.25,
+            ..ParticleRenderer3D::default()
+        };
+        let quad = particle_render_quad(&p, cap_below_legacy, Mat4::IDENTITY, viewport()).unwrap();
+        assert_close(quad.rect[2], 0.25, "cap below legacy floor");
+        assert_close(quad.rect[3], 0.25, "cap below legacy floor height");
+
+        // A hostile tiny cap is still floored at the shared degenerate
+        // threshold, and an invalid inverted band lets the cap win last.
+        let tiny_cap = ParticleRenderer3D {
+            max_particle_size: 1.0e-9,
+            ..ParticleRenderer3D::default()
+        };
+        let quad = particle_render_quad(&p, tiny_cap, Mat4::IDENTITY, viewport()).unwrap();
+        assert_eq!(quad.rect[2], MIN_QUAD_EXTENT);
+        assert_eq!(quad.rect[3], MIN_QUAD_EXTENT);
+        let inverted = ParticleRenderer3D {
+            min_particle_size: 20.0,
+            max_particle_size: 6.0,
+            ..ParticleRenderer3D::default()
+        };
+        assert!(!inverted.valid());
+        let quad = particle_render_quad(&p, inverted, Mat4::IDENTITY, viewport()).unwrap();
+        assert_close(quad.rect[2], 6.0, "cap applied after the floor");
+
+        // NaN particle sizes fall back to the legacy floor and the clamps
+        // still apply; non-finite clamp values are ignored by the geometry.
+        let mut nan = particle();
+        nan.size = f32::NAN;
+        nan.end_size = f32::NAN;
+        let floor = ParticleRenderer3D {
+            min_particle_size: 2.0,
+            ..ParticleRenderer3D::default()
+        };
+        let quad = particle_render_quad(&nan, floor, Mat4::IDENTITY, viewport()).unwrap();
+        assert_eq!(quad.rect[2], 2.0);
+        assert!(quad.rect.iter().all(|value| value.is_finite()));
+        let nan_limits = ParticleRenderer3D {
+            min_particle_size: f32::NAN,
+            max_particle_size: f32::NAN,
+            ..ParticleRenderer3D::default()
+        };
+        assert!(!nan_limits.valid());
+        let quad = particle_render_quad(&p, nan_limits, Mat4::IDENTITY, viewport()).unwrap();
+        assert_close(quad.rect[2], 10.0, "non-finite limits ignored");
     }
 }

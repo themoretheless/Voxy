@@ -121,11 +121,14 @@
 //! them (identical settings are a state-preserving no-op, changed settings
 //! retune the restored voice).
 //! Scalar AudioSource parity fields (`pan_stereo`, `spatial_blend`, `spread`,
-//! `doppler_level`) travel inside the existing `descriptor` JSON with serde
-//! defaults: legacy wires missing them restore the legacy values (`0.0`,
-//! `None`, `0.0`, `1.0`) and `spatial_blend: None` is omitted when serialized,
-//! so legacy no-blend wires remain byte-compatible. `spread` only changes the
-//! saved per-ear channel gains; ITD, head-shadow, pinna and Doppler values do
+//! `doppler_level`, `rolloff_factor`, `min_volume`, `max_volume`,
+//! `velocity_update_mode`) travel inside the existing `descriptor` JSON with
+//! serde defaults: legacy wires missing them restore the legacy values (`0.0`,
+//! `None`, `0.0`, `1.0`, `1.0`, `0.0`, `1.0`, `auto`); default `spatial_blend:
+//! None`, `rolloff_factor: 1.0`, `min_volume: 0.0`, `max_volume: 1.0` and
+//! `velocity_update_mode: auto` are omitted when serialized, so legacy
+//! no-blend wires remain byte-compatible. `spread` only changes the saved
+//! per-ear channel gains; ITD, head-shadow, pinna and Doppler values do
 //! not depend on it, so it is validated through `AudioSource::valid()` but
 //! does not alter the blend-weight consistency checks. Restored blended voice
 //! state is validated against `descriptor.spatial_weight()`: nonzero saved ITD,
@@ -4666,6 +4669,14 @@ mod tests {
         assert!(json.contains("\"pan_stereo\":0.0"), "{json}");
         assert!(json.contains("\"spread\":0.0"), "{json}");
         assert!(json.contains("\"doppler_level\":1.0"), "{json}");
+        for field in [
+            "rolloff_factor",
+            "min_volume",
+            "max_volume",
+            "velocity_update_mode",
+        ] {
+            assert!(!json.contains(field), "{field} must be omitted: {json}");
+        }
         // Strip the new fields to emulate a pre-scalar legacy wire.
         let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
         let source = legacy["sources"][0]["descriptor"].as_object_mut().unwrap();
@@ -4705,6 +4716,13 @@ mod tests {
         assert_eq!(restored.source_spatial_blend(fresh_owner), Some(None));
         assert_eq!(restored.source_spread(fresh_owner), Some(0.0));
         assert_eq!(restored.source_doppler_level(fresh_owner), Some(1.0));
+        assert_eq!(restored.source_rolloff_factor(fresh_owner), Some(1.0));
+        assert_eq!(restored.source_min_volume(fresh_owner), Some(0.0));
+        assert_eq!(restored.source_max_volume(fresh_owner), Some(1.0));
+        assert_eq!(
+            restored.source_velocity_update_mode(fresh_owner),
+            Some(AudioVelocityUpdateMode::Auto)
+        );
         assert_eq!(restored.source_itd(fresh_owner), original.source_itd(owner));
         assert_eq!(
             restored.source_head_shadow(fresh_owner),
@@ -4726,6 +4744,167 @@ mod tests {
             a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
             b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers new descriptor field serialization, bit-exact restore and tamper rejection"
+    )]
+    fn rolloff_factor_volume_bounds_and_velocity_mode_checkpoint_roundtrip() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, crate::AudioListener::default())
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 20.0,
+            reverb_send: 1.0,
+            rolloff_mode: crate::AudioRolloffMode::Linear,
+            rolloff_factor: 2.0,
+            min_volume: 0.2,
+            max_volume: 0.8,
+            velocity_update_mode: AudioVelocityUpdateMode::FixedUpdate,
+            ..Default::default()
+        };
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..2048)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 440.0 / 48_000.0).sin() * 0.5;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        original
+            .synchronize(&crate::extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        original.render(&mut [[0.0; 2]; 37]);
+        assert_eq!(original.source_rolloff_factor(owner), Some(2.0));
+        assert_eq!(original.source_min_volume(owner), Some(0.2));
+        assert_eq!(original.source_max_volume(owner), Some(0.8));
+        assert_eq!(
+            original.source_velocity_update_mode(owner),
+            Some(AudioVelocityUpdateMode::FixedUpdate)
+        );
+        let identify = |node: NodeId| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        for expected in [
+            "\"rolloff_factor\":2.0",
+            "\"min_volume\":0.2",
+            "\"max_volume\":0.8",
+            "\"velocity_update_mode\":\"fixed_update\"",
+        ] {
+            assert!(json.contains(expected), "{expected}: {json}");
+        }
+
+        let mut target = SceneGraph::new(2);
+        let fresh_listener = target.spawn(None, Transform::default()).unwrap();
+        target
+            .insert_component(fresh_listener, crate::AudioListener::default())
+            .unwrap();
+        let fresh_owner = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .insert_component(fresh_owner, descriptor.clone())
+            .unwrap();
+        let resolve = |id: &ObjectId| (id.0 == "source").then_some(fresh_owner);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut restored = SceneAudioCheckpoint::from_json(&json, 65_536)
+            .unwrap()
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.source_rolloff_factor(fresh_owner), Some(2.0));
+        assert_eq!(restored.source_min_volume(fresh_owner), Some(0.2));
+        assert_eq!(restored.source_max_volume(fresh_owner), Some(0.8));
+        assert_eq!(
+            restored.source_velocity_update_mode(fresh_owner),
+            Some(AudioVelocityUpdateMode::FixedUpdate)
+        );
+        assert_eq!(
+            restored.source_rolloff_mode(fresh_owner),
+            Some(crate::AudioRolloffMode::Linear)
+        );
+        assert_eq!(restored.source_muted(fresh_owner), Some(false));
+        assert_eq!(restored.source_effective_gain(fresh_owner), Some(0.8));
+        for frames in [1usize, 7, 0, 11, 256] {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "{frames}"
+            );
+        }
+
+        // Invalid descriptor values in the wire are rejected by `prepare`.
+        for (field, value) in [
+            ("rolloff_factor", serde_json::json!(0.05)),
+            ("rolloff_factor", serde_json::json!(f32::NAN)),
+            ("min_volume", serde_json::json!(-0.1)),
+            ("min_volume", serde_json::json!(0.9)),
+            ("max_volume", serde_json::json!(1.1)),
+        ] {
+            let mut tampered: serde_json::Value = serde_json::from_str(&json).unwrap();
+            tampered["sources"][0]["descriptor"][field] = value;
+            let wire = tampered.to_string();
+            let rejected = SceneAudioCheckpoint::from_json(&wire, 65_536)
+                .and_then(|checkpoint| {
+                    checkpoint.prepare(&target, resolve, |_| Some(clip.clone()), limits)
+                })
+                .is_err();
+            assert!(rejected, "tampered {field} was accepted");
+        }
+        let mut bad_min_max: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad_min_max["sources"][0]["descriptor"]["min_volume"] = serde_json::json!(0.9);
+        bad_min_max["sources"][0]["descriptor"]["max_volume"] = serde_json::json!(0.5);
+        let rejected = SceneAudioCheckpoint::from_json(&bad_min_max.to_string(), 65_536)
+            .and_then(|checkpoint| {
+                checkpoint.prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            })
+            .is_err();
+        assert!(rejected, "min_volume > max_volume was accepted");
+        let mut bad_mode: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad_mode["sources"][0]["descriptor"]["velocity_update_mode"] = serde_json::json!("fast");
+        assert!(SceneAudioCheckpoint::from_json(&bad_mode.to_string(), 65_536).is_err());
     }
 
     #[test]

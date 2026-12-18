@@ -967,9 +967,13 @@ fn particle_sprites(
     viewport: Vec2,
 ) -> Vec<voxy_render::UiQuad> {
     keyed_particle_sprites(
-        particles
-            .iter()
-            .map(|particle| (particle, voxy_gameplay::ParticleRenderer3D::default())),
+        particles.iter().enumerate().map(|(index, particle)| {
+            (
+                index,
+                particle,
+                voxy_gameplay::ParticleRenderer3D::default(),
+            )
+        }),
         view_projection,
         viewport,
     )
@@ -989,6 +993,7 @@ fn particle_sprites_for_system(
             .enumerate()
             .map(|(index, particle)| {
                 (
+                    index,
                     particle,
                     system.particle_renderer(index).unwrap_or_default(),
                 )
@@ -1001,6 +1006,7 @@ fn particle_sprites_for_system(
 fn keyed_particle_sprites<'a>(
     particles: impl Iterator<
         Item = (
+            usize,
             &'a voxy_gameplay::Particle3D,
             voxy_gameplay::ParticleRenderer3D,
         ),
@@ -1009,14 +1015,19 @@ fn keyed_particle_sprites<'a>(
     viewport: Vec2,
 ) -> Vec<voxy_render::UiQuad> {
     let mut keyed = Vec::with_capacity(particles.size_hint().0);
-    for (particle, renderer) in particles {
-        if let Some(billboard) =
+    for (index, particle, renderer) in particles {
+        if let Some((depth, quad)) =
             particle_billboard_for(particle, renderer, view_projection, viewport)
         {
-            keyed.push(billboard);
+            keyed.push((
+                voxy_gameplay::ParticleSortItem::new(index, depth, particle.age, renderer),
+                quad,
+            ));
         }
     }
-    keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
+    // Each particle's own emitter sort mode / fudge decides the global painter
+    // order; the all-default `by_distance` path is the legacy far-to-near sort.
+    voxy_gameplay::sort_particles(&mut keyed, |(sort, _)| *sort);
     keyed.into_iter().map(|(_, quad)| quad).collect()
 }
 
@@ -3357,5 +3368,194 @@ mod particle_render_mode_tests {
             particle_sprites_for_system(&plain, front_vp(), viewport),
             particle_sprites_for_system(&explicit, front_vp(), viewport)
         );
+    }
+
+    /// Builds one-burst emitters at `(x, z)` with an optional renderer JSON
+    /// and `simulation_speed`, then advances one `step` second (0 = no step).
+    /// With the identity projection, world `z` is the `ndc.z` sort depth and
+    /// `x` maps to screen center `(x * 0.5 + 0.5) * 100`.
+    fn sort_system(
+        emitters: &[(f32, f32, Option<&str>, f32)],
+        step: f32,
+    ) -> voxy_gameplay::ParticleSystem {
+        let mut scene = SceneGraph::new(16);
+        for (x, z, renderer_json, speed) in emitters {
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(*x, 0.0, *z),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let emitter = voxy_gameplay::ParticleEmitter3D {
+                initial_burst: 1,
+                lifetime: 10.0,
+                speed: 0.0,
+                gravity: 0.0,
+                size: 10.0,
+                simulation_speed: *speed,
+                ..voxy_gameplay::ParticleEmitter3D::default()
+            };
+            scene.insert_component(owner, emitter).unwrap();
+            if let Some(json) = renderer_json {
+                scene
+                    .insert_component(
+                        owner,
+                        serde_json::from_str::<ParticleRenderer3D>(json).unwrap(),
+                    )
+                    .unwrap();
+            }
+        }
+        let mut system = voxy_gameplay::ParticleSystem::build(&scene, 16).unwrap();
+        if step > 0.0 {
+            system.step(&scene, step).unwrap();
+        }
+        system
+    }
+
+    fn sprite_centers_x(sprites: &[voxy_render::UiQuad]) -> Vec<f32> {
+        sprites
+            .iter()
+            .map(|quad| ((quad.rect[0] + quad.rect[2] * 0.5) * 100.0).round() / 100.0)
+            .collect()
+    }
+
+    fn sort_sprites(system: &voxy_gameplay::ParticleSystem) -> Vec<voxy_render::UiQuad> {
+        particle_sprites_for_system(system, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+    }
+
+    #[test]
+    fn native_particle_sprites_follow_sort_modes_fudge_ties_and_mixed_renderers() {
+        // Emitter 0 is near (x = -0.5 -> 25 px, z = 0.2); emitter 1 is far
+        // (x = 0.5 -> 75 px, z = 0.8).
+        let default = sort_system(&[(-0.5, 0.2, None, 1.0), (0.5, 0.8, None, 1.0)], 0.0);
+        assert_eq!(sprite_centers_x(&sort_sprites(&default)), vec![75.0, 25.0]);
+
+        let fudged = sort_system(
+            &[
+                (-0.5, 0.2, Some(r#"{"sorting_fudge":1.0}"#), 1.0),
+                (0.5, 0.8, None, 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprite_centers_x(&sort_sprites(&fudged)), vec![25.0, 75.0]);
+        let pulled = sort_system(
+            &[
+                (-0.5, 0.2, None, 1.0),
+                (0.5, 0.8, Some(r#"{"sorting_fudge":-1.0}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprite_centers_x(&sort_sprites(&pulled)), vec![25.0, 75.0]);
+
+        let unsorted = sort_system(
+            &[
+                (-0.5, 0.2, Some(r#"{"sort_mode":"none"}"#), 1.0),
+                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprite_centers_x(&sort_sprites(&unsorted)), vec![25.0, 75.0]);
+
+        // Mixed modes sort globally by mode group: the near by_distance
+        // emitter paints before the far none emitter.
+        let mixed = sort_system(
+            &[
+                (-0.5, 0.2, Some("{}"), 1.0),
+                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprite_centers_x(&sort_sprites(&mixed)), vec![25.0, 75.0]);
+        let mixed_again = sort_system(
+            &[
+                (-0.5, 0.2, Some("{}"), 1.0),
+                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            sort_sprites(&mixed),
+            sort_sprites(&mixed_again),
+            "mixed renderer order is deterministic"
+        );
+        let mixed_reverse = sort_system(
+            &[
+                (-0.5, 0.2, Some(r#"{"sort_mode":"none"}"#), 1.0),
+                (0.5, 0.8, Some("{}"), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            sprite_centers_x(&sort_sprites(&mixed_reverse)),
+            vec![75.0, 25.0]
+        );
+
+        // 0.25 + 0.5 == 0.75 exactly, so the fudged near emitter ties the far
+        // emitter's raw depth; the live index breaks the tie deterministically.
+        let tied = sort_system(
+            &[
+                (-0.5, 0.25, Some(r#"{"sorting_fudge":0.5}"#), 1.0),
+                (0.5, 0.75, None, 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprite_centers_x(&sort_sprites(&tied)), vec![25.0, 75.0]);
+        let same_depth = sort_system(&[(-0.5, 0.5, None, 1.0), (0.5, 0.5, None, 1.0)], 0.0);
+        assert_eq!(
+            sprite_centers_x(&sort_sprites(&same_depth)),
+            vec![25.0, 75.0]
+        );
+    }
+
+    fn age_sort_sprites(mode: &str) -> Vec<voxy_render::UiQuad> {
+        let json = format!(r#"{{"sort_mode":"{mode}"}}"#);
+        let system = sort_system(
+            &[
+                (-0.6, 0.5, Some(json.as_str()), 1.0),
+                (0.0, 0.5, Some(json.as_str()), 5.0),
+                (0.6, 0.5, Some(json.as_str()), 0.5),
+            ],
+            0.2,
+        );
+        sort_sprites(&system)
+    }
+
+    #[test]
+    fn native_particle_sprites_order_age_sort_modes_globally() {
+        // Ages: index 0 = 0.2 s, index 1 = 1.0 s, index 2 = 0.1 s.
+        assert_eq!(
+            sprite_centers_x(&age_sort_sprites("none")),
+            vec![20.0, 50.0, 80.0]
+        );
+        assert_eq!(
+            sprite_centers_x(&age_sort_sprites("by_distance")),
+            vec![20.0, 50.0, 80.0]
+        );
+        assert_eq!(
+            sprite_centers_x(&age_sort_sprites("oldest_in_front")),
+            vec![80.0, 20.0, 50.0]
+        );
+        assert_eq!(
+            sprite_centers_x(&age_sort_sprites("youngest_in_front")),
+            vec![50.0, 20.0, 80.0]
+        );
+    }
+
+    #[test]
+    fn native_particle_sprites_apply_per_emitter_size_clamps() {
+        let system = sort_system(
+            &[
+                (-0.5, 0.5, Some(r#"{"min_particle_size":24.0}"#), 1.0),
+                (0.5, 0.5, Some(r#"{"max_particle_size":4.0}"#), 1.0),
+            ],
+            0.0,
+        );
+        let sprites = sort_sprites(&system);
+        assert_eq!(sprites.len(), 2);
+        assert!((sprites[0].rect[2] - 24.0).abs() < 1.0e-3);
+        assert!((sprites[1].rect[2] - 4.0).abs() < 1.0e-3);
     }
 }

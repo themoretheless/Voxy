@@ -208,85 +208,61 @@ pub(super) fn derive_velocity(old: [f32; 3], new: [f32; 3], elapsed_seconds: f64
 /// occlusion, elevation ILD and `spatial_blend` stages; `0` is the exact
 /// legacy route, while `360` yields an equal-level diffuse pair. ITD,
 /// head-shadow strength and pinna cues stay those of the actual source
-/// azimuth.
+/// azimuth. `rolloff_factor` raises the mode's base distance attenuation to a
+/// power-law exponent; `min_volume`/`max_volume` clamp that distance stage
+/// before spread, cone, occlusion, elevation ILD and `spatial_blend` (cone and
+/// occlusion may lower the final gain below `min_volume`; gain, mute, pan and
+/// mixer routing are outside the clamp).
 #[derive(Clone, Copy)]
-pub(super) struct SpatialRouteInput {
+pub(super) struct SpatialRouteInput<'a> {
     pub(super) listener: Option<AudioListenerSnapshot>,
     pub(super) position: Option<[f32; 3]>,
     pub(super) forward: Option<[f32; 3]>,
     pub(super) cone: Option<AudioCone>,
-    pub(super) spatial: bool,
-    /// Optional continuous 2D↔3D weight; `None` keeps the legacy `spatial`
-    /// boolean exactly (`true` = full 3D, `false` = full 2D). Ignored (weight
-    /// `0.0`) when `spatial == false`.
-    pub(super) spatial_blend: Option<f32>,
-    /// Final authored stereo balance applied to the routed per-ear gains.
-    pub(super) pan_stereo: f32,
-    /// Unity-style spread angle in degrees (`0..=360`); zero is the exact
-    /// legacy point-source stereo route.
-    pub(super) spread: f32,
-    pub(super) near: f32,
-    pub(super) far: f32,
-    pub(super) rolloff_mode: AudioRolloffMode,
+    /// Source descriptor supplying `spatial`, `spatial_blend`, `pan_stereo`,
+    /// `spread`, `near`, `far`, `rolloff_mode`, `rolloff_factor`, `min_volume`
+    /// and `max_volume`.
+    pub(super) descriptor: &'a AudioSource,
     pub(super) occlusion_gain: f32,
     pub(super) rate: u32,
 }
 pub(super) fn rolloff_spatial_gains(
     listener: &AudioListenerSnapshot,
     position: [f32; 3],
-    near: f32,
-    far: f32,
-    rolloff_mode: AudioRolloffMode,
+    descriptor: &AudioSource,
 ) -> Result<[f32; 2], GameplayError> {
-    match rolloff_mode {
-        AudioRolloffMode::Legacy => Ok(spatial_gains(
-            listener.position,
-            listener.right,
-            position,
-            near,
-            far,
-        )?),
-        AudioRolloffMode::Linear | AudioRolloffMode::Logarithmic => {
-            let delta = std::array::from_fn::<_, 3, _>(|axis| {
-                f64::from(position[axis]) - f64::from(listener.position[axis])
-            });
-            let distance = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
-            let attenuation = rolloff_mode.attenuation(distance, near, far);
-            Ok(voxy_audio::spatial_gains_with_attenuation(
-                listener.position,
-                listener.right,
-                position,
-                attenuation,
-            )?)
-        }
-    }
+    let delta = std::array::from_fn::<_, 3, _>(|axis| {
+        f64::from(position[axis]) - f64::from(listener.position[axis])
+    });
+    let distance = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
+    let attenuation = descriptor.distance_attenuation(distance);
+    Ok(voxy_audio::spatial_gains_with_attenuation(
+        listener.position,
+        listener.right,
+        position,
+        attenuation,
+    )?)
 }
 #[expect(
     clippy::too_many_lines,
     reason = "one ordered spatial route: gains, cone/occlusion, low-pass, ITD, head shadow, pinna and 2D/3D blend"
 )]
 pub(super) fn spatial_route(
-    input: SpatialRouteInput,
+    input: SpatialRouteInput<'_>,
 ) -> Result<([f32; 2], Option<f32>, f32, f32, f32, Option<PinnaCue>), GameplayError> {
     let SpatialRouteInput {
         listener,
         position,
         forward,
         cone,
-        spatial,
-        spatial_blend,
-        pan_stereo,
-        spread,
-        near,
-        far,
-        rolloff_mode,
+        descriptor,
         occlusion_gain,
         rate,
     } = input;
     // Effective 3D weight: non-spatial is always the legacy 2D route; a
     // spatial source defaults to full 3D (legacy `None`) or the authored blend.
-    let weight = if spatial {
-        spatial_blend.map_or(1.0, |blend| {
+    let weight = if descriptor.spatial {
+        descriptor.spatial_blend.map_or(1.0, |blend| {
             if blend.is_finite() {
                 blend.clamp(0.0, 1.0)
             } else {
@@ -298,7 +274,7 @@ pub(super) fn spatial_route(
     };
     if weight == 0.0 {
         return Ok((
-            pan_channel_gains([1.0; 2], pan_stereo),
+            pan_channel_gains([1.0; 2], descriptor.pan_stereo),
             None,
             1.0,
             0.0,
@@ -320,11 +296,11 @@ pub(super) fn spatial_route(
         ),
         _ => 1.0,
     };
-    let gains = rolloff_spatial_gains(&listener, position, near, far, rolloff_mode)?;
+    let gains = rolloff_spatial_gains(&listener, position, descriptor)?;
     // Spread is a power-domain stereo widening applied to the equal-power
     // azimuthal pair before any uniform (distance, cone, occlusion), spectral
     // or interaural cue; `spread == 0` returns `gains` bit-exactly.
-    let gains = spread_spatial_gains(gains, spread);
+    let gains = spread_spatial_gains(gains, descriptor.spread);
     let mut gains = [
         gains[0] * cone_gain * occlusion_gain,
         gains[1] * cone_gain * occlusion_gain,
@@ -332,7 +308,7 @@ pub(super) fn spatial_route(
     let air_cutoff = air_absorption_lowpass_cutoff_hz_at(
         listener.position,
         position,
-        near,
+        descriptor.near,
         listener.temperature_c,
         listener.humidity_percent,
         listener.pressure_kpa,
@@ -405,7 +381,7 @@ pub(super) fn spatial_route(
         )
     };
     Ok((
-        pan_channel_gains(gains, pan_stereo),
+        pan_channel_gains(gains, descriptor.pan_stereo),
         cutoff,
         cone_gain,
         itd,

@@ -6,7 +6,11 @@
 //! editor billboard path: project live world-space [`Particle3D`]s through the
 //! active scene camera into top-left logical pixels, cull anything behind the
 //! camera or outside the clip volume, interpolate size and colour, apply the
-//! lifetime fade, then sort far-to-near for painter's order.
+//! lifetime fade, then sort into painter order through the shared gameplay
+//! helper: `by_distance` (default) is the legacy far-to-near order, while each
+//! emitter's `ParticleRenderer3D::{sort_mode, sorting_fudge}` can select
+//! `none`, `oldest_in_front` or `youngest_in_front` (and bias the distance
+//! key); `min_particle_size` / `max_particle_size` clamp the rendered size.
 //!
 //! Textured emitters use the same projection and depth order, but each quad
 //! carries the [`ParticleSystem::sprite_frame`] UV rectangle and the
@@ -119,12 +123,16 @@ pub(crate) fn billboards(
     viewport: Vec2,
 ) -> Vec<UiQuad> {
     let mut keyed = Vec::with_capacity(particles.len());
-    for particle in particles {
-        if let Some(billboard) = billboard(particle, view_projection, viewport) {
-            keyed.push(billboard);
+    for (index, particle) in particles.iter().enumerate() {
+        let renderer = ParticleRenderer3D::default();
+        if let Some((depth, quad)) = billboard_for(particle, renderer, view_projection, viewport) {
+            keyed.push((
+                voxy_gameplay::ParticleSortItem::new(index, depth, particle.age, renderer),
+                quad,
+            ));
         }
     }
-    keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
+    voxy_gameplay::sort_particles(&mut keyed, |(sort, _)| *sort);
     keyed.into_iter().map(|(_, quad)| quad).collect()
 }
 
@@ -139,11 +147,16 @@ fn billboards_for_system(
     let mut keyed = Vec::with_capacity(system.len());
     for (index, particle) in system.particles().iter().enumerate() {
         let renderer = system.particle_renderer(index).unwrap_or_default();
-        if let Some(billboard) = billboard_for(particle, renderer, view_projection, viewport) {
-            keyed.push(billboard);
+        if let Some((depth, quad)) = billboard_for(particle, renderer, view_projection, viewport) {
+            keyed.push((
+                voxy_gameplay::ParticleSortItem::new(index, depth, particle.age, renderer),
+                quad,
+            ));
         }
     }
-    keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
+    // Global painter order with each particle's emitter sort mode / fudge;
+    // the all-default `by_distance` path is the legacy far-to-near order.
+    voxy_gameplay::sort_particles(&mut keyed, |(sort, _)| *sort);
     keyed.into_iter().map(|(_, quad)| quad).collect()
 }
 
@@ -216,19 +229,20 @@ fn untextured_mesh(
 }
 
 struct TexturedBillboard {
-    depth: f32,
+    sort: voxy_gameplay::ParticleSortItem,
     texture: Option<String>,
     uv: [f32; 4],
     quad: UiQuad,
 }
 
-/// Sorts far-to-near and coalesces contiguous runs sharing one texture key.
-/// `texture: None` runs draw through the caller's white fallback.
+/// Sorts globally into painter order (per-particle renderer sort mode / fudge,
+/// legacy far-to-near for defaults) and coalesces contiguous runs sharing one
+/// texture key. `texture: None` runs draw through the caller's white fallback.
 fn coalesce_textured_billboards(
     mut keyed: Vec<TexturedBillboard>,
     viewport: Vec2,
 ) -> Result<Vec<ParticleBatch>, String> {
-    keyed.sort_by(|left, right| right.depth.total_cmp(&left.depth));
+    voxy_gameplay::sort_particles(&mut keyed, |billboard| billboard.sort);
     let mut batches = Vec::new();
     let mut start = 0;
     while start < keyed.len() {
@@ -291,7 +305,7 @@ fn textured_batches(
             None => (None, [0.0, 0.0, 1.0, 1.0]),
         };
         keyed.push(TexturedBillboard {
-            depth,
+            sort: voxy_gameplay::ParticleSortItem::new(index, depth, particle.age, renderer),
             texture,
             uv,
             quad,
@@ -322,6 +336,7 @@ fn textured_trail_batches(
         return Ok(Vec::new());
     }
     let mut keyed = Vec::new();
+    let mut sort_index = 0_usize;
     for trail in trails {
         let settings = system.trail_texture_settings(trail.particle_index);
         let texture = settings.as_ref().map(|settings| settings.texture.clone());
@@ -332,7 +347,7 @@ fn textured_trail_batches(
             viewport,
         ) {
             keyed.push(TexturedBillboard {
-                depth: quad.depth,
+                sort: voxy_gameplay::ParticleSortItem::by_distance(sort_index, quad.depth),
                 texture: texture.clone(),
                 uv: quad.uv,
                 quad: UiQuad {
@@ -341,6 +356,7 @@ fn textured_trail_batches(
                     rotation: quad.rotation,
                 },
             });
+            sort_index += 1;
         }
     }
     coalesce_textured_billboards(keyed, viewport)
@@ -1533,5 +1549,294 @@ mod tests {
             names.contains(&"game.particle-external-force.v1"),
             "{names:?}"
         );
+    }
+
+    /// One-burst emitters at `(x, z)` with an optional renderer JSON and
+    /// `simulation_speed`, optionally advanced one `step` second. Identity
+    /// projection makes world `z` the `ndc.z` sort depth and maps `x` to
+    /// screen center `(x * 0.5 + 0.5) * 100`.
+    fn sort_system(emitters: &[(f32, f32, Option<&str>, f32)], step: f32) -> ParticleSystem {
+        let mut scene = SceneGraph::new(16);
+        for (x, z, renderer_json, speed) in emitters {
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(*x, 0.0, *z),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            let emitter = ParticleEmitter3D {
+                initial_burst: 1,
+                lifetime: 10.0,
+                speed: 0.0,
+                gravity: 0.0,
+                size: 10.0,
+                simulation_speed: *speed,
+                ..ParticleEmitter3D::default()
+            };
+            scene.insert_component(owner, emitter).unwrap();
+            if let Some(json) = renderer_json {
+                let renderer: ParticleRenderer3D = serde_json::from_str(json).unwrap();
+                scene.insert_component(owner, renderer).unwrap();
+            }
+        }
+        let mut system = ParticleSystem::build(&scene, 16).unwrap();
+        if step > 0.0 {
+            system.step(&scene, step).unwrap();
+        }
+        system
+    }
+
+    fn quad_centers_x(quads: &[UiQuad]) -> Vec<f32> {
+        quads
+            .iter()
+            .map(|quad| ((quad.rect[0] + quad.rect[2] * 0.5) * 100.0).round() / 100.0)
+            .collect()
+    }
+
+    #[test]
+    fn web_billboards_follow_sort_modes_fudge_ties_and_mixed_renderers() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let sprites = |system: &ParticleSystem| {
+            quad_centers_x(&billboards_for_system(system, Mat4::IDENTITY, viewport))
+        };
+
+        // Emitter 0 near (x = -0.5 -> 25 px, z = 0.2), emitter 1 far
+        // (x = 0.5 -> 75 px, z = 0.8): legacy far-to-near.
+        let default = sort_system(&[(-0.5, 0.2, None, 1.0), (0.5, 0.8, None, 1.0)], 0.0);
+        assert_eq!(sprites(&default), vec![75.0, 25.0]);
+
+        let fudged = sort_system(
+            &[
+                (-0.5, 0.2, Some(r#"{"sorting_fudge":1.0}"#), 1.0),
+                (0.5, 0.8, None, 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprites(&fudged), vec![25.0, 75.0]);
+        let pulled = sort_system(
+            &[
+                (-0.5, 0.2, None, 1.0),
+                (0.5, 0.8, Some(r#"{"sorting_fudge":-1.0}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprites(&pulled), vec![25.0, 75.0]);
+
+        let unsorted = sort_system(
+            &[
+                (-0.5, 0.2, Some(r#"{"sort_mode":"none"}"#), 1.0),
+                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprites(&unsorted), vec![25.0, 75.0]);
+
+        // Mixed modes sort globally by mode group: the near by_distance
+        // emitter paints before the far none emitter.
+        let mixed = sort_system(
+            &[
+                (-0.5, 0.2, Some("{}"), 1.0),
+                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprites(&mixed), vec![25.0, 75.0]);
+        let mixed_again = sort_system(
+            &[
+                (-0.5, 0.2, Some("{}"), 1.0),
+                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            billboards_for_system(&mixed, Mat4::IDENTITY, viewport),
+            billboards_for_system(&mixed_again, Mat4::IDENTITY, viewport),
+            "mixed renderer order is deterministic"
+        );
+        let mixed_reverse = sort_system(
+            &[
+                (-0.5, 0.2, Some(r#"{"sort_mode":"none"}"#), 1.0),
+                (0.5, 0.8, Some("{}"), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprites(&mixed_reverse), vec![75.0, 25.0]);
+
+        // 0.25 + 0.5 == 0.75 exactly: the fudged near emitter ties the far
+        // emitter's raw depth and the live index breaks the tie.
+        let tied = sort_system(
+            &[
+                (-0.5, 0.25, Some(r#"{"sorting_fudge":0.5}"#), 1.0),
+                (0.5, 0.75, None, 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(sprites(&tied), vec![25.0, 75.0]);
+        let same_depth = sort_system(&[(-0.5, 0.5, None, 1.0), (0.5, 0.5, None, 1.0)], 0.0);
+        assert_eq!(sprites(&same_depth), vec![25.0, 75.0]);
+    }
+
+    #[test]
+    fn web_billboards_order_age_sort_modes_globally() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let sorted = |mode: &str| {
+            let json = format!(r#"{{"sort_mode":"{mode}"}}"#);
+            let system = sort_system(
+                &[
+                    (-0.6, 0.5, Some(json.as_str()), 1.0),
+                    (0.0, 0.5, Some(json.as_str()), 5.0),
+                    (0.6, 0.5, Some(json.as_str()), 0.5),
+                ],
+                0.2,
+            );
+            quad_centers_x(&billboards_for_system(&system, Mat4::IDENTITY, viewport))
+        };
+        // Ages: index 0 = 0.2 s, index 1 = 1.0 s, index 2 = 0.1 s.
+        assert_eq!(sorted("none"), vec![20.0, 50.0, 80.0]);
+        assert_eq!(sorted("by_distance"), vec![20.0, 50.0, 80.0]);
+        assert_eq!(sorted("oldest_in_front"), vec![80.0, 20.0, 50.0]);
+        assert_eq!(sorted("youngest_in_front"), vec![50.0, 20.0, 80.0]);
+    }
+
+    #[test]
+    fn web_billboards_apply_per_emitter_size_clamps() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = sort_system(
+            &[
+                (-0.5, 0.5, Some(r#"{"min_particle_size":24.0}"#), 1.0),
+                (0.5, 0.5, Some(r#"{"max_particle_size":4.0}"#), 1.0),
+            ],
+            0.0,
+        );
+        let quads = billboards_for_system(&system, Mat4::IDENTITY, viewport);
+        assert_eq!(quads.len(), 2);
+        assert!((quads[0].rect[2] - 24.0).abs() < 1.0e-3);
+        assert!((quads[1].rect[2] - 4.0).abs() < 1.0e-3);
+    }
+
+    /// One-burst textured emitters at `(z, texture, renderer_json,
+    /// simulation_speed)`, optionally advanced one `step` second. Identity
+    /// projection makes world `z` the `ndc.z` sort depth.
+    fn textured_sort_system(
+        emitters: &[(f32, &str, Option<&str>, f32)],
+        step: f32,
+    ) -> ParticleSystem {
+        let mut scene = SceneGraph::new(16);
+        for (z, texture, renderer_json, speed) in emitters {
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(0.0, 0.0, *z),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            let emitter = ParticleEmitter3D {
+                initial_burst: 1,
+                lifetime: 10.0,
+                speed: 0.0,
+                gravity: 0.0,
+                size: 10.0,
+                texture: Some((*texture).to_owned()),
+                simulation_speed: *speed,
+                ..ParticleEmitter3D::default()
+            };
+            scene.insert_component(owner, emitter).unwrap();
+            if let Some(json) = renderer_json {
+                let renderer: ParticleRenderer3D = serde_json::from_str(json).unwrap();
+                scene.insert_component(owner, renderer).unwrap();
+            }
+        }
+        let mut system = ParticleSystem::build(&scene, 16).unwrap();
+        if step > 0.0 {
+            system.step(&scene, step).unwrap();
+        }
+        system
+    }
+
+    #[test]
+    fn web_textured_batches_follow_sort_modes_fudge_and_size_clamps() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let textures = |system: &ParticleSystem| {
+            textured_batches(system, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .into_iter()
+                .map(|batch| batch.texture.unwrap())
+                .collect::<Vec<_>>()
+        };
+        // Near spark (z=0.2) + far smoke (z=0.8): legacy far-to-near.
+        let default = textured_sort_system(
+            &[(0.2, "fx/spark", None, 1.0), (0.8, "fx/smoke", None, 1.0)],
+            0.0,
+        );
+        assert_eq!(
+            textures(&default),
+            vec!["fx/smoke".to_owned(), "fx/spark".to_owned()]
+        );
+
+        let fudged = textured_sort_system(
+            &[
+                (0.2, "fx/spark", Some(r#"{"sorting_fudge":1.0}"#), 1.0),
+                (0.8, "fx/smoke", None, 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            textures(&fudged),
+            vec!["fx/spark".to_owned(), "fx/smoke".to_owned()]
+        );
+
+        let unsorted = textured_sort_system(
+            &[
+                (0.2, "fx/spark", Some(r#"{"sort_mode":"none"}"#), 1.0),
+                (0.8, "fx/smoke", Some(r#"{"sort_mode":"none"}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            textures(&unsorted),
+            vec!["fx/spark".to_owned(), "fx/smoke".to_owned()]
+        );
+
+        let mixed = textured_sort_system(
+            &[
+                (0.2, "fx/spark", Some("{}"), 1.0),
+                (0.8, "fx/smoke", Some(r#"{"sort_mode":"none"}"#), 1.0),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            textures(&mixed),
+            vec!["fx/spark".to_owned(), "fx/smoke".to_owned()]
+        );
+
+        // Per-emitter size clamps reach the textured quads too: 24 px floor
+        // and 4 px cap on equal-depth emitters (index order).
+        let clamped = textured_sort_system(
+            &[
+                (0.5, "fx/floor", Some(r#"{"min_particle_size":24.0}"#), 1.0),
+                (0.5, "fx/cap", Some(r#"{"max_particle_size":4.0}"#), 1.0),
+            ],
+            0.0,
+        );
+        let batches = textured_batches(&clamped, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/floor"));
+        let span = |batch: &ParticleBatch| {
+            let mut min = f32::INFINITY;
+            let mut max = f32::NEG_INFINITY;
+            for vertex in batch.mesh.vertices() {
+                let x = (vertex.position[0] * 0.5 + 0.5) * viewport.x;
+                min = min.min(x);
+                max = max.max(x);
+            }
+            max - min
+        };
+        assert!((span(&batches[0]) - 24.0).abs() < 1.0e-3);
+        assert!((span(&batches[1]) - 4.0).abs() < 1.0e-3);
     }
 }

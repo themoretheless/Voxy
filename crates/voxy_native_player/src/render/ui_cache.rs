@@ -470,22 +470,25 @@ fn overlay_rects(
     Ok(rects)
 }
 
-/// One depth-keyed particle quad (billboard or trail segment) with its
-/// optional texture attachment.
+/// One painter-ordered particle quad (billboard or trail segment) with its
+/// optional texture attachment. `sort` carries the emitter's sort mode and
+/// sorting fudge (and the live particle index for deterministic ties).
 struct ParticleQuad {
-    depth: f32,
+    sort: voxy_gameplay::ParticleSortItem,
     texture: Option<String>,
     uv: [f32; 4],
     quad: UiQuad,
 }
 
-/// Sorts far-to-near and coalesces contiguous runs sharing one texture key.
-/// `texture: None` runs draw through the shared cache's white fallback.
+/// Sorts globally into painter order (per-particle renderer sort mode / fudge,
+/// legacy far-to-near for defaults) and coalesces contiguous runs sharing one
+/// texture key. `texture: None` runs draw through the shared cache's white
+/// fallback.
 fn particle_quad_runs(
     mut keyed: Vec<ParticleQuad>,
     viewport: Vec2,
 ) -> Result<Vec<ui_images::UiImageBatch>, String> {
-    keyed.sort_by(|left, right| right.depth.total_cmp(&left.depth));
+    voxy_gameplay::sort_particles(&mut keyed, |quad| quad.sort);
     let mut batches = Vec::new();
     let mut start = 0;
     while start < keyed.len() {
@@ -547,6 +550,7 @@ fn particle_quad_batches(
     if textured_trails {
         let trails = particles.trail_strips();
         let mut keyed = Vec::new();
+        let mut sort_index = 0_usize;
         for trail in &trails {
             let settings = particles.trail_texture_settings(trail.particle_index);
             let texture = settings.as_ref().map(|settings| settings.texture.clone());
@@ -557,7 +561,7 @@ fn particle_quad_batches(
                 viewport,
             ) {
                 keyed.push(ParticleQuad {
-                    depth: quad.depth,
+                    sort: voxy_gameplay::ParticleSortItem::by_distance(sort_index, quad.depth),
                     texture: texture.clone(),
                     uv: quad.uv,
                     quad: UiQuad {
@@ -566,6 +570,7 @@ fn particle_quad_batches(
                         rotation: quad.rotation,
                     },
                 });
+                sort_index += 1;
             }
         }
         batches.extend(particle_quad_runs(keyed, viewport)?);
@@ -583,7 +588,7 @@ fn particle_quad_batches(
             None => (None, [0.0, 0.0, 1.0, 1.0]),
         };
         keyed.push(ParticleQuad {
-            depth,
+            sort: voxy_gameplay::ParticleSortItem::new(index, depth, particle.age, renderer),
             texture,
             uv,
             quad,
@@ -1367,5 +1372,169 @@ mod tests {
         }
         // identity projection: 10 px wide * length_scale 2 * speed 1 = 20 px.
         assert!((max - min - 20.0).abs() < 1e-3, "{min}..{max}");
+    }
+
+    /// One-burst textured emitters at `(z, simulation_speed, texture,
+    /// optional renderer JSON)`, optionally advanced one `step` second.
+    /// Identity projection makes world `z` the `ndc.z` sort depth.
+    fn textured_sort_system(
+        emitters: &[(f32, f32, &str, Option<&str>)],
+        step: f32,
+    ) -> voxy_gameplay::ParticleSystem {
+        let mut scene = voxy_scene::SceneGraph::new(16);
+        for (z, speed, texture, renderer_json) in emitters {
+            let owner = scene
+                .spawn(
+                    None,
+                    voxy_scene::Transform {
+                        translation: Vec3::new(0.0, 0.0, *z),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let emitter = voxy_gameplay::ParticleEmitter3D {
+                initial_burst: 1,
+                lifetime: 10.0,
+                speed: 0.0,
+                gravity: 0.0,
+                size: 10.0,
+                texture: Some((*texture).to_owned()),
+                simulation_speed: *speed,
+                ..voxy_gameplay::ParticleEmitter3D::default()
+            };
+            scene.insert_component(owner, emitter).unwrap();
+            if let Some(json) = renderer_json {
+                let renderer: voxy_gameplay::ParticleRenderer3D =
+                    serde_json::from_str(json).unwrap();
+                scene.insert_component(owner, renderer).unwrap();
+            }
+        }
+        let mut system = voxy_gameplay::ParticleSystem::build(&scene, 16).unwrap();
+        if step > 0.0 {
+            system.step(&scene, step).unwrap();
+        }
+        system
+    }
+
+    fn batch_textures(system: &voxy_gameplay::ParticleSystem) -> Vec<Option<String>> {
+        particle_quad_batches(system, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+            .unwrap()
+            .expect("textured system has particle batches")
+            .into_iter()
+            .map(|batch| batch.texture)
+            .collect()
+    }
+
+    #[test]
+    fn native_textured_particle_batches_follow_sort_modes_fudge_and_mixed_renderers() {
+        let smoke = Some("fx/smoke".to_owned());
+        let spark = Some("fx/spark".to_owned());
+
+        // Near spark (z=0.2) + far smoke (z=0.8): legacy far-to-near order.
+        let default = textured_sort_system(
+            &[(0.2, 1.0, "fx/spark", None), (0.8, 1.0, "fx/smoke", None)],
+            0.0,
+        );
+        assert_eq!(batch_textures(&default), vec![smoke.clone(), spark.clone()]);
+
+        // Positive fudge pushes the near spark behind the far smoke.
+        let fudged = textured_sort_system(
+            &[
+                (0.2, 1.0, "fx/spark", Some(r#"{"sorting_fudge":1.0}"#)),
+                (0.8, 1.0, "fx/smoke", None),
+            ],
+            0.0,
+        );
+        assert_eq!(batch_textures(&fudged), vec![spark.clone(), smoke.clone()]);
+
+        // none keeps emission order despite the depth order.
+        let unsorted = textured_sort_system(
+            &[
+                (0.2, 1.0, "fx/spark", Some(r#"{"sort_mode":"none"}"#)),
+                (0.8, 1.0, "fx/smoke", Some(r#"{"sort_mode":"none"}"#)),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            batch_textures(&unsorted),
+            vec![spark.clone(), smoke.clone()]
+        );
+
+        // Mixed modes are one global order: the by_distance group (spark)
+        // paints before the none group (smoke), even though spark is nearer.
+        let mixed = textured_sort_system(
+            &[
+                (0.2, 1.0, "fx/spark", Some("{}")),
+                (0.8, 1.0, "fx/smoke", Some(r#"{"sort_mode":"none"}"#)),
+            ],
+            0.0,
+        );
+        assert_eq!(batch_textures(&mixed), vec![spark.clone(), smoke.clone()]);
+        let mixed_again = textured_sort_system(
+            &[
+                (0.2, 1.0, "fx/spark", Some("{}")),
+                (0.8, 1.0, "fx/smoke", Some(r#"{"sort_mode":"none"}"#)),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            batch_textures(&mixed),
+            batch_textures(&mixed_again),
+            "mixed renderer order is deterministic"
+        );
+    }
+
+    #[test]
+    fn native_textured_particle_batches_order_age_sort_modes_globally() {
+        // All at depth 0.5; ages after a 0.2 s step are index 0: 0.2 s,
+        // index 1: 1.0 s, index 2: 0.1 s.
+        let textures = |mode: &str| {
+            let json = format!(r#"{{"sort_mode":"{mode}"}}"#);
+            let system = textured_sort_system(
+                &[
+                    (0.5, 1.0, "fx/a", Some(json.as_str())),
+                    (0.5, 5.0, "fx/b", Some(json.as_str())),
+                    (0.5, 0.5, "fx/c", Some(json.as_str())),
+                ],
+                0.2,
+            );
+            batch_textures(&system)
+                .into_iter()
+                .map(|texture| texture.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(textures("none"), vec!["fx/a", "fx/b", "fx/c"]);
+        assert_eq!(textures("by_distance"), vec!["fx/a", "fx/b", "fx/c"]);
+        assert_eq!(textures("oldest_in_front"), vec!["fx/c", "fx/a", "fx/b"]);
+        assert_eq!(textures("youngest_in_front"), vec!["fx/b", "fx/a", "fx/c"]);
+    }
+
+    #[test]
+    fn native_textured_particle_batches_apply_per_emitter_size_clamps() {
+        let system = textured_sort_system(
+            &[
+                (0.5, 1.0, "fx/small", Some(r#"{"min_particle_size":24.0}"#)),
+                (0.5, 1.0, "fx/large", Some(r#"{"max_particle_size":4.0}"#)),
+            ],
+            0.0,
+        );
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+            .unwrap()
+            .unwrap();
+        assert_eq!(batches.len(), 2);
+        // Equal depths keep index order: fx/small (24 px floor) then fx/large.
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/small"));
+        let span = |batch: &ui_images::UiImageBatch| {
+            let mut min = f32::INFINITY;
+            let mut max = f32::NEG_INFINITY;
+            for vertex in batch.mesh.vertices() {
+                let x = (vertex.position[0] * 0.5 + 0.5) * 100.0;
+                min = min.min(x);
+                max = max.max(x);
+            }
+            max - min
+        };
+        assert!((span(&batches[0]) - 24.0).abs() < 1.0e-3);
+        assert!((span(&batches[1]) - 4.0).abs() < 1.0e-3);
     }
 }
