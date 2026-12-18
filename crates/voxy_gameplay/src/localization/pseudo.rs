@@ -4,9 +4,10 @@
 //! letters to accented or lookalike characters and leaves digits, punctuation,
 //! whitespace and non-ASCII text unchanged. Format placeholders and directive
 //! syntax (see [`super::format_localized_text_for_locale`]) are preserved: `{name}`
-//! placeholders, `plural`/`select` category keys and `number` patterns are
-//! never transformed, while the literal text inside `plural`/`select` choice
-//! bodies is pseudo-localized recursively so every branch stays eligible.
+//! placeholders, `plural`/`select` category keys and `number`, `date`/`time`/
+//! `datetime` and `currency` patterns or codes are never transformed, while
+//! the literal text inside `plural`/`select` choice bodies is pseudo-localized
+//! recursively so every branch stays eligible.
 //! Recognised UI rich-text colour tags (`<color=...>` / `</color>`, see
 //! `game.ui-rich-text.v1`) are preserved verbatim for the same reason, so the
 //! rich-text parser can strip them after localization.
@@ -34,9 +35,10 @@ const PSEUDO_WRAP_BYTES: usize = 2;
 /// `y` → `ý`, with uppercase variants and lookalikes for the other letters),
 /// and digits, punctuation, whitespace and non-ASCII characters are unchanged.
 ///
-/// Format syntax stays valid: `{name}` placeholders and `number` directives are
-/// copied verbatim, while literal text inside `plural`/`select` choice bodies
-/// is pseudo-localized recursively. Pass the result to
+/// Format syntax stays valid: `{name}` placeholders, `number` directives,
+/// `date`/`time`/`datetime` patterns and `currency` codes are copied verbatim,
+/// while literal text inside `plural`/`select` choice bodies is pseudo-localized
+/// recursively. Pass the result to
 /// [`super::format_localized_text_for_locale`] with the original arguments to render
 /// it; argument values are never transformed.
 ///
@@ -227,13 +229,16 @@ fn push_fragment(text: &str, out: &mut String, budget: usize, depth: usize) -> b
 }
 
 /// Rebuilds a `plural`/`select` directive with pseudo-localized choice bodies.
-/// Returns `None` for directives that must stay verbatim (`number`) or when
-/// the template is already at the formatter's nesting limit.
+/// Returns `None` for directives that must stay verbatim (`number`, date/time
+/// and currency) or when the template is already at the formatter's nesting
+/// limit.
 fn transform_directive(directive: Directive<'_>, depth: usize) -> Option<String> {
     let (name, kind, choices) = match directive {
         Directive::Plural { name, choices } => (name, "plural", choices),
         Directive::Select { name, choices } => (name, "select", choices),
-        Directive::Number { .. } => return None,
+        Directive::Number { .. } | Directive::DateTime { .. } | Directive::Currency { .. } => {
+            return None;
+        }
     };
     let mut rebuilt = String::new();
     rebuilt.push('{');
@@ -347,6 +352,28 @@ mod tests {
         assert_eq!(
             pseudo_localize_text("{missing} { name } {unterminated {name}"),
             "[{missing} { name } {üñţéŕɱíñáţéď {name}]"
+        );
+    }
+
+    #[test]
+    fn date_time_and_currency_directives_stay_verbatim_with_their_digits() {
+        assert_eq!(
+            pseudo_localize_text("{when:date} {when:time,HH:mm} {amount:currency,EUR}"),
+            "[{when:date} {when:time,HH:mm} {amount:currency,EUR}]"
+        );
+        assert_eq!(
+            pseudo_localize_text("{when:date,yyyy-MM-dd'T'HH:mm} {when:datetime,short}"),
+            "[{when:date,yyyy-MM-dd'T'HH:mm} {when:datetime,short}]"
+        );
+        let localized = pseudo_localize_text("Due {when:date}; pay {amount:currency,USD}");
+        assert_eq!(localized, "[Ďüé {when:date}; ƥáý {amount:currency,USD}]");
+        let arguments = BTreeMap::from([
+            ("when".to_owned(), "2024-02-29T07:05:06Z".to_owned()),
+            ("amount".to_owned(), "1234.5".to_owned()),
+        ]);
+        assert_eq!(
+            super::super::format_localized_text_for_locale(&localized, &arguments, Some("en-US")),
+            "[Ďüé 2024-02-29; ƥáý $1,234.50]"
         );
     }
 

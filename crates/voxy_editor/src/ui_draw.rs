@@ -726,6 +726,64 @@ mod tests {
     }
 
     #[test]
+    fn ui_image_aspect_fit_geometry_reaches_editor_mesh() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        let mut snapshot = voxy_gameplay::extract_scene_ui(&scene, [100.0; 2], 1).unwrap();
+        let image = snapshot.elements[0].image.insert(Default::default());
+        image.texture = "ui/video".into();
+        image.mode = voxy_gameplay::UiImageMode::Simple;
+        image.aspect_fit = Some(voxy_gameplay::UiImageAspectFit::FitInside);
+        image.source_size = Some([200.0, 100.0]);
+
+        // FitInside letterboxes the 2:1 source in the 100x100 target: the editor
+        // mesh consumes the shared patches and spans y 25..75.
+        let draws = build(&snapshot, &[]).unwrap();
+        assert_eq!(draws.len(), 1);
+        assert_eq!(draws[0].image.as_deref(), Some("ui/video"));
+        assert_eq!(draws[0].mesh.vertices().len(), 4);
+        for vertex in draws[0].mesh.vertices() {
+            let x = (vertex.position[0] + 1.0) * 50.0;
+            let y = (1.0 - vertex.position[1]) * 50.0;
+            assert!((0.0..=100.0).contains(&x), "{x}");
+            assert!((25.0 - 0.01..=75.0 + 0.01).contains(&y), "{y}");
+        }
+
+        // FitOutside crops the UVs to the target through the same patch path.
+        let mut outside = snapshot.clone();
+        outside.elements[0].image.as_mut().unwrap().aspect_fit =
+            Some(voxy_gameplay::UiImageAspectFit::FitOutside);
+        let draws = build(&outside, &[]).unwrap();
+        let mesh = &draws[0].mesh;
+        let min_u = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.uv[0])
+            .fold(f32::INFINITY, f32::min);
+        let max_u = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.uv[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((min_u - 0.25).abs() < 1e-4, "{min_u}");
+        assert!((max_u - 0.75).abs() < 1e-4, "{max_u}");
+    }
+
+    #[test]
     fn ui_image_draws_after_background_and_before_text_label() {
         let bytes = [
             "/System/Library/Fonts/Supplemental/Arial.ttf",

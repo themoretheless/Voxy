@@ -3,8 +3,9 @@
 //! A table is authored scene data. Extraction resolves a copy of the text for
 //! display; the scene's authored [`crate::UiElement`] text remains the visible
 //! fallback when a key is missing or no table is active. Templates support the
-//! legacy `{name}` substitution plus the bounded `plural`, `select` and
-//! `number` directives documented on [`format_localized_text_for_locale`].
+//! legacy `{name}` substitution plus the bounded `plural`, `select`, `number`,
+//! `date`/`time`/`datetime` and `currency` directives documented on
+//! [`format_localized_text_for_locale`].
 //!
 //! [`LocalizationAssetTable`] applies the same locale rules to mapping
 //! localization keys to asset keys: UI image textures, UI font names and audio
@@ -16,6 +17,12 @@
 //! `table` to select one named [`LocalizationTable`] when several named tables
 //! are active. Asset tables stay a single scene-wide table: the selector's
 //! `table` never renames or selects them and `pseudo` never rewrites asset keys.
+//!
+//! [`switch_scene_locale_event`], [`switch_scene_locale_for_tag_event`] and
+//! [`switch_loaded_scene_locale_for_tag_event`] mirror the locale switch
+//! helpers and return a [`LocalizationChange`] describing the previous
+//! selector, the new selector and the resulting lookup chain, so a host can
+//! publish one change notification without diffing selectors itself.
 
 use crate::GameplayError;
 use crate::UiInputHints;
@@ -27,7 +34,10 @@ use voxy_scene::{LoadedScene, NodeId, SceneGraph};
 mod format;
 mod pseudo;
 pub use format::PluralCategory;
-pub use format::{format_localized_text, format_localized_text_for_locale};
+pub use format::{
+    MAX_LOCALIZATION_DATE_PATTERN_BYTES, default_currency_code, format_localized_text,
+    format_localized_text_for_locale,
+};
 pub use pseudo::pseudo_localize_text;
 
 /// Maximum number of nested plural/select expansions.
@@ -1051,6 +1061,106 @@ pub fn switch_scene_locale(scene: &mut SceneGraph, locale: &str) -> Result<(), G
     Ok(())
 }
 
+/// Description of one successful explicit locale switch.
+///
+/// Returned by [`switch_scene_locale_event`] and its tag-matching wrappers so
+/// hosts can publish a locale-change notification without diffing selectors.
+/// It is a plain runtime value: no scene component or event log is added.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalizationChange {
+    /// The active selector's locale before the switch, or `None` when the
+    /// scene had no active selector and the table's default locale was in
+    /// effect.
+    pub previous: Option<String>,
+    /// The locale carried by the active selector after the switch.
+    pub current: String,
+    /// Resulting locale lookup chain in priority order: `current`, the
+    /// selector's `fallback_locales`, the selected table's legacy fallback and
+    /// default, deduplicated case-insensitively and capped at
+    /// [`MAX_LOCALIZATION_LOCALE_CHAIN`]. The chain always starts with
+    /// `current`.
+    pub chain: Vec<String>,
+}
+
+/// Switches the scene locale like [`switch_scene_locale`] and reports what
+/// changed.
+///
+/// `previous` is the active selector's tag before the call (`None` when no
+/// selector existed), `current` is the validated `locale` written to the
+/// selector and `chain` is the resulting [`scene_locale_chain`]. Selecting the
+/// locale that is already active (ASCII case-insensitive) is a true no-op: the
+/// scene is not touched and `Ok(None)` is returned. Creating the first
+/// selector always reports a change, even when `locale` equals the table's
+/// default locale, because the explicit selection is new.
+///
+/// # Errors
+/// Same as [`switch_scene_locale`]: malformed locale tags, conflicting active
+/// selectors, a multi-table scene without a selector to carry `table` and a
+/// full scene graph are rejected without changing the scene.
+pub fn switch_scene_locale_event(
+    scene: &mut SceneGraph,
+    locale: &str,
+) -> Result<Option<LocalizationChange>, GameplayError> {
+    if !valid_locale(locale) {
+        return Err("invalid game.localization-locale.v1 descriptor".into());
+    }
+    // Keep the same conflicts-as-errors contract even on the no-op path.
+    if scene
+        .active_components::<LocalizationLocale>()
+        .take(2)
+        .count()
+        > 1
+    {
+        return Err("multiple active game.localization-locale.v1 descriptors".into());
+    }
+    let previous = active_locale_selection(scene).map(|selection| selection.locale.clone());
+    if previous
+        .as_deref()
+        .is_some_and(|previous| same_locale(previous, locale))
+    {
+        return Ok(None);
+    }
+    switch_scene_locale(scene, locale)?;
+    Ok(Some(localization_change(scene, previous, locale)))
+}
+
+/// Builds the reported chain after the selector was already switched.
+fn localization_change(
+    scene: &SceneGraph,
+    previous: Option<String>,
+    current: &str,
+) -> LocalizationChange {
+    LocalizationChange {
+        previous,
+        current: current.to_owned(),
+        chain: scene_locale_chain(scene)
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+    }
+}
+
+/// Switches to the locale matched by a host-requested tag and reports the
+/// change.
+///
+/// Runs [`match_scene_locale`] and then [`switch_scene_locale_event`] with the
+/// normalized table spelling. A malformed, oversized or unmatched tag, and a
+/// matched tag that is already selected (ASCII case-insensitive), returns
+/// `Ok(None)` without touching the scene.
+///
+/// # Errors
+/// Rejects malformed or conflicting localization metadata and a full scene
+/// graph when a new selector must be added.
+pub fn switch_scene_locale_for_tag_event(
+    scene: &mut SceneGraph,
+    requested_tag: &str,
+) -> Result<Option<LocalizationChange>, GameplayError> {
+    let Some(locale) = match_scene_locale(scene, requested_tag)? else {
+        return Ok(None);
+    };
+    switch_scene_locale_event(scene, &locale)
+}
+
 /// Returns the full locale lookup chain for the scene's selected text table
 /// (or the active asset table when no text table is active): the active
 /// selector's `locale`, its `fallback_locales` in authored order, the legacy
@@ -1064,7 +1174,6 @@ pub fn switch_scene_locale(scene: &mut SceneGraph, locale: &str) -> Result<(), G
 /// Tags not declared by the selected table stay in the chain; lookup skips
 /// them because no translation can match them.
 #[must_use]
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn scene_locale_chain(scene: &SceneGraph) -> Vec<&str> {
     let selection = scene
         .active_components::<LocalizationLocale>()
@@ -1247,6 +1356,36 @@ pub fn switch_loaded_scene_locale_for_tag(
     let Some(locale) = switch_scene_locale_for_tag(&mut loaded.graph, requested_tag)? else {
         return Ok(None);
     };
+    adopt_locale_selector_identity(loaded)?;
+    Ok(Some(locale))
+}
+
+/// Switches a loaded scene to the locale matched by a host-requested tag,
+/// reports the change and gives a selector node created by the switch a
+/// durable identity.
+///
+/// This is the event-returning counterpart of
+/// [`switch_loaded_scene_locale_for_tag`]: the same deterministic
+/// `runtime-locale-NNNNNN` identity is assigned to a newly spawned selector, so
+/// [`LoadedScene::capture`] and checkpoints accept it. Unmatched or unchanged
+/// tags return `Ok(None)` without changing the scene.
+///
+/// # Errors
+/// Rejects malformed localization metadata, a full scene graph, an exhausted
+/// runtime locale identity range and identity admission failures.
+pub fn switch_loaded_scene_locale_for_tag_event(
+    loaded: &mut LoadedScene,
+    requested_tag: &str,
+) -> Result<Option<LocalizationChange>, GameplayError> {
+    let Some(change) = switch_scene_locale_for_tag_event(&mut loaded.graph, requested_tag)? else {
+        return Ok(None);
+    };
+    adopt_locale_selector_identity(loaded)?;
+    Ok(Some(change))
+}
+
+/// Gives the active locale selector a runtime identity when it lacks one.
+fn adopt_locale_selector_identity(loaded: &mut LoadedScene) -> Result<(), GameplayError> {
     let owner = loaded
         .graph
         .active_components::<LocalizationLocale>()
@@ -1268,7 +1407,7 @@ pub fn switch_loaded_scene_locale_for_tag(
             .identify(owner, identity)
             .map_err(|error| error.to_string())?;
     }
-    Ok(Some(locale))
+    Ok(())
 }
 
 /// Validates all localization metadata in `scene`.
@@ -3365,6 +3504,554 @@ mod tests {
             format_localized_text_for_locale(&"{x}".repeat(100), &format_args(&[("x", "a")]), None)
                 .len(),
             100
+        );
+    }
+
+    #[test]
+    fn date_time_directive_formats_defaults_tokens_and_quoted_literals() {
+        let args = format_args(&[("when", "2024-02-29T07:05:06.007Z")]);
+        let date =
+            |pattern: &str| format_localized_text(&format!("{{when:date,{pattern}}}"), &args);
+        assert_eq!(format_localized_text("{when:date}", &args), "2024-02-29");
+        assert_eq!(format_localized_text("{when:date,}", &args), "2024-02-29");
+        assert_eq!(
+            format_localized_text("{when:date,yyyy-MM-dd}", &args),
+            "2024-02-29"
+        );
+        for (pattern, expected) in [
+            ("dd.MM.yyyy", "29.02.2024"),
+            ("MM/dd/yyyy", "02/29/2024"),
+            ("M/d/yyyy", "2/29/2024"),
+            ("yyyy/M/d", "2024/2/29"),
+            ("yyyy年MM月dd日", "2024年02月29日"),
+            ("yyyy-MM-dd 'at' HH:mm", "2024-02-29 at 07:05"),
+            ("'It''s' HH:mm", "It's 07:05"),
+        ] {
+            assert_eq!(date(pattern), expected, "{pattern}");
+        }
+        assert_eq!(format_localized_text("{when:time}", &args), "07:05:06");
+        assert_eq!(format_localized_text("{when:time,HH:mm}", &args), "07:05");
+        assert_eq!(format_localized_text("{when:time,H:m:s}", &args), "7:5:6");
+        assert_eq!(
+            format_localized_text("{when:time,HH:mm:ss.SSS}", &args),
+            "07:05:06.007"
+        );
+        assert_eq!(
+            format_localized_text("{when:datetime}", &args),
+            "2024-02-29 07:05:06"
+        );
+        assert_eq!(
+            format_localized_text("{when:datetime,yyyy-MM-dd'T'HH:mm:ss'Z'}", &args),
+            "2024-02-29T07:05:06Z"
+        );
+        let date_only = format_args(&[("when", "2024-02-29")]);
+        assert_eq!(
+            format_localized_text("{when:datetime}", &date_only),
+            "2024-02-29 00:00:00"
+        );
+        assert_eq!(format_localized_text("{when:time}", &date_only), "00:00:00");
+    }
+
+    #[test]
+    fn date_time_directive_converts_offsets_and_accepts_unix_timestamps() {
+        let format = |value: &str| {
+            format_localized_text_for_locale(
+                "{when:datetime,yyyy-MM-dd HH:mm:ss.SSS}",
+                &format_args(&[("when", value)]),
+                None,
+            )
+        };
+        for (input, expected) in [
+            ("2024-03-01T00:00:00Z", "2024-03-01 00:00:00.000"),
+            ("2024-03-01T01:30:45.678+01:30", "2024-03-01 00:00:45.678"),
+            ("2024-02-29T23:30:00-02:30", "2024-03-01 02:00:00.000"),
+            ("2024-12-31T23:30:00-01:00", "2025-01-01 00:30:00.000"),
+            ("2024-01-01T00:30:00+01:00", "2023-12-31 23:30:00.000"),
+            ("2024-03-01T01:30:00+0130", "2024-03-01 00:00:00.000"),
+            ("2024-03-01 06:07:08", "2024-03-01 06:07:08.000"),
+            ("2024-03-01t06:07:08z", "2024-03-01 06:07:08.000"),
+            ("2024-03-01T06:07:08.5", "2024-03-01 06:07:08.500"),
+            ("2024-03-01T06:07:08.05", "2024-03-01 06:07:08.050"),
+            ("2024-03-01T06:07:08.123456789", "2024-03-01 06:07:08.123"),
+            ("1709164800", "2024-02-29 00:00:00.000"),
+            ("1709164800123", "2024-02-29 00:00:00.123"),
+            ("1709164800000ms", "2024-02-29 00:00:00.000"),
+            ("-1", "1969-12-31 23:59:59.000"),
+            ("-1ms", "1969-12-31 23:59:59.999"),
+            ("0", "1970-01-01 00:00:00.000"),
+            ("-62135596800", "0001-01-01 00:00:00.000"),
+            ("253402300799", "9999-12-31 23:59:59.000"),
+            ("+1709164800", "2024-02-29 00:00:00.000"),
+        ] {
+            assert_eq!(format(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn date_time_directive_validates_leap_years_bounds_and_malformed_values() {
+        let date = |value: &str| {
+            format_localized_text_for_locale("{when:date}", &format_args(&[("when", value)]), None)
+        };
+        for (input, expected) in [
+            ("2000-02-29", "2000-02-29"),
+            ("2024-02-29", "2024-02-29"),
+            ("2400-02-29", "2400-02-29"),
+            ("0001-01-01", "0001-01-01"),
+            ("9999-12-31", "9999-12-31"),
+        ] {
+            assert_eq!(date(input), expected, "{input}");
+        }
+        for invalid in [
+            "0000-01-01",
+            "10000-01-01",
+            "1900-02-29",
+            "2100-02-29",
+            "2023-02-29",
+            "2024-00-01",
+            "2024-13-01",
+            "2024-01-00",
+            "2024-04-31",
+            "2024-01-32",
+            "2024-01-01T24:00:00",
+            "2024-01-01T23:60:00",
+            "2024-01-01T23:59:60",
+            "2024-01-01T12:00",
+            "2024-01-01T12:00:00+24:00",
+            "2024-01-01T12:00:00+01:60",
+            "2024-01-01T12:00:00+1:00",
+            "2024-01-01T12:00:00Zx",
+            "2024-01-01X12:00:00",
+            "2024-1-01",
+            "not a date",
+            "NaN",
+            "inf",
+            "1e30",
+            "",
+            "1709164800.5",
+            "99999999999999999999",
+        ] {
+            assert_eq!(date(invalid), "{when:date}", "{invalid}");
+        }
+        assert_eq!(date("9999-12-31T23:59:59.999Z"), "9999-12-31");
+        assert_eq!(date("9999-12-31T23:59:59-00:01"), "{when:date}");
+        assert_eq!(date("0001-01-01T00:00:00+00:01"), "{when:date}");
+        assert_eq!(
+            format_localized_text("{when:date}", &BTreeMap::new()),
+            "{when:date}"
+        );
+    }
+
+    #[test]
+    fn date_time_directive_rejects_invalid_patterns_and_keeps_placeholder_literal() {
+        let args = format_args(&[("when", "2024-02-29T07:05:06.007Z")]);
+        for template in [
+            "{when:date,YYYY-MM-dd}",
+            "{when:date,yyyy-MM-ddT}",
+            "{when:date,short|long}",
+            "{when:date,'unterminated}",
+            "{when:date,MMMM}",
+            "{when:date,dddd}",
+            "{when:time,mmm}",
+            "{when:time,foo}",
+            "{when:datetime,bad}",
+        ] {
+            assert_eq!(format_localized_text(template, &args), template);
+        }
+        let at_limit_pattern = format!("{}yyyy-ddMM", "yyyy-MM-dd ".repeat(5));
+        assert_eq!(at_limit_pattern.len(), MAX_LOCALIZATION_DATE_PATTERN_BYTES);
+        let at_limit = format!("{{when:date,{at_limit_pattern}}}");
+        assert_eq!(
+            format_localized_text(&at_limit, &args),
+            format!("{}2024-2902", "2024-02-29 ".repeat(5))
+        );
+        let over_limit = format!("{{when:date,{at_limit_pattern}-}}");
+        assert_eq!(format_localized_text(&over_limit, &args), over_limit);
+    }
+
+    #[test]
+    fn date_time_presets_are_locale_aware_and_numeric_only() {
+        let args = format_args(&[("when", "2024-03-09T07:05:06.007Z")]);
+        let at = |locale: Option<&str>, template: &str| {
+            format_localized_text_for_locale(template, &args, locale)
+        };
+        for (locale, short, medium) in [
+            (Some("en-US"), "3/9/2024", "03/09/2024"),
+            (Some("en-GB"), "9/3/2024", "09/03/2024"),
+            (Some("en-AU"), "9/3/2024", "09/03/2024"),
+            (Some("de-DE"), "9.3.2024", "09.03.2024"),
+            (Some("ru-RU"), "9.3.2024", "09.03.2024"),
+            (Some("fr-FR"), "9/3/2024", "09/03/2024"),
+            (Some("ja-JP"), "2024/3/9", "2024/03/09"),
+            (Some("en-CA"), "2024-03-09", "2024-03-09"),
+            (Some("xx-YY"), "2024-03-09", "2024-03-09"),
+        ] {
+            assert_eq!(at(locale, "{when:date,short}"), short, "{locale:?}");
+            assert_eq!(at(locale, "{when:date,medium}"), medium, "{locale:?}");
+        }
+        assert_eq!(at(Some("en-US"), "{when:date,long}"), "2024-03-09");
+        assert_eq!(at(Some("de-DE"), "{when:date,long}"), "2024-03-09");
+        assert_eq!(at(None, "{when:date,short}"), "3/9/2024");
+        assert_eq!(at(Some("en-US"), "{when:time,short}"), "07:05");
+        assert_eq!(at(Some("en-US"), "{when:time,medium}"), "07:05:06");
+        assert_eq!(at(Some("en-US"), "{when:time,long}"), "07:05:06.007");
+        assert_eq!(at(Some("de-DE"), "{when:datetime,short}"), "9.3.2024 07:05");
+        assert_eq!(
+            at(Some("en-US"), "{when:datetime,medium}"),
+            "03/09/2024 07:05:06"
+        );
+        assert_eq!(
+            at(Some("de-DE"), "{when:datetime,long}"),
+            "2024-03-09 07:05:06.007"
+        );
+        assert_eq!(at(Some("de-DE"), "{when:datetime}"), "2024-03-09 07:05:06");
+    }
+
+    #[test]
+    fn currency_directive_formats_symbols_codes_defaults_and_signs() {
+        let at = |locale: Option<&str>, template: &str, amount: &str| {
+            format_localized_text_for_locale(template, &format_args(&[("amount", amount)]), locale)
+        };
+        for (template, expected) in [
+            ("{amount:currency,USD}", "$1,234.50"),
+            ("{amount:currency,eur}", "€1,234.50"),
+            ("{amount:currency,RUB}", "₽1,234.50"),
+            ("{amount:currency,GBP}", "£1,234.50"),
+            ("{amount:currency,jpy}", "JPY 1,234.50"),
+            ("{amount:currency,CHF}", "CHF 1,234.50"),
+        ] {
+            assert_eq!(at(None, template, "1234.5"), expected, "{template}");
+        }
+        for (locale, expected) in [
+            (Some("en-US"), "$1,234.50"),
+            (Some("en-GB"), "£1,234.50"),
+            (Some("de-DE"), "€1,234.50"),
+            (Some("ru-RU"), "₽1,234.50"),
+            (Some("fr-FR"), "€1,234.50"),
+            (Some("ja-JP"), "JPY 1,234.50"),
+            (Some("en-CA"), "CAD 1,234.50"),
+            (Some("de-CH"), "CHF 1,234.50"),
+            (Some("pt-BR"), "BRL 1,234.50"),
+            (Some("xx-YY"), "$1,234.50"),
+            (None, "$1,234.50"),
+        ] {
+            assert_eq!(
+                at(locale, "{amount:currency}", "1234.5"),
+                expected,
+                "{locale:?}"
+            );
+        }
+        assert_eq!(
+            at(Some("de-DE"), "{amount:currency,USD}", "1234.5"),
+            "$1,234.50"
+        );
+        assert_eq!(
+            at(Some("en-US"), "{amount:currency,eur}", "1234.5"),
+            "€1,234.50"
+        );
+        for (value, expected) in [
+            ("0", "$0.00"),
+            ("-0.004", "$0.00"),
+            ("-1234.5", "-$1,234.50"),
+            ("-0.01", "-$0.01"),
+            ("1234567.891", "$1,234,567.89"),
+            ("1.999", "$2.00"),
+            ("2.006", "$2.01"),
+            ("1000000000000", "$1,000,000,000,000.00"),
+            ("1e15", "$1,000,000,000,000,000.00"),
+        ] {
+            assert_eq!(
+                at(None, "{amount:currency,USD}", value),
+                expected,
+                "{value}"
+            );
+        }
+        assert_eq!(
+            at(None, "{amount:currency,jpy}", "-1234.5"),
+            "-JPY 1,234.50"
+        );
+    }
+
+    #[test]
+    fn currency_directive_rejects_invalid_amounts_codes_and_bounds() {
+        let amount = |template: &str, value: &str| {
+            format_localized_text_for_locale(
+                template,
+                &format_args(&[("amount", value)]),
+                Some("en-US"),
+            )
+        };
+        let currency = "{amount:currency,USD}";
+        for invalid in [
+            "",
+            "abc",
+            "NaN",
+            "inf",
+            "-inf",
+            "1,5",
+            "1e16",
+            "1000000000000001",
+            "999999999999999999999999999999",
+        ] {
+            assert_eq!(amount(currency, invalid), currency, "{invalid}");
+        }
+        for code in ["US", "USDD", "U1D", "€", "US D", "USD|EUR"] {
+            let template = format!("{{amount:currency,{code}}}");
+            assert_eq!(amount(&template, "1"), template, "{code}");
+        }
+        assert_eq!(amount("{amount:currency,}", "1"), "$1.00");
+        assert_eq!(
+            format_localized_text("{amount:currency,USD}", &BTreeMap::new()),
+            "{amount:currency,USD}"
+        );
+        assert_eq!(
+            format_localized_text("{missing:currency}", &BTreeMap::new()),
+            "{missing:currency}"
+        );
+    }
+
+    #[test]
+    fn pseudo_formatting_preserves_date_and_currency_digits_and_directives() {
+        let mut table = table();
+        table.entries.push(entry(
+            "invoice",
+            &[
+                ("en", "Due {when:date}: {amount:currency}"),
+                ("de", "Fällig {when:date}: {amount:currency}"),
+            ],
+        ));
+        let args = format_args(&[("when", "2024-02-29"), ("amount", "1234.5")]);
+        let en = LocalizationLocale {
+            locale: "en".into(),
+            pseudo: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            table
+                .format_localized_for("invoice", Some(&en), &args)
+                .as_deref(),
+            Some("[Ďüé 2024-02-29: $1,234.50]")
+        );
+        let de = LocalizationLocale {
+            locale: "de".into(),
+            pseudo: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            table
+                .format_localized_for("invoice", Some(&de), &args)
+                .as_deref(),
+            Some("[Ƒäļļíĝ 2024-02-29: €1,234.50]")
+        );
+        // A plain selector is byte-for-byte the legacy formatter output.
+        let plain = LocalizationLocale {
+            locale: "en".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            table
+                .format_localized_for("invoice", Some(&plain), &args)
+                .as_deref(),
+            Some("Due 2024-02-29: $1,234.50")
+        );
+    }
+
+    #[test]
+    fn switch_scene_locale_event_reports_previous_current_and_chain() {
+        let mut scene = SceneGraph::new(8);
+        spawn_table(&mut scene, fallback_table());
+
+        let change = switch_scene_locale_event(&mut scene, "ru")
+            .unwrap()
+            .expect("creating the first selector is a change");
+        assert_eq!(
+            change,
+            LocalizationChange {
+                previous: None,
+                current: "ru".into(),
+                chain: vec!["ru".into(), "fr".into(), "en".into()],
+            }
+        );
+        assert_eq!(
+            change.chain,
+            scene_locale_chain(&scene)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        );
+
+        // Re-selecting the active locale (case-insensitively) is a true no-op.
+        let before = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(switch_scene_locale_event(&mut scene, "RU").unwrap(), None);
+        assert_eq!(
+            scene
+                .active_components::<LocalizationLocale>()
+                .next()
+                .unwrap()
+                .1,
+            &before
+        );
+
+        // Fallbacks survive (except the newly selected tag) and pseudo is kept.
+        let owner = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap()
+            .0;
+        {
+            let selector = scene
+                .component_mut::<LocalizationLocale>(owner)
+                .unwrap()
+                .unwrap();
+            selector.fallback_locales = vec!["de".into(), "ru".into()];
+            selector.pseudo = true;
+        }
+        let change = switch_scene_locale_event(&mut scene, "de")
+            .unwrap()
+            .expect("switching to a different locale is a change");
+        assert_eq!(change.previous.as_deref(), Some("ru"));
+        assert_eq!(change.current, "de");
+        assert_eq!(
+            change.chain,
+            vec![
+                "de".to_owned(),
+                "ru".to_owned(),
+                "fr".to_owned(),
+                "en".to_owned()
+            ]
+        );
+        let selector = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap()
+            .1
+            .clone();
+        assert!(selector.pseudo);
+        assert_eq!(selector.fallback_locales, vec!["ru".to_owned()]);
+
+        assert!(switch_scene_locale_event(&mut scene, "not a locale").is_err());
+        assert_eq!(
+            scene
+                .active_components::<LocalizationLocale>()
+                .next()
+                .unwrap()
+                .1,
+            &selector
+        );
+    }
+
+    #[test]
+    fn switch_scene_locale_event_reports_first_selector_for_a_default_tag() {
+        let mut scene = SceneGraph::new(8);
+        spawn_table(&mut scene, fallback_table());
+        let change = switch_scene_locale_event(&mut scene, "en")
+            .unwrap()
+            .unwrap();
+        assert_eq!(change.previous, None);
+        assert_eq!(change.current, "en");
+        assert_eq!(change.chain, vec!["en".to_owned(), "fr".to_owned()]);
+        assert_eq!(switch_scene_locale_event(&mut scene, "en").unwrap(), None);
+        assert_eq!(scene.active_components::<LocalizationLocale>().count(), 1);
+    }
+
+    #[test]
+    fn switch_scene_locale_event_rejects_conflicting_selectors_on_the_noop_path() {
+        let mut scene = SceneGraph::new(8);
+        spawn_table(&mut scene, fallback_table());
+        for locale in ["ru", "de"] {
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    LocalizationLocale {
+                        locale: locale.into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let error = switch_scene_locale_event(&mut scene, "ru").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "multiple active game.localization-locale.v1 descriptors"
+        );
+        assert!(switch_scene_locale_for_tag_event(&mut scene, "ru").is_err());
+    }
+
+    #[test]
+    fn switch_scene_locale_for_tag_event_reports_normalized_change_or_none() {
+        let mut scene = SceneGraph::new(8);
+        spawn_table(&mut scene, matching_table());
+
+        let change = switch_scene_locale_for_tag_event(&mut scene, "RU-ru")
+            .unwrap()
+            .unwrap();
+        assert_eq!(change.previous, None);
+        assert_eq!(change.current, "ru");
+        assert_eq!(
+            change.chain,
+            vec!["ru".to_owned(), "fr".to_owned(), "en".to_owned()]
+        );
+        assert_eq!(
+            switch_scene_locale_for_tag_event(&mut scene, "ru-RU").unwrap(),
+            None
+        );
+        assert_eq!(
+            switch_scene_locale_for_tag_event(&mut scene, "es-MX").unwrap(),
+            None
+        );
+
+        let change = switch_scene_locale_for_tag_event(&mut scene, "PT-br")
+            .unwrap()
+            .unwrap();
+        assert_eq!(change.previous.as_deref(), Some("ru"));
+        assert_eq!(change.current, "pt-BR");
+        assert_eq!(
+            change.chain,
+            vec!["pt-BR".to_owned(), "fr".to_owned(), "en".to_owned()]
+        );
+        assert_eq!(
+            scene
+                .active_components::<LocalizationLocale>()
+                .next()
+                .unwrap()
+                .1
+                .locale,
+            "pt-BR"
+        );
+    }
+
+    #[test]
+    fn switch_loaded_scene_locale_for_tag_event_assigns_a_runtime_identity() {
+        let mut registry = voxy_scene::ComponentRegistry::default();
+        crate::register_components(&mut registry).unwrap();
+        let document = voxy_scene::SceneDocument::from_json(
+            r#"{"version":1,"objects":[{"id":"table","parent":null,"name":"table","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{"game.localization-table.v1":{"default_locale":"en","fallback_locale":"fr","locales":["en","fr","de"],"entries":[{"key":"greeting","translations":{"en":"Hello","fr":"Bonjour"}}]}}}]}"#,
+        )
+        .unwrap();
+        let mut loaded = document.load(&registry, 8).unwrap();
+        let change = switch_loaded_scene_locale_for_tag_event(&mut loaded, "fr-CA")
+            .unwrap()
+            .unwrap();
+        assert_eq!(change.previous, None);
+        assert_eq!(change.current, "fr");
+        assert_eq!(change.chain, vec!["fr".to_owned(), "en".to_owned()]);
+        let (owner, _) = loaded
+            .graph
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            loaded.identity(owner).map(|identity| identity.0.as_str()),
+            Some("runtime-locale-000000")
+        );
+        assert_eq!(
+            switch_loaded_scene_locale_for_tag_event(&mut loaded, "fr").unwrap(),
+            None
         );
     }
 

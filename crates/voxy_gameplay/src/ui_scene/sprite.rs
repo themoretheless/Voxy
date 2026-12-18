@@ -235,7 +235,7 @@ mod tests {
     use super::*;
     use crate::localization::{LocalizationAssetEntry, LocalizationAssetTable, UiLocalizedImage};
     use crate::ui_scene::tests::element as ui_element;
-    use crate::ui_scene::{UiImageFillMethod, UiImageMode};
+    use crate::ui_scene::{UiImageAspectFit, UiImageFillMethod, UiImageMode};
     use voxy_scene::{ComponentRegistry, SceneDocument, SceneGraph, Transform};
 
     fn sprite(name: &str) -> UiSpriteElement {
@@ -578,6 +578,8 @@ mod tests {
             tint: [0.1, 0.2, 0.3, 0.4],
             mode: UiImageMode::Filled,
             preserve_aspect: true,
+            aspect_fit: Some(UiImageAspectFit::FitHorizontally),
+            aspect_ratio: Some(1.25),
             pixels_per_unit_multiplier: 2.0,
             fill_center: false,
             fill_method: UiImageFillMethod::Radial360,
@@ -620,6 +622,11 @@ mod tests {
         assert_eq!(authored_image.mode, UiImageMode::Filled);
         assert_eq!(authored_image.pixels_per_unit_multiplier, 2.0);
         assert!(authored_image.preserve_aspect);
+        assert_eq!(
+            authored_image.aspect_fit,
+            Some(UiImageAspectFit::FitHorizontally)
+        );
+        assert_eq!(authored_image.aspect_ratio, Some(1.25));
         assert!(!authored_image.fill_center);
         assert_eq!(authored_image.fill_method, UiImageFillMethod::Radial360);
         assert_eq!(authored_image.fill_origin, 2);

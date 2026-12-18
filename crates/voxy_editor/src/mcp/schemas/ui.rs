@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use voxy_gameplay::{
     LocalizationAssetEntry, LocalizationAssetTable, LocalizationEntry, LocalizationLocale,
     LocalizationTable, UiAccessibility, UiButtonTransition, UiCanvasGroup, UiControl, UiDropdown,
-    UiDropdownOption, UiImage, UiImageFillMethod, UiImageMode, UiInputHints, UiLayoutChild,
-    UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
+    UiDropdownOption, UiImage, UiImageAspectFit, UiImageFillMethod, UiImageMode, UiInputHints,
+    UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
     UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRichText, UiRole, UiScroll,
     UiSpriteElement, UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput, UiTextOutline,
-    UiTextScale, UiTextShadow, UiTooltip, VideoPlayerElement,
+    UiTextScale, UiTextShadow, UiTooltip, VideoAspectRatio, VideoPlayerElement,
 };
 
 #[expect(
@@ -174,7 +174,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.video-player.v1",
             "ui",
-            "Image-sequence video player on a game.ui-element.v1 + game.ui-image.v1 owner: ordered frame texture keys, fps 0.1..120, loop/autoplay/start_frame; no codec or audio decoding.",
+            "Image-sequence video player on a game.ui-element.v1 + game.ui-image.v1 owner: ordered frame texture keys, fps 0.1..120, loop/autoplay/start_frame, optional aspect_ratio fit modes (no_scaling default) and source_size. Non-no_scaling modes write the matching UiImage.aspect_fit and source_size on runtime sync; no_scaling leaves authored image aspects untouched. No codec or audio decoding.",
             &VideoPlayerElement {
                 frames: vec!["ui/frame0".into(), "ui/frame1".into(), "ui/frame2".into()],
                 frames_per_second: 12.0,
@@ -182,6 +182,8 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 autoplay: false,
                 start_frame: 0,
                 playback_speed: 1.0,
+                aspect_ratio: VideoAspectRatio::FitInside,
+                source_size: Some([1280.0, 720.0]),
                 name: Some("Intro".into()),
             },
         ),
@@ -213,7 +215,7 @@ fn widget_entries() -> Vec<SchemaEntry> {
         entry(
             "game.ui-image.v1",
             "ui",
-            "Raster image with UV rectangle, tint and Simple/Sliced/Tiled/Filled geometry attached to game.ui-element.v1; borders are logical target pixels, fill/tile options and optional source_size control aspect, tiling and 9-slice scale.",
+            "Raster image with UV rectangle, tint and Simple/Sliced/Tiled/Filled geometry attached to game.ui-element.v1; borders are logical target pixels, fill/tile options and optional source_size/aspect_ratio control aspect, tiling and 9-slice scale. aspect_fit selects Unity AspectRatioFitter-like fit_inside (legacy preserve_aspect), fit_outside, fit_horizontally, fit_vertically or stretch before mode geometry; explicit aspect_fit overrides preserve_aspect.",
             &UiImage {
                 texture: "ui/frame".into(),
                 uv_min: [0.0; 2],
@@ -222,6 +224,8 @@ fn widget_entries() -> Vec<SchemaEntry> {
                 tint: [1.0; 4],
                 mode: UiImageMode::Filled,
                 preserve_aspect: true,
+                aspect_fit: Some(UiImageAspectFit::FitInside),
+                aspect_ratio: Some(1.777_777_8),
                 pixels_per_unit_multiplier: 2.0,
                 fill_center: false,
                 fill_method: UiImageFillMethod::Radial360,
@@ -229,7 +233,7 @@ fn widget_entries() -> Vec<SchemaEntry> {
                 fill_amount: 0.75,
                 fill_clockwise: false,
                 tile_size: Some([32.0, 32.0]),
-                source_size: Some([64.0, 64.0]),
+                source_size: Some([1280.0, 720.0]),
             },
         ),
         entry(

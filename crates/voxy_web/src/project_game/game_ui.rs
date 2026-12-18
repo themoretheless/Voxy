@@ -14,9 +14,9 @@ use voxy_player::{
     parse_scene_load_action, register_builtin_ui_handlers, replay::Key, scene_input,
 };
 use voxy_render::{
-    ImageAsset, ImageLimits, LabelAtlas, LabelGlyph, SceneCamera, SceneDraw, SceneGeometry,
-    SceneMesh, SceneTexture, SceneTransform, Sprite, SpriteBatch, TextureFilter, TextureSampling,
-    UiTextDraw, upload_ui_label, upload_ui_rects,
+    ImageAsset, ImageLimits, LabelAtlas, LabelGlyph, SceneDraw, SceneGeometry, SceneMesh,
+    SceneTexture, SceneTransform, Sprite, SpriteBatch, TextureFilter, TextureSampling, UiTextDraw,
+    upload_ui_label, upload_ui_rects,
 };
 use voxy_scene::{NodeId, SceneGraph, SceneSimulation};
 use wasm_bindgen::JsValue;
@@ -82,24 +82,16 @@ fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<Str
     Ok((images, frames))
 }
 
-/// Decode the project UI image assets and particle billboard/trail texture keys
-/// once for a loaded scene. Particle keys share the UI image asset table,
-/// decode limits and budgets: authored emitter and trail textures are preloaded
-/// before their first spawn (including hidden emitters), and the live system
-/// adds retired emitters that still own particles. The packaged project is
-/// immutable, so
-/// this follows the web decal table: missing, undecodable or over-limit images
-/// stay absent and draw with the white fallback, while count and RGBA8
-/// mip-chain byte budgets are enforced across UI images, video frames and
-/// particle textures.
+/// Decode the project UI image assets once for a loaded scene. The packaged
+/// project is immutable, so this follows the web decal table: missing,
+/// undecodable or over-limit images stay absent and draw with the white
+/// fallback, while count and RGBA8 mip-chain byte budgets are enforced.
 fn load_ui_image_assets(
     package: &ResourcePackage,
     assets: &AssetLocations,
     graph: &SceneGraph,
-    particles: &voxy_gameplay::ParticleSystem,
 ) -> Result<BTreeMap<String, ImageAsset>, JsValue> {
     let (mut keys, frames) = ui_texture_keys(graph)?;
-    keys.extend(crate::particle_cpu::preload_texture_keys(graph, particles));
     if keys.len() > MAX_DECAL_TEXTURES {
         return Err(error("UI image texture count budget exceeded"));
     }
@@ -172,61 +164,6 @@ fn ui_image_meshes(
     Ok(meshes)
 }
 
-/// One uploaded particle overlay batch: logical texture key plus geometry.
-///
-/// `texture: None` covers trails, untextured billboards and the legacy
-/// untextured mesh; it paints through the white fallback. `Some(key)` resolves
-/// through the shared UI image texture cache in [`Display::append`]; missing
-/// or undecodable keys also fall back to white with the quad's UVs and tint.
-#[derive(Debug)]
-pub(super) struct ParticleDraw {
-    pub(super) texture: Option<String>,
-    pub(super) geometry: SceneGeometry,
-}
-
-/// Builds and uploads the screen-space particle overlay for one frame: trail
-/// ribbons first, then texture-coalesced billboards in the shared per-particle
-/// painter order (`by_distance` far-to-near by default; `sort_mode` and
-/// `sorting_fudge` come from each emitter's `ParticleRenderer3D`), or the
-/// legacy single untextured mesh when no live particle is textured. Uses the
-/// resolved scene camera before the opaque-depth fit (matching the
-/// native/editor billboard path) and the same logical-pixel viewport as the
-/// HUD. An empty or fully culled system returns no draws so particle-free
-/// scenes never upload overlay geometry or add a draw.
-pub(super) fn particle_overlay(
-    gpu: Gpu<'_>,
-    particles: &voxy_gameplay::ParticleSystem,
-    camera: Option<SceneCamera>,
-    viewport: Vec2,
-) -> Result<Vec<ParticleDraw>, JsValue> {
-    if particles.is_empty() {
-        return Ok(Vec::new());
-    }
-    let Some(view_projection) = camera
-        .map(SceneCamera::view_projection)
-        .transpose()
-        .map_err(error)?
-    else {
-        return Ok(Vec::new());
-    };
-    let trails = particles.trail_strips();
-    let batches =
-        crate::particle_cpu::overlay_batches(particles, &trails, view_projection, viewport)
-            .map_err(error)?;
-    let mut draws = Vec::with_capacity(batches.len());
-    for batch in batches {
-        let geometry = gpu
-            .renderer
-            .upload_mesh(gpu.device, &batch.mesh)
-            .map_err(error)?;
-        draws.push(ParticleDraw {
-            texture: batch.texture,
-            geometry,
-        });
-    }
-    Ok(draws)
-}
-
 /// Publish exact glyph caret boundaries for a pointer press on an editable
 /// web UI field, using the same `snapshot_with_text` and focused-cursor
 /// prepared text/font path as the renderer, so clicks and the displayed
@@ -270,7 +207,6 @@ impl Interface {
         package: &ResourcePackage,
         assets: &AssetLocations,
         graph: &SceneGraph,
-        particles: &voxy_gameplay::ParticleSystem,
     ) -> Result<Self, JsValue> {
         let fonts =
             load_scene_fonts(assets, graph, |id, limit| package.read(id, limit)).map_err(error)?;
@@ -279,7 +215,7 @@ impl Interface {
         let viewport = [1280., 720.];
         let mut ui = SceneUiRuntime::new(128);
         ui.refresh(graph, viewport).map_err(error)?;
-        let image_assets = load_ui_image_assets(package, assets, graph, particles)?;
+        let image_assets = load_ui_image_assets(package, assets, graph)?;
         Ok(Self {
             ui,
             handlers,
@@ -315,86 +251,6 @@ impl Interface {
                 .map_err(error)?;
         self.action(graph, action)?;
         Ok(consumed)
-    }
-
-    /// Updates pointer hover (or an active slider drag) from a viewport-local
-    /// position without activating a control. The accepted layout is refreshed
-    /// each presented frame; this resolves button hover targets against it.
-    pub(super) fn pointer_move(&mut self, position: [f32; 2]) -> bool {
-        self.ui.pointer_move(Some(position))
-    }
-
-    /// Drops pointer hover after the pointer leaves the canvas. An outstanding
-    /// press is cancelled separately by [`Self::pointer_cancel`].
-    pub(super) fn pointer_leave(&mut self) {
-        self.ui.pointer_move(None);
-    }
-
-    /// Begins a primary pointer press at a viewport-local position without
-    /// activating a control yet.
-    ///
-    /// Mirrors the press half of [`Self::click`]: refresh the accepted layout,
-    /// publish exact text caret metrics, move the runtime pointer and press.
-    /// The matching [`Self::pointer_up`] completes release and activation;
-    /// pointer leave or focus loss uses [`Self::pointer_cancel`] instead.
-    pub(super) fn pointer_down(
-        &mut self,
-        graph: &mut SceneGraph,
-        position: [f32; 2],
-        shift: bool,
-    ) -> Result<bool, JsValue> {
-        self.ui.refresh(graph, self.viewport).map_err(error)?;
-        if let Some((owner, layout)) = click_caret_layout(&self.ui, &self.fonts, position) {
-            self.ui.set_text_caret_layout(owner, layout);
-        }
-        self.ui.pointer_move(Some(position));
-        self.ui.pointer_press_with_shift(shift).map_err(error)
-    }
-
-    /// Completes the primary pointer press started by [`Self::pointer_down`].
-    ///
-    /// Mirrors the release half of [`Self::click`]: refresh the accepted
-    /// layout, move the pointer to the release position and release it (a
-    /// release over a different target is not a click). Dropdown selection and
-    /// the pending control/action event are then resolved exactly like a
-    /// synchronous click. A release without an outstanding press is a no-op so
-    /// duplicate or stale browser events cannot activate a control.
-    pub(super) fn pointer_up(
-        &mut self,
-        graph: &mut SceneGraph,
-        position: [f32; 2],
-    ) -> Result<bool, JsValue> {
-        self.ui.refresh(graph, self.viewport).map_err(error)?;
-        self.ui.pointer_move(Some(position));
-        if !self.ui.pointer_held() {
-            return Ok(false);
-        }
-        let (mut consumed, mut action) = self.ui.pointer_release();
-        if self
-            .ui
-            .click_dropdown(graph, self.viewport, position)
-            .map_err(error)?
-        {
-            consumed = true;
-        }
-        if action.is_none()
-            && let Some(control) = self.ui.take_control_event()
-            && let Some(value) = control.action
-        {
-            action = Some(UiActionEvent {
-                owner: control.owner,
-                action: value,
-            });
-        }
-        self.action(graph, action)?;
-        Ok(consumed)
-    }
-
-    /// Cancels an outstanding press without activating or changing a control
-    /// value, and drops hover/pointer capture (native focus-loss and
-    /// pointer-leave cancellation path).
-    pub(super) fn pointer_cancel(&mut self) {
-        self.ui.cancel();
     }
 
     pub(super) fn key(
@@ -433,9 +289,10 @@ impl Interface {
 
     pub(super) fn blur(&mut self) {
         self.activation = 0;
-        // Match the native host's focus loss: release pointer/keyboard presses
-        // without activating, clear captures and drop hover.
-        self.ui.cancel();
+        self.ui.cancel_key_press();
+        // The browser host has no pointer-leave hover event; blur is the
+        // natural place to drop a hover left over from the last click.
+        self.ui.pointer_move(None);
     }
 
     pub(super) fn dispatch(
@@ -504,42 +361,12 @@ impl Display {
         interface.ui.advance_transitions(dt as f32);
     }
 
-    /// Uploads one decoded UI/particle image asset the first time its logical
-    /// key is drawn into the shared texture cache. Missing or undecodable
-    /// assets stay absent, so callers select the white fallback instead of
-    /// retrying the decode every frame.
-    fn ensure_image_texture(
-        &mut self,
-        gpu: Gpu<'_>,
-        interface: &Interface,
-        key: &str,
-    ) -> Result<(), JsValue> {
-        if self.image_textures.contains_key(key) {
-            return Ok(());
-        }
-        let Some(asset) = interface.image_assets.get(key) else {
-            return Ok(());
-        };
-        let texture = gpu
-            .renderer
-            .upload_image_mips(
-                gpu.device,
-                gpu.queue,
-                &asset.mip_chain(),
-                ui_image_sampling(),
-            )
-            .map_err(error)?;
-        self.image_textures.insert(key.to_owned(), Rc::new(texture));
-        Ok(())
-    }
-
     pub(super) fn update(
         &mut self,
         gpu: Gpu<'_>,
         interface: &mut Interface,
         graph: &SceneGraph,
         viewport: Vec2,
-        particles: &voxy_gameplay::ParticleSystem,
     ) -> Result<(), JsValue> {
         interface.viewport = viewport.to_array();
         self.advance_button_transitions(interface);
@@ -547,13 +374,6 @@ impl Display {
             .ui
             .refresh(graph, interface.viewport)
             .map_err(error)?;
-        // Particle billboard textures share the UI image asset table and lazily
-        // populate the same GPU texture cache as visible UI images. Upload them
-        // before the no-snapshot early return: particle-only scenes have no HUD
-        // snapshot but still need their atlas textures.
-        for key in particles.particle_texture_keys() {
-            self.ensure_image_texture(gpu, interface, key)?;
-        }
         let Some(snapshot) = interface.ui.snapshot_with_text() else {
             self.last = None;
             self.panels = None;
@@ -594,14 +414,64 @@ impl Display {
             let Some(image) = element.image.as_ref() else {
                 continue;
             };
-            self.ensure_image_texture(gpu, interface, &image.texture)?;
+            if self.image_textures.contains_key(&image.texture) {
+                continue;
+            }
+            if let Some(asset) = interface.image_assets.get(&image.texture) {
+                let texture = gpu
+                    .renderer
+                    .upload_image_mips(
+                        gpu.device,
+                        gpu.queue,
+                        &asset.mip_chain(),
+                        ui_image_sampling(),
+                    )
+                    .map_err(error)?;
+                self.image_textures
+                    .insert(image.texture.clone(), Rc::new(texture));
+            }
         }
         let mut images = Vec::new();
         for (texture, mesh) in ui_image_meshes(&snapshot, viewport).map_err(error)? {
             let geometry = gpu.renderer.upload_mesh(gpu.device, &mesh).map_err(error)?;
             images.push(UiImageDraw { texture, geometry });
         }
-        let labels = upload_ui_text_labels(gpu, graph, interface, &snapshot, cursor, viewport)?;
+        let mut labels = Vec::new();
+        let mut bytes = 32 * 1024 * 1024_usize;
+        let mut display = std::borrow::Cow::Borrowed(&snapshot);
+        if interface.touch_buttons {
+            display.to_mut().apply_input_hints_with_extras(
+                graph,
+                interface.ui.localized_extras(),
+                voxy_gameplay::UiHintSource::TouchButtons,
+            );
+        }
+        for label in prepare_ui_text_at_cursor(&display, |id| interface.fonts.get(id), cursor)
+            .map_err(error)?
+        {
+            let atlas = label.run.atlas();
+            bytes = bytes
+                .checked_sub(atlas.alpha().len() * 4)
+                .ok_or_else(|| error("browser UI texture budget exceeded"))?;
+            let layout = LabelAtlas {
+                dimensions: atlas.dimensions(),
+                alpha: atlas.alpha(),
+                origin: label.origin,
+                color: label.source.color,
+                clip: label.clip,
+                viewport,
+            };
+            let glyphs = label.run.glyphs().iter().map(|glyph| LabelGlyph {
+                origin: glyph.origin,
+                offset: glyph.region.origin,
+                size: glyph.region.size,
+            });
+            if let Some(draw) = upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs)
+                .map_err(error)?
+            {
+                labels.push(draw);
+            }
+        }
         self.last = Some((snapshot, focus, cursor, interface.touch_buttons));
         self.panels = panels;
         self.images = images;
@@ -609,35 +479,11 @@ impl Display {
         Ok(())
     }
 
-    /// Appends this HUD layer in painter order. `particles` are the
-    /// screen-space particle batches (trail ribbons first, then billboards),
-    /// painted after panels and before UI images/text to match the native
-    /// overlay ordering. Each batch's logical key resolves through the shared
-    /// UI image texture cache; `None` (trails, untextured billboards, legacy
-    /// mesh) and missing/undecodable keys use the white fallback texture.
-    pub(super) fn append<'a>(
-        &'a self,
-        white: &'a SceneTexture,
-        particles: &'a [ParticleDraw],
-        draws: &mut Vec<SceneDraw<'a>>,
-    ) {
+    pub(super) fn append<'a>(&'a self, white: &'a SceneTexture, draws: &mut Vec<SceneDraw<'a>>) {
         if let Some(panels) = &self.panels {
             draws.push(SceneDraw {
                 geometry: panels,
                 texture: white,
-                transform: &self.transform,
-                overlay: true,
-            });
-        }
-        for particle in particles {
-            let texture = particle
-                .texture
-                .as_deref()
-                .and_then(|key| self.image_textures.get(key))
-                .map_or(white, Rc::as_ref);
-            draws.push(SceneDraw {
-                geometry: &particle.geometry,
-                texture,
                 transform: &self.transform,
                 overlay: true,
             });
@@ -664,85 +510,6 @@ impl Display {
             });
         }
     }
-}
-
-/// Shapes and uploads every visible label pass: shadow, four outline
-/// neighbours, then the main glyphs, clipped and coloured like the main text.
-fn upload_ui_text_labels(
-    gpu: Gpu<'_>,
-    graph: &SceneGraph,
-    interface: &Interface,
-    snapshot: &SceneUiSnapshot,
-    cursor: Option<(NodeId, usize)>,
-    viewport: Vec2,
-) -> Result<Vec<UiTextDraw>, JsValue> {
-    let mut labels = Vec::new();
-    let mut bytes = 32 * 1024 * 1024_usize;
-    let mut display = std::borrow::Cow::Borrowed(snapshot);
-    if interface.touch_buttons {
-        display.to_mut().apply_input_hints_with_extras(
-            graph,
-            interface.ui.localized_extras(),
-            voxy_gameplay::UiHintSource::TouchButtons,
-        );
-    }
-    for label in
-        prepare_ui_text_at_cursor(&display, |id| interface.fonts.get(id), cursor).map_err(error)?
-    {
-        let element = display
-            .elements
-            .iter()
-            .find(|element| element.owner == label.owner)
-            .ok_or_else(|| error("stale UI text owner"))?;
-        let atlas = label.run.atlas();
-        // A legacy label has exactly one pass, so its upload is unchanged.
-        let passes = element.text_effect_passes();
-        let pass_count = passes.len();
-        for (pass_index, pass) in passes.into_iter().enumerate() {
-            bytes = bytes
-                .checked_sub(atlas.alpha().len() * 4)
-                .ok_or_else(|| error("browser UI texture budget exceeded"))?;
-            let layout = LabelAtlas {
-                dimensions: atlas.dimensions(),
-                alpha: atlas.alpha(),
-                origin: [
-                    label.origin[0] + pass.offset[0],
-                    label.origin[1] + pass.offset[1],
-                ],
-                color: pass.color,
-                clip: label.clip,
-                viewport,
-            };
-            let glyphs = ui_text_pass_glyphs(&label, element, pass_index, pass_count);
-            if let Some(draw) = upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs)
-                .map_err(error)?
-            {
-                labels.push(draw);
-            }
-        }
-    }
-    Ok(labels)
-}
-
-/// Web glyphs for one `text_effect_passes()` pass: the final main pass reads
-/// rich-text per-glyph colours keyed by the shaped `PlacedGlyph.cluster`
-/// (a UTF-8 source byte offset); decoration passes keep their own uniform pass
-/// colour and legacy glyphs carry `None`.
-fn ui_text_pass_glyphs<'a>(
-    label: &'a voxy_gameplay::PreparedUiText,
-    element: &'a voxy_gameplay::UiElementSnapshot,
-    pass_index: usize,
-    pass_count: usize,
-) -> impl Iterator<Item = LabelGlyph> + 'a {
-    let main = pass_index + 1 == pass_count;
-    label.run.glyphs().iter().map(move |glyph| LabelGlyph {
-        origin: glyph.origin,
-        offset: glyph.region.origin,
-        size: glyph.region.size,
-        color: main
-            .then(|| element.main_text_glyph_color(glyph.cluster as usize))
-            .flatten(),
-    })
 }
 
 #[cfg(test)]

@@ -3,16 +3,20 @@
 //! This is a deliberately small first step toward Unity's `VideoPlayer` for UI:
 //! an authored [`VideoPlayerElement`] (`game.video-player.v1`) names a bounded
 //! list of texture keys and a [`SceneVideoRuntime`] advances that list in fixed
-//! time steps, writing the current key into the same owner's [`UiImage`]. The
-//! host's existing UI image cache/draw path decides how those keys are loaded,
-//! sampled and 9-sliced, so playback automatically flows through every host
-//! that polls [`crate::SceneUiSnapshot`] images.
+//! time steps, writing the current key into the same owner's [`UiImage`]. A
+//! non-`no_scaling` [`VideoPlayerElement::aspect_ratio`] also writes the
+//! matching `UiImage.aspect_fit` (and optional `source_size`) on the same
+//! image. The host's existing UI image cache/draw path decides how those keys
+//! are loaded, sampled, aspect-fitted and 9-sliced, so playback automatically
+//! flows through every host that polls [`crate::SceneUiSnapshot`] images.
 //!
 //! Limits and non-goals:
 //! - No container parsing and no codec decoding. Every frame is an independent
 //!   texture asset key resolved by the host's UI image pipeline.
-//! - No audio track, subtitles, URL/stream sources, blending,
-//!   aspect-fit/letterboxing, render textures or Unity object API.
+//! - No audio track, subtitles, URL/stream sources, blending, render textures
+//!   or Unity object API. Video aspect modes are implemented by writing the
+//!   matching `UiImage.aspect_fit` (and optional `source_size`) into the
+//!   same-owner image; see [`VideoPlayerElement::aspect_ratio`].
 //! - Events are a bounded, runtime-only log (no callbacks). [`VideoPlayerEvent`]
 //!   records `Played`, `Paused`, `Stopped`, `Seeked`, the step-driven frame
 //!   change `FrameReady`, `Looped` and `Completed`. Events are edge-triggered:
@@ -53,6 +57,15 @@
 //!   `playback_speed` are read live; changing `frames`, `frames_per_second`,
 //!   `playback_speed` or `start_frame` resyncs the clock in place (see
 //!   [`SceneVideoRuntime::step`]).
+//! - `aspect_ratio` and `source_size` are synchronised into the same-owner
+//!   `UiImage` by every `sync`/`step` (and by `restore`). `no_scaling` never
+//!   writes aspect metadata: the authored `UiImage` fields stay exactly as
+//!   authored (the legacy behaviour). A fit mode writes the matching
+//!   `UiImage.aspect_fit` and the player's `source_size` (falling back to the
+//!   authored `UiImage.source_size`); returning to `no_scaling` restores the
+//!   aspect fields captured when the player was first discovered. The
+//!   checkpoint format is unchanged: aspect metadata is derived from the
+//!   descriptor and re-applied on restore.
 //!
 //! Checkpoint embedding: add
 //! `#[serde(default, skip_serializing_if = "Option::is_none")] video: Option<SceneVideoRuntimeCheckpoint>`
@@ -60,7 +73,7 @@
 //! `{}` also parses as an empty [`SceneVideoRuntimeCheckpoint`].
 //! The event log is runtime-only and never serialized: `checkpoint` ignores it,
 //! and a successful `restore` clears it while replacing the clock state.
-use crate::{GameplayError, UiElement, UiImage};
+use crate::{GameplayError, UiElement, UiImage, UiImageAspectFit};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
@@ -87,6 +100,13 @@ pub const MAX_VIDEO_FPS: f32 = 120.0;
 pub const MIN_VIDEO_PLAYBACK_SPEED: f32 = 0.05;
 /// Highest accepted authored playback speed multiplier.
 pub const MAX_VIDEO_PLAYBACK_SPEED: f32 = 16.0;
+/// Smallest accepted [`VideoPlayerElement::source_size`] axis. Matches the
+/// `UiImage.source_size` lower bound, so every accepted video source size is
+/// also a valid descriptor field after the runtime writes it through.
+pub const MIN_VIDEO_SOURCE_DIMENSION: f32 = 1.0;
+/// Largest accepted [`VideoPlayerElement::source_size`] axis. Matches
+/// `UiImage.source_size`.
+pub const MAX_VIDEO_SOURCE_DIMENSION: f32 = crate::MAX_UI_IMAGE_SOURCE_DIMENSION;
 /// Current checkpoint wire version.
 pub const VIDEO_CHECKPOINT_VERSION: u32 = 1;
 
@@ -106,11 +126,65 @@ const fn default_video_playback_speed_bits() -> u32 {
     1.0_f32.to_bits()
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if predicate requires a reference argument"
+)]
+fn video_aspect_ratio_is_default(value: &VideoAspectRatio) -> bool {
+    *value == VideoAspectRatio::NoScaling
+}
+
+/// Unity `VideoPlayer.aspectRatio`-like fit selection for an image-sequence
+/// player.
+///
+/// `NoScaling` is the default and keeps the legacy runtime behaviour: only
+/// `UiImage.texture` is written and every other authored image field
+/// (`aspect_fit`, `aspect_ratio`, `source_size`) stays untouched. Any other
+/// variant is written into the same-owner `UiImage.aspect_fit` on the next
+/// runtime sync so the shared UI image geometry letterboxes or crops the
+/// frame without host-specific code.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoAspectRatio {
+    /// Do not touch the authored `UiImage` aspect fields (legacy default).
+    #[default]
+    NoScaling,
+    /// Letterbox inside the target rectangle (`UiImageAspectFit::FitInside`).
+    FitInside,
+    /// Cover and crop to the target rectangle (`UiImageAspectFit::FitOutside`).
+    FitOutside,
+    /// Match the target width and center vertically.
+    FitHorizontally,
+    /// Match the target height and center horizontally.
+    FitVertically,
+    /// Stretch the frame to the target rectangle.
+    Stretch,
+}
+
+impl VideoAspectRatio {
+    /// The [`UiImageAspectFit`] this mode writes into the same-owner `UiImage`;
+    /// `None` for [`VideoAspectRatio::NoScaling`], which leaves the authored
+    /// image aspect fields untouched.
+    #[must_use]
+    pub fn ui_image_aspect_fit(self) -> Option<UiImageAspectFit> {
+        match self {
+            Self::NoScaling => None,
+            Self::FitInside => Some(UiImageAspectFit::FitInside),
+            Self::FitOutside => Some(UiImageAspectFit::FitOutside),
+            Self::FitHorizontally => Some(UiImageAspectFit::FitHorizontally),
+            Self::FitVertically => Some(UiImageAspectFit::FitVertically),
+            Self::Stretch => Some(UiImageAspectFit::Stretch),
+        }
+    }
+}
+
 /// Authored image-sequence player attached to the same owner as a `UiElement`
 /// and a `UiImage`. It only names texture keys and timing settings; runtime
 /// progress lives in [`SceneVideoRuntime`]. Playback never mutates the
 /// descriptor; [`SceneVideoRuntime::set_playback_speed`] explicitly updates
-/// `playback_speed` in place.
+/// `playback_speed` in place. A non-`NoScaling` `aspect_ratio` is applied by
+/// writing into the same-owner `UiImage` during runtime sync, following the
+/// existing texture-write pattern; see [`VideoPlayerElement::aspect_ratio`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VideoPlayerElement {
@@ -123,6 +197,22 @@ pub struct VideoPlayerElement {
     /// frame and fractional phase.
     #[serde(default = "default_video_playback_speed")]
     pub playback_speed: f32,
+    /// Aspect-fit mode applied to the same-owner `UiImage` on every runtime
+    /// sync. `no_scaling` (default) never writes aspect metadata and keeps the
+    /// authored `UiImage` fields exactly (legacy behaviour). Other modes write
+    /// the matching [`UiImageAspectFit`] and, when present, `source_size` into
+    /// `UiImage` so every host letterboxes or crops through the shared
+    /// `ui_image_patches` geometry. Switching back to `no_scaling` restores the
+    /// `UiImage` aspect fields captured when the player was first discovered.
+    #[serde(default, skip_serializing_if = "video_aspect_ratio_is_default")]
+    pub aspect_ratio: VideoAspectRatio,
+    /// Optional source pixel dimensions used as the aspect source for the
+    /// aspect-fit modes. Each axis must be finite and within `1..=16384` (the
+    /// same bounds as `UiImage.source_size`). When absent the runtime keeps
+    /// the authored `UiImage.source_size` in place, and the fit geometry falls
+    /// back to `UiImage.aspect_ratio` or the UV-span aspect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_size: Option<[f32; 2]>,
     /// Wrap to frame 0 after the last frame. Defaults to `true`.
     #[serde(rename = "loop", default = "default_video_loop")]
     pub looping: bool,
@@ -159,6 +249,12 @@ impl VideoPlayerElement {
             && (MIN_VIDEO_FPS..=MAX_VIDEO_FPS).contains(&self.frames_per_second)
             && self.playback_speed.is_finite()
             && (MIN_VIDEO_PLAYBACK_SPEED..=MAX_VIDEO_PLAYBACK_SPEED).contains(&self.playback_speed)
+            && self.source_size.is_none_or(|[width, height]| {
+                width.is_finite()
+                    && height.is_finite()
+                    && (MIN_VIDEO_SOURCE_DIMENSION..=MAX_VIDEO_SOURCE_DIMENSION).contains(&width)
+                    && (MIN_VIDEO_SOURCE_DIMENSION..=MAX_VIDEO_SOURCE_DIMENSION).contains(&height)
+            })
             && self.start_frame < self.frames.len()
             && self.name.as_deref().is_none_or(valid_video_name)
     }
@@ -281,6 +377,30 @@ struct VideoEntry {
     fps: f32,
     start_frame: usize,
     playback_speed: f32,
+    aspect: VideoAspectState,
+}
+
+/// `UiImage` aspect metadata captured when a player is first discovered, plus
+/// the last fit mode the runtime wrote. This lets a `no_scaling` edit restore
+/// the authored fields without ever touching them on a player that was
+/// `no_scaling` from the start (legacy bit-identical behaviour).
+#[derive(Clone, Copy, Debug)]
+struct VideoAspectState {
+    authored_fit: Option<UiImageAspectFit>,
+    authored_ratio: Option<f32>,
+    authored_source_size: Option<[f32; 2]>,
+    applied_fit: Option<UiImageAspectFit>,
+}
+
+impl VideoAspectState {
+    fn capture(image: &UiImage) -> Self {
+        Self {
+            authored_fit: image.aspect_fit,
+            authored_ratio: image.aspect_ratio,
+            authored_source_size: image.source_size,
+            applied_fit: None,
+        }
+    }
 }
 
 fn video_state(owner: NodeId, entry: &VideoEntry) -> VideoPlayerState {
@@ -444,10 +564,63 @@ fn write_video_frame(
     Ok(())
 }
 
+/// Writes the descriptor's aspect-fit mode into the same-owner `UiImage`.
+///
+/// A fit mode sets `UiImage.aspect_fit` and `UiImage.source_size` (the
+/// player's `source_size`, falling back to the authored value) so the shared
+/// `ui_image_patches` geometry letterboxes or crops the frame. `no_scaling`
+/// leaves a never-fitted image untouched; when the descriptor returns to
+/// `no_scaling` after a fit mode, the authored aspect fields captured at
+/// discovery are restored.
+fn apply_video_aspect(
+    scene: &mut SceneGraph,
+    owner: NodeId,
+    mut state: VideoAspectState,
+    mode: VideoAspectRatio,
+    source_size: Option<[f32; 2]>,
+) -> Result<VideoAspectState, GameplayError> {
+    let fit = mode.ui_image_aspect_fit();
+    // `no_scaling` on a never-fitted image writes nothing at all: no aspect
+    // mutation and no `component_mut` revision bump (legacy bit-identical).
+    if fit.is_none() && state.applied_fit.is_none() {
+        return Ok(state);
+    }
+    let image = scene
+        .component::<UiImage>(owner)?
+        .ok_or("game.video-player.v1 requires a same-owner UiImage")?;
+    let desired_fit = fit.or(state.authored_fit);
+    let desired_source_size = if fit.is_some() {
+        source_size.or(state.authored_source_size)
+    } else {
+        state.authored_source_size
+    };
+    let desired_ratio = if fit.is_some() {
+        image.aspect_ratio
+    } else {
+        state.authored_ratio
+    };
+    if image.aspect_fit != desired_fit
+        || image.source_size != desired_source_size
+        || image.aspect_ratio != desired_ratio
+    {
+        let image = scene
+            .component_mut::<UiImage>(owner)?
+            .ok_or("game.video-player.v1 requires a same-owner UiImage")?;
+        image.aspect_fit = desired_fit;
+        image.source_size = desired_source_size;
+        image.aspect_ratio = desired_ratio;
+    }
+    state.applied_fit = fit;
+    Ok(state)
+}
+
 /// Bounded per-scene video player runtime. It stores exactly one small clock
 /// entry per authored player and never copies frame lists. All writes go
-/// through `SceneGraph::component_mut::<UiImage>` and only replace the
-/// `texture` key, preserving UVs, borders, tint and every other authored field.
+/// through `SceneGraph::component_mut::<UiImage>`: they replace the `texture`
+/// key and, when the descriptor selects a non-`no_scaling` aspect mode, write
+/// the matching `UiImage.aspect_fit`/`source_size`. UVs, borders, tint and
+/// every other authored field are preserved; a `no_scaling` player never
+/// writes aspect metadata.
 /// A bounded [`VideoPlayerEvent`] log (at most [`MAX_VIDEO_EVENTS`] entries) is
 /// kept in memory only and is not checkpointed.
 #[derive(Debug)]
@@ -476,8 +649,8 @@ impl SceneVideoRuntime {
     }
 
     /// Creates a runtime and performs the initial discovery/texture write
-    /// without advancing any clock. Discovery records no events, so the event
-    /// log starts empty.
+    /// (including any non-`no_scaling` aspect-fit metadata) without advancing
+    /// any clock. Discovery records no events, so the event log starts empty.
     /// # Errors
     /// Rejects malformed descriptors, missing UI components, invalid owners or
     /// a capacity overflow.
@@ -615,9 +788,10 @@ impl SceneVideoRuntime {
     }
 
     /// Discovers new `VideoPlayerElement`s, drops entries whose descriptor was
-    /// removed with its owner, reconciles edited settings and writes the
-    /// current frame key into each `UiImage`. Does not advance any clock and
-    /// records no events; pending events of dropped owners are discarded.
+    /// removed with its owner, reconciles edited settings, writes the current
+    /// frame key into each `UiImage` and synchronises the descriptor's
+    /// aspect-fit metadata. Does not advance any clock and records no events;
+    /// pending events of dropped owners are discarded.
     /// # Errors
     /// Rejects malformed descriptors, missing same-owner `UiElement`/`UiImage`,
     /// invalid owners or a capacity overflow.
@@ -629,7 +803,9 @@ impl SceneVideoRuntime {
     ///
     /// A playing, active and enabled owner accumulates `dt * playback_speed`.
     /// `dt` must be finite and non-negative; zero is a valid no-op step. Every
-    /// tracked player's current frame key is written into its `UiImage.texture`.
+    /// tracked player's current frame key is written into its `UiImage.texture`
+    /// and the descriptor's aspect-fit metadata is synchronised into the same
+    /// image.
     ///
     /// Settings edits are reconciled on the same call: a `start_frame` change
     /// restarts at the new start, a rate or `playback_speed` change preserves
@@ -658,6 +834,10 @@ impl SceneVideoRuntime {
         self.advance(scene, Some(dt))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "discovery, clock reconciliation, aspect sync and event ordering stay in one pass"
+    )]
     fn advance(&mut self, scene: &mut SceneGraph, dt: Option<f32>) -> Result<(), GameplayError> {
         validate_video_player_descriptors(scene)?;
         let present: BTreeSet<NodeId> = scene
@@ -674,7 +854,16 @@ impl SceneVideoRuntime {
             return Err("scene video player capacity".into());
         }
         for owner in present {
-            let (frames_len, fps, start_frame, looping, autoplay, playback_speed) = {
+            let (
+                frames_len,
+                fps,
+                start_frame,
+                looping,
+                autoplay,
+                playback_speed,
+                aspect_ratio,
+                source_size,
+            ) = {
                 let descriptor = scene
                     .component::<VideoPlayerElement>(owner)?
                     .ok_or("missing game.video-player.v1 descriptor")?;
@@ -685,7 +874,18 @@ impl SceneVideoRuntime {
                     descriptor.looping,
                     descriptor.autoplay,
                     descriptor.playback_speed,
+                    descriptor.aspect_ratio,
+                    descriptor.source_size,
                 )
+            };
+            let aspect = match self.entries.get(&owner) {
+                Some(entry) => entry.aspect,
+                None => {
+                    let image = scene
+                        .component::<UiImage>(owner)?
+                        .ok_or("game.video-player.v1 requires a same-owner UiImage")?;
+                    VideoAspectState::capture(image)
+                }
             };
             // Frame shown before this call; a newly discovered player's initial
             // frame is `start_frame` (discovery itself records no event).
@@ -706,6 +906,7 @@ impl SceneVideoRuntime {
                     fps,
                     start_frame,
                     playback_speed,
+                    aspect,
                 });
                 reconcile_video_entry(entry, frames_len, fps, start_frame, playback_speed);
                 let outcome = if let Some(dt) = dt
@@ -724,6 +925,10 @@ impl SceneVideoRuntime {
                 let time = entry.frame as f64 / f64::from(entry.fps) + entry.elapsed;
                 (entry.frame, time, outcome)
             };
+            let aspect = apply_video_aspect(scene, owner, aspect, aspect_ratio, source_size)?;
+            if let Some(entry) = self.entries.get_mut(&owner) {
+                entry.aspect = aspect;
+            }
             write_video_frame(scene, owner, frame)?;
             if dt.is_some() && frame != previous_frame {
                 push_video_event(
@@ -1030,9 +1235,10 @@ impl SceneVideoRuntime {
     /// Replaces the runtime state from a checkpoint and resolves durable
     /// owners through `resolve`. Settings saved in the checkpoint are reconciled
     /// against the current descriptors (rate phase, clamped frame, changed
-    /// start), and the restored frame key is written to each `UiImage`. On
-    /// success the runtime-only event log is cleared: restoring replaces the
-    /// clock state and does not replay or persist events.
+    /// start), and the restored frame key plus the descriptor's aspect-fit
+    /// metadata are written to each `UiImage`. On success the runtime-only
+    /// event log is cleared: restoring replaces the clock state and does not
+    /// replay or persist events.
     /// # Errors
     /// Rejects corrupt/out-of-range checkpoints, duplicate or foreign owners,
     /// missing descriptors/UI components, unidentified runtime capacity overflow
@@ -1054,7 +1260,7 @@ impl SceneVideoRuntime {
             if entries.contains_key(&owner) {
                 return Err("duplicate video checkpoint owner".into());
             }
-            let (frames_len, fps, start_frame, playback_speed) = {
+            let (frames_len, fps, start_frame, playback_speed, aspect_ratio, source_size) = {
                 let descriptor = scene
                     .component::<VideoPlayerElement>(owner)?
                     .ok_or("foreign video checkpoint owner")?;
@@ -1063,8 +1269,17 @@ impl SceneVideoRuntime {
                     descriptor.frames_per_second,
                     descriptor.start_frame,
                     descriptor.playback_speed,
+                    descriptor.aspect_ratio,
+                    descriptor.source_size,
                 )
             };
+            let aspect = {
+                let image = scene
+                    .component::<UiImage>(owner)?
+                    .ok_or("game.video-player.v1 requires a same-owner UiImage")?;
+                VideoAspectState::capture(image)
+            };
+            let aspect = apply_video_aspect(scene, owner, aspect, aspect_ratio, source_size)?;
             let mut entry = VideoEntry {
                 frame: saved_entry.frame,
                 elapsed: f64::from_bits(saved_entry.elapsed_bits),
@@ -1073,6 +1288,7 @@ impl SceneVideoRuntime {
                 fps: f32::from_bits(saved_entry.fps_bits),
                 start_frame: saved_entry.start_frame,
                 playback_speed: f32::from_bits(saved_entry.playback_speed_bits),
+                aspect,
             };
             reconcile_video_entry(&mut entry, frames_len, fps, start_frame, playback_speed);
             if entry.frame >= frames_len || entry.elapsed >= 1.0 / f64::from(fps) {
@@ -1242,6 +1458,8 @@ mod tests {
             looping: true,
             autoplay: true,
             start_frame: 0,
+            aspect_ratio: VideoAspectRatio::NoScaling,
+            source_size: None,
             name: None,
         }
     }
@@ -1294,6 +1512,8 @@ mod tests {
         assert_eq!(minimal.start_frame, 0);
         assert_eq!(minimal.name, None);
         assert_eq!(minimal.playback_speed, 1.0);
+        assert_eq!(minimal.aspect_ratio, VideoAspectRatio::NoScaling);
+        assert_eq!(minimal.source_size, None);
 
         let encoded = serde_json::to_value(&minimal).unwrap();
         assert_eq!(encoded["loop"], true);
@@ -1301,6 +1521,8 @@ mod tests {
         assert_eq!(encoded["start_frame"], 0);
         assert_eq!(encoded["playback_speed"], 1.0);
         assert!(encoded.get("name").is_none());
+        assert!(encoded.get("aspect_ratio").is_none());
+        assert!(encoded.get("source_size").is_none());
 
         let full = VideoPlayerElement {
             frames: vec!["ui/f0".into(), "ui/f1".into()],
@@ -1309,11 +1531,15 @@ mod tests {
             looping: false,
             autoplay: true,
             start_frame: 1,
+            aspect_ratio: VideoAspectRatio::FitOutside,
+            source_size: Some([640.0, 360.0]),
             name: Some("intro".into()),
         };
         let text = serde_json::to_string(&full).unwrap();
         assert!(text.contains("\"loop\":false"));
         assert!(text.contains("\"playback_speed\":2.5"));
+        assert!(text.contains("\"aspect_ratio\":\"fit_outside\""));
+        assert!(text.contains("\"source_size\":[640.0,360.0]"));
         assert_eq!(
             serde_json::from_str::<VideoPlayerElement>(&text).unwrap(),
             full
@@ -1355,6 +1581,14 @@ mod tests {
             |p| p.playback_speed = f32::NAN,
             |p| p.playback_speed = f32::INFINITY,
             |p| p.playback_speed = -1.0,
+            |p| p.source_size = Some([0.0, 10.0]),
+            |p| p.source_size = Some([0.5, 10.0]),
+            |p| p.source_size = Some([10.0, 0.0]),
+            |p| p.source_size = Some([-1.0, 10.0]),
+            |p| p.source_size = Some([MAX_VIDEO_SOURCE_DIMENSION + 1.0, 10.0]),
+            |p| p.source_size = Some([10.0, MAX_VIDEO_SOURCE_DIMENSION + 1.0]),
+            |p| p.source_size = Some([f32::NAN, 10.0]),
+            |p| p.source_size = Some([10.0, f32::INFINITY]),
             |p| p.start_frame = 2,
             |p| p.name = Some(String::new()),
             |p| p.name = Some("bad\nname".into()),
@@ -1374,6 +1608,10 @@ mod tests {
         edges.playback_speed = MIN_VIDEO_PLAYBACK_SPEED;
         assert!(edges.valid());
         edges.playback_speed = MAX_VIDEO_PLAYBACK_SPEED;
+        assert!(edges.valid());
+        edges.source_size = Some([MIN_VIDEO_SOURCE_DIMENSION, MAX_VIDEO_SOURCE_DIMENSION]);
+        assert!(edges.valid());
+        edges.source_size = Some([MAX_VIDEO_SOURCE_DIMENSION, MIN_VIDEO_SOURCE_DIMENSION]);
         assert!(edges.valid());
         edges.frames = vec!["ui/f".into(); MAX_VIDEO_FRAMES];
         edges.frames[0] = "x".repeat(MAX_VIDEO_FRAME_KEY_BYTES);
@@ -3112,5 +3350,358 @@ mod tests {
         assert_eq!(restored.frame(restored_owner), Some(1));
         assert_eq!(restored.state(restored_owner).unwrap().frame, 1);
         assert_eq!(texture(&restored_scene, restored_owner), "f1");
+    }
+
+    fn aspect_player(
+        frames: &[&str],
+        fps: f32,
+        mode: VideoAspectRatio,
+        source_size: Option<[f32; 2]>,
+    ) -> VideoPlayerElement {
+        let mut descriptor = player(frames, fps);
+        descriptor.aspect_ratio = mode;
+        descriptor.source_size = source_size;
+        descriptor
+    }
+
+    fn image_at(scene: &SceneGraph, owner: NodeId) -> UiImage {
+        scene.component::<UiImage>(owner).unwrap().unwrap().clone()
+    }
+
+    #[test]
+    fn video_aspect_ratio_modes_serde_and_ui_image_mapping() {
+        assert_eq!(VideoAspectRatio::default(), VideoAspectRatio::NoScaling);
+        for (text, mode, mapped) in [
+            ("no_scaling", VideoAspectRatio::NoScaling, None),
+            (
+                "fit_inside",
+                VideoAspectRatio::FitInside,
+                Some(UiImageAspectFit::FitInside),
+            ),
+            (
+                "fit_outside",
+                VideoAspectRatio::FitOutside,
+                Some(UiImageAspectFit::FitOutside),
+            ),
+            (
+                "fit_horizontally",
+                VideoAspectRatio::FitHorizontally,
+                Some(UiImageAspectFit::FitHorizontally),
+            ),
+            (
+                "fit_vertically",
+                VideoAspectRatio::FitVertically,
+                Some(UiImageAspectFit::FitVertically),
+            ),
+            (
+                "stretch",
+                VideoAspectRatio::Stretch,
+                Some(UiImageAspectFit::Stretch),
+            ),
+        ] {
+            let parsed: VideoAspectRatio = serde_json::from_value(serde_json::json!(text)).unwrap();
+            assert_eq!(parsed, mode);
+            assert_eq!(serde_json::to_value(mode).unwrap(), serde_json::json!(text));
+            assert_eq!(mode.ui_image_aspect_fit(), mapped);
+        }
+        assert!(serde_json::from_value::<VideoAspectRatio>(serde_json::json!("cover")).is_err());
+    }
+
+    #[test]
+    fn video_aspect_fit_writes_matching_ui_image_metadata_for_each_mode() {
+        for (mode, mapped) in [
+            (VideoAspectRatio::FitInside, UiImageAspectFit::FitInside),
+            (VideoAspectRatio::FitOutside, UiImageAspectFit::FitOutside),
+            (
+                VideoAspectRatio::FitHorizontally,
+                UiImageAspectFit::FitHorizontally,
+            ),
+            (
+                VideoAspectRatio::FitVertically,
+                UiImageAspectFit::FitVertically,
+            ),
+            (VideoAspectRatio::Stretch, UiImageAspectFit::Stretch),
+        ] {
+            let mut scene = SceneGraph::new(4);
+            let owner = spawn_ui(&mut scene);
+            let before = image_at(&scene, owner);
+            scene
+                .insert_component(
+                    owner,
+                    aspect_player(&["f0", "f1"], 10.0, mode, Some([1600.0, 900.0])),
+                )
+                .unwrap();
+            let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+            let mut expected = before.clone();
+            expected.texture = "f0".into();
+            expected.aspect_fit = Some(mapped);
+            expected.source_size = Some([1600.0, 900.0]);
+            assert_eq!(image_at(&scene, owner), expected, "{mode:?}");
+            assert!(image_at(&scene, owner).valid());
+            // A repeat sync with unchanged values is a no-op for the scene.
+            let token = scene.change_token();
+            runtime.sync(&mut scene).unwrap();
+            assert_eq!(scene.change_token(), token, "{mode:?}");
+
+            // Frame changes keep the written aspect metadata in place.
+            runtime.step(&mut scene, 0.15).unwrap();
+            expected.texture = "f1".into();
+            assert_eq!(image_at(&scene, owner), expected, "{mode:?}");
+            assert!(image_at(&scene, owner).valid());
+        }
+
+        // An absent video source_size keeps the authored UiImage.source_size.
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut authored = image_at(&scene, owner);
+        authored.source_size = Some([4.0, 3.0]);
+        scene.insert_component(owner, authored).unwrap();
+        scene
+            .insert_component(
+                owner,
+                aspect_player(&["f0"], 10.0, VideoAspectRatio::FitInside, None),
+            )
+            .unwrap();
+        let _runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        let image = image_at(&scene, owner);
+        assert_eq!(image.aspect_fit, Some(UiImageAspectFit::FitInside));
+        assert_eq!(image.source_size, Some([4.0, 3.0]));
+    }
+
+    #[test]
+    fn no_scaling_preserves_authored_ui_image_aspect_fields_exactly() {
+        for (fit, ratio, source) in [
+            (None, None, None),
+            (
+                Some(UiImageAspectFit::FitVertically),
+                Some(1.25),
+                Some([4.0, 3.0]),
+            ),
+        ] {
+            let mut scene = SceneGraph::new(4);
+            let owner = spawn_ui(&mut scene);
+            let mut authored = image_at(&scene, owner);
+            authored.aspect_fit = fit;
+            authored.aspect_ratio = ratio;
+            authored.source_size = source;
+            scene.insert_component(owner, authored.clone()).unwrap();
+            // A NoScaling player's own source_size must be ignored too.
+            scene
+                .insert_component(
+                    owner,
+                    aspect_player(
+                        &["f0", "f1"],
+                        10.0,
+                        VideoAspectRatio::NoScaling,
+                        Some([1920.0, 1080.0]),
+                    ),
+                )
+                .unwrap();
+            let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+            let mut expected = authored.clone();
+            expected.texture = "f0".into();
+            assert_eq!(image_at(&scene, owner), expected);
+            // A no-op legacy step must not mutate the scene at all.
+            let token = scene.change_token();
+            runtime.step(&mut scene, 0.0).unwrap();
+            assert_eq!(scene.change_token(), token);
+
+            runtime.step(&mut scene, 0.15).unwrap();
+            expected.texture = "f1".into();
+            assert_eq!(image_at(&scene, owner), expected);
+        }
+    }
+
+    #[test]
+    fn video_aspect_descriptor_edits_resync_and_no_scaling_restores_authored_fields() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut authored = image_at(&scene, owner);
+        authored.aspect_fit = Some(UiImageAspectFit::FitVertically);
+        authored.aspect_ratio = Some(1.25);
+        authored.source_size = Some([4.0, 3.0]);
+        scene.insert_component(owner, authored.clone()).unwrap();
+        let mut descriptor = aspect_player(
+            &["f0", "f1"],
+            10.0,
+            VideoAspectRatio::FitInside,
+            Some([16.0, 9.0]),
+        );
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        let image = image_at(&scene, owner);
+        assert_eq!(image.aspect_fit, Some(UiImageAspectFit::FitInside));
+        assert_eq!(image.source_size, Some([16.0, 9.0]));
+        // The authored direct ratio is retained while source_size drives geometry.
+        assert_eq!(image.aspect_ratio, Some(1.25));
+        assert!(image.valid());
+
+        descriptor.aspect_ratio = VideoAspectRatio::FitOutside;
+        descriptor.source_size = Some([8.0, 3.0]);
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        runtime.sync(&mut scene).unwrap();
+        let image = image_at(&scene, owner);
+        assert_eq!(image.aspect_fit, Some(UiImageAspectFit::FitOutside));
+        assert_eq!(image.source_size, Some([8.0, 3.0]));
+        assert!(image.valid());
+
+        // Removing the video source_size falls back to the authored image source.
+        descriptor.source_size = None;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        runtime.sync(&mut scene).unwrap();
+        let image = image_at(&scene, owner);
+        assert_eq!(image.aspect_fit, Some(UiImageAspectFit::FitOutside));
+        assert_eq!(image.source_size, Some([4.0, 3.0]));
+
+        // Returning to no_scaling restores every authored aspect field exactly.
+        descriptor.aspect_ratio = VideoAspectRatio::NoScaling;
+        scene.insert_component(owner, descriptor).unwrap();
+        runtime.sync(&mut scene).unwrap();
+        authored.texture = "f0".into();
+        assert_eq!(image_at(&scene, owner), authored);
+
+        // Staying on no_scaling never rewrites the restored fields again.
+        runtime.sync(&mut scene).unwrap();
+        assert_eq!(image_at(&scene, owner), authored);
+    }
+
+    #[test]
+    fn checkpoint_restore_reapplies_aspect_fit_and_legacy_stays_untouched() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        scene
+            .insert_component(
+                owner,
+                aspect_player(
+                    &["f0", "f1", "f2"],
+                    4.0,
+                    VideoAspectRatio::FitInside,
+                    Some([1920.0, 1080.0]),
+                ),
+            )
+            .unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.375).unwrap();
+        assert_eq!(runtime.frame(owner), Some(1));
+        assert_eq!(
+            image_at(&scene, owner).aspect_fit,
+            Some(UiImageAspectFit::FitInside)
+        );
+        let saved = runtime
+            .checkpoint(|_| Some(ObjectId("owner".into())), 4096)
+            .unwrap();
+        let json = saved.to_json(4096).unwrap();
+        // Aspect metadata is derived from the descriptor, not checkpoint state.
+        assert!(!json.contains("aspect"));
+        assert!(!json.contains("source_size"));
+
+        let mut fresh = SceneGraph::new(4);
+        let restored_owner = spawn_ui(&mut fresh);
+        fresh
+            .insert_component(
+                restored_owner,
+                aspect_player(
+                    &["f0", "f1", "f2"],
+                    4.0,
+                    VideoAspectRatio::FitInside,
+                    Some([1920.0, 1080.0]),
+                ),
+            )
+            .unwrap();
+        let mut restored = SceneVideoRuntime::new(4);
+        restored
+            .restore(&mut fresh, &saved, |_| Some(restored_owner))
+            .unwrap();
+        let image = image_at(&fresh, restored_owner);
+        assert_eq!(image.texture, "f1");
+        assert_eq!(image.aspect_fit, Some(UiImageAspectFit::FitInside));
+        assert_eq!(image.source_size, Some([1920.0, 1080.0]));
+        assert!(image.valid());
+        runtime.step(&mut scene, 0.25).unwrap();
+        restored.step(&mut fresh, 0.25).unwrap();
+        assert_eq!(
+            image_at(&scene, owner).texture,
+            image_at(&fresh, restored_owner).texture
+        );
+        assert_eq!(
+            image_at(&fresh, restored_owner).aspect_fit,
+            Some(UiImageAspectFit::FitInside)
+        );
+
+        // NoScaling: checkpoint/restore leaves authored image aspects intact.
+        let mut legacy_scene = SceneGraph::new(4);
+        let legacy_owner = spawn_ui(&mut legacy_scene);
+        let mut authored = image_at(&legacy_scene, legacy_owner);
+        authored.aspect_fit = Some(UiImageAspectFit::FitVertically);
+        authored.aspect_ratio = Some(1.5);
+        authored.source_size = Some([4.0, 3.0]);
+        legacy_scene
+            .insert_component(legacy_owner, authored.clone())
+            .unwrap();
+        legacy_scene
+            .insert_component(legacy_owner, player(&["f0", "f1"], 4.0))
+            .unwrap();
+        let mut legacy = SceneVideoRuntime::build(&mut legacy_scene, 4).unwrap();
+        legacy.step(&mut legacy_scene, 0.3).unwrap();
+        let saved = legacy
+            .checkpoint(|_| Some(ObjectId("legacy".into())), 4096)
+            .unwrap();
+        let mut fresh = SceneGraph::new(4);
+        let fresh_owner = spawn_ui(&mut fresh);
+        fresh
+            .insert_component(fresh_owner, authored.clone())
+            .unwrap();
+        fresh
+            .insert_component(fresh_owner, player(&["f0", "f1"], 4.0))
+            .unwrap();
+        let mut restored = SceneVideoRuntime::new(4);
+        restored
+            .restore(&mut fresh, &saved, |_| Some(fresh_owner))
+            .unwrap();
+        let mut expected = authored;
+        expected.texture = "f1".into();
+        assert_eq!(image_at(&fresh, fresh_owner), expected);
+    }
+
+    #[test]
+    fn video_aspect_fit_is_visible_through_extracted_ui_snapshot_geometry() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut authored = image_at(&scene, owner);
+        authored.borders = [0.0; 4];
+        authored.mode = crate::UiImageMode::Simple;
+        scene.insert_component(owner, authored).unwrap();
+        scene
+            .insert_component(
+                owner,
+                aspect_player(
+                    &["f0", "f1"],
+                    10.0,
+                    VideoAspectRatio::FitInside,
+                    Some([1600.0, 900.0]),
+                ),
+            )
+            .unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        let mut ui = crate::SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.0, 100.0]).unwrap();
+        let snapshot = ui.snapshot().unwrap();
+        let element = &snapshot.elements[0];
+        let image = element.image.as_ref().unwrap();
+        assert_eq!(image.aspect_fit, Some(UiImageAspectFit::FitInside));
+        assert_eq!(image.source_size, Some([1600.0, 900.0]));
+        let patches = image.patches(element.rect, element.clip.unwrap());
+        assert_eq!(patches.len(), 1);
+        close(f64::from(patches[0].rect[0]), 0.0);
+        close(f64::from(patches[0].rect[1]), (100.0 - 56.25) * 0.5);
+        close(f64::from(patches[0].rect[2]), 100.0);
+        close(f64::from(patches[0].rect[3]), 56.25);
+
+        runtime.step(&mut scene, 0.15).unwrap();
+        ui.refresh(&scene, [100.0, 100.0]).unwrap();
+        let snapshot = ui.snapshot().unwrap();
+        let image = snapshot.elements[0].image.as_ref().unwrap();
+        assert_eq!(image.texture, "f1");
+        assert_eq!(image.aspect_fit, Some(UiImageAspectFit::FitInside));
     }
 }

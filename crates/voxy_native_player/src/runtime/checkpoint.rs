@@ -754,6 +754,8 @@ mod tests {
                 looping: true,
                 autoplay: true,
                 start_frame: 0,
+                aspect_ratio: voxy_gameplay::VideoAspectRatio::NoScaling,
+                source_size: None,
                 name: None,
             },
         )?;

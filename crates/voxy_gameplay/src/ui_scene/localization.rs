@@ -552,6 +552,56 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_formats_date_and_currency_with_pseudo_and_locale_defaults() {
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        let table_owner = add_table(&mut scene);
+        scene
+            .component_mut::<LocalizationTable>(table_owner)
+            .unwrap()
+            .unwrap()
+            .entries
+            .push(entry(
+                "invoice",
+                &[
+                    ("en", "Due {when:date}: {amount:currency}"),
+                    ("de", "Fällig {when:date}: {amount:currency}"),
+                ],
+            ));
+        let owner = add_localized_label(
+            &mut scene,
+            "Authored",
+            "invoice",
+            &[("when", "2024-02-29T07:05:06Z"), ("amount", "1234.5")],
+        );
+        let selector = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                selector,
+                LocalizationLocale {
+                    locale: "de".into(),
+                    pseudo: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(text_of(&snapshot, owner), "[Ƒäļļíĝ 2024-02-29: €1,234.50]");
+        // The authored scene text and descriptors stay untouched by formatting.
+        assert_eq!(
+            scene
+                .component::<UiElement>(owner)
+                .unwrap()
+                .unwrap()
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Authored"
+        );
+    }
+
+    #[test]
     fn snapshot_localizes_ui_text_without_mutating_authored_scene() {
         let mut scene = voxy_scene::SceneGraph::new(4);
         let table_owner = add_table(&mut scene);

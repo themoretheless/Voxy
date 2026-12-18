@@ -369,6 +369,57 @@ mod tests {
     }
 
     #[test]
+    fn native_ui_image_meshes_consume_aspect_fit_patches() -> Result<(), String> {
+        let mut scene = voxy_scene::SceneGraph::new(1);
+        let owner = scene
+            .spawn(None, voxy_scene::Transform::default())
+            .map_err(|error| error.to_string())?;
+        let mut element = image_element(owner, [0.0, 0.0, 100.0, 100.0], "ui/video", [0.0; 4]);
+        element.clip = Some([0.0, 0.0, 100.0, 100.0]);
+        let image = element.image.as_mut().unwrap();
+        image.mode = voxy_gameplay::UiImageMode::Simple;
+        image.aspect_fit = Some(voxy_gameplay::UiImageAspectFit::FitInside);
+        image.source_size = Some([200.0, 100.0]);
+        let snapshot = SceneUiSnapshot {
+            viewport: [100.0, 100.0],
+            elements: vec![element],
+        };
+
+        // FitInside letterboxes the 2:1 source in the 100x100 target: the
+        // native mesh consumes the shared patches and spans y 25..75.
+        let batches = build_ui_image_meshes(&snapshot, Vec2::new(100.0, 100.0))?;
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("ui/video"));
+        assert_eq!(batches[0].mesh.vertices().len(), 4);
+        for vertex in batches[0].mesh.vertices() {
+            let x = (vertex.position[0] + 1.0) * 50.0;
+            let y = (1.0 - vertex.position[1]) * 50.0;
+            assert!((0.0..=100.0).contains(&x), "{x}");
+            assert!((25.0 - 0.01..=75.0 + 0.01).contains(&y), "{y}");
+        }
+
+        // FitOutside crops the UVs to the target through the same patch path.
+        let mut outside = snapshot.clone();
+        outside.elements[0].image.as_mut().unwrap().aspect_fit =
+            Some(voxy_gameplay::UiImageAspectFit::FitOutside);
+        let batches = build_ui_image_meshes(&outside, Vec2::new(100.0, 100.0))?;
+        let mesh = &batches[0].mesh;
+        let min_u = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.uv[0])
+            .fold(f32::INFINITY, f32::min);
+        let max_u = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.uv[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((min_u - 0.25).abs() < 1e-4, "{min_u}");
+        assert!((max_u - 0.75).abs() < 1e-4, "{max_u}");
+        Ok(())
+    }
+
+    #[test]
     fn missing_particle_texture_keys_stay_on_the_white_fallback() {
         let mut textures = UiImageTextures::default();
         assert!(textures.uploaded("fx/missing").is_none());

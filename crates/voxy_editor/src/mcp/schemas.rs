@@ -701,6 +701,36 @@ mod tests {
     }
 
     #[test]
+    fn ui_image_and_video_schemas_expose_aspect_fit_fields() {
+        let image = find_schema("game.ui-image.v1").expect("ui image schema");
+        assert_eq!(image.sample["aspect_fit"], json!("fit_inside"));
+        let ratio = image.sample["aspect_ratio"].as_f64().expect("aspect ratio");
+        assert!((ratio - 16.0 / 9.0).abs() < 1e-5, "{ratio}");
+        assert!(image.summary.contains("aspect_fit"));
+        assert!(image.summary.contains("aspect_ratio"));
+        let parsed: voxy_gameplay::UiImage = serde_json::from_value(image.sample).unwrap();
+        assert!(parsed.valid());
+        assert_eq!(
+            parsed.aspect_fit,
+            Some(voxy_gameplay::UiImageAspectFit::FitInside)
+        );
+
+        let video = find_schema("game.video-player.v1").expect("video player schema");
+        assert_eq!(video.sample["aspect_ratio"], json!("fit_inside"));
+        assert_eq!(video.sample["source_size"], json!([1280.0, 720.0]));
+        assert!(video.summary.contains("aspect_ratio"));
+        assert!(video.summary.contains("source_size"));
+        let parsed: voxy_gameplay::VideoPlayerElement =
+            serde_json::from_value(video.sample).unwrap();
+        assert!(parsed.valid());
+        assert_eq!(
+            parsed.aspect_ratio,
+            voxy_gameplay::VideoAspectRatio::FitInside
+        );
+        assert_eq!(parsed.source_size, Some([1280.0, 720.0]));
+    }
+
+    #[test]
     fn navmesh_schemas_expose_defaults_and_validate_references_and_geometry() {
         let registry = crate::editor_component_registry().unwrap();
         let polygon = find_schema("game.nav-polygon.v1").unwrap();

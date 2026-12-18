@@ -7,6 +7,12 @@
 //! rectangle without stretching, and `Filled` clips it to a horizontal,
 //! vertical or radial progress amount. `Auto` (the serde default) preserves
 //! the legacy rule: zero borders stretch, non-zero borders slice.
+//!
+//! [`UiImage::aspect_fit`] optionally fits the source aspect (Unity
+//! `AspectRatioFitter`-like `fit_inside`, `fit_outside`, `fit_horizontally`,
+//! `fit_vertically` or `stretch`) before that mode geometry. The legacy
+//! [`UiImage::preserve_aspect`] flag maps to `fit_inside` when `aspect_fit` is
+//! absent; an explicit `aspect_fit` always wins.
 #![expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde skip_serializing_if predicates require a reference argument"
@@ -32,6 +38,11 @@ pub const MIN_UI_IMAGE_TILE: f32 = 1.0;
 pub const MAX_UI_IMAGE_TILE: f32 = 16384.0;
 /// Largest accepted sprite pixel dimension for [`UiImage::source_size`].
 pub const MAX_UI_IMAGE_SOURCE_DIMENSION: f32 = 16384.0;
+/// Smallest accepted direct [`UiImage::aspect_ratio`]: the narrowest aspect
+/// expressible by a valid `source_size`.
+pub const MIN_UI_IMAGE_ASPECT_RATIO: f32 = 1.0 / MAX_UI_IMAGE_SOURCE_DIMENSION;
+/// Largest accepted direct [`UiImage::aspect_ratio`].
+pub const MAX_UI_IMAGE_ASPECT_RATIO: f32 = MAX_UI_IMAGE_SOURCE_DIMENSION;
 
 fn default_uv_min() -> [f32; 2] {
     [0.0, 0.0]
@@ -110,6 +121,41 @@ pub enum UiImageFillMethod {
     Radial360,
 }
 
+/// How the source aspect ratio is fitted into the target rectangle, mirroring
+/// Unity's `AspectRatioFitter.AspectMode` (without a `None` variant: absence of
+/// a fit mode is [`UiImage::aspect_fit`] = `None` and keeps the legacy stretch
+/// geometry).
+///
+/// The source aspect is `source_size` when given, otherwise the direct
+/// `aspect_ratio` when given, otherwise the UV-span aspect
+/// (`(uv_max.x - uv_min.x) / (uv_max.y - uv_min.y)`), matching the legacy
+/// `preserve_aspect` fallback. A fitted rectangle is computed before the
+/// [`UiImageMode`] geometry, so fit modes compose with `Simple`, `Sliced`,
+/// `Tiled` and `Filled` exactly like legacy `preserve_aspect` does.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiImageAspectFit {
+    /// Scale uniformly to fit completely inside the target rectangle, centered
+    /// on both axes. This is the legacy `preserve_aspect` geometry.
+    #[default]
+    FitInside,
+    /// Scale uniformly to cover the whole target rectangle, centered on both
+    /// axes, and crop the overflow to the target rectangle and caller clip.
+    /// Visible patches never leave the target rectangle.
+    FitOutside,
+    /// Match the target width, scale the height to the source aspect and
+    /// center vertically. The height may exceed the target; the caller clip
+    /// bounds what is drawn (snapshot clips always include the element rect).
+    FitHorizontally,
+    /// Match the target height, scale the width to the source aspect and
+    /// center horizontally. The width may exceed the target; the caller clip
+    /// bounds what is drawn.
+    FitVertically,
+    /// Ignore the source aspect and stretch the image to the full target
+    /// rectangle (the same geometry as no fit mode).
+    Stretch,
+}
+
 /// Stride-style raster image drawn inside a [`super::UiElement`] rectangle.
 ///
 /// `borders` is `[left, top, right, bottom]` in logical target pixels; all
@@ -150,12 +196,28 @@ pub struct UiImage {
     #[serde(default, skip_serializing_if = "mode_is_default")]
     pub mode: UiImageMode,
     /// Scale the drawn rectangle uniformly inside the target rectangle,
-    /// centered on both axes. The source aspect is `source_size` when given,
-    /// otherwise the UV-span aspect (`(uv_max.x - uv_min.x) /
-    /// (uv_max.y - uv_min.y)`) is used as a deterministic approximation.
-    /// Applies before the mode geometry (including `Filled`).
+    /// centered on both axes, as [`UiImageAspectFit::FitInside`]. The source
+    /// aspect is `source_size` when given, otherwise `aspect_ratio` when
+    /// given, otherwise the UV-span aspect (`(uv_max.x - uv_min.x) /
+    /// (uv_max.y - uv_min.y)`). Applies before the mode geometry (including
+    /// `Filled`). Explicit [`UiImage::aspect_fit`] takes precedence; this
+    /// legacy flag only selects `FitInside` when `aspect_fit` is `None`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub preserve_aspect: bool,
+    /// Optional aspect-fit mode (Unity `AspectRatioFitter`-like) applied before
+    /// the mode geometry. Takes precedence over `preserve_aspect`:
+    /// `Some(Stretch)` explicitly disables legacy aspect preservation, while
+    /// `preserve_aspect: true` with `aspect_fit: None` maps to
+    /// [`UiImageAspectFit::FitInside`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_fit: Option<UiImageAspectFit>,
+    /// Optional direct width/height aspect ratio used by the aspect-fit modes
+    /// when `source_size` is absent (a Unity `AspectRatioFitter.aspectRatio`).
+    /// Must be finite and within `MIN_UI_IMAGE_ASPECT_RATIO..=
+    /// MAX_UI_IMAGE_ASPECT_RATIO`. `source_size` takes precedence when both
+    /// are present; otherwise the UV-span aspect is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio: Option<f32>,
     /// Divides the 9-slice borders (`borders / multiplier`) and the tile pitch
     /// derived from `source_size`; must be finite and greater than zero.
     #[serde(default = "default_one", skip_serializing_if = "is_one")]
@@ -208,6 +270,8 @@ impl Default for UiImage {
             tint: default_tint(),
             mode: UiImageMode::Auto,
             preserve_aspect: false,
+            aspect_fit: None,
+            aspect_ratio: None,
             pixels_per_unit_multiplier: 1.0,
             fill_center: true,
             fill_method: UiImageFillMethod::Horizontal,
@@ -248,6 +312,15 @@ impl UiImage {
         }
     }
 
+    /// Concrete aspect-fit mode: explicit `aspect_fit` wins, legacy
+    /// `preserve_aspect` maps to [`UiImageAspectFit::FitInside`], otherwise
+    /// `None` (no aspect geometry; the legacy default).
+    #[must_use]
+    pub fn resolved_aspect_fit(&self) -> Option<UiImageAspectFit> {
+        self.aspect_fit
+            .or(self.preserve_aspect.then_some(UiImageAspectFit::FitInside))
+    }
+
     /// Rejects malformed image descriptors outside the runtime codec bounds.
     #[must_use]
     pub fn valid(&self) -> bool {
@@ -272,6 +345,10 @@ impl UiImage {
             self.pixels_per_unit_multiplier.is_finite() && self.pixels_per_unit_multiplier > 0.0;
         let fill_amount_valid =
             self.fill_amount.is_finite() && (0.0..=1.0).contains(&self.fill_amount);
+        let aspect_ratio_valid = self.aspect_ratio.is_none_or(|ratio| {
+            ratio.is_finite()
+                && (MIN_UI_IMAGE_ASPECT_RATIO..=MAX_UI_IMAGE_ASPECT_RATIO).contains(&ratio)
+        });
         let fill_origin_valid = match self.fill_method {
             UiImageFillMethod::Horizontal | UiImageFillMethod::Vertical => self.fill_origin <= 1,
             UiImageFillMethod::Radial90
@@ -296,6 +373,7 @@ impl UiImage {
             && tint_valid
             && multiplier_valid
             && fill_amount_valid
+            && aspect_ratio_valid
             && fill_origin_valid
             && pair_in_range(self.tile_size, MIN_UI_IMAGE_TILE, MAX_UI_IMAGE_TILE)
             && pair_in_range(self.source_size, 1.0, MAX_UI_IMAGE_SOURCE_DIMENSION)
@@ -378,13 +456,28 @@ pub fn ui_image_patches(image: &UiImage, rect: [f32; 4], clip: [f32; 4]) -> Vec<
     if rx.max(cx) >= (rx + rw).min(cx + cw) || ry.max(cy) >= (ry + rh).min(cy + ch) {
         return Vec::new();
     }
-    let draw = if image.preserve_aspect {
-        let Some(fitted) = aspect_fitted_rect(image, rect) else {
-            return Vec::new();
-        };
-        fitted
-    } else {
-        rect
+    let mut clip = clip;
+    let draw = match image.resolved_aspect_fit() {
+        None | Some(UiImageAspectFit::Stretch) => rect,
+        Some(fit) => {
+            let Some(fitted) = aspect_fitted_rect(image, rect, fit) else {
+                return Vec::new();
+            };
+            if fit == UiImageAspectFit::FitOutside {
+                // Cover geometry overflows the target. Keep every visible
+                // patch inside the target rectangle even when the caller clip
+                // is larger than the element.
+                let x0 = clip[0].max(rx);
+                let y0 = clip[1].max(ry);
+                let x1 = (clip[0] + clip[2]).min(rx + rw);
+                let y1 = (clip[1] + clip[3]).min(ry + rh);
+                if x1 <= x0 || y1 <= y0 {
+                    return Vec::new();
+                }
+                clip = [x0, y0, x1 - x0, y1 - y0];
+            }
+            fitted
+        }
     };
     match image.resolved_mode() {
         UiImageMode::Simple => sliced_patches(image, draw, clip, [0.0; 4], true),
@@ -413,33 +506,64 @@ pub fn ui_image_patches(image: &UiImage, rect: [f32; 4], clip: [f32; 4]) -> Vec<
     }
 }
 
-/// Fit `rect` uniformly around the source aspect, centered on both axes.
-fn aspect_fitted_rect(image: &UiImage, rect: [f32; 4]) -> Option<[f32; 4]> {
+/// Fit `rect` around the source aspect for `fit`, centered on both axes.
+///
+/// `FitInside` reproduces the legacy `preserve_aspect` computation
+/// bit-for-bit (including the final clamp to `rect`). `FitOutside`,
+/// `FitHorizontally` and `FitVertically` may exceed `rect`; the caller's clip
+/// (and, for `FitOutside`, the target-rectangle intersection) bounds them.
+fn aspect_fitted_rect(image: &UiImage, rect: [f32; 4], fit: UiImageAspectFit) -> Option<[f32; 4]> {
+    let [rx, ry, rw, rh] = rect;
+    if fit == UiImageAspectFit::Stretch {
+        return Some(rect);
+    }
+    // `source_size` is the pixel geometry; `aspect_ratio` is the direct
+    // AspectRatioFitter-style fallback when no source pixels are known.
     let aspect = match image.source_size {
         Some([width, height]) => f64::from(width) / f64::from(height),
-        None => {
-            f64::from(image.uv_max[0] - image.uv_min[0])
-                / f64::from(image.uv_max[1] - image.uv_min[1])
-        }
+        None => match image.aspect_ratio {
+            Some(ratio) => f64::from(ratio),
+            None => {
+                f64::from(image.uv_max[0] - image.uv_min[0])
+                    / f64::from(image.uv_max[1] - image.uv_min[1])
+            }
+        },
     };
-    let [rx, ry, rw, rh] = rect;
     let rect_ratio = f64::from(rw) / f64::from(rh);
-    let (width, height) = if aspect > rect_ratio {
-        (f64::from(rw), f64::from(rw) / aspect)
-    } else {
-        (f64::from(rh) * aspect, f64::from(rh))
+    let (width, height) = match fit {
+        UiImageAspectFit::FitInside => {
+            if aspect > rect_ratio {
+                (f64::from(rw), f64::from(rw) / aspect)
+            } else {
+                (f64::from(rh) * aspect, f64::from(rh))
+            }
+        }
+        UiImageAspectFit::FitOutside => {
+            if aspect > rect_ratio {
+                (f64::from(rh) * aspect, f64::from(rh))
+            } else {
+                (f64::from(rw), f64::from(rw) / aspect)
+            }
+        }
+        UiImageAspectFit::FitHorizontally => (f64::from(rw), f64::from(rw) / aspect),
+        UiImageAspectFit::FitVertically => (f64::from(rh) * aspect, f64::from(rh)),
+        UiImageAspectFit::Stretch => (f64::from(rw), f64::from(rh)),
     };
-    let width = (width as f32).min(rw);
-    let height = (height as f32).min(rh);
+    // Keep the legacy FitInside clamp (and rounding guard) exactly.
+    let (width, height) = if fit == UiImageAspectFit::FitInside {
+        ((width as f32).min(rw), (height as f32).min(rh))
+    } else {
+        (width as f32, height as f32)
+    };
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }
-    Some([
-        rx + (rw - width) * 0.5,
-        ry + (rh - height) * 0.5,
-        width,
-        height,
-    ])
+    let x = rx + (rw - width) * 0.5;
+    let y = ry + (rh - height) * 0.5;
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    Some([x, y, width, height])
 }
 
 /// Clamp a candidate destination rectangle to `clip`, crop its UV rectangle
@@ -1396,6 +1520,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one legacy serde compatibility matrix covers every UI image field"
+    )]
     fn serde_new_modes_default_omit_roundtrip_and_reject_unknown_values() {
         let legacy = serde_json::json!({
             "texture": "ui/frame",
@@ -1412,11 +1540,15 @@ mod tests {
         assert!(legacy_image.fill_clockwise);
         assert_eq!(legacy_image.tile_size, None);
         assert_eq!(legacy_image.source_size, None);
+        assert_eq!(legacy_image.aspect_fit, None);
+        assert_eq!(legacy_image.aspect_ratio, None);
 
         let encoded = serde_json::to_value(&legacy_image).unwrap();
         for key in [
             "mode",
             "preserve_aspect",
+            "aspect_fit",
+            "aspect_ratio",
             "pixels_per_unit_multiplier",
             "fill_center",
             "fill_method",
@@ -1474,6 +1606,8 @@ mod tests {
             tint: [0.5, 0.25, 0.75, 1.0],
             mode: UiImageMode::Filled,
             preserve_aspect: true,
+            aspect_fit: Some(UiImageAspectFit::FitVertically),
+            aspect_ratio: Some(1.75),
             pixels_per_unit_multiplier: 2.0,
             fill_center: false,
             fill_method: UiImageFillMethod::Radial180,
@@ -1486,6 +1620,8 @@ mod tests {
         let value = serde_json::to_value(&full).unwrap();
         assert_eq!(value["mode"], "filled");
         assert_eq!(value["preserve_aspect"], true);
+        assert_eq!(value["aspect_fit"], "fit_vertically");
+        assert_eq!(value["aspect_ratio"], 1.75);
         assert_eq!(value["pixels_per_unit_multiplier"], 2.0);
         assert_eq!(value["fill_center"], false);
         assert_eq!(value["fill_method"], "radial180");
@@ -1495,5 +1631,415 @@ mod tests {
         assert_eq!(value["tile_size"], serde_json::json!([32.0, 16.0]));
         assert_eq!(value["source_size"], serde_json::json!([64.0, 32.0]));
         assert_eq!(serde_json::from_value::<UiImage>(value).unwrap(), full);
+    }
+
+    fn aspect_fit_image(fit: UiImageAspectFit, source_size: Option<[f32; 2]>) -> UiImage {
+        let mut img = image([0.0; 4]);
+        img.mode = UiImageMode::Simple;
+        img.aspect_fit = Some(fit);
+        img.source_size = source_size;
+        img
+    }
+
+    #[test]
+    fn aspect_fit_modes_use_source_size_and_stay_within_clip() {
+        let rect = [0.0, 0.0, 100.0, 100.0];
+        let wide = Some([200.0, 100.0]);
+        let tall = Some([100.0, 200.0]);
+        let cases: &[(
+            UiImageAspectFit,
+            Option<[f32; 2]>,
+            [f32; 4],
+            [f32; 2],
+            [f32; 2],
+        )] = &[
+            (
+                UiImageAspectFit::FitInside,
+                wide,
+                [0.0, 25.0, 100.0, 50.0],
+                [0.0, 0.0],
+                [1.0, 1.0],
+            ),
+            (
+                UiImageAspectFit::FitOutside,
+                wide,
+                [0.0, 0.0, 100.0, 100.0],
+                [0.25, 0.0],
+                [0.75, 1.0],
+            ),
+            (
+                UiImageAspectFit::FitHorizontally,
+                wide,
+                [0.0, 25.0, 100.0, 50.0],
+                [0.0, 0.0],
+                [1.0, 1.0],
+            ),
+            (
+                UiImageAspectFit::FitVertically,
+                wide,
+                [0.0, 0.0, 100.0, 100.0],
+                [0.25, 0.0],
+                [0.75, 1.0],
+            ),
+            (
+                UiImageAspectFit::Stretch,
+                wide,
+                rect,
+                [0.0, 0.0],
+                [1.0, 1.0],
+            ),
+            (
+                UiImageAspectFit::FitInside,
+                tall,
+                [25.0, 0.0, 50.0, 100.0],
+                [0.0, 0.0],
+                [1.0, 1.0],
+            ),
+            (
+                UiImageAspectFit::FitOutside,
+                tall,
+                [0.0, 0.0, 100.0, 100.0],
+                [0.0, 0.25],
+                [1.0, 0.75],
+            ),
+            (
+                UiImageAspectFit::FitHorizontally,
+                tall,
+                [0.0, 0.0, 100.0, 100.0],
+                [0.0, 0.25],
+                [1.0, 0.75],
+            ),
+            (
+                UiImageAspectFit::FitVertically,
+                tall,
+                [25.0, 0.0, 50.0, 100.0],
+                [0.0, 0.0],
+                [1.0, 1.0],
+            ),
+            (
+                UiImageAspectFit::Stretch,
+                tall,
+                rect,
+                [0.0, 0.0],
+                [1.0, 1.0],
+            ),
+        ];
+        for (fit, source_size, expected_rect, uv_min, uv_max) in cases {
+            let img = aspect_fit_image(*fit, *source_size);
+            assert!(img.valid(), "{fit:?}");
+            let patches = img.patches(rect, rect);
+            assert_eq!(patches.len(), 1, "{fit:?} {source_size:?}");
+            assert_rect(patches[0].rect, *expected_rect);
+            assert_uv(patches[0].uv_min, *uv_min);
+            assert_uv(patches[0].uv_max, *uv_max);
+            assert_patches_valid(&patches);
+            for patch in &patches {
+                assert!(patch.rect[0] >= rect[0] - 1e-4);
+                assert!(patch.rect[1] >= rect[1] - 1e-4);
+                assert!(patch.rect[0] + patch.rect[2] <= rect[0] + rect[2] + 1e-4);
+                assert!(patch.rect[1] + patch.rect[3] <= rect[1] + rect[3] + 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn aspect_fit_axis_modes_center_overflow_and_outside_never_leaves_target() {
+        let rect = [10.0, 20.0, 100.0, 100.0];
+        let clip = [-100.0, -100.0, 400.0, 400.0];
+        let tall = [100.0, 200.0];
+        let wide = [200.0, 100.0];
+
+        // FitHorizontally matches the target width and centers the scaled
+        // height, which may overflow the target when the caller clip allows it.
+        let horizontal =
+            aspect_fit_image(UiImageAspectFit::FitHorizontally, Some(tall)).patches(rect, clip);
+        assert_eq!(horizontal.len(), 1);
+        assert_rect(horizontal[0].rect, [10.0, -30.0, 100.0, 200.0]);
+        assert_uv(horizontal[0].uv_min, [0.0, 0.0]);
+        assert_uv(horizontal[0].uv_max, [1.0, 1.0]);
+        let horizontal_wide =
+            aspect_fit_image(UiImageAspectFit::FitHorizontally, Some(wide)).patches(rect, clip);
+        assert_eq!(horizontal_wide.len(), 1);
+        assert_rect(horizontal_wide[0].rect, [10.0, 45.0, 100.0, 50.0]);
+
+        // FitVertically matches the target height and centers the scaled width.
+        let vertical =
+            aspect_fit_image(UiImageAspectFit::FitVertically, Some(tall)).patches(rect, clip);
+        assert_eq!(vertical.len(), 1);
+        assert_rect(vertical[0].rect, [35.0, 20.0, 50.0, 100.0]);
+        let vertical_wide =
+            aspect_fit_image(UiImageAspectFit::FitVertically, Some(wide)).patches(rect, clip);
+        assert_eq!(vertical_wide.len(), 1);
+        assert_rect(vertical_wide[0].rect, [-40.0, 20.0, 200.0, 100.0]);
+
+        // FitOutside covers the target but is always cropped back to the
+        // target rectangle, even when the caller clip is larger.
+        let outside =
+            aspect_fit_image(UiImageAspectFit::FitOutside, Some(wide)).patches(rect, clip);
+        assert_eq!(outside.len(), 1);
+        assert_rect(outside[0].rect, rect);
+        assert_uv(outside[0].uv_min, [0.25, 0.0]);
+        assert_uv(outside[0].uv_max, [0.75, 1.0]);
+        let outside_tall =
+            aspect_fit_image(UiImageAspectFit::FitOutside, Some(tall)).patches(rect, clip);
+        assert_eq!(outside_tall.len(), 1);
+        assert_rect(outside_tall[0].rect, rect);
+        assert_uv(outside_tall[0].uv_min, [0.0, 0.25]);
+        assert_uv(outside_tall[0].uv_max, [1.0, 0.75]);
+
+        // A clip smaller than the target crops the cover geometry proportionally.
+        let clipped = aspect_fit_image(UiImageAspectFit::FitOutside, Some(wide))
+            .patches(rect, [35.0, 20.0, 50.0, 100.0]);
+        assert_eq!(clipped.len(), 1);
+        assert_rect(clipped[0].rect, [35.0, 20.0, 50.0, 100.0]);
+        assert_uv(clipped[0].uv_min, [0.375, 0.0]);
+        assert_uv(clipped[0].uv_max, [0.625, 1.0]);
+    }
+
+    #[test]
+    fn explicit_aspect_fit_overrides_preserve_aspect_and_matches_legacy_fit_inside() {
+        let rect = [10.0, 20.0, 90.0, 50.0];
+        let clip = [13.0, 22.0, 50.0, 30.0];
+        for source_size in [Some([100.0, 50.0]), Some([50.0, 100.0]), None] {
+            let mut legacy = image([0.0; 4]);
+            legacy.mode = UiImageMode::Simple;
+            legacy.preserve_aspect = true;
+            legacy.source_size = source_size;
+            assert_eq!(
+                legacy.resolved_aspect_fit(),
+                Some(UiImageAspectFit::FitInside)
+            );
+            let mut explicit = legacy.clone();
+            explicit.preserve_aspect = false;
+            explicit.aspect_fit = Some(UiImageAspectFit::FitInside);
+            assert_eq!(
+                explicit.resolved_aspect_fit(),
+                Some(UiImageAspectFit::FitInside)
+            );
+            // Legacy `preserve_aspect` and explicit FitInside are bit-identical.
+            assert_eq!(legacy.patches(rect, clip), explicit.patches(rect, clip));
+            assert_eq!(legacy.patches(rect, rect), explicit.patches(rect, rect));
+            assert!(legacy.resolved_aspect_fit().is_some());
+        }
+
+        // Explicit Stretch wins over legacy preserve_aspect.
+        let mut legacy = image([0.0; 4]);
+        legacy.preserve_aspect = true;
+        legacy.source_size = Some([100.0, 50.0]);
+        let mut stretched = legacy.clone();
+        stretched.aspect_fit = Some(UiImageAspectFit::Stretch);
+        assert_eq!(
+            stretched.resolved_aspect_fit(),
+            Some(UiImageAspectFit::Stretch)
+        );
+        assert_eq!(
+            stretched.patches(rect, rect),
+            image([0.0; 4]).patches(rect, rect)
+        );
+
+        // Any explicit fit mode wins over legacy preserve_aspect.
+        let mut covered = legacy;
+        covered.aspect_fit = Some(UiImageAspectFit::FitOutside);
+        let patches = covered.patches([0.0, 0.0, 100.0, 100.0], [0.0, 0.0, 100.0, 100.0]);
+        assert_eq!(patches.len(), 1);
+        assert_rect(patches[0].rect, [0.0, 0.0, 100.0, 100.0]);
+        assert_uv(patches[0].uv_min, [0.25, 0.0]);
+        assert_uv(patches[0].uv_max, [0.75, 1.0]);
+        assert_eq!(image([0.0; 4]).resolved_aspect_fit(), None);
+    }
+
+    #[test]
+    fn aspect_ratio_is_a_direct_fallback_when_source_size_is_absent() {
+        let rect = [0.0, 0.0, 100.0, 100.0];
+        let mut img = aspect_fit_image(UiImageAspectFit::FitInside, None);
+        img.aspect_ratio = Some(2.0);
+        let patches = img.patches(rect, rect);
+        assert_eq!(patches.len(), 1);
+        assert_rect(patches[0].rect, [0.0, 25.0, 100.0, 50.0]);
+
+        // source_size takes precedence over the direct aspect ratio.
+        img.source_size = Some([100.0, 100.0]);
+        let patches = img.patches(rect, rect);
+        assert_rect(patches[0].rect, rect);
+
+        img.source_size = None;
+        img.aspect_ratio = Some(0.5);
+        let patches = img.patches(rect, rect);
+        assert_rect(patches[0].rect, [25.0, 0.0, 50.0, 100.0]);
+
+        // Without a direct ratio the UV span remains the fallback.
+        img.aspect_ratio = None;
+        img.uv_max = [0.5, 1.0];
+        let patches = img.patches(rect, rect);
+        assert_rect(patches[0].rect, [25.0, 0.0, 50.0, 100.0]);
+
+        // Legacy preserve_aspect honors the direct ratio as well.
+        let mut legacy = image([0.0; 4]);
+        legacy.preserve_aspect = true;
+        legacy.aspect_ratio = Some(2.0);
+        assert_rect(legacy.patches(rect, rect)[0].rect, [0.0, 25.0, 100.0, 50.0]);
+
+        // A direct ratio without a fit mode is ignored (legacy stretch).
+        let mut stretch = image([0.0; 4]);
+        stretch.aspect_ratio = Some(2.0);
+        assert_rect(stretch.patches(rect, rect)[0].rect, rect);
+    }
+
+    #[test]
+    fn aspect_fit_composes_before_sliced_tiled_and_filled_geometry() {
+        let rect = [0.0, 0.0, 100.0, 100.0];
+
+        // Sliced: cover-crop a 2:1 image, then slice the oversized draw rect
+        // and clip the visible middle column.
+        let mut sliced = image([10.0; 4]);
+        sliced.mode = UiImageMode::Sliced;
+        sliced.aspect_fit = Some(UiImageAspectFit::FitOutside);
+        sliced.source_size = Some([200.0, 100.0]);
+        let patches = sliced.patches(rect, rect);
+        assert_eq!(patches.len(), 3);
+        assert_patches_valid(&patches);
+        assert_rect(patches[0].rect, [0.0, 0.0, 100.0, 10.0]);
+        assert_uv(patches[0].uv_min, [0.25, 0.0]);
+        assert_uv(patches[0].uv_max, [0.75, 0.1]);
+        assert_rect(patches[1].rect, [0.0, 10.0, 100.0, 80.0]);
+        assert_uv(patches[1].uv_min, [0.25, 0.1]);
+        assert_uv(patches[1].uv_max, [0.75, 0.9]);
+        assert_rect(patches[2].rect, [0.0, 90.0, 100.0, 10.0]);
+        assert_uv(patches[2].uv_min, [0.25, 0.9]);
+        assert_uv(patches[2].uv_max, [0.75, 1.0]);
+
+        // Tiled: cover-crop aligns tiles to the oversized draw rect and the
+        // target crop keeps approximately the visible tiles.
+        let mut tiled = image([0.0; 4]);
+        tiled.mode = UiImageMode::Tiled;
+        tiled.aspect_fit = Some(UiImageAspectFit::FitOutside);
+        tiled.source_size = Some([200.0, 100.0]);
+        tiled.tile_size = Some([50.0, 50.0]);
+        let patches = tiled.patches(rect, rect);
+        assert_eq!(patches.len(), 4);
+        assert_patches_valid(&patches);
+        for (patch, expected) in patches.iter().zip([
+            [0.0, 0.0, 50.0, 50.0],
+            [50.0, 0.0, 50.0, 50.0],
+            [0.0, 50.0, 50.0, 50.0],
+            [50.0, 50.0, 50.0, 50.0],
+        ]) {
+            assert_rect(patch.rect, expected);
+            assert_uv(patch.uv_min, [0.0, 0.0]);
+            assert_uv(patch.uv_max, [1.0, 1.0]);
+        }
+
+        // Filled: the fit happens before the fill clip.
+        let mut applied = image([0.0; 4]);
+        applied.mode = UiImageMode::Filled;
+        applied.aspect_fit = Some(UiImageAspectFit::FitInside);
+        applied.source_size = Some([200.0, 100.0]);
+        applied.fill_amount = 0.5;
+        let patches = applied.patches(rect, rect);
+        assert_eq!(patches.len(), 1);
+        assert_rect(patches[0].rect, [0.0, 25.0, 50.0, 50.0]);
+        assert_uv(patches[0].uv_min, [0.0, 0.0]);
+        assert_uv(patches[0].uv_max, [0.5, 1.0]);
+
+        // Explicit FitInside through a clipped 9-slice equals legacy preserve_aspect.
+        let mut legacy = image([10.0; 4]);
+        legacy.mode = UiImageMode::Sliced;
+        legacy.preserve_aspect = true;
+        legacy.source_size = Some([200.0, 100.0]);
+        let mut explicit = legacy.clone();
+        explicit.preserve_aspect = false;
+        explicit.aspect_fit = Some(UiImageAspectFit::FitInside);
+        let clip = [20.0, 20.0, 60.0, 60.0];
+        assert_eq!(legacy.patches(rect, clip), explicit.patches(rect, clip));
+    }
+
+    #[test]
+    fn aspect_fit_ratio_validation_serde_and_patch_budget_are_bounded() {
+        let rect = [0.0, 0.0, 100.0, 100.0];
+        let base = aspect_fit_image(UiImageAspectFit::FitInside, None);
+        assert!(base.valid());
+        for ratio in [
+            MIN_UI_IMAGE_ASPECT_RATIO,
+            MAX_UI_IMAGE_ASPECT_RATIO,
+            1.0,
+            16.0 / 9.0,
+        ] {
+            let mut img = base.clone();
+            img.aspect_ratio = Some(ratio);
+            assert!(img.valid(), "{ratio}");
+        }
+        for ratio in [
+            0.0,
+            -1.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            MIN_UI_IMAGE_ASPECT_RATIO * 0.5,
+            MAX_UI_IMAGE_ASPECT_RATIO * 2.0,
+        ] {
+            let mut img = base.clone();
+            img.aspect_ratio = Some(ratio);
+            assert!(!img.valid(), "{ratio}");
+            assert!(
+                img.patches([0.0, 0.0, 100.0, 100.0], [0.0, 0.0, 100.0, 100.0])
+                    .is_empty()
+            );
+        }
+
+        for (text, mode) in [
+            ("fit_inside", UiImageAspectFit::FitInside),
+            ("fit_outside", UiImageAspectFit::FitOutside),
+            ("fit_horizontally", UiImageAspectFit::FitHorizontally),
+            ("fit_vertically", UiImageAspectFit::FitVertically),
+            ("stretch", UiImageAspectFit::Stretch),
+        ] {
+            let img: UiImage =
+                serde_json::from_value(serde_json::json!({"texture": "t", "aspect_fit": text}))
+                    .unwrap();
+            assert_eq!(img.aspect_fit, Some(mode));
+            assert_eq!(serde_json::to_value(mode).unwrap(), serde_json::json!(text));
+        }
+        assert!(
+            serde_json::from_value::<UiImage>(
+                serde_json::json!({"texture": "t", "aspect_fit": "cover"})
+            )
+            .is_err()
+        );
+        let mut encoded = base.clone();
+        encoded.aspect_ratio = Some(2.0);
+        let value = serde_json::to_value(&encoded).unwrap();
+        assert_eq!(value["aspect_fit"], "fit_inside");
+        assert_eq!(value["aspect_ratio"], 2.0);
+        assert_eq!(serde_json::from_value::<UiImage>(value).unwrap(), encoded);
+        let value = serde_json::to_value(&base).unwrap();
+        assert_eq!(value["aspect_fit"], "fit_inside");
+        assert!(value.get("aspect_ratio").is_none());
+
+        // An extreme direct ratio with a tiled FitVertically stays within the
+        // patch budget and emits only finite, clipped geometry.
+        let mut extreme = image([0.0; 4]);
+        extreme.mode = UiImageMode::Tiled;
+        extreme.aspect_fit = Some(UiImageAspectFit::FitVertically);
+        extreme.aspect_ratio = Some(MAX_UI_IMAGE_ASPECT_RATIO);
+        extreme.tile_size = Some([1.0, 1.0]);
+        let patches = extreme.patches(rect, rect);
+        assert!(!patches.is_empty());
+        assert!(patches.len() <= MAX_UI_IMAGE_PATCHES);
+        assert_patches_valid(&patches);
+        for patch in &patches {
+            assert!(patch.rect[0] >= rect[0] - 1e-4);
+            assert!(patch.rect[1] >= rect[1] - 1e-4);
+            assert!(patch.rect[0] + patch.rect[2] <= rect[0] + rect[2] + 1e-4);
+            assert!(patch.rect[1] + patch.rect[3] <= rect[1] + rect[3] + 1e-4);
+        }
+
+        // Geometry that would overflow f32 is rejected rather than emitted.
+        let mut huge = aspect_fit_image(UiImageAspectFit::FitHorizontally, None);
+        huge.aspect_ratio = Some(MIN_UI_IMAGE_ASPECT_RATIO);
+        assert!(huge.valid());
+        let wide = [0.0, 0.0, 1.0e38, 10.0];
+        let patches = huge.patches(wide, wide);
+        assert_patches_valid(&patches);
+        assert!(patches.is_empty());
     }
 }
