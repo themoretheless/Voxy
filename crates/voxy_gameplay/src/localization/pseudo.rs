@@ -8,7 +8,8 @@
 //! `datetime` and `currency` patterns or codes are never transformed, while
 //! the literal text inside `plural`/`select` choice bodies is pseudo-localized
 //! recursively so every branch stays eligible.
-//! Recognised UI rich-text colour tags (`<color=...>` / `</color>`, see
+//! Recognised UI rich-text tags (`<color=...>`, `</color>`, `<u>`/`</u>`,
+//! `<s>`/`</s>`, `<b>`/`</b>`, see
 //! `game.ui-rich-text.v1`) are preserved verbatim for the same reason, so the
 //! rich-text parser can strip them after localization.
 //! Substituted argument values are supplied by the formatter after the template
@@ -192,7 +193,7 @@ fn push_fragment(text: &str, out: &mut String, budget: usize, depth: usize) -> b
                 }
             }
             b'<' => {
-                // Recognised rich-text colour tags are structural like format
+                // Recognised rich-text tags are structural like format
                 // directives: keep the tag verbatim and only map the text
                 // between tags. Malformed or non-tag `<` still maps literally.
                 if let Some(length) = super::super::ui_scene::rich_text_tag_len(text, index) {

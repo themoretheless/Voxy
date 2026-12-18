@@ -8,8 +8,9 @@ use voxy_scene::NodeId;
 use voxy_text::TextRun;
 
 /// Aggregate UI text draw glyph budget; decoration passes may emit up to six
-/// copies (one shadow, four outline neighbours, main) of a prepared run.
-const MAX_UI_TEXT_DRAW_GLYPHS: usize = 8192 * 6;
+/// copies (one shadow, four outline neighbours, main) of a prepared run and
+/// the main pass may add one faux-bold copy per glyph.
+const MAX_UI_TEXT_DRAW_GLYPHS: usize = 8192 * 7;
 
 // Both the renderer and non-visual layout diagnostics use this crop.
 pub(super) fn glyph_geometry(
@@ -34,6 +35,83 @@ pub(super) fn glyph_geometry(
         return None;
     }
     Some([origin, size, crop_min, crop_max])
+}
+
+/// Push one atlas-sampled glyph quad for an already clipped glyph geometry.
+fn push_label_glyph(
+    batch: &mut SpriteBatch,
+    glyph: &voxy_text::PlacedGlyph,
+    geometry: [Vec2; 4],
+    viewport: Vec2,
+    color: [f32; 4],
+    atlas_size: Vec2,
+) -> Result<(), EditorError> {
+    let [origin, size, crop_min, crop_max] = geometry;
+    let mut sprite = Sprite::from_logical_rect(origin, size, viewport, color)?;
+    sprite.uv_min =
+        Vec2::new(glyph.region.origin[0] as f32, glyph.region.origin[1] as f32) / atlas_size;
+    sprite.uv_max = sprite.uv_min + size / atlas_size;
+    batch.push(sprite.cropped(crop_min, crop_max)?)?;
+    Ok(())
+}
+
+/// Push the synthetic second main-pass glyph copy for `<b>` at the shared
+/// logical offset. Returns whether a visible copy was emitted.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "glyph atlas, clip and label context mirror push_label_glyph"
+)]
+fn push_bold_glyph_copy(
+    batch: &mut SpriteBatch,
+    glyph: &voxy_text::PlacedGlyph,
+    pass_rect: [f32; 4],
+    label: &PreparedUiText,
+    clip: [f32; 4],
+    viewport: Vec2,
+    color: [f32; 4],
+    atlas_size: Vec2,
+) -> Result<bool, EditorError> {
+    let bold_rect = [
+        pass_rect[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
+        pass_rect[1] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[1],
+        pass_rect[2],
+        pass_rect[3],
+    ];
+    let Some(geometry) = glyph_geometry(bold_rect, label, glyph, clip) else {
+        return Ok(false);
+    };
+    push_label_glyph(batch, glyph, geometry, viewport, color, atlas_size)?;
+    Ok(true)
+}
+
+/// Push the untextured underline/strikethrough quad mesh for one label after
+/// its main glyph pass. Style-free and legacy labels push nothing.
+fn push_rich_text_decorations(
+    draws: &mut Vec<UiDrawMesh>,
+    element: &voxy_gameplay::UiElementSnapshot,
+    label: &PreparedUiText,
+    viewport: Vec2,
+) -> Result<(), EditorError> {
+    let decorations = element.rich_text_decorations(label);
+    if decorations.is_empty() {
+        return Ok(());
+    }
+    let mut batch = SpriteBatch::new(decorations.len());
+    for decoration in decorations {
+        batch.push(Sprite::from_logical_rect(
+            Vec2::new(decoration.rect[0], decoration.rect[1]),
+            Vec2::new(decoration.rect[2], decoration.rect[3]),
+            viewport,
+            decoration.color,
+        )?)?;
+    }
+    draws.push(UiDrawMesh {
+        owner: element.owner,
+        mesh: batch.mesh()?,
+        atlas: None,
+        image: None,
+    });
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -230,10 +308,9 @@ pub(super) fn build(
                 ];
                 let mut batch = SpriteBatch::new(8192);
                 let mut visible = 0_usize;
+                let atlas_size = Vec2::new(dimensions[0] as f32, dimensions[1] as f32);
                 for glyph in label.run.glyphs() {
-                    let Some([origin, size, crop_min, crop_max]) =
-                        glyph_geometry(pass_rect, label, glyph, clip)
-                    else {
+                    let Some(geometry) = glyph_geometry(pass_rect, label, glyph, clip) else {
                         continue;
                     };
                     // Only the final main pass adopts rich-text span colours;
@@ -245,17 +322,25 @@ pub(super) fn build(
                     } else {
                         pass.color
                     };
-                    let mut sprite = Sprite::from_logical_rect(origin, size, viewport, color)?;
-                    let atlas_size = Vec2::new(dimensions[0] as f32, dimensions[1] as f32);
-                    sprite.uv_min =
-                        Vec2::new(glyph.region.origin[0] as f32, glyph.region.origin[1] as f32)
-                            / atlas_size;
-                    sprite.uv_max = sprite.uv_min + size / atlas_size;
-                    batch.push(sprite.cropped(crop_min, crop_max)?)?;
+                    push_label_glyph(&mut batch, glyph, geometry, viewport, color, atlas_size)?;
                     visible += 1;
                     glyphs += 1;
                     if glyphs > MAX_UI_TEXT_DRAW_GLYPHS {
                         return Err("UI mesh glyph capacity".into());
+                    }
+                    // Faux bold: one extra main-pass glyph copy at the shared
+                    // synthetic offset. Shadow/outline passes never get it.
+                    if main
+                        && element.main_text_glyph_style(glyph.cluster as usize).bold
+                        && push_bold_glyph_copy(
+                            &mut batch, glyph, pass_rect, label, clip, viewport, color, atlas_size,
+                        )?
+                    {
+                        visible += 1;
+                        glyphs += 1;
+                        if glyphs > MAX_UI_TEXT_DRAW_GLYPHS {
+                            return Err("UI mesh glyph capacity".into());
+                        }
                     }
                 }
                 if visible > 0 {
@@ -265,6 +350,13 @@ pub(super) fn build(
                         atlas: Some(Arc::clone(&label.run)),
                         image: None,
                     });
+                }
+                // Underline/strikethrough quads paint after the main glyphs
+                // (and after any bold copy), using the untextured white
+                // fallback and the same text clip. Style-free and legacy
+                // labels emit no extra draw at all.
+                if main {
+                    push_rich_text_decorations(&mut draws, element, label, viewport)?;
                 }
             }
         }
@@ -1306,5 +1398,189 @@ mod rich_text_tests {
         assert_eq!(colors[0], [0.8, 0.7, 0.6, 0.5]);
         assert_eq!(colors[1], [1.0, 0.0, 0.0, 0.5]);
         assert_eq!(colors[2], [0.8, 0.7, 0.6, 0.5]);
+    }
+
+    fn logical_vertex(vertex: &voxy_render::SceneVertex, viewport: [f32; 2]) -> [f32; 2] {
+        [
+            (vertex.position[0] + 1.0) * viewport[0] * 0.5,
+            (1.0 - vertex.position[1]) * viewport[1] * 0.5,
+        ]
+    }
+
+    fn quad_bounds(quad: &[voxy_render::SceneVertex], viewport: [f32; 2]) -> [f32; 4] {
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for vertex in quad {
+            let point = logical_vertex(vertex, viewport);
+            min = [min[0].min(point[0]), min[1].min(point[1])];
+            max = [max[0].max(point[0]), max[1].max(point[1])];
+        }
+        [min[0], min[1], max[0] - min[0], max[1] - min[1]]
+    }
+
+    fn assert_rect_near(actual: [f32; 4], expected: [f32; 4]) {
+        for (left, right) in actual.into_iter().zip(expected) {
+            assert!(
+                (left - right).abs() < 1e-4,
+                "rect {actual:?} is not near {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn editor_rich_text_styles_emit_decoration_quads_after_the_main_pass() {
+        let font = fixture_font();
+        let snapshot = voxy_gameplay::extract_scene_ui(
+            &scene("<color=#ff0000><u>AB</u></color> <s>CD</s>", true),
+            [200.0; 2],
+            4,
+        )
+        .unwrap();
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let draws = build(&snapshot, &labels).unwrap();
+        assert_eq!(draws.len(), 7, "six text passes plus one decoration mesh");
+        let text = text_draws(&draws);
+        assert_eq!(text.len(), 6);
+        // Underline and strikethrough ignore shadow/outline passes: those keep
+        // their own uniform colours and their original glyph count.
+        for decoration in &text[..5] {
+            let colors = quad_colors(decoration);
+            assert_eq!(colors.len(), 4);
+            assert!(
+                colors
+                    .iter()
+                    .all(|color| *color == [0.1, 0.2, 0.3, 0.4] || *color == [0.5, 0.6, 0.7, 0.8])
+            );
+        }
+        let decoration_draw = draws.last().unwrap();
+        assert!(decoration_draw.atlas.is_none() && decoration_draw.image.is_none());
+        assert_eq!(decoration_draw.owner, snapshot.elements[0].owner);
+        let expected = snapshot.elements[0].rich_text_decorations(&labels[0]);
+        assert_eq!(expected.len(), 2);
+        assert_eq!(
+            quad_colors(decoration_draw),
+            [[1.0, 0.0, 0.0, 0.5], [0.8, 0.7, 0.6, 0.5]]
+        );
+        for (quad, decoration) in decoration_draw
+            .mesh
+            .vertices()
+            .chunks_exact(4)
+            .zip(&expected)
+        {
+            assert_rect_near(quad_bounds(quad, [200.0; 2]), decoration.rect);
+        }
+        // The decoration mesh is the last draw: it paints after the main
+        // glyphs, and legacy/no-tag rich text never adds it (covered by the
+        // bit-parity test above).
+    }
+
+    #[test]
+    fn editor_rich_text_bold_adds_a_main_pass_copy_at_the_synthetic_offset() {
+        let font = fixture_font();
+        let legacy_snapshot =
+            voxy_gameplay::extract_scene_ui(&scene("AB", false), [200.0; 2], 4).unwrap();
+        let bold_snapshot =
+            voxy_gameplay::extract_scene_ui(&scene("<b>AB</b>", true), [200.0; 2], 4).unwrap();
+        let legacy_labels =
+            voxy_gameplay::prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        let bold_labels = voxy_gameplay::prepare_ui_text(&bold_snapshot, |_| Some(&font)).unwrap();
+        let legacy_draws = build(&legacy_snapshot, &legacy_labels).unwrap();
+        let bold_draws = build(&bold_snapshot, &bold_labels).unwrap();
+        assert_eq!(legacy_draws.len(), 6);
+        assert_eq!(bold_draws.len(), 6, "bold adds quads, not a draw layer");
+        let legacy_text = text_draws(&legacy_draws);
+        let bold_text = text_draws(&bold_draws);
+        // Shadow and the four outline passes stay exactly like the legacy run.
+        for (legacy, bold) in legacy_text[..5].iter().zip(&bold_text[..5]) {
+            assert_eq!(geometry_bits(legacy), geometry_bits(bold));
+        }
+        assert_eq!(legacy_text[5].mesh.vertices().len(), 2 * 4);
+        assert_eq!(bold_text[5].mesh.vertices().len(), 4 * 4);
+        let legacy_quads = legacy_text[5]
+            .mesh
+            .vertices()
+            .chunks_exact(4)
+            .collect::<Vec<_>>();
+        let bold_quads = bold_text[5]
+            .mesh
+            .vertices()
+            .chunks_exact(4)
+            .collect::<Vec<_>>();
+        let offset = voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET;
+        let clip = bold_snapshot.elements[0].text_clip().unwrap();
+        let label = &bold_labels[0];
+        assert_eq!(label.run.glyphs().len(), 2);
+        for (index, glyph) in label.run.glyphs().iter().enumerate() {
+            let left = label.origin[0] + glyph.origin[0];
+            let top = label.origin[1] + glyph.origin[1];
+            let right = left + glyph.region.size[0] as f32;
+            let bottom = top + glyph.region.size[1] as f32;
+            // The glyph's ink can start left of the text clip (negative left
+            // bearing); clipping then narrows the visible quad. The bold copy
+            // is clipped at the same clip after its +0.5 px shift.
+            let clipped = |left: f32, right: f32| {
+                let x0 = left.max(clip[0]);
+                let y0 = top.max(clip[1]);
+                let x1 = right.min(clip[0] + clip[2]);
+                let y1 = bottom.min(clip[1] + clip[3]);
+                [x0, y0, x1 - x0, y1 - y0]
+            };
+            let base = bold_quads[index * 2];
+            let copy = bold_quads[index * 2 + 1];
+            let legacy_bounds = quad_bounds(legacy_quads[index], [200.0; 2]);
+            let base_bounds = quad_bounds(base, [200.0; 2]);
+            let copy_bounds = quad_bounds(copy, [200.0; 2]);
+            assert_rect_near(base_bounds, legacy_bounds);
+            assert_rect_near(base_bounds, clipped(left, right));
+            assert_rect_near(copy_bounds, clipped(left + offset[0], right + offset[0]));
+            assert!(
+                copy_bounds[0] + copy_bounds[2] > base_bounds[0] + base_bounds[2],
+                "the synthetic copy shifts right by 0.5 logical px"
+            );
+            // The copy samples the same glyph atlas: its UV span equals its
+            // visible geometry (as does the base quad's), and every vertex
+            // keeps the glyph colour.
+            let uv_span = |quad: &[voxy_render::SceneVertex]| {
+                let mut min = [f32::INFINITY; 2];
+                let mut max = [f32::NEG_INFINITY; 2];
+                for vertex in quad {
+                    min = [min[0].min(vertex.uv[0]), min[1].min(vertex.uv[1])];
+                    max = [max[0].max(vertex.uv[0]), max[1].max(vertex.uv[1])];
+                }
+                [max[0] - min[0], max[1] - min[1]]
+            };
+            let [atlas_width, atlas_height] = label.run.atlas().dimensions();
+            let base_span = uv_span(base);
+            let copy_span = uv_span(copy);
+            assert!((base_span[0] * atlas_width as f32 - base_bounds[2]).abs() < 1e-2);
+            assert!((copy_span[0] * atlas_width as f32 - copy_bounds[2]).abs() < 1e-2);
+            assert!((base_span[1] * atlas_height as f32 - base_bounds[3]).abs() < 1e-2);
+            assert!((copy_span[1] * atlas_height as f32 - copy_bounds[3]).abs() < 1e-2);
+            for (copy_vertex, base_vertex) in copy.iter().zip(base) {
+                assert_eq!(copy_vertex.color, base_vertex.color);
+            }
+        }
+    }
+
+    #[test]
+    fn editor_rich_text_decoration_quads_are_clipped_to_the_text_clip() {
+        let font = fixture_font();
+        let mut snapshot =
+            voxy_gameplay::extract_scene_ui(&scene("<u>AB</u>", true), [200.0; 2], 4).unwrap();
+        snapshot.elements[0].clip = Some([0.0, 0.0, 200.0, 23.0]);
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let draws = build(&snapshot, &labels).unwrap();
+        let decorations = snapshot.elements[0].rich_text_decorations(&labels[0]);
+        assert_eq!(decorations.len(), 1);
+        assert!((decorations[0].rect[1] - 22.0).abs() < 1e-4);
+        assert!((decorations[0].rect[3] - 1.0).abs() < 1e-4);
+        let draw = draws.last().unwrap();
+        assert!(draw.atlas.is_none());
+        let bounds = quad_bounds(
+            draw.mesh.vertices().chunks_exact(4).next().unwrap(),
+            [200.0; 2],
+        );
+        assert_rect_near(bounds, decorations[0].rect);
+        assert!((bounds[1] + bounds[3] - 23.0).abs() < 1e-4);
     }
 }

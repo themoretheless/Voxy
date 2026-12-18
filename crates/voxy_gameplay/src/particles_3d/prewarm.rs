@@ -100,6 +100,12 @@ impl ParticleSystem {
         else {
             return Ok(());
         };
+        // A runtime pause/stop override suppresses activation prewarm; the
+        // legacy authored-disabled emitter (no override) still runs its
+        // clock-only pass exactly as before.
+        if self.emitters[index].playback_blocks_activation() {
+            return Ok(());
+        }
         let emitter = &self.emitters[index].emitter;
         if !emitter.prewarm || emitter.simulation_speed <= 0.0 {
             return Ok(());

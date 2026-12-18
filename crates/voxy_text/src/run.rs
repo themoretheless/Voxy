@@ -6,6 +6,13 @@ use crate::{
 pub use editable::EditableLine;
 use std::collections::{BTreeMap, btree_map::Entry};
 use unicode_bidi::BidiInfo;
+/// Logical line height used by wrapped paragraph layouts for `size` pixels:
+/// `max(size * 1.2, 1.0)`. Hosts that place underline/strikethrough decorations
+/// from glyph geometry use the same value to recover a line baseline.
+#[must_use]
+pub fn paragraph_line_height(size: f32) -> f32 {
+    (size * 1.2).max(1.0)
+}
 #[derive(Clone, Copy, Debug)]
 pub struct RunOptions {
     pub size: f32,
@@ -751,7 +758,7 @@ impl TextFont {
         if text.contains('\r') {
             return Err(TextError::InvalidSize);
         }
-        let line_height = (options.size * 1.2).max(1.0);
+        let line_height = paragraph_line_height(options.size);
         let mut lines = Vec::new();
         for paragraph in text.split('\n') {
             let mut line = String::new();
@@ -934,7 +941,7 @@ impl TextFont {
         let mut fonts = Vec::with_capacity(1 + fallbacks.len());
         fonts.push(self);
         fonts.extend_from_slice(fallbacks);
-        let line_height = (options.size * 1.2).max(1.0);
+        let line_height = paragraph_line_height(options.size);
         let mut lines = Vec::new();
         for paragraph in text.split('\n') {
             let mut line = String::new();

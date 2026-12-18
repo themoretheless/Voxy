@@ -1,4 +1,4 @@
-//! Unity-style inline `<color>` markup for authored UI labels.
+//! Unity-style inline rich-text markup for authored UI labels.
 //!
 //! [`UiRichText`] is a marker component (`game.ui-rich-text.v1`) attached to a
 //! same-owner [`UiElement`]. Presence opts that element's `UiText.content` into
@@ -14,25 +14,36 @@
 //!   basic named colours (`red`, `blue`, `green`, `white`, `black`, `yellow`,
 //!   `cyan`, `magenta`, `gray`, `grey`, `orange`, `purple`, `brown`, `pink`,
 //!   `lime`, `teal`, `navy`, `olive`, `maroon`, `silver`, `aqua`, `fuchsia`).
+//! - `<u>...</u>` underline, `<s>...</s>` strikethrough and `<b>...</b>` faux
+//!   bold. Bold is synthetic: the main pass paints one extra glyph copy at
+//!   [`UI_RICH_TEXT_BOLD_OFFSET`] logical pixels, not a heavier font face.
 //! - `</color>` closes the innermost open colour; nested colours override the
 //!   enclosing colour for the bytes between their tags.
+//! - `</u>`, `</s>` and `</b>` close the innermost open tag of the same kind.
+//!   Each kind keeps its own stack, so properly nested tags compose and a
+//!   crossing close only removes its own kind (`<u><b>x</u>y</b>` leaves `y`
+//!   bold). Inner spans inherit outer flags; their own flags are added.
 //! - Tag names and hex digits and named colours are ASCII case-insensitive.
 //!   ASCII whitespace is allowed around `=` and before the closing `>`; it is
 //!   not allowed between `<` (or `</`) and the tag name.
 //! - `<<` produces one literal `<` (so `<<color=red>x` displays
 //!   `<color=red>x` without colouring it).
-//! - An unclosed `<color=...>` extends to the end of the text. An unmatched
-//!   `</color>` and every malformed tag are copied literally as plain text.
-//!   A bare `<` that does not start a valid tag stays literal too.
+//! - An unclosed `<color=...>`, `<u>`, `<s>` or `<b>` extends to the end of
+//!   the text. Unmatched closing tags and every malformed tag are copied
+//!   literally as plain text. A bare `<` that does not start a valid tag stays
+//!   literal too. Style tags take no value: `<u = 1>`, `<u x>` and `<b=1>` are
+//!   literal.
 //!
 //! Parsing happens after localization formatting/placeholder substitution (and
-//! pseudo-localization, which preserves recognised colour tags like format
+//! pseudo-localization, which preserves recognised rich-text tags like format
 //! syntax). `UiElement::text.content` in the authored scene is never mutated:
 //! extraction replaces the snapshot's `UiText.content` with the stripped plain
 //! text and records effective, non-overlapping, sorted `UiRichTextSpan` byte
-//! ranges over that stripped text. Spans never split a UTF-8 character and
-//! adjacent runs with the same colour are coalesced. A component present with
-//! no colour tag yields `Some(empty)`; absence yields `None` (legacy).
+//! ranges over that stripped text. A span carries an optional colour override
+//! and the accumulated underline/strikethrough/bold flags for its bytes; spans
+//! never split a UTF-8 character and adjacent runs with the same colour and
+//! flags are coalesced. A component present with no tag yields `Some(empty)`;
+//! absence yields `None` (legacy).
 //!
 //! # Painting
 //!
@@ -47,50 +58,144 @@
 //! lines and collapsed whitespace); a cluster crossing a span boundary takes
 //! the colour at its first source byte.
 //!
+//! Underline and strikethrough are solid quads painted after the main glyphs
+//! (so they sit above the glyph coverage, not behind it), clipped to the same
+//! text clip and using the glyph's main colour. Underlines sit at
+//! `baseline + max(1, 0.1 * size)` with thickness `clamp(0.08 * size, 1, 3)`;
+//! strikethroughs sit at the vertical middle of the line's glyph ink band.
+//! Lines are recovered from glyph geometry with
+//! [`voxy_text::paragraph_line_height`] and wrapped paragraphs keep their own
+//! band. Contiguous styled glyphs of the same colour coalesce into one quad per
+//! line (so spaces inside an underlined run are bridged); each line emits its
+//! underlines then its strikethroughs, top to bottom. Bold adds one more
+//! main-pass glyph copy at `+0.5` logical px; shadow/outline passes stay
+//! uniform colour copies and never carry styles.
+//!
 //! The scene snapshot text budget counts the post-localization source text
 //! (markup included) before stripping, so markup cannot bypass the 65536-byte
 //! aggregate bound; snapshot preparation validates the smaller stripped text
 //! and the span ranges again.
 use super::localization::ResolvedUiText;
 use super::{UiAccessibility, UiElement, UiElementSnapshot};
-use crate::GameplayError;
+use crate::{GameplayError, PreparedUiText};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use voxy_scene::{NodeId, SceneGraph};
 
 pub const UI_RICH_TEXT_SCHEMA: &str = "game.ui-rich-text.v1";
 
-/// Marker component enabling inline `<color>` markup on the same-owner
-/// `game.ui-element.v1` label. It has no fields (`{}`); attach it only to
-/// elements whose `UiText.content` should be parsed. Textless elements are
-/// valid no-ops; editable text-input owners are rejected.
+/// Horizontal/vertical offset in logical pixels of the synthetic second glyph
+/// copy painted for `<b>...</b>` (main pass only). Faux bold is a coverage
+/// widening trick, not a heavier font face or a changed glyph advance.
+pub const UI_RICH_TEXT_BOLD_OFFSET: [f32; 2] = [0.5, 0.0];
+
+/// Underline thickness as a fraction of the label font size, clamped to
+/// `1..=3` logical pixels.
+pub const UI_RICH_TEXT_THICKNESS_RATIO: f32 = 0.08;
+/// Minimum underline/strikethrough thickness in logical pixels.
+pub const UI_RICH_TEXT_MIN_THICKNESS: f32 = 1.0;
+/// Maximum underline/strikethrough thickness in logical pixels.
+pub const UI_RICH_TEXT_MAX_THICKNESS: f32 = 3.0;
+/// Underline distance below the line baseline as a fraction of the font size.
+pub const UI_RICH_TEXT_UNDERLINE_RATIO: f32 = 0.1;
+/// Minimum underline distance below the line baseline in logical pixels.
+pub const UI_RICH_TEXT_MIN_UNDERLINE_OFFSET: f32 = 1.0;
+
+/// Thickness of an underline/strikethrough quad for a label of `size` logical
+/// pixels: `clamp(0.08 * size, 1, 3)`.
+#[must_use]
+pub fn ui_rich_text_thickness(size: f32) -> f32 {
+    (size * UI_RICH_TEXT_THICKNESS_RATIO)
+        .clamp(UI_RICH_TEXT_MIN_THICKNESS, UI_RICH_TEXT_MAX_THICKNESS)
+}
+
+/// Distance from the line baseline to the top of an underline quad:
+/// `max(1, 0.1 * size)` logical pixels.
+#[must_use]
+pub fn ui_rich_text_underline_offset(size: f32) -> f32 {
+    (size * UI_RICH_TEXT_UNDERLINE_RATIO).max(UI_RICH_TEXT_MIN_UNDERLINE_OFFSET)
+}
+
+/// Marker component enabling inline `<color>`/`<u>`/`<s>`/`<b>` markup on the
+/// same-owner `game.ui-element.v1` label. It has no fields (`{}`); attach it
+/// only to elements whose `UiText.content` should be parsed. Textless elements
+/// are valid no-ops; editable text-input owners are rejected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiRichText {}
 
-/// One effective coloured run over the snapshot's stripped (`UiText.content`)
+/// One effective styled run over the snapshot's stripped (`UiText.content`)
 /// text. `start..end` are UTF-8 byte offsets (`start < end`, on character
-/// boundaries, sorted and non-overlapping) and `color` is the tag's straight
-/// RGBA in `0..=1`. The tag RGB replaces the main-text RGB; the tag alpha
-/// multiplies the snapshot `UiText.color` alpha at paint time.
+/// boundaries, sorted and non-overlapping). `color` is the optional tag
+/// straight RGBA in `0..=1`: `Some` replaces the main-text RGB and multiplies
+/// its alpha by the snapshot `UiText.color` alpha at paint time; `None` keeps
+/// the base text colour (a style-only run such as `<u>text</u>`).
+///
+/// `underline`, `strikethrough` and `bold` are the accumulated style flags for
+/// the run (all default `false`, so older snapshots/checkpoints that only
+/// spelled `start`/`end`/`color` still deserialize and stay valid). `bold` is
+/// faux bold: a second main-pass glyph copy, not a font weight.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiRichTextSpan {
     pub start: usize,
     pub end: usize,
-    pub color: [f32; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub underline: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strikethrough: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bold: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl UiRichTextSpan {
-    /// A span is non-empty and its colour is finite and within `0..=1`.
+    /// A span is non-empty, its optional colour is finite and within `0..=1`,
+    /// and it carries at least one effective style (a colour override or one
+    /// of the style flags).
     #[must_use]
     pub fn valid(&self) -> bool {
         self.start < self.end
-            && self
-                .color
-                .iter()
-                .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            && self.color.is_none_or(|color| {
+                color
+                    .iter()
+                    .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            })
+            && (self.color.is_some() || self.underline || self.strikethrough || self.bold)
     }
+}
+
+/// Resolved rich-text style flags for one glyph (`<u>`, `<s>`, `<b>`).
+/// `Default` means plain text: no decoration, no faux-bold copy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiRichTextStyle {
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub bold: bool,
+}
+
+/// Which solid quad a [`UiRichTextDecoration`] paints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiRichTextDecorationKind {
+    Underline,
+    Strikethrough,
+}
+
+/// One solid decoration quad for the final main text pass, in absolute logical
+/// pixels (`[x, y, width, height]`), already clipped to the label's text clip.
+/// Painted after the main glyphs in the order returned by
+/// [`UiElementSnapshot::rich_text_decorations`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiRichTextDecoration {
+    pub kind: UiRichTextDecorationKind,
+    pub rect: [f32; 4],
+    pub color: [f32; 4],
 }
 
 /// Result of parsing one `UiText.content` string.
@@ -98,12 +203,13 @@ impl UiRichTextSpan {
 pub struct ParsedUiRichText {
     /// Stripped plain text for shaping, labels, accessibility and layout.
     pub text: String,
-    /// Effective byte-range colour spans over `text`.
+    /// Effective byte-range style spans over `text`.
     pub spans: Box<[UiRichTextSpan]>,
 }
 
 /// True when `spans` are ordered, non-overlapping, non-empty UTF-8 byte ranges
-/// of `text` with finite colours in `0..=1`.
+/// of `text`, each with a valid optional colour and at least one effective
+/// style (colour override or underline/strikethrough/bold flag).
 #[must_use]
 pub fn rich_text_spans_valid(spans: &[UiRichTextSpan], text: &str) -> bool {
     let mut previous_end = 0;
@@ -134,8 +240,70 @@ pub fn rich_text_valid(element: &UiElementSnapshot) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tag {
-    Open([f32; 4]),
-    Close,
+    OpenColor([f32; 4]),
+    CloseColor,
+    OpenStyle(StyleKind),
+    CloseStyle(StyleKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StyleKind {
+    Underline,
+    Strikethrough,
+    Bold,
+}
+
+impl StyleKind {
+    fn from_name(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("u") {
+            Some(Self::Underline)
+        } else if name.eq_ignore_ascii_case("s") {
+            Some(Self::Strikethrough)
+        } else if name.eq_ignore_ascii_case("b") {
+            Some(Self::Bold)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Frame {
+    Color([f32; 4]),
+    Style(StyleKind),
+}
+
+impl Frame {
+    fn same_kind(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Color(_), Self::Color(_)) => true,
+            (Self::Style(left), Self::Style(right)) => left == right,
+            _ => false,
+        }
+    }
+}
+
+/// Effective run state derived from all open frames: the innermost open colour
+/// and the union of the style flags (inner inherits outer and adds its own).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct RunStyle {
+    color: Option<[f32; 4]>,
+    underline: bool,
+    strikethrough: bool,
+    bold: bool,
+}
+
+fn run_style(stack: &[Frame]) -> RunStyle {
+    let mut style = RunStyle::default();
+    for frame in stack {
+        match frame {
+            Frame::Color(color) => style.color = Some(*color),
+            Frame::Style(StyleKind::Underline) => style.underline = true,
+            Frame::Style(StyleKind::Strikethrough) => style.strikethrough = true,
+            Frame::Style(StyleKind::Bold) => style.bold = true,
+        }
+    }
+    style
 }
 
 /// ASCII case-insensitive CSS basic named colours (including `grey`, `aqua`,
@@ -236,78 +404,119 @@ fn scan_tag(source: &str, start: usize) -> Option<(Tag, usize)> {
     while bytes.get(cursor).is_some_and(u8::is_ascii_alphabetic) {
         cursor += 1;
     }
-    if cursor == name_start
-        || !source
-            .get(name_start..cursor)?
-            .eq_ignore_ascii_case("color")
-    {
+    if cursor == name_start {
         return None;
     }
+    let name = source.get(name_start..cursor)?;
     while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
         cursor += 1;
     }
-    if closing {
+    if name.eq_ignore_ascii_case("color") {
+        if closing {
+            if bytes.get(cursor) != Some(&b'>') {
+                return None;
+            }
+            return Some((Tag::CloseColor, cursor + 1 - start));
+        }
+        if bytes.get(cursor) != Some(&b'=') {
+            return None;
+        }
+        cursor += 1;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
+        let value_start = cursor;
+        while cursor < bytes.len() && !bytes[cursor].is_ascii_whitespace() && bytes[cursor] != b'>'
+        {
+            cursor += 1;
+        }
+        if cursor == value_start {
+            return None;
+        }
+        let color = color_value(source.get(value_start..cursor)?)?;
+        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            cursor += 1;
+        }
         if bytes.get(cursor) != Some(&b'>') {
             return None;
         }
-        return Some((Tag::Close, cursor + 1 - start));
+        return Some((Tag::OpenColor(color), cursor + 1 - start));
     }
-    if bytes.get(cursor) != Some(&b'=') {
-        return None;
-    }
-    cursor += 1;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-        cursor += 1;
-    }
-    let value_start = cursor;
-    while cursor < bytes.len() && !bytes[cursor].is_ascii_whitespace() && bytes[cursor] != b'>' {
-        cursor += 1;
-    }
-    if cursor == value_start {
-        return None;
-    }
-    let color = color_value(source.get(value_start..cursor)?)?;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-        cursor += 1;
-    }
+    let style = StyleKind::from_name(name)?;
     if bytes.get(cursor) != Some(&b'>') {
         return None;
     }
-    Some((Tag::Open(color), cursor + 1 - start))
+    let tag = if closing {
+        Tag::CloseStyle(style)
+    } else {
+        Tag::OpenStyle(style)
+    };
+    Some((tag, cursor + 1 - start))
 }
 
-/// Byte length of the well-formed `<color=...>` or `</color>` tag starting at
-/// `index`, or `None`. Used by pseudo-localization to keep markup intact while
-/// mapping the text between tags.
+/// Byte length of a well-formed `<color=...>`, `</color>`, `<u>`, `<s>` or
+/// `<b>` (opening or closing) tag starting at `index`, or `None`. Used by
+/// pseudo-localization to keep markup intact while mapping the text between
+/// tags.
 #[must_use]
 pub fn rich_text_tag_len(source: &str, index: usize) -> Option<usize> {
     scan_tag(source, index).map(|(_, length)| length)
 }
 
-fn flush_span(spans: &mut Vec<UiRichTextSpan>, stack: &[[f32; 4]], start: usize, end: usize) {
-    let Some(color) = stack.last().copied() else {
-        return;
-    };
+fn flush_span(spans: &mut Vec<UiRichTextSpan>, stack: &[Frame], start: usize, end: usize) {
     if start >= end {
+        return;
+    }
+    let style = run_style(stack);
+    if style.color.is_none() && !style.underline && !style.strikethrough && !style.bold {
         return;
     }
     if let Some(last) = spans.last_mut()
         && last.end == start
-        && last.color == color
+        && last.color == style.color
+        && last.underline == style.underline
+        && last.strikethrough == style.strikethrough
+        && last.bold == style.bold
     {
         last.end = end;
         return;
     }
-    spans.push(UiRichTextSpan { start, end, color });
+    spans.push(UiRichTextSpan {
+        start,
+        end,
+        color: style.color,
+        underline: style.underline,
+        strikethrough: style.strikethrough,
+        bold: style.bold,
+    });
+}
+
+/// Closes the innermost open frame of `target`'s kind, flushing the run that
+/// ends at `end` before it is removed. Returns `false` (and leaves the stack
+/// untouched) when no such tag is open, so the caller copies it literally.
+fn close_frame(
+    spans: &mut Vec<UiRichTextSpan>,
+    stack: &mut Vec<Frame>,
+    run_start: &mut usize,
+    end: usize,
+    target: Frame,
+) -> bool {
+    let Some(index) = stack.iter().rposition(|frame| frame.same_kind(target)) else {
+        return false;
+    };
+    flush_span(spans, stack, *run_start, end);
+    stack.remove(index);
+    *run_start = end;
+    true
 }
 
 /// Parses one `UiText.content` string into stripped plain text and effective
-/// colour spans. Malformed markup never fails: it stays literal text.
+/// style spans. Malformed markup never fails: it stays literal text.
 #[must_use]
 pub fn parse_ui_rich_text(source: &str) -> ParsedUiRichText {
     let mut text = String::with_capacity(source.len());
     let mut spans: Vec<UiRichTextSpan> = Vec::new();
-    let mut stack: Vec<[f32; 4]> = Vec::new();
+    let mut stack: Vec<Frame> = Vec::new();
     let mut run_start = 0_usize;
     let mut cursor = 0_usize;
     while cursor < source.len() {
@@ -322,18 +531,36 @@ pub fn parse_ui_rich_text(source: &str) -> ParsedUiRichText {
             }
             if let Some((tag, length)) = scan_tag(source, cursor) {
                 match tag {
-                    Tag::Open(color) => {
+                    Tag::OpenColor(color) => {
                         flush_span(&mut spans, &stack, run_start, text.len());
-                        stack.push(color);
+                        stack.push(Frame::Color(color));
                         run_start = text.len();
                     }
-                    Tag::Close => {
-                        if stack.is_empty() {
+                    Tag::CloseColor => {
+                        if !close_frame(
+                            &mut spans,
+                            &mut stack,
+                            &mut run_start,
+                            text.len(),
+                            Frame::Color([0.0; 4]),
+                        ) {
                             text.push_str(&source[cursor..cursor + length]);
-                        } else {
-                            flush_span(&mut spans, &stack, run_start, text.len());
-                            stack.pop();
-                            run_start = text.len();
+                        }
+                    }
+                    Tag::OpenStyle(style) => {
+                        flush_span(&mut spans, &stack, run_start, text.len());
+                        stack.push(Frame::Style(style));
+                        run_start = text.len();
+                    }
+                    Tag::CloseStyle(style) => {
+                        if !close_frame(
+                            &mut spans,
+                            &mut stack,
+                            &mut run_start,
+                            text.len(),
+                            Frame::Style(style),
+                        ) {
+                            text.push_str(&source[cursor..cursor + length]);
                         }
                     }
                 }
@@ -352,30 +579,245 @@ pub fn parse_ui_rich_text(source: &str) -> ParsedUiRichText {
 }
 
 impl UiElementSnapshot {
+    /// The span covering a glyph whose source cluster begins at `cluster`.
+    fn rich_text_span(&self, cluster: usize) -> Option<&UiRichTextSpan> {
+        self.rich_text
+            .as_deref()?
+            .iter()
+            .find(|span| span.start <= cluster && cluster < span.end)
+    }
+
     /// Resolved main-text colour for a glyph whose source cluster begins at
     /// `cluster` (a UTF-8 byte offset in `descriptor.text.content`).
     ///
-    /// Returns `None` when no `UiRichTextSpan` covers the byte — including every
-    /// legacy element without `game.ui-rich-text.v1` — so callers keep the main
-    /// pass colour unchanged. Span RGB replaces the main `UiText.color` RGB and
-    /// alpha is `tag_alpha * UiText.color.alpha` (snapshot text alpha already
-    /// includes the effective CanvasGroup alpha). Only the final main pass of
-    /// [`Self::text_effect_passes`] uses this; decoration passes keep their own
-    /// pass colours.
+    /// Returns `None` when no `UiRichTextSpan` with a colour override covers
+    /// the byte — including every legacy element without
+    /// `game.ui-rich-text.v1` and style-only spans such as `<u>text</u>` — so
+    /// callers keep the main pass colour unchanged. Span RGB replaces the main
+    /// `UiText.color` RGB and alpha is `tag_alpha * UiText.color.alpha`
+    /// (snapshot text alpha already includes the effective CanvasGroup alpha).
+    /// Only the final main pass of [`Self::text_effect_passes`] uses this;
+    /// decoration passes keep their own pass colours.
     #[must_use]
     pub fn main_text_glyph_color(&self, cluster: usize) -> Option<[f32; 4]> {
-        let spans = self.rich_text.as_deref()?;
-        let span = spans
-            .iter()
-            .find(|span| span.start <= cluster && cluster < span.end)?;
+        let span = self.rich_text_span(cluster)?;
+        let color = span.color?;
         let base = self.descriptor.text.as_ref()?.color;
-        Some([
-            span.color[0],
-            span.color[1],
-            span.color[2],
-            span.color[3] * base[3],
-        ])
+        Some([color[0], color[1], color[2], color[3] * base[3]])
     }
+
+    /// Resolved `<u>`/`<s>`/`<b>` style flags for a glyph whose source cluster
+    /// begins at `cluster`. Plain text (including every legacy element without
+    /// `game.ui-rich-text.v1`, and text outside a styled span) yields
+    /// [`UiRichTextStyle::default`].
+    #[must_use]
+    pub fn main_text_glyph_style(&self, cluster: usize) -> UiRichTextStyle {
+        self.rich_text_span(cluster)
+            .map_or_else(UiRichTextStyle::default, |span| UiRichTextStyle {
+                underline: span.underline,
+                strikethrough: span.strikethrough,
+                bold: span.bold,
+            })
+    }
+
+    /// Underline and strikethrough quads for the final main text pass of
+    /// `label`, in absolute logical pixels (`[x, y, width, height]`) and
+    /// already clipped to `label.clip`.
+    ///
+    /// The glyph-to-style mapping uses the shaped `PlacedGlyph.cluster` byte
+    /// offset, exactly like [`Self::main_text_glyph_color`]. Lines are
+    /// recovered from actual glyph geometry (`PlacedGlyph.origin` plus the
+    /// rasterized region size and [`voxy_text::paragraph_line_height`]) so
+    /// wrapped paragraphs get their own baseline and ink band. Underline quads
+    /// start at `baseline + ui_rich_text_underline_offset(size)`; strikethrough
+    /// quads are centred on the line's ink band (`min origin_y` ..
+    /// `max origin_y + height`). Both use the glyph's resolved main colour and
+    /// `ui_rich_text_thickness(size)`.
+    ///
+    /// Consecutive glyphs of the same line with the same decoration and colour
+    /// coalesce into one quad even across an omitted space (a space inside an
+    /// underlined run is bridged); an unstyled or differently coloured glyph
+    /// ends the segment. Per line, underlines are returned before
+    /// strikethroughs and lines are ordered top to bottom. Callers paint these
+    /// quads after the main glyphs (and after any bold copy), before the next
+    /// element. Legacy and style-free labels return an empty list.
+    #[must_use]
+    pub fn rich_text_decorations(&self, label: &PreparedUiText) -> Vec<UiRichTextDecoration> {
+        let Some(text) = self.descriptor.text.as_ref() else {
+            return Vec::new();
+        };
+        let Some(spans) = self.rich_text.as_deref() else {
+            return Vec::new();
+        };
+        if !spans
+            .iter()
+            .any(|span| span.underline || span.strikethrough)
+        {
+            return Vec::new();
+        }
+        let size = label.source.size;
+        let clip = label.clip;
+        if !size.is_finite()
+            || size <= 0.0
+            || !clip.iter().all(|value| value.is_finite())
+            || clip[2] <= 0.0
+            || clip[3] <= 0.0
+        {
+            return Vec::new();
+        }
+        let line_height = voxy_text::paragraph_line_height(size);
+        let thickness = ui_rich_text_thickness(size);
+        let underline_offset = ui_rich_text_underline_offset(size);
+        let mut lines: BTreeMap<i32, RichTextLineBand> = BTreeMap::new();
+        for glyph in label.run.glyphs() {
+            let [width, height] = glyph.region.size;
+            if width == 0 || height == 0 {
+                continue;
+            }
+            let width = width as f32;
+            let height = height as f32;
+            let x0 = label.origin[0] + glyph.origin[0];
+            let top = label.origin[1] + glyph.origin[1];
+            let bottom = top + height;
+            // `PlacedGlyph.origin` is the ink bitmap's top-left relative to the
+            // block origin; paragraph baselines start at `size` and repeat every
+            // `paragraph_line_height(size)`. A glyph's bottom is its baseline for
+            // non-descenders (and only a descent below it for descenders), so
+            // rounding recovers the wrapped line index.
+            let line = ((bottom - label.origin[1] - size) / line_height)
+                .round()
+                .max(0.0);
+            if !line.is_finite() {
+                continue;
+            }
+            let style = self.main_text_glyph_style(glyph.cluster as usize);
+            let color = self
+                .main_text_glyph_color(glyph.cluster as usize)
+                .unwrap_or(text.color);
+            let band = lines.entry(line as i32).or_insert(RichTextLineBand {
+                top,
+                bottom,
+                glyphs: Vec::new(),
+            });
+            band.top = band.top.min(top);
+            band.bottom = band.bottom.max(bottom);
+            band.glyphs.push(RichTextGlyphBox {
+                x0,
+                x1: x0 + width,
+                underline: style.underline,
+                strikethrough: style.strikethrough,
+                color,
+            });
+        }
+        let mut decorations = Vec::new();
+        for (line, band) in &lines {
+            let baseline = label.origin[1] + size + *line as f32 * line_height;
+            push_decoration_segments(
+                &mut decorations,
+                &band.glyphs,
+                UiRichTextDecorationKind::Underline,
+                baseline + underline_offset,
+                thickness,
+                clip,
+            );
+            let strike_top = (band.top + band.bottom) * 0.5 - thickness * 0.5;
+            push_decoration_segments(
+                &mut decorations,
+                &band.glyphs,
+                UiRichTextDecorationKind::Strikethrough,
+                strike_top,
+                thickness,
+                clip,
+            );
+        }
+        decorations
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RichTextGlyphBox {
+    x0: f32,
+    x1: f32,
+    underline: bool,
+    strikethrough: bool,
+    color: [f32; 4],
+}
+
+struct RichTextLineBand {
+    top: f32,
+    bottom: f32,
+    glyphs: Vec<RichTextGlyphBox>,
+}
+
+fn glyph_has_decoration(glyph: &RichTextGlyphBox, kind: UiRichTextDecorationKind) -> bool {
+    match kind {
+        UiRichTextDecorationKind::Underline => glyph.underline,
+        UiRichTextDecorationKind::Strikethrough => glyph.strikethrough,
+    }
+}
+
+fn push_decoration_segments(
+    out: &mut Vec<UiRichTextDecoration>,
+    glyphs: &[RichTextGlyphBox],
+    kind: UiRichTextDecorationKind,
+    y: f32,
+    thickness: f32,
+    clip: [f32; 4],
+) {
+    let mut segment: Option<(f32, f32, [f32; 4])> = None;
+    for glyph in glyphs {
+        if glyph_has_decoration(glyph, kind) {
+            if let Some((x0, x1, color)) = segment.as_mut()
+                && *color == glyph.color
+            {
+                *x0 = x0.min(glyph.x0);
+                *x1 = x1.max(glyph.x1);
+                continue;
+            }
+            push_decoration_segment(out, &mut segment, kind, y, thickness, clip);
+            segment = Some((glyph.x0, glyph.x1, glyph.color));
+        } else {
+            push_decoration_segment(out, &mut segment, kind, y, thickness, clip);
+        }
+    }
+    push_decoration_segment(out, &mut segment, kind, y, thickness, clip);
+}
+
+fn push_decoration_segment(
+    out: &mut Vec<UiRichTextDecoration>,
+    segment: &mut Option<(f32, f32, [f32; 4])>,
+    kind: UiRichTextDecorationKind,
+    y: f32,
+    thickness: f32,
+    clip: [f32; 4],
+) {
+    if let Some((x0, x1, color)) = segment.take() {
+        push_clipped_decoration(out, kind, [x0, y, x1 - x0, thickness], color, clip);
+    }
+}
+
+fn push_clipped_decoration(
+    out: &mut Vec<UiRichTextDecoration>,
+    kind: UiRichTextDecorationKind,
+    rect: [f32; 4],
+    color: [f32; 4],
+    clip: [f32; 4],
+) {
+    if rect.iter().any(|value| !value.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
+        return;
+    }
+    let x0 = rect[0].max(clip[0]);
+    let y0 = rect[1].max(clip[1]);
+    let x1 = (rect[0] + rect[2]).min(clip[0] + clip[2]);
+    let y1 = (rect[1] + rect[3]).min(clip[1] + clip[3]);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    out.push(UiRichTextDecoration {
+        kind,
+        rect: [x0, y0, x1 - x0, y1 - y0],
+        color,
+    });
 }
 
 /// Validates every `UiRichText` owner, active or inactive: a same-owner
@@ -482,7 +924,25 @@ mod tests {
     }
 
     fn span(start: usize, end: usize, color: [f32; 4]) -> UiRichTextSpan {
-        UiRichTextSpan { start, end, color }
+        styled(start, end, Some(color), false, false, false)
+    }
+
+    fn styled(
+        start: usize,
+        end: usize,
+        color: Option<[f32; 4]>,
+        underline: bool,
+        strikethrough: bool,
+        bold: bool,
+    ) -> UiRichTextSpan {
+        UiRichTextSpan {
+            start,
+            end,
+            color,
+            underline,
+            strikethrough,
+            bold,
+        }
     }
 
     fn red() -> [f32; 4] {
@@ -601,6 +1061,16 @@ mod tests {
         let emoji = parse_ui_rich_text("x<color=#00ff00>😀</color>y");
         assert_eq!(emoji.text, "x😀y");
         assert_eq!(emoji.spans.as_ref(), &[span(1, 5, [0.0, 1.0, 0.0, 1.0])]);
+        let styled_text = parse_ui_rich_text("<u>Привет</u> <b>猫</b>");
+        assert_eq!(styled_text.text, "Привет 猫");
+        assert_eq!(
+            styled_text.spans.as_ref(),
+            &[
+                styled(0, 12, None, true, false, false),
+                styled(13, 16, None, false, false, true),
+            ]
+        );
+        assert!(rich_text_spans_valid(&styled_text.spans, &styled_text.text));
         let empty = parse_ui_rich_text("plain <color=red></color>text");
         assert_eq!(empty.text, "plain text");
         assert!(empty.spans.is_empty());
@@ -673,6 +1143,7 @@ mod tests {
         );
         assert_eq!(element.rich_text.as_deref(), Some(&[][..]));
         assert_eq!(element.main_text_glyph_color(0), None);
+        assert_eq!(element.main_text_glyph_style(0), UiRichTextStyle::default());
         let (scene, _) = rich_scene("");
         let snapshot = extract_scene_ui(&scene, [100.0; 2], 2).unwrap();
         assert_eq!(snapshot.elements[0].rich_text.as_deref(), Some(&[][..]));
@@ -1025,7 +1496,7 @@ mod tests {
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0].start, 1);
         assert_eq!(spans[0].end, text.len() - 1);
-        assert_eq!(spans[0].color, red());
+        assert_eq!(spans[0].color, Some(red()));
     }
 
     #[test]
@@ -1105,5 +1576,598 @@ mod tests {
         broken.elements[0].rich_text = Some(Box::from([span(0, 99, red())]));
         assert!(prepare_ui_text(&broken, |_| None).is_err());
         assert!(prepare_ui_text(&snapshot, |_| None).is_err());
+    }
+
+    #[test]
+    fn underline_strikethrough_and_bold_tags_parse_strip_and_coalesce() {
+        let parsed = parse_ui_rich_text("<u>a</u>b<s>c</s><b>d</b>");
+        assert_eq!(parsed.text, "abcd");
+        assert_eq!(
+            parsed.spans.as_ref(),
+            &[
+                styled(0, 1, None, true, false, false),
+                styled(2, 3, None, false, true, false),
+                styled(3, 4, None, false, false, true),
+            ]
+        );
+        // ASCII case-insensitive names and whitespace before `>` work for both
+        // opening and closing style tags.
+        let combined = parse_ui_rich_text("<U><S><B>x</b ></s ></u >y");
+        assert_eq!(combined.text, "xy");
+        assert_eq!(
+            combined.spans.as_ref(),
+            &[styled(0, 1, None, true, true, true)]
+        );
+        // Inner flags inherit outer ones; closing restores the enclosing set.
+        let nested = parse_ui_rich_text("<u>a<s>b</s>c</u>d");
+        assert_eq!(nested.text, "abcd");
+        assert_eq!(
+            nested.spans.as_ref(),
+            &[
+                styled(0, 1, None, true, false, false),
+                styled(1, 2, None, true, true, false),
+                styled(2, 3, None, true, false, false),
+            ]
+        );
+        // Repeated same-kind tags keep the outer flag after the inner closes
+        // and adjacent equal runs coalesce (including across tag boundaries).
+        let repeated = parse_ui_rich_text("<u>a<u>b</u>c</u>");
+        assert_eq!(repeated.text, "abc");
+        assert_eq!(
+            repeated.spans.as_ref(),
+            &[styled(0, 3, None, true, false, false)]
+        );
+        let coalesced = parse_ui_rich_text("<u>a</u><u>b</u>");
+        assert_eq!(coalesced.text, "ab");
+        assert_eq!(
+            coalesced.spans.as_ref(),
+            &[styled(0, 2, None, true, false, false)]
+        );
+        // ASCII whitespace before `>` is accepted on opening tags too.
+        let spaced = parse_ui_rich_text("<u >a</u > <b >c</b >");
+        assert_eq!(spaced.text, "a c");
+        assert_eq!(
+            spaced.spans.as_ref(),
+            &[
+                styled(0, 1, None, true, false, false),
+                styled(2, 3, None, false, false, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn style_tags_nest_with_colours_and_crossing_closes_remove_their_own_kind() {
+        let colour_wrap = parse_ui_rich_text("<color=#ff000080><u>a</u>b</color>");
+        assert_eq!(colour_wrap.text, "ab");
+        assert_eq!(
+            colour_wrap.spans.as_ref(),
+            &[
+                styled(
+                    0,
+                    1,
+                    Some([1.0, 0.0, 0.0, 128.0 / 255.0]),
+                    true,
+                    false,
+                    false
+                ),
+                styled(
+                    1,
+                    2,
+                    Some([1.0, 0.0, 0.0, 128.0 / 255.0]),
+                    false,
+                    false,
+                    false
+                ),
+            ]
+        );
+        let style_wrap = parse_ui_rich_text("<u><color=red>a</color>b</u>");
+        assert_eq!(style_wrap.text, "ab");
+        assert_eq!(
+            style_wrap.spans.as_ref(),
+            &[
+                styled(0, 1, Some(red()), true, false, false),
+                styled(1, 2, None, true, false, false),
+            ]
+        );
+        // A crossing close removes the innermost open tag of its own kind and
+        // leaves the other kind open (`y` stays bold).
+        let crossing = parse_ui_rich_text("<u><b>x</u>y</b>");
+        assert_eq!(crossing.text, "xy");
+        assert_eq!(
+            crossing.spans.as_ref(),
+            &[
+                styled(0, 1, None, true, false, true),
+                styled(1, 2, None, false, false, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn unclosed_and_malformed_style_tags_follow_the_colour_literal_rules() {
+        for source in [
+            "<u=1>x</u>",
+            "<u x>y</u>",
+            "<u = 1>z</u>",
+            "< u>z",
+            "<uu>x</uu>",
+            "<u",
+            "<s/>x",
+            "</u x>y",
+            "<b=>z</b>",
+            "</s>plain</b>",
+        ] {
+            let parsed = parse_ui_rich_text(source);
+            assert_eq!(parsed.text, source, "malformed source must stay literal");
+            assert!(parsed.spans.is_empty(), "{source:?}");
+        }
+        // A malformed close stays literal inside an otherwise valid open.
+        let malformed_close = parse_ui_rich_text("<s>a</ s>");
+        assert_eq!(malformed_close.text, "a</ s>");
+        // The unclosed `<s>` keeps extending over the literal malformed close.
+        assert_eq!(
+            malformed_close.spans.as_ref(),
+            &[styled(0, 6, None, false, true, false)]
+        );
+        // Unclosed style opens extend to the end of the text, inheriting
+        // through later colours and other opens.
+        let unclosed = parse_ui_rich_text("<u>a<color=red>b");
+        assert_eq!(unclosed.text, "ab");
+        assert_eq!(
+            unclosed.spans.as_ref(),
+            &[
+                styled(0, 1, None, true, false, false),
+                styled(1, 2, Some(red()), true, false, false),
+            ]
+        );
+        let multiple = parse_ui_rich_text("<u>a<b>b");
+        assert_eq!(multiple.text, "ab");
+        assert_eq!(
+            multiple.spans.as_ref(),
+            &[
+                styled(0, 1, None, true, false, false),
+                styled(1, 2, None, true, false, true),
+            ]
+        );
+        // Whitespace before `>` is accepted on a closing style tag; the
+        // extra second close is unmatched and literal.
+        let spaced = parse_ui_rich_text("<u>a</u ></u>b");
+        assert_eq!(spaced.text, "a</u>b");
+        assert_eq!(
+            spaced.spans.as_ref(),
+            &[styled(0, 1, None, true, false, false)]
+        );
+        let escaped = parse_ui_rich_text("<<u>x</u>");
+        assert_eq!(escaped.text, "<u>x</u>");
+        assert!(escaped.spans.is_empty());
+        let escaped_open = parse_ui_rich_text("<<<u>x</u>");
+        assert_eq!(escaped_open.text, "<x");
+        assert_eq!(
+            escaped_open.spans.as_ref(),
+            &[styled(1, 2, None, true, false, false)]
+        );
+    }
+
+    #[test]
+    fn style_span_serde_defaults_and_validation_keep_legacy_wire_compatible() {
+        let legacy = serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+            "start": 1, "end": 2, "color": [1.0, 0.0, 0.0, 1.0]
+        }))
+        .unwrap();
+        assert_eq!(legacy, span(1, 2, red()));
+        assert_eq!(
+            serde_json::to_value(span(1, 2, red())).unwrap(),
+            serde_json::json!({"start": 1, "end": 2, "color": [1.0, 0.0, 0.0, 1.0]})
+        );
+        let style_only = serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+            "start": 0, "end": 2, "underline": true
+        }))
+        .unwrap();
+        assert_eq!(style_only, styled(0, 2, None, true, false, false));
+        assert_eq!(
+            serde_json::to_value(style_only).unwrap(),
+            serde_json::json!({"start": 0, "end": 2, "underline": true})
+        );
+        let all = serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+            "start": 0, "end": 2, "color": [0.0, 0.0, 1.0, 1.0],
+            "underline": true, "strikethrough": true, "bold": true
+        }))
+        .unwrap();
+        assert_eq!(all, styled(0, 2, Some(blue()), true, true, true));
+        assert!(
+            serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+                "start": 0, "end": 2, "italic": true
+            }))
+            .is_err()
+        );
+
+        assert!(styled(0, 1, None, true, false, false).valid());
+        assert!(styled(0, 1, None, false, false, true).valid());
+        assert!(styled(0, 1, Some(red()), true, true, true).valid());
+        assert!(!styled(0, 1, None, false, false, false).valid());
+        assert!(!styled(1, 1, None, true, false, false).valid());
+        assert!(!styled(0, 1, Some([f32::NAN, 0.0, 0.0, 1.0]), true, false, false).valid());
+        assert!(rich_text_spans_valid(
+            &[styled(0, 1, None, true, false, false)],
+            "a"
+        ));
+        assert!(rich_text_spans_valid(
+            &[styled(0, 1, None, false, false, true)],
+            "a"
+        ));
+        assert!(!rich_text_spans_valid(
+            &[styled(0, 1, None, false, false, false)],
+            "a"
+        ));
+    }
+
+    #[test]
+    fn extraction_stores_style_flags_and_style_only_spans_keep_the_base_colour() {
+        let (scene, _) =
+            rich_scene("<u>Under</u> <color=#ff000080><s>strike</s></color> <b>bold</b>");
+        let snapshot = extract_scene_ui(&scene, [400.0; 2], 4).unwrap();
+        let element = &snapshot.elements[0];
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().content,
+            "Under strike bold"
+        );
+        assert_eq!(
+            element.rich_text.as_deref(),
+            Some(
+                &[
+                    styled(0, 5, None, true, false, false),
+                    styled(
+                        6,
+                        12,
+                        Some([1.0, 0.0, 0.0, 128.0 / 255.0]),
+                        false,
+                        true,
+                        false
+                    ),
+                    styled(13, 17, None, false, false, true),
+                ][..]
+            )
+        );
+        assert_eq!(
+            element.main_text_glyph_style(0),
+            UiRichTextStyle {
+                underline: true,
+                strikethrough: false,
+                bold: false,
+            }
+        );
+        assert_eq!(element.main_text_glyph_color(0), None);
+        assert_eq!(element.main_text_glyph_style(5), UiRichTextStyle::default());
+        assert!(element.main_text_glyph_style(6).strikethrough);
+        let color = element.main_text_glyph_color(6).unwrap();
+        assert_eq!([color[0], color[1], color[2]], [1.0, 0.0, 0.0]);
+        assert!((color[3] - (128.0 / 255.0) * 0.5).abs() < f32::EPSILON);
+        assert!(!element.main_text_glyph_style(6).bold);
+        assert!(element.main_text_glyph_style(13).bold);
+        assert_eq!(element.main_text_glyph_color(13), None);
+    }
+
+    #[test]
+    fn checkpoint_roundtrips_style_spans_and_old_wire_spans_keep_default_flags() {
+        let (scene, owner) =
+            rich_scene("<color=#ff000080><u>A</u></color><color=#0000ff>B</color>");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let id = ObjectId("styled".into());
+        let saved = snapshot.checkpoint(|_| Some(id.clone()), 100_000).unwrap();
+        let json = saved.to_json(100_000).unwrap();
+        assert!(json.contains("\"underline\":true"), "{json}");
+        assert!(json.contains("\"color\":["), "{json}");
+        let restored = saved.prepare(&scene, |_| Some(owner), 4, 100_000).unwrap();
+        assert_eq!(restored, snapshot);
+
+        // Strip the newly added optional flags: this is the old wire shape of
+        // a coloured span and must restore with all style flags default false.
+        let mut old_wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for span in old_wire["layout"]["elements"][0]["rich_text"]
+            .as_array_mut()
+            .unwrap()
+        {
+            let object = span.as_object_mut().unwrap();
+            object.remove("underline");
+            object.remove("strikethrough");
+            object.remove("bold");
+        }
+        let old =
+            crate::SceneUiSnapshotCheckpoint::from_json(&old_wire.to_string(), 100_000).unwrap();
+        let old_restored = old.prepare(&scene, |_| Some(owner), 4, 100_000).unwrap();
+        let old_spans = old_restored.elements[0].rich_text.as_deref().unwrap();
+        assert_eq!(old_spans.len(), 2);
+        assert_eq!(old_spans[0].color, Some([1.0, 0.0, 0.0, 128.0 / 255.0]));
+        assert_eq!(old_spans[1].color, Some(blue()));
+        assert!(
+            old_spans
+                .iter()
+                .all(|span| !span.underline && !span.strikethrough && !span.bold)
+        );
+        assert!(!old_restored.elements[0].main_text_glyph_style(0).underline);
+        assert_eq!(
+            old_restored.elements[0].main_text_glyph_color(0),
+            snapshot.elements[0].main_text_glyph_color(0)
+        );
+
+        // A style-only span has no representation without the new flags, so an
+        // old-wire copy of it is rejected during snapshot preparation.
+        let (style_scene, style_owner) = rich_scene("<u>A</u>");
+        let style_snapshot = extract_scene_ui(&style_scene, [200.0; 2], 4).unwrap();
+        let style_saved = style_snapshot
+            .checkpoint(|_| Some(id.clone()), 100_000)
+            .unwrap();
+        let mut style_json: serde_json::Value =
+            serde_json::from_str(&style_saved.to_json(100_000).unwrap()).unwrap();
+        let style_span = style_json["layout"]["elements"][0]["rich_text"][0]
+            .as_object_mut()
+            .unwrap();
+        style_span.remove("underline");
+        let stripped =
+            crate::SceneUiSnapshotCheckpoint::from_json(&style_json.to_string(), 100_000).unwrap();
+        assert!(
+            stripped
+                .prepare(&style_scene, |_| Some(style_owner), 4, 100_000)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn style_tag_lengths_are_structural_for_pseudo_localization() {
+        assert_eq!(rich_text_tag_len("<u>", 0), Some(3));
+        assert_eq!(rich_text_tag_len("</U >", 0), Some(5));
+        assert_eq!(rich_text_tag_len("<s>", 0), Some(3));
+        assert_eq!(rich_text_tag_len("</s>", 0), Some(4));
+        assert_eq!(rich_text_tag_len("<b>", 0), Some(3));
+        assert_eq!(rich_text_tag_len("</b>", 0), Some(4));
+        assert_eq!(rich_text_tag_len("x<u>", 1), Some(3));
+        assert_eq!(rich_text_tag_len("<u=1>", 0), None);
+        let mapped = crate::pseudo_localize_text("<u><s>Play</s></u> <b>now</b>");
+        assert!(mapped.contains("<u><s>"));
+        assert!(mapped.contains("</s></u>"));
+        assert!(mapped.contains("<b>") && mapped.contains("</b>"));
+        let parsed = parse_ui_rich_text(&mapped);
+        assert!(!parsed.text.contains('<') && !parsed.text.contains('>'));
+        assert_eq!(parsed.spans.len(), 2);
+        assert!(parsed.spans[0].underline && parsed.spans[0].strikethrough);
+        assert!(parsed.spans[1].bold);
+    }
+
+    fn geometry_font() -> Option<voxy_text::TextFont> {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())?;
+        voxy_text::TextFont::parse(
+            &bytes,
+            voxy_text::FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .ok()
+    }
+
+    fn assert_near(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 1e-4,
+            "{actual} is not near {expected}"
+        );
+    }
+
+    fn glyph_with_cluster(label: &PreparedUiText, cluster: usize) -> &voxy_text::PlacedGlyph {
+        label
+            .run
+            .glyphs()
+            .iter()
+            .find(|glyph| glyph.cluster as usize == cluster)
+            .expect("glyph for cluster")
+    }
+
+    #[test]
+    fn decorations_follow_glyph_geometry_span_colour_alpha_and_baseline() {
+        let Some(font) = geometry_font() else {
+            eprintln!("skipping rich text geometry test: no system font fixture");
+            return;
+        };
+        let (scene, _) = rich_scene("<color=#ff000080><u>ab</u></color> <s>cd</s> ef");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        assert_eq!(label.source.content, "ab cd ef");
+        let decorations = element.rich_text_decorations(label);
+        assert_eq!(decorations.len(), 2);
+        // Deterministic order: underline, then strikethrough.
+        assert_eq!(decorations[0].kind, UiRichTextDecorationKind::Underline);
+        assert_eq!(decorations[1].kind, UiRichTextDecorationKind::Strikethrough);
+        let size = label.source.size;
+        let thickness = ui_rich_text_thickness(size);
+
+        let underline = decorations
+            .iter()
+            .find(|decoration| decoration.kind == UiRichTextDecorationKind::Underline)
+            .unwrap();
+        let first = glyph_with_cluster(label, 0);
+        let second = glyph_with_cluster(label, 1);
+        assert_eq!(underline.color, [1.0, 0.0, 0.0, (128.0 / 255.0) * 0.5]);
+        assert_near(underline.rect[0], label.origin[0] + first.origin[0]);
+        assert_near(
+            underline.rect[0] + underline.rect[2],
+            label.origin[0] + second.origin[0] + second.region.size[0] as f32,
+        );
+        assert_near(
+            underline.rect[1],
+            label.origin[1] + size + ui_rich_text_underline_offset(size),
+        );
+        assert_near(underline.rect[3], thickness);
+
+        let strike = decorations
+            .iter()
+            .find(|decoration| decoration.kind == UiRichTextDecorationKind::Strikethrough)
+            .unwrap();
+        let third = glyph_with_cluster(label, 3);
+        let fourth = glyph_with_cluster(label, 4);
+        let band_top = third.origin[1].min(fourth.origin[1]);
+        let band_bottom = (third.origin[1] + third.region.size[1] as f32)
+            .max(fourth.origin[1] + fourth.region.size[1] as f32);
+        assert_near(
+            strike.rect[1],
+            label.origin[1] + (band_top + band_bottom) * 0.5 - thickness * 0.5,
+        );
+        assert_near(strike.rect[0], label.origin[0] + third.origin[0]);
+        assert_near(
+            strike.rect[0] + strike.rect[2],
+            label.origin[0] + fourth.origin[0] + fourth.region.size[0] as f32,
+        );
+        assert_near(strike.rect[3], thickness);
+        assert_eq!(strike.color, [0.9, 0.8, 0.7, 0.5]);
+        assert!(strike.rect[0] > underline.rect[0] + underline.rect[2]);
+        // Style-only spans keep the base colour for main glyphs too.
+        assert_eq!(element.main_text_glyph_color(3), None);
+        assert_eq!(element.main_text_glyph_color(4), None);
+    }
+
+    #[test]
+    fn merged_underline_segments_bridge_spaces_and_split_on_style_or_colour() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let (scene, _) = rich_scene("<u>a b</u> c <u>d</u>");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let decorations = snapshot.elements[0].rich_text_decorations(label);
+        assert_eq!(decorations.len(), 2);
+        let first = glyph_with_cluster(label, 0);
+        let second = glyph_with_cluster(label, 2);
+        let last = glyph_with_cluster(label, 6);
+        assert_eq!(decorations[0].kind, UiRichTextDecorationKind::Underline);
+        assert_near(decorations[0].rect[0], label.origin[0] + first.origin[0]);
+        assert_near(
+            decorations[0].rect[0] + decorations[0].rect[2],
+            label.origin[0] + second.origin[0] + second.region.size[0] as f32,
+        );
+        assert_near(decorations[1].rect[0], label.origin[0] + last.origin[0]);
+        assert_near(
+            decorations[1].rect[0] + decorations[1].rect[2],
+            label.origin[0] + last.origin[0] + last.region.size[0] as f32,
+        );
+        assert_near(decorations[0].rect[1], decorations[1].rect[1]);
+
+        // Same style on adjacent glyphs of a different colour must not merge.
+        let (scene, _) =
+            rich_scene("<color=#ff0000><u>a</u></color><color=#0000ff><u>b</u></color>");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let decorations = snapshot.elements[0].rich_text_decorations(label);
+        assert_eq!(decorations.len(), 2);
+        let red = decorations[0].color;
+        let blue = decorations[1].color;
+        assert_eq!(red, [1.0, 0.0, 0.0, 0.5]);
+        assert_eq!(blue, [0.0, 0.0, 1.0, 0.5]);
+        let a = glyph_with_cluster(label, 0);
+        let b = glyph_with_cluster(label, 1);
+        assert_near(
+            decorations[0].rect[0] + decorations[0].rect[2],
+            label.origin[0] + a.origin[0] + a.region.size[0] as f32,
+        );
+        assert_near(decorations[1].rect[0], label.origin[0] + b.origin[0]);
+    }
+
+    #[test]
+    fn wrapped_lines_get_one_underline_band_per_line_and_clip_cuts_quads() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let mut value = text_element("<u>a b c d</u>", [0.9, 0.8, 0.7, 0.5]);
+        value.size = [0.08, 1.0];
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, value).unwrap();
+        scene.insert_component(owner, UiRichText {}).unwrap();
+        let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let glyphs = label.run.glyphs();
+        assert!(glyphs.len() >= 4);
+        assert!(
+            glyphs
+                .windows(2)
+                .any(|pair| (pair[0].origin[1] - pair[1].origin[1]).abs() > 1.0),
+            "the narrow clip must wrap the label"
+        );
+        let decorations = snapshot.elements[0].rich_text_decorations(label);
+        assert_eq!(decorations.len(), glyphs.len());
+        assert!(
+            decorations
+                .iter()
+                .all(|decoration| decoration.kind == UiRichTextDecorationKind::Underline)
+        );
+        let line_height = voxy_text::paragraph_line_height(label.source.size);
+        let offset = ui_rich_text_underline_offset(label.source.size);
+        for (line, (decoration, glyph)) in decorations.iter().zip(glyphs).enumerate() {
+            assert_near(
+                decoration.rect[1],
+                label.origin[1] + label.source.size + line as f32 * line_height + offset,
+            );
+            assert_near(decoration.rect[0], label.origin[0] + glyph.origin[0]);
+            assert_near(decoration.rect[2], glyph.region.size[0] as f32);
+        }
+
+        // A shorter text clip cuts the underline height without moving it.
+        let (scene, _) = rich_scene("<u>ab</u>");
+        let mut clipped = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        clipped.elements[0].clip = Some([0.0, 0.0, 200.0, 23.0]);
+        let labels = prepare_ui_text(&clipped, |_| Some(&font)).unwrap();
+        let decorations = clipped.elements[0].rich_text_decorations(&labels[0]);
+        assert_eq!(decorations.len(), 1);
+        assert_near(decorations[0].rect[1], 22.0);
+        assert_near(decorations[0].rect[3], 1.0);
+        clipped.elements[0].clip = Some([0.0, 0.0, 200.0, 22.0]);
+        let labels = prepare_ui_text(&clipped, |_| Some(&font)).unwrap();
+        assert!(
+            clipped.elements[0]
+                .rich_text_decorations(&labels[0])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn bold_only_and_legacy_labels_emit_no_line_decorations() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let (scene, _) = rich_scene("<b>AB</b>");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let element = &snapshot.elements[0];
+        assert!(element.main_text_glyph_style(0).bold);
+        assert!(element.rich_text_decorations(&labels[0]).is_empty());
+        let (plain_scene, _) = rich_scene("plain");
+        let plain = extract_scene_ui(&plain_scene, [200.0; 2], 4).unwrap();
+        let plain_labels = prepare_ui_text(&plain, |_| Some(&font)).unwrap();
+        assert!(
+            plain.elements[0]
+                .rich_text_decorations(&plain_labels[0])
+                .is_empty()
+        );
+        let mut legacy = SceneGraph::new(1);
+        let owner = legacy.spawn(None, Transform::default()).unwrap();
+        legacy
+            .insert_component(owner, text_element("plain", [1.0; 4]))
+            .unwrap();
+        let legacy_snapshot = extract_scene_ui(&legacy, [200.0; 2], 4).unwrap();
+        let legacy_labels = prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        assert!(legacy_snapshot.elements[0].rich_text.is_none());
+        assert!(
+            legacy_snapshot.elements[0]
+                .rich_text_decorations(&legacy_labels[0])
+                .is_empty()
+        );
     }
 }

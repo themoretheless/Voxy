@@ -301,7 +301,7 @@ impl StandaloneGraphics {
         if self.ui_cache.labels.as_ref() == Some(&labels) {
             return Ok(());
         }
-        let mut draws = Vec::new();
+        let mut draws: Vec<super::UiTextOverlayLayer> = Vec::new();
         let mut caret = None;
         let snapshot = &labels.snapshot;
         if snapshot
@@ -325,14 +325,21 @@ impl StandaloneGraphics {
                     .iter()
                     .find(|e| e.owner == label.owner)
                     .ok_or("stale UI text owner")?;
-                draws.extend(build_ui_text_draws(
-                    &self.renderer,
-                    device,
-                    queue,
-                    label,
-                    element,
-                    viewport,
-                )?);
+                draws.extend(
+                    build_ui_text_draws(&self.renderer, device, queue, label, element, viewport)?
+                        .into_iter()
+                        .map(super::UiTextOverlayLayer::Text),
+                );
+                // Underline/strikethrough quads paint after this label's main
+                // pass (and after any bold copy), before the next label's
+                // layers, through the untextured white fallback.
+                let rects = super::ui_text_decoration_rects(label, element);
+                if !rects.is_empty()
+                    && let Some(geometry) =
+                        upload_ui_rects(&self.renderer, device, viewport, &rects)?
+                {
+                    draws.push(super::UiTextOverlayLayer::Quads(geometry));
+                }
             }
         }
         self.ui_cache.tooltip = labels.tooltip.as_ref().and_then(|tip| {
@@ -930,9 +937,13 @@ mod tests {
         let mut prepare = |gfx: &mut StandaloneGraphics, size| {
             gfx.prepare_draws(&device, &queue, &mut runtime, size, &mut None)
                 .unwrap();
+            let text_vertices = match &gfx.ui_text_draws[0] {
+                UiTextOverlayLayer::Text(draw) => Arc::clone(&draw.geometry.vertices),
+                UiTextOverlayLayer::Quads(geometry) => Arc::clone(&geometry.vertices),
+            };
             (
                 Arc::clone(&gfx.ui_geometry.as_ref().unwrap().vertices),
-                Arc::clone(&gfx.ui_text_draws[0].geometry.vertices),
+                text_vertices,
             )
         };
         let first = prepare(&mut gfx, [960, 540]);

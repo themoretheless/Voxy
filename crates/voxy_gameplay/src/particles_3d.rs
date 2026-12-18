@@ -7,12 +7,14 @@ use voxy_scene::{NodeId, SceneGraph, Transform};
 
 mod collision_events;
 mod curves;
+mod emit;
 mod external_forces;
 mod helpers;
 mod lifecycle;
 mod lifetime_speed;
 mod module_step;
 mod modules;
+mod playback;
 mod prewarm;
 mod random;
 mod render_geometry;
@@ -28,11 +30,13 @@ mod world_collision;
 pub use collision_events::{MAX_COLLISION_EVENTS, ParticleCollisionEvent3D};
 use curves::EmitterCurves3D;
 pub use curves::{ParticleCurve3D, ParticleCurveKey3D, ParticleGradient3D, ParticleGradientKey3D};
+pub use emit::ParticleEmitParams3D;
 pub use external_forces::ParticleExternalForceElement;
 use helpers::*;
 pub use lifecycle::ParticleBurst3D;
 use module_step::ParticleBase3D;
 pub use modules::{ParticleModule3D, ParticleModuleSpace3D};
+pub use playback::ParticlePlayState;
 pub use render_geometry::{
     MAX_STRETCHED_BILLBOARD_LENGTH, ParticleRenderQuad, particle_render_quad,
 };
@@ -167,8 +171,9 @@ pub struct ParticleEmitter3D {
     /// `prewarm` when `duration == 0`. The pass uses the fixed
     /// `PREWARM_STEP_SECONDS` simulation step (at most `MAX_PREWARM_STEPS`
     /// steps) and the system capacity. It runs once per activation, not on
-    /// every tick, plain `sync` or `set_emitter`; `clear`, deactivate/reactivate
-    /// and remove/re-add re-arm it. A descriptor with `simulation_speed == 0.0`
+    /// every tick, plain `sync` or `set_emitter`; `clear`, deactivate/reactivate,
+    /// remove/re-add and an explicit `play` from `Stopped` re-arm it. A resume
+    /// from `Paused` does not re-run it. A descriptor with `simulation_speed == 0.0`
     /// skips prewarm without deferring it because its simulation time cannot
     /// advance.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -462,6 +467,8 @@ struct EmitterState {
     velocity: Vec3,
     /// Fractional particle carry for `rate_over_distance`.
     distance_accumulator: f32,
+    /// Runtime playback override; `None` follows the authored `enabled` flag.
+    runtime_play_state: Option<ParticlePlayState>,
 }
 
 impl EmitterState {
@@ -479,6 +486,7 @@ impl EmitterState {
             last_origin: world.w_axis.truncate(),
             velocity: Vec3::ZERO,
             distance_accumulator: 0.0,
+            runtime_play_state: None,
         }
     }
 
@@ -653,6 +661,7 @@ impl ParticleSystem {
                 let space_changed = state.emitter.simulation_space != emitter.simulation_space;
                 state.emitter = emitter.clone();
                 state.renderer = renderer;
+                let activation_allowed = !state.playback_blocks_activation();
                 if space_changed {
                     // Rebasing the local frame at the current transform avoids
                     // a retroactive follow jump when the space mode changes.
@@ -663,12 +672,12 @@ impl ParticleSystem {
                 }
                 if !was_active {
                     state.reset_emission();
-                    if emitter.prewarm {
+                    if emitter.prewarm && activation_allowed {
                         prewarm_ids.push(state.id);
                     }
                 }
                 active_count += 1;
-                if !was_active && emitter.initial_burst > 0 {
+                if !was_active && emitter.initial_burst > 0 && activation_allowed {
                     bursts.push((
                         state.id,
                         world.w_axis.truncate(),
@@ -868,6 +877,9 @@ impl ParticleSystem {
             if !state.active || prewarm.is_some_and(|id| state.id != id) {
                 continue;
             }
+            if state.playback_paused() {
+                continue;
+            }
             let origin = state.world.w_axis.truncate();
             let delta = origin - state.last_origin;
             let distance = delta.length();
@@ -886,7 +898,7 @@ impl ParticleSystem {
             let old_clock = state.clock;
             let new_clock = old_clock + f64::from(effective_dt);
             state.clock = new_clock;
-            if !state.emitter.enabled {
+            if !state.emitter.enabled || state.playback_stopped() {
                 continue;
             }
             let (emitting_seconds, burst_spawn) =
@@ -971,6 +983,9 @@ impl ParticleSystem {
                 continue;
             }
             let emitter_index = lookup.get(&particle_emitters[index]).copied();
+            if emitter_index.is_some_and(|index| emitters[index].playback_paused()) {
+                continue;
+            }
             let mut collision_step =
                 emitter_index.map(|emitter_index| collision_events::CollisionEventStep {
                     events: &mut *collision_events,
@@ -1335,6 +1350,7 @@ impl ParticleSystem {
         for state in &mut self.emitters {
             state.reset_emission();
             state.local_world = state.world;
+            state.runtime_play_state = None;
         }
         let prewarm_ids: Vec<u32> = self
             .emitters

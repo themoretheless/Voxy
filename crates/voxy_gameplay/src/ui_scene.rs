@@ -267,8 +267,12 @@ pub use sprite::{
 mod rich_text;
 mod text_effects;
 pub use rich_text::{
-    ParsedUiRichText, UI_RICH_TEXT_SCHEMA, UiRichText, UiRichTextSpan, parse_ui_rich_text,
-    rich_text_spans_valid, rich_text_tag_len, rich_text_valid,
+    ParsedUiRichText, UI_RICH_TEXT_BOLD_OFFSET, UI_RICH_TEXT_MAX_THICKNESS,
+    UI_RICH_TEXT_MIN_THICKNESS, UI_RICH_TEXT_MIN_UNDERLINE_OFFSET, UI_RICH_TEXT_SCHEMA,
+    UI_RICH_TEXT_THICKNESS_RATIO, UI_RICH_TEXT_UNDERLINE_RATIO, UiRichText, UiRichTextDecoration,
+    UiRichTextDecorationKind, UiRichTextSpan, UiRichTextStyle, parse_ui_rich_text,
+    rich_text_spans_valid, rich_text_tag_len, rich_text_valid, ui_rich_text_thickness,
+    ui_rich_text_underline_offset,
 };
 mod text_input;
 pub use text_effects::{
@@ -531,8 +535,10 @@ pub struct UiElementSnapshot {
     /// Optional Unity-style text outline; its alpha already includes the effective
     /// `UiCanvasGroup` multiplier. `None` when no `game.ui-text-outline.v1` exists.
     pub text_outline: Option<UiTextOutline>,
-    /// Optional sorted non-overlapping colour spans over `descriptor.text.content`
-    /// parsed from `game.ui-rich-text.v1`; `None` when the component is absent.
+    /// Optional sorted non-overlapping rich-text spans over
+    /// `descriptor.text.content` (optional colour override + underline/
+    /// strikethrough/bold flags) parsed from `game.ui-rich-text.v1`; `None`
+    /// when the component is absent.
     pub rich_text: Option<Box<[UiRichTextSpan]>>,
     /// Horizontal alignment for this element's text.
     pub text_align: UiTextAlign,

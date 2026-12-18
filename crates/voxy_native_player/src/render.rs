@@ -145,7 +145,7 @@ pub struct StandaloneGraphics {
     lod_history: BTreeMap<LodViewKey, SceneLodHistory>,
     geometry_budget: Option<u64>,
     ui_geometry: Option<SceneGeometry>,
-    ui_text_draws: Vec<UiTextDraw>,
+    ui_text_draws: Vec<UiTextOverlayLayer>,
     ui_cache: ui_cache::UiCache,
     ui_image_textures: ui_images::UiImageTextures,
     pub(crate) ui_viewport: Option<Vec2>,
@@ -160,6 +160,14 @@ pub struct StandaloneGraphics {
     decal_transform: SceneTransform,
     decal_transform_secondary: SceneTransform,
     loaded_scene: Option<voxy_scene::SceneId>,
+}
+
+/// One painter-ordered UI text overlay layer. Glyph passes sample the shaped
+/// atlas texture; rich-text underline/strikethrough quads are untextured and
+/// paint through the white fallback after their label's main pass.
+pub(super) enum UiTextOverlayLayer {
+    Text(UiTextDraw),
+    Quads(SceneGeometry),
 }
 
 impl std::fmt::Debug for StandaloneGraphics {
@@ -653,6 +661,7 @@ impl StandaloneGraphics {
             &self.ui_image_textures,
             &self.ui_transform,
             &self.ui_text_draws,
+            &[],
             &self.white_texture,
             &mut overlays,
         );
@@ -663,6 +672,7 @@ impl StandaloneGraphics {
                 &[],
                 &self.ui_image_textures,
                 &self.ui_transform,
+                &[],
                 std::slice::from_ref(label),
                 &self.white_texture,
                 &mut overlays,
@@ -675,6 +685,7 @@ impl StandaloneGraphics {
                 &[],
                 &self.ui_image_textures,
                 &self.ui_transform,
+                &[],
                 std::slice::from_ref(&notice.label),
                 &self.white_texture,
                 &mut overlays,
@@ -701,7 +712,8 @@ fn append_overlays<'a>(
     ui_images: &'a [ui_images::UploadedUiImage],
     ui_image_textures: &'a ui_images::UiImageTextures,
     ui_transform: &'a SceneTransform,
-    ui_text_draws: &'a [UiTextDraw],
+    ui_text_draws: &'a [UiTextOverlayLayer],
+    extra_text_draws: &'a [UiTextDraw],
     white_texture: &'a SceneTexture,
     overlays: &mut Vec<SceneDraw<'a>>,
 ) {
@@ -732,7 +744,23 @@ fn append_overlays<'a>(
             overlay: true,
         });
     }
-    for text in ui_text_draws {
+    for layer in ui_text_draws {
+        match layer {
+            UiTextOverlayLayer::Text(text) => overlays.push(SceneDraw {
+                geometry: &text.geometry,
+                texture: &text.texture,
+                transform: ui_transform,
+                overlay: true,
+            }),
+            UiTextOverlayLayer::Quads(geometry) => overlays.push(SceneDraw {
+                geometry,
+                texture: white_texture,
+                transform: ui_transform,
+                overlay: true,
+            }),
+        }
+    }
+    for text in extra_text_draws {
         overlays.push(SceneDraw {
             geometry: &text.geometry,
             texture: &text.texture,
@@ -779,10 +807,12 @@ fn ui_text_pass_layouts(
 }
 
 /// Renderer glyphs for one `text_effect_passes()` pass. Only the final main
-/// pass reads per-glyph colours from rich-text spans, keyed by the shaped
+/// pass reads per-glyph rich-text colours and `<b>` flags, keyed by the shaped
 /// `PlacedGlyph.cluster` (a UTF-8 byte offset into the stripped source text).
-/// Shadow/outline passes keep the uniform pass colour and legacy labels carry
-/// `None`, so the shared upload path stays bit-identical.
+/// A bold main-pass glyph yields a second copy at
+/// `UI_RICH_TEXT_BOLD_OFFSET` (faux bold, same colour). Shadow/outline passes
+/// keep the uniform pass colour, never add a bold copy, and legacy labels carry
+/// `None` for every glyph, so the shared upload path stays bit-identical.
 fn ui_text_pass_glyphs<'a>(
     label: &'a voxy_gameplay::PreparedUiText,
     element: &'a voxy_gameplay::UiElementSnapshot,
@@ -790,18 +820,47 @@ fn ui_text_pass_glyphs<'a>(
     pass_count: usize,
 ) -> impl Iterator<Item = voxy_render::LabelGlyph> + 'a {
     let main = pass_index + 1 == pass_count;
-    label
-        .run
-        .glyphs()
-        .iter()
-        .map(move |glyph| voxy_render::LabelGlyph {
+    label.run.glyphs().iter().flat_map(move |glyph| {
+        let style = if main {
+            element.main_text_glyph_style(glyph.cluster as usize)
+        } else {
+            voxy_gameplay::UiRichTextStyle::default()
+        };
+        let color = main
+            .then(|| element.main_text_glyph_color(glyph.cluster as usize))
+            .flatten();
+        let base = voxy_render::LabelGlyph {
             origin: glyph.origin,
             offset: glyph.region.origin,
             size: glyph.region.size,
-            color: main
-                .then(|| element.main_text_glyph_color(glyph.cluster as usize))
-                .flatten(),
-        })
+            color,
+        };
+        let bold = (main && style.bold).then(|| voxy_render::LabelGlyph {
+            origin: [
+                glyph.origin[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
+                glyph.origin[1] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[1],
+            ],
+            offset: glyph.region.origin,
+            size: glyph.region.size,
+            color,
+        });
+        [Some(base), bold].into_iter().flatten()
+    })
+}
+
+/// Solid underline/strikethrough quads for one label's main pass, ready for
+/// `upload_ui_rects`: `(rect, color)` in the same absolute logical pixels as
+/// [`ui_text_pass_layouts`]. Legacy and style-free labels return an empty list
+/// so their overlay geometry stays byte-identical.
+fn ui_text_decoration_rects(
+    label: &voxy_gameplay::PreparedUiText,
+    element: &voxy_gameplay::UiElementSnapshot,
+) -> Vec<([f32; 4], [f32; 4])> {
+    element
+        .rich_text_decorations(label)
+        .into_iter()
+        .map(|decoration| (decoration.rect, decoration.color))
+        .collect()
 }
 
 fn build_ui_text_draws(
@@ -3172,6 +3231,148 @@ mod text_effect_tests {
             ui_text_pass_glyphs(&legacy_labels[0], legacy_element, 5, 6)
                 .all(|glyph| glyph.color.is_none())
         );
+    }
+
+    fn style_effect_scene(content: &str) -> (voxy_scene::SceneGraph, voxy_scene::NodeId) {
+        let mut scene = voxy_scene::SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: content.into(),
+                        size: 20.0,
+                        color: [1.0, 0.9, 0.8, 0.6],
+                    }),
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, UiRichText {}).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextShadow {
+                    offset: [2.0, 3.0],
+                    color: [0.25, 0.5, 0.75, 0.8],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextOutline {
+                    color: [0.1, 0.2, 0.3, 1.0],
+                    distance: 1.5,
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    #[test]
+    fn native_rich_text_bold_adds_a_main_pass_copy_only() {
+        let Some(font) = unicode_test_font() else {
+            return;
+        };
+        let (scene, _) = style_effect_scene("<b>A</b> B");
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "A B");
+        let shaped = label.run.glyphs();
+        assert_eq!(shaped.len(), 2);
+        assert_eq!((shaped[0].cluster, shaped[1].cluster), (0, 2));
+        let layouts = ui_text_pass_layouts(label, element);
+        assert_eq!(layouts.len(), 6);
+        // Shadow and outline passes keep exactly one copy of each glyph.
+        for pass_index in 0..5 {
+            let glyphs = ui_text_pass_glyphs(label, element, pass_index, 6).collect::<Vec<_>>();
+            assert_eq!(glyphs.len(), shaped.len());
+            assert!(glyphs.iter().all(|glyph| glyph.color.is_none()));
+        }
+        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
+        assert_eq!(main.len(), 3, "two base glyphs plus one bold copy");
+        assert_eq!(main[0].origin, shaped[0].origin);
+        assert_eq!(
+            main[1].origin,
+            [
+                shaped[0].origin[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
+                shaped[0].origin[1] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[1],
+            ]
+        );
+        assert_eq!(main[1].offset, shaped[0].region.origin);
+        assert_eq!(main[1].size, shaped[0].region.size);
+        assert_eq!(main[2].origin, shaped[1].origin);
+        assert!(main.iter().all(|glyph| glyph.color.is_none()));
+
+        // Legacy: no UiRichText, no bold copy and no colour.
+        let (mut legacy, owner) = style_effect_scene("AB");
+        legacy.remove_component::<UiRichText>(owner).unwrap();
+        let legacy = voxy_gameplay::extract_scene_ui(&legacy, [128.0; 2], 1).unwrap();
+        let legacy_labels = prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
+        let legacy_main =
+            ui_text_pass_glyphs(&legacy_labels[0], &legacy.elements[0], 5, 6).collect::<Vec<_>>();
+        assert_eq!(legacy_main.len(), 2);
+        assert!(legacy_main.iter().all(|glyph| glyph.color.is_none()));
+        assert!(legacy.elements[0].rich_text.is_none());
+    }
+
+    #[test]
+    fn native_rich_text_decorations_map_to_rects_and_clip_like_the_shared_geometry() {
+        let Some(font) = unicode_test_font() else {
+            return;
+        };
+        let (scene, _) = style_effect_scene("<color=#ff0000><u>A</u></color> <s>B</s>");
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        let decorations = element.rich_text_decorations(label);
+        assert_eq!(decorations.len(), 2);
+        let rects = ui_text_decoration_rects(label, element);
+        assert_eq!(rects.len(), decorations.len());
+        for ((rect, color), decoration) in rects.iter().zip(&decorations) {
+            assert_eq!(*rect, decoration.rect);
+            assert_eq!(*color, decoration.color);
+        }
+        assert_eq!(rects[0].1, element.main_text_glyph_color(0).unwrap());
+        assert_eq!(rects[1].1, element.descriptor.text.as_ref().unwrap().color);
+
+        // Style-free rich text and legacy labels add no quad layer.
+        let (plain_scene, _) = style_effect_scene("AB");
+        let plain = voxy_gameplay::extract_scene_ui(&plain_scene, [128.0; 2], 1).unwrap();
+        let plain_labels = prepare_ui_text(&plain, |_| Some(&font)).unwrap();
+        assert!(ui_text_decoration_rects(&plain_labels[0], &plain.elements[0]).is_empty());
+        let (legacy_scene, _) = style_effect_scene("AB");
+        let mut legacy = legacy_scene;
+        let legacy_owner = legacy
+            .components::<UiRichText>()
+            .next()
+            .map(|(owner, _)| owner)
+            .unwrap();
+        legacy.remove_component::<UiRichText>(legacy_owner).unwrap();
+        let legacy = voxy_gameplay::extract_scene_ui(&legacy, [128.0; 2], 1).unwrap();
+        let legacy_labels = prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
+        assert!(ui_text_decoration_rects(&legacy_labels[0], &legacy.elements[0]).is_empty());
+
+        // The decoration quad is cut by the label's text clip.
+        let (scene, _) = style_effect_scene("<u>A</u>");
+        let mut clipped = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        clipped.elements[0].clip = Some([0.0, 0.0, 128.0, 23.0]);
+        let labels = prepare_ui_text(&clipped, |_| Some(&font)).unwrap();
+        let rects = ui_text_decoration_rects(&labels[0], &clipped.elements[0]);
+        assert_eq!(rects.len(), 1);
+        assert!((rects[0].0[1] - 22.0).abs() < 1e-4, "{:?}", rects[0].0);
+        assert!((rects[0].0[3] - 1.0).abs() < 1e-4, "{:?}", rects[0].0);
     }
 }
 
