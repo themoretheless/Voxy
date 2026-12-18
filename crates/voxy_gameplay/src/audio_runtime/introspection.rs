@@ -39,10 +39,13 @@ impl SceneAudioRuntime {
             .and_then(|entry| entry.descriptor.mixer_group.as_deref())
     }
 
-    /// Name of the mixer snapshot targeted by the last successful sync, or
-    /// `None` when no snapshot selector was active. The first sync applies the
-    /// selected snapshot immediately; later selection changes ramp gains over
-    /// the newly selected snapshot's `transition_seconds`.
+    /// Name of the currently selected mixer snapshot, or `None` when no
+    /// snapshot is selected. This is the runtime snapshot override when one is
+    /// active, otherwise the authored selector from the last successful sync.
+    /// The first sync applies the selected snapshot immediately; later
+    /// selection changes (authored or runtime) ramp gains over the transition
+    /// duration. See [`Self::authored_mixer_snapshot`] and
+    /// [`Self::runtime_mixer_snapshot_override`].
     #[must_use]
     pub fn active_mixer_snapshot(&self) -> Option<&str> {
         self.active_mixer_snapshot.as_deref()

@@ -10,6 +10,9 @@ fn trail_config(max_points: u8, min_vertex_distance: f32) -> ParticleTrail3D {
         width_end: 0.0,
         alpha_start: 1.0,
         alpha_end: 0.0,
+        texture: None,
+        texture_mode: ParticleTrailTextureMode::Stretch,
+        texture_scale: 1.0,
     }
 }
 
@@ -190,4 +193,115 @@ fn particle_trail_indices_follow_particle_compaction() {
             "strip index follows the compacted particle list"
         );
     }
+}
+
+fn textured_trail_emitter(texture: &str) -> ParticleEmitter3D {
+    let mut emitter = trail_emitter(trail_config(8, 0.0));
+    let trail = emitter.trail.as_mut().unwrap();
+    trail.texture = Some(texture.to_owned());
+    trail.texture_mode = ParticleTrailTextureMode::Tile;
+    trail.texture_scale = 2.0;
+    emitter
+}
+
+#[test]
+fn particle_trail_texture_settings_and_keys_are_exposed_before_and_after_spawn() {
+    // Before the first spawn the authored trail texture is still preloaded via
+    // the emitter, but no live trail owns a strip yet.
+    let mut emitter = textured_trail_emitter("fx/ribbon");
+    emitter.initial_burst = 0;
+    emitter.rate = 4.0;
+    emitter.texture = Some("fx/sprite".into());
+    let (scene, _, mut system) = module_scene([0.0; 3], emitter);
+    assert!(system.is_empty());
+    assert!(!system.has_textured_trails());
+    assert_eq!(system.trail_texture(0), None);
+    assert_eq!(system.trail_texture_settings(0), None);
+    assert!(system.trail_texture_keys().is_empty());
+    assert_eq!(
+        system
+            .particle_texture_keys()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        vec!["fx/ribbon", "fx/sprite"]
+    );
+
+    system.step(&scene, 0.25).unwrap();
+    assert!(!system.is_empty());
+    assert!(system.has_textured_trails());
+    assert_eq!(system.trail_texture(0), Some("fx/ribbon"));
+    let settings = system.trail_texture_settings(0).unwrap();
+    assert_eq!(settings.texture, "fx/ribbon");
+    assert_eq!(settings.mode, ParticleTrailTextureMode::Tile);
+    assert_eq!(settings.scale, 2.0);
+    assert_eq!(
+        system.trail_texture_keys().into_iter().collect::<Vec<_>>(),
+        vec!["fx/ribbon"]
+    );
+    // A billboard texture and a trail texture both contribute preload keys.
+    assert_eq!(
+        system
+            .particle_texture_keys()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        vec!["fx/ribbon", "fx/sprite"]
+    );
+    assert_eq!(system.trail_texture(99), None);
+    assert_eq!(system.trail_texture_settings(99), None);
+}
+
+#[test]
+fn particle_trail_texture_settings_are_captured_at_birth_like_the_other_trail_fields() {
+    let mut emitter = textured_trail_emitter("fx/first");
+    emitter.speed = 1.0;
+    emitter.direction = Some([1.0, 0.0, 0.0]);
+    let (scene, owner, mut system) = module_scene([0.0; 3], emitter.clone());
+    assert_eq!(system.len(), 1);
+    assert_eq!(system.trail_texture(0), Some("fx/first"));
+
+    let mut changed = emitter;
+    changed.trail.as_mut().unwrap().texture = Some("fx/second".into());
+    changed.trail.as_mut().unwrap().texture_mode = ParticleTrailTextureMode::Stretch;
+    changed.trail.as_mut().unwrap().texture_scale = 1.0;
+    assert!(system.set_emitter(owner, changed).unwrap());
+    assert_eq!(
+        system.trail_texture(0),
+        Some("fx/first"),
+        "an existing trail keeps its captured texture"
+    );
+    assert_eq!(
+        system.trail_texture_settings(0).unwrap().texture,
+        "fx/first"
+    );
+    // Both the captured texture and the current emitter texture stay preloaded
+    // until the old particle dies.
+    assert_eq!(
+        system
+            .particle_texture_keys()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        vec!["fx/first", "fx/second"]
+    );
+
+    assert_eq!(system.burst(&scene, owner, 1).unwrap(), 1);
+    assert_eq!(system.len(), 2);
+    assert_eq!(system.trail_texture(1), Some("fx/second"));
+    let settings = system.trail_texture_settings(1).unwrap();
+    assert_eq!(settings.mode, ParticleTrailTextureMode::Stretch);
+    assert_eq!(settings.scale, 1.0);
+    system.step(&scene, 0.1).unwrap();
+}
+
+#[test]
+fn legacy_untextured_trails_have_no_texture_settings_or_textured_trail_flag() {
+    let (scene, _, mut system) = module_scene([0.0; 3], trail_emitter(trail_config(8, 0.0)));
+    assert_eq!(system.len(), 1);
+    assert!(!system.has_textured_trails());
+    assert_eq!(system.trail_texture(0), None);
+    assert_eq!(system.trail_texture_settings(0), None);
+    assert!(system.trail_texture_keys().is_empty());
+    assert!(system.particle_texture_keys().is_empty());
+    system.step(&scene, 0.1).unwrap();
+    assert!(!system.has_textured_trails());
+    assert!(!system.trail_strips().is_empty());
 }

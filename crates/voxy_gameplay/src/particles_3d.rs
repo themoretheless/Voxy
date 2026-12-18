@@ -47,7 +47,10 @@ pub use texture_sheet::{
     MAX_PARTICLE_TEXTURE_TILES, MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND, ParticleTextureSheet3D,
 };
 use trails::TrailState;
-pub use trails::{ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D};
+pub use trails::{
+    ParticleTrail3D, ParticleTrailQuad3D, ParticleTrailStrip3D, ParticleTrailTexture3D,
+    ParticleTrailTextureMode, ParticleTrailVertex3D, particle_trail_strip_quads,
+};
 pub use trigger::{MAX_TRIGGER_EVENTS, ParticleTriggerEvent3D, ParticleTriggerKind3D};
 pub use world_collision::WORLD_COLLISION_QUERY_BUDGET;
 
@@ -1402,15 +1405,79 @@ impl ParticleSystem {
     }
 
     /// Every texture key referenced by an emitter tracked by this system
-    /// (active emitters plus retired emitters still holding live particles).
-    /// Hosts use this to refresh their particle texture cache before building
-    /// the textured billboard batches.
+    /// (active emitters plus retired emitters still holding live particles),
+    /// including both billboard textures ([`ParticleEmitter3D::texture`]) and
+    /// trail textures ([`ParticleTrail3D::texture`]). Hosts use this to
+    /// refresh their particle texture cache before building textured billboard
+    /// and trail batches. Trail keys captured at birth are included as well,
+    /// so replacing an emitter cannot drop a texture a live trail still uses.
     #[must_use]
     pub fn particle_texture_keys(&self) -> std::collections::BTreeSet<&str> {
         self.emitters
             .iter()
-            .filter_map(|state| state.emitter.texture.as_deref())
+            .flat_map(|state| {
+                state.emitter.texture.as_deref().into_iter().chain(
+                    state
+                        .emitter
+                        .trail
+                        .as_ref()
+                        .and_then(|trail| trail.texture.as_deref()),
+                )
+            })
+            .chain(
+                self.particle_trails
+                    .iter()
+                    .filter_map(|trail| trail.as_deref().and_then(TrailState::texture)),
+            )
             .collect()
+    }
+
+    /// Whether any live particle's captured trail settings carry a texture.
+    /// Hosts use this as the switch for the textured trail path; `false` keeps
+    /// the legacy untextured trail geometry bit-for-bit unchanged.
+    #[must_use]
+    pub fn has_textured_trails(&self) -> bool {
+        self.particle_trails.iter().any(|trail| {
+            trail
+                .as_deref()
+                .is_some_and(|trail| trail.texture().is_some())
+        })
+    }
+
+    /// Every trail texture key referenced by a live trail history (captured at
+    /// the particle's birth). Hosts that need to distinguish trail textures
+    /// (for example to preload or bind them) can use this subset of
+    /// [`Self::particle_texture_keys`].
+    #[must_use]
+    pub fn trail_texture_keys(&self) -> std::collections::BTreeSet<&str> {
+        self.particle_trails
+            .iter()
+            .filter_map(|trail| trail.as_deref().and_then(TrailState::texture))
+            .collect()
+    }
+
+    /// Logical trail texture key for the live particle at `index`, or `None`
+    /// when the particle has no trail, its captured trail is untextured, or
+    /// the index is out of range.
+    #[must_use]
+    pub fn trail_texture(&self, particle_index: usize) -> Option<&str> {
+        self.particle_trails
+            .get(particle_index)?
+            .as_deref()?
+            .texture()
+    }
+
+    /// Captured trail texture settings for the live particle at `index`, or
+    /// `None` when it has no trail, its trail is untextured, or the index is
+    /// out of range. The settings come from the trail config captured when the
+    /// particle was born (like its width and alpha), so changing an emitter's
+    /// trail with [`Self::set_emitter`] only affects particles spawned after.
+    #[must_use]
+    pub fn trail_texture_settings(&self, particle_index: usize) -> Option<ParticleTrailTexture3D> {
+        self.particle_trails
+            .get(particle_index)?
+            .as_deref()?
+            .texture_settings()
     }
 
     fn emitter_for_particle(&self, index: usize) -> Option<&ParticleEmitter3D> {

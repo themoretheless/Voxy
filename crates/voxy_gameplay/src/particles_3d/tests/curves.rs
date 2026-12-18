@@ -915,6 +915,9 @@ fn gradient_trails_reflect_the_current_visible_colour() {
         width_end: 0.0,
         alpha_start: 1.0,
         alpha_end: 0.0,
+        texture: None,
+        texture_mode: ParticleTrailTextureMode::Stretch,
+        texture_scale: 1.0,
     });
     let (scene, _, mut system) = module_scene([0.0; 3], emitter);
     system.step(&scene, 0.25).unwrap();

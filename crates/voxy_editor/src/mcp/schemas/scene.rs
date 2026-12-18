@@ -155,7 +155,7 @@ fn effects() -> Vec<SchemaEntry> {
         entry(
             "game.particle-emitter-3d.v1",
             "effects",
-            "Particle source with rate, lifetime, shape, color, rotation, noise, sub-emitters and optional force-field/collider modules.",
+            "Particle source with rate, lifetime, shape, color, rotation, noise, sub-emitters and optional force-field/collider modules; optional Unity TrailModule ribbon (texture key, stretch/tile texture_mode, texture_scale 0.01..100, tapered width/alpha).",
             &ParticleEmitter3D {
                 rate: 8.,
                 lifetime: 1.,
@@ -339,7 +339,19 @@ fn effects() -> Vec<SchemaEntry> {
                     max_depth: 1,
                     inherit_velocity: 0.,
                 }],
-                trail: None,
+                trail: Some(voxy_gameplay::ParticleTrail3D {
+                    enabled: true,
+                    lifetime: 0.5,
+                    min_vertex_distance: 0.05,
+                    max_points: 16,
+                    width_start: 3.0,
+                    width_end: 0.0,
+                    alpha_start: 1.0,
+                    alpha_end: 0.0,
+                    texture: Some("particles/trail".into()),
+                    texture_mode: voxy_gameplay::ParticleTrailTextureMode::Tile,
+                    texture_scale: 2.0,
+                }),
             },
         ),
         entry(

@@ -4,7 +4,7 @@ use super::loader::{
     StandaloneLight, StandaloneMaterial, load_optional_model_sidecar, lod::StaticLodAsset,
 };
 use super::runtime::StandaloneRuntime;
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3};
 #[path = "render/lod.rs"]
 mod lod;
 #[path = "render/offscreen.rs"]
@@ -999,43 +999,15 @@ fn keyed_particle_sprites<'a>(
     keyed.into_iter().map(|(_, quad)| quad).collect()
 }
 
-/// Project one world-space trail point to logical screen pixels and clip depth.
-/// Points behind the camera or outside the clip volume are culled.
-fn project_particle_trail_point(
-    point: [f32; 3],
-    view_projection: Mat4,
-    viewport: Vec2,
-) -> Option<(Vec2, f32)> {
-    let clip = view_projection * Vec4::new(point[0], point[1], point[2], 1.0);
-    if !clip.is_finite() || clip.w <= 0.0 {
-        return None;
-    }
-    let ndc = clip.truncate() / clip.w;
-    if !ndc.is_finite()
-        || ndc.x < -1.0
-        || ndc.x > 1.0
-        || ndc.y < -1.0
-        || ndc.y > 1.0
-        || ndc.z < 0.0
-        || ndc.z > 1.0
-    {
-        return None;
-    }
-    Some((
-        Vec2::new(
-            (ndc.x * 0.5 + 0.5) * viewport.x,
-            (0.5 - ndc.y * 0.5) * viewport.y,
-        ),
-        ndc.z,
-    ))
-}
-
 /// Converts exposed trail strips into depth-sorted oriented screen quads.
-/// Each pair of consecutive strip vertices becomes one rotated rectangle whose
-/// long axis joins the two screen points and whose width and colour are the
-/// averages of the endpoints. Segments with an off-screen endpoint are culled.
-/// The caller paints these quads before `particle_sprites`, so trails sit
-/// behind particle heads in the overlay's painter order.
+/// Uses the shared [`voxy_gameplay::particle_trail_strip_quads`] projection so
+/// the native player, editor and browser player agree on trail geometry and
+/// UVs. With no texture this is the legacy untextured path: one rotated
+/// rectangle per consecutive vertex pair, averaged width/colour/endpoint depth
+/// and `[0, 0, 1, 1]` UVs. The caller paints these quads before
+/// `particle_sprites`, so trails sit behind particle heads in the overlay's
+/// painter order. Textured trails are emitted as sprite batches by
+/// `particle_quad_batches` instead.
 fn particle_trail_quads(
     trails: &[voxy_gameplay::ParticleTrailStrip3D],
     view_projection: Mat4,
@@ -1043,45 +1015,15 @@ fn particle_trail_quads(
 ) -> Vec<voxy_render::UiQuad> {
     let mut keyed = Vec::new();
     for trail in trails {
-        if trail.points.len() < 2 {
-            continue;
-        }
-        let projected: Vec<Option<(Vec2, f32)>> = trail
-            .points
-            .iter()
-            .map(|point| project_particle_trail_point(point.position, view_projection, viewport))
-            .collect();
-        for (index, pair) in trail.points.windows(2).enumerate() {
-            let (Some(tail), Some(head)) = (projected[index], projected[index + 1]) else {
-                continue;
-            };
-            let delta = head.0 - tail.0;
-            let length = delta.length();
-            if !length.is_finite() || length <= 1.0e-4 {
-                continue;
-            }
-            let width = (pair[0].width + pair[1].width) * 0.5;
-            if !width.is_finite() || width <= 0.0 {
-                continue;
-            }
-            let center = (tail.0 + head.0) * 0.5;
-            let mut color = [0.0; 4];
-            for (channel, value) in color.iter_mut().enumerate() {
-                *value = (pair[0].color[channel] + pair[1].color[channel]) * 0.5;
-            }
+        for quad in
+            voxy_gameplay::particle_trail_strip_quads(trail, None, view_projection, viewport)
+        {
             keyed.push((
-                (tail.1 + head.1) * 0.5,
+                quad.depth,
                 voxy_render::UiQuad {
-                    rect: [
-                        center.x - length * 0.5,
-                        center.y - width * 0.5,
-                        length,
-                        width,
-                    ],
-                    color,
-                    // Rotation is counter-clockwise with clip-space y up, so the
-                    // screen-space (y down) delta needs its vertical sign flipped.
-                    rotation: (-delta.y).atan2(delta.x),
+                    rect: quad.rect,
+                    color: quad.color,
+                    rotation: quad.rotation,
                 },
             ));
         }
@@ -2802,6 +2744,36 @@ mod control_tests {
             )
             .is_empty()
         );
+    }
+    #[test]
+    fn particle_trail_quads_keep_the_legacy_untextured_bits() {
+        let vertex = |position, color, width| voxy_gameplay::ParticleTrailVertex3D {
+            position,
+            color,
+            width,
+        };
+        // Horizontal strip: screen (25, 50) -> (75, 50), mean width 2, averaged
+        // endpoint colour and average depth 0.5. These are the exact bit values
+        // the pre-shared legacy implementation produced.
+        let strip = voxy_gameplay::ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![
+                vertex([-0.5, 0.0, 0.5], [1.0, 0.0, 0.0, 0.0], 0.0),
+                vertex([0.5, 0.0, 0.5], [0.0, 0.0, 1.0, 1.0], 4.0),
+            ],
+        };
+        let quads = particle_trail_quads(&[strip], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
+        assert_eq!(quads.len(), 1);
+        assert_eq!(
+            quads[0].rect.map(f32::to_bits),
+            [25.0_f32, 49.0, 50.0, 2.0].map(f32::to_bits)
+        );
+        assert_eq!(
+            quads[0].color.map(f32::to_bits),
+            [0.5_f32, 0.0, 0.5, 0.5].map(f32::to_bits)
+        );
+        // The legacy vertical sign flip yields -0.0 for a horizontal ribbon.
+        assert_eq!(quads[0].rotation.to_bits(), (-0.0_f32).to_bits());
     }
     #[test]
     fn tooltip_rect_clamps_inside_the_viewport() {

@@ -82,11 +82,12 @@ fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<Str
     Ok((images, frames))
 }
 
-/// Decode the project UI image assets and particle billboard texture keys once
-/// for a loaded scene. Particle keys share the UI image asset table, decode
-/// limits and budgets: authored emitter textures are preloaded before their
-/// first spawn (including hidden emitters), and the live system adds retired
-/// emitters that still own particles. The packaged project is immutable, so
+/// Decode the project UI image assets and particle billboard/trail texture keys
+/// once for a loaded scene. Particle keys share the UI image asset table,
+/// decode limits and budgets: authored emitter and trail textures are preloaded
+/// before their first spawn (including hidden emitters), and the live system
+/// adds retired emitters that still own particles. The packaged project is
+/// immutable, so
 /// this follows the web decal table: missing, undecodable or over-limit images
 /// stay absent and draw with the white fallback, while count and RGBA8
 /// mip-chain byte budgets are enforced across UI images, video frames and

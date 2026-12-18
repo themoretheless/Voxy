@@ -189,9 +189,11 @@ pub use particles_3d::{
     ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D,
     ParticleModuleSpace3D, ParticleRenderMode3D, ParticleRenderQuad, ParticleRenderer3D,
     ParticleShape3D, ParticleSimulationSpace3D, ParticleSubEmitter3D, ParticleSystem,
-    ParticleTextureSheet3D, ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D,
+    ParticleTextureSheet3D, ParticleTrail3D, ParticleTrailQuad3D, ParticleTrailStrip3D,
+    ParticleTrailTexture3D, ParticleTrailTextureMode, ParticleTrailVertex3D,
     ParticleTriggerEvent3D, ParticleTriggerKind3D, WORLD_COLLISION_QUERY_BUDGET,
-    particle_render_quad, validate_particle_external_forces, validate_particle_renderers,
+    particle_render_quad, particle_trail_strip_quads, validate_particle_external_forces,
+    validate_particle_renderers,
 };
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,

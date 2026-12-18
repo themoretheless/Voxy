@@ -1761,6 +1761,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   named `LocalizationTable` collections (selector `table`/`pseudo`). MCP
   каталог 112 схем; подробности —
   [unity-parity-round-17-2026-12-18.md](unity-parity-round-17-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 18: частицы — trail
+  texture/texture_mode/texture_scale и общая UV geometry во всех хостах;
+  аудио — runtime AudioMixer controls (snapshot transitions, group gain
+  trims/ramps, getters, checkpoint model). MCP каталог 112 схем (без
+  изменений); подробности —
+  [unity-parity-round-18-2026-12-18.md](unity-parity-round-18-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

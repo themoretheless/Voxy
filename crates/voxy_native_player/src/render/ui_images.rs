@@ -388,5 +388,18 @@ mod tests {
         );
         assert!(textures.uploaded("fx/missing").is_none());
         assert!(textures.uploaded("fx/other").is_none());
+        // Trail texture keys resolve through the same cache and fall back to
+        // white when their asset is missing or undecodable as well.
+        textures.entries.insert(
+            "fx/trail".to_owned(),
+            CachedImageTexture {
+                source: "fx/trail".to_owned(),
+                fingerprint: None,
+                stamp: StampState::Missing,
+                bytes: 0,
+                texture: None,
+            },
+        );
+        assert!(textures.uploaded("fx/trail").is_none());
     }
 }

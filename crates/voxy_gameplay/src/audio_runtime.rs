@@ -215,6 +215,20 @@
 //! boundary via the mixer wrap counter, and checkpoints its optional
 //! `container` state. Legacy sources without a container keep the original
 //! single-asset path bit-for-bit (`variants: None`).
+//!
+//! Runtime mixer controls live in `mixer_controls`: `set_mixer_snapshot`
+//! selects any active snapshot without a sync (reusing the authored linear
+//! transition ramp, optionally overridden by an explicit bounded duration) and
+//! `set_mixer_group_gain` (plus `ramp_mixer_group_gain` /
+//! `fade_mixer_group_gain`) installs a multiplicative runtime group trim on top
+//! of the selected snapshot's absolute group gain; `reset_mixer_runtime_overrides`
+//! clears both. Runtime snapshot overrides persist while the authored selector
+//! is unchanged and are cleared by an authored selector change; group trims
+//! persist across snapshot changes. No control restarts a voice. The last-sync
+//! group/snapshot model is stored on the runtime and exposed by
+//! `mixer_group_*` / `mixer_snapshot_*` getters; checkpoints carry the model and
+//! active overrides in an optional `mixer_runtime` wire (absent for legacy and
+//! override-free checkpoints, which stay byte-identical).
 use crate::GameplayError;
 use crate::audio_scene::{
     AUDIO_SOURCE_SPREAD_MAX, AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode,
@@ -234,15 +248,19 @@ use voxy_scene::NodeId;
 
 mod helpers;
 mod introspection;
+mod mixer_controls;
 mod playback;
 mod source_controls;
 mod variants;
 use helpers::*;
+use mixer_controls::{MixerRuntimeModel, mixer_frames_for_seconds};
 use playback::PlaybackState;
 use variants::VariantState;
 
 #[cfg(test)]
 mod mixer_group_tests;
+#[cfg(test)]
+mod mixer_runtime_tests;
 #[cfg(test)]
 mod playback_tests;
 #[cfg(test)]
@@ -353,6 +371,9 @@ struct PreparedSource<'a> {
     source_velocity: [f32; 3],
     doppler_pitch: f32,
     variant_state: Option<VariantState>,
+    /// Mixer-group chain product for this sync: authored group gains with the
+    /// selected snapshot and runtime group trims applied.
+    mixer_gain: f32,
     /// This source needs a new voice (new source, replacement, wake from
     /// stopped/completed, or a deferred retry) and enters priority admission.
     needs_new: bool,
@@ -373,9 +394,13 @@ pub struct SceneAudioRuntime {
     listener: Option<AudioListenerSnapshot>,
     positions: HashMap<NodeId, [f32; 3]>,
     listener_velocity: [f32; 3],
-    /// Snapshot name targeted by the last successful sync (`None` = authored
-    /// group gains with no snapshot override).
+    /// Snapshot name currently selected: the runtime snapshot override when one
+    /// is active, otherwise the authored selector from the last sync (`None` =
+    /// authored group gains with no snapshot override).
     active_mixer_snapshot: Option<String>,
+    /// Last-sync mixer group/snapshot model plus the runtime snapshot override
+    /// and multiplicative group gain trims (see `mixer_controls`).
+    mixer_runtime: MixerRuntimeModel,
     /// False until the first successful sync; the first sync applies the
     /// selected snapshot immediately and later selection changes ramp.
     mixer_initialized: bool,
@@ -401,6 +426,7 @@ impl SceneAudioRuntime {
             positions: HashMap::new(),
             listener_velocity: [0.0; 3],
             active_mixer_snapshot: None,
+            mixer_runtime: MixerRuntimeModel::default(),
             mixer_initialized: false,
             next_admission_order: 1,
             voice_evictions: 0,
@@ -534,15 +560,17 @@ impl SceneAudioRuntime {
         };
         let authored_buses = self.validate_buses(snapshot)?;
         validate_snapshot_mixer(snapshot)?;
-        let selected_snapshot = snapshot.mixer_selection.as_ref();
+        let authored_snapshot = snapshot
+            .mixer_selection
+            .as_ref()
+            .map(|selection| selection.snapshot.clone());
+        let next_mixer = self.next_mixer_runtime_model(snapshot, authored_snapshot.as_deref());
+        let selected_snapshot = next_mixer.selected_snapshot_name().map(str::to_owned);
         let snapshot_changed = self.mixer_initialized
-            && selected_snapshot.map(|selection| selection.snapshot.as_str())
-                != self.active_mixer_snapshot.as_deref();
+            && selected_snapshot.as_deref() != self.active_mixer_snapshot.as_deref();
         let transition_frames = if snapshot_changed {
-            selected_snapshot.map_or(0, |selection| {
-                (selection.transition_seconds * self.rate as f32)
-                    .round()
-                    .max(0.0) as u32
+            next_mixer.selected_snapshot().map_or(0, |selection| {
+                mixer_frames_for_seconds(selection.transition_seconds, self.rate)
             })
         } else {
             0
@@ -739,6 +767,7 @@ impl SceneAudioRuntime {
                 source_velocity,
                 doppler_pitch,
                 variant_state,
+                mixer_gain: next_mixer.source_chain_gain(d.mixer_group.as_deref()),
                 needs_new,
                 next_state,
                 next_started,
@@ -852,6 +881,7 @@ impl SceneAudioRuntime {
             source_velocity,
             doppler_pitch,
             variant_state,
+            mixer_gain,
             needs_new,
             next_state,
             next_started,
@@ -868,7 +898,7 @@ impl SceneAudioRuntime {
                 .sources
                 .get(&source.owner)
                 .is_some_and(|old| old.deferred && old.paused_override);
-            let target_gain = source_voice_gain(&source.descriptor, source.mixer_gain);
+            let target_gain = source_voice_gain(&source.descriptor, mixer_gain);
             let routed_bus = usize::from(source.output_bus);
             let admitted = admitted_owners.contains(&source.owner);
             if let Some(clip) = clip {
@@ -947,7 +977,7 @@ impl SceneAudioRuntime {
                         range,
                         clip_frames,
                         pending_seek,
-                        mixer_gain: source.mixer_gain,
+                        mixer_gain,
                         output_bus: source.output_bus,
                         voice_gain_target: target_gain,
                         variants: variant_state,
@@ -1052,7 +1082,7 @@ impl SceneAudioRuntime {
             entry.cone_gain = cone_gain;
             entry.pinna = pinna;
             entry.pinna_extended = pinna.is_some();
-            entry.mixer_gain = source.mixer_gain;
+            entry.mixer_gain = mixer_gain;
             entry.output_bus = source.output_bus;
             entry.voice_gain_target = target_gain;
         }
@@ -1062,10 +1092,8 @@ impl SceneAudioRuntime {
         // never advance the baseline used by the next elapsed-time sync.
         self.listener = snapshot.listener;
         self.listener_velocity = listener_velocity;
-        self.active_mixer_snapshot = snapshot
-            .mixer_selection
-            .as_ref()
-            .map(|selection| selection.snapshot.clone());
+        self.mixer_runtime = next_mixer;
+        self.active_mixer_snapshot = selected_snapshot;
         self.mixer_initialized = true;
         self.positions.clear();
         for source in &snapshot.sources {

@@ -150,6 +150,11 @@
 //! containers), rejects a pending seek alongside a live voice, and the next
 //! started voice applies the restored target. Live seek cursors already travel
 //! in the mixer voice wire; no extra field is emitted for them.
+//! Runtime mixer overrides add an optional `mixer_runtime` wire carrying the
+//! last-sync group/snapshot model, authored selector baseline, snapshot
+//! override and group gain trims. It is absent for legacy and override-free
+//! checkpoints (byte-identical JSON), validated and reconstructed on restore,
+//! and the saved active `mixer_snapshot` must agree with the runtime selection.
 use super::playback::{PlaybackState, PlaybackWire, legacy_playback, playback_wire};
 use super::variants::ContainerWire;
 use super::*;
@@ -166,6 +171,10 @@ use crate::audio_scene::valid_mixer_name;
 #[path = "audio_runtime_checkpoint/validation.rs"]
 mod validation;
 use validation::*;
+
+#[path = "audio_runtime_checkpoint/mixer_runtime.rs"]
+mod mixer_runtime;
+use mixer_runtime::*;
 
 /// Host output compatibility and admission policy; counts bound logical state.
 #[derive(Clone, Copy, Debug)]
@@ -200,6 +209,12 @@ pub struct SceneAudioCheckpoint {
     /// on legacy/no-steal wires (`0`); serialized only when nonzero.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     voice_evictions: u64,
+    /// Optional runtime mixer overrides with the last-sync group/snapshot
+    /// model needed to validate and continue them. Absent unless a runtime
+    /// snapshot override or group gain trim is active, so legacy and
+    /// override-free checkpoint JSON stays byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mixer_runtime: Option<MixerRuntimeWire>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -957,6 +972,7 @@ impl SceneAudioRuntime {
             listener_motion,
             mixer_snapshot: self.active_mixer_snapshot.clone(),
             voice_evictions: self.voice_evictions,
+            mixer_runtime: mixer_runtime_wire(self),
         };
         saved.to_json(max_bytes)?;
         Ok(saved)
@@ -1018,6 +1034,14 @@ impl SceneAudioCheckpoint {
         // Borrow (not move) the clip resolver so restored random-container
         // sources can also resolve every variant clip below.
         let mut mixer = wire.prepare(&mut resolve_clip, limits.max_sources, limits.max_buses)?;
+        let restored_mixer = restore_mixer_runtime(
+            self.mixer_runtime.as_ref(),
+            self.mixer_snapshot.as_deref(),
+            wire.buses.len(),
+        )?;
+        if let Some(model) = &restored_mixer {
+            validate_restored_mixer_sources(model, &self.sources)?;
+        }
         let listener_baseline = match &self.listener_motion {
             Some(motion) => {
                 if !valid_motion_position(motion.position)
@@ -1451,6 +1475,7 @@ impl SceneAudioCheckpoint {
             positions,
             listener_velocity: listener_baseline.map_or([0.0; 3], |(_, velocity)| velocity),
             active_mixer_snapshot: self.mixer_snapshot.clone(),
+            mixer_runtime: restored_mixer.unwrap_or_default(),
             mixer_initialized: true,
             next_admission_order,
             voice_evictions: self.voice_evictions,
