@@ -261,7 +261,9 @@ pub use reflection_spatial::{
     ReflectionSpatialJob, ReflectionSpatialOptions, ReflectionSpatialPipeline,
 };
 
-pub use image_asset::{ImageAsset, ImageAssetError, ImageLimits};
+pub use image_asset::{
+    GifAtlasInfo, ImageAsset, ImageAssetError, ImageLimits, MAX_GIF_FRAMES, decode_gif_atlas,
+};
 pub use motion::{InvalidMotionMatrix, MOTION_SCENE_SHADER, MotionHistory, MotionMatrices};
 pub use obj::{ObjAsset, ObjError, ObjLimits};
 pub use scene::{TextureFilter, TextureSampling, TextureWrap};

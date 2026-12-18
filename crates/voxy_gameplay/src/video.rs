@@ -11,14 +11,18 @@
 //! flows through every host that polls [`crate::SceneUiSnapshot`] images.
 //!
 //! Limits and non-goals:
-//! - No container parsing and no codec or audio decoding. Every frame is an
-//!   independent texture asset key resolved by the host's UI image pipeline.
-//!   Voxy has no audio output path: a player has no audio tracks unless
-//!   `audio_track_count` metadata declares them, and audio metadata never
-//!   decodes, mixes or plays anything. No subtitles, URL/stream sources,
-//!   blending, render textures or Unity object API. Video aspect modes are
-//!   implemented by writing the matching `UiImage.aspect_fit` (and optional
-//!   `source_size`) into the same-owner image; see
+//! - No video-container parsing (mp4/webm/mov), no video codec and no audio
+//!   decoding. Every frame is an independent texture asset key resolved by the
+//!   host's UI image pipeline, or one cell of an authored sprite-sheet atlas.
+//!   Animated GIF clips are supported through that image pipeline: the host
+//!   decodes the GIF into one RGBA8 auto-grid atlas and the sheet selects its
+//!   cells (see the GIF atlas workflow below); this is not a general video
+//!   decoder. Voxy has no audio output path: a player has no audio tracks
+//!   unless `audio_track_count` metadata declares them, and audio metadata
+//!   never decodes, mixes or plays anything. No subtitles, URL/stream
+//!   sources, blending, render textures or Unity object API. Video aspect
+//!   modes are implemented by writing the matching `UiImage.aspect_fit` (and
+//!   optional `source_size`) into the same-owner image; see
 //!   [`VideoPlayerElement::aspect_ratio`].
 //! - Events are a bounded, runtime-only log (no callbacks). [`VideoPlayerEvent`]
 //!   records `Played`, `Paused`, `Stopped`, `Seeked`, the step-driven frame
@@ -100,6 +104,27 @@
 //!   ignored and may be empty or omitted; the runtime writes
 //!   `UiImage.texture = sheet.texture` plus the current cell's `uv_min` and
 //!   `uv_max`. Legacy frame-list players leave `UiImage` UVs untouched.
+//! - Animated GIF atlas workflow: a `sheet.texture` key may resolve to GIF
+//!   bytes. The editor, native and web UI image loaders all call
+//!   `voxy_render::ImageAsset::decode`, which detects `GIF87a`/`GIF89a`,
+//!   composites every frame (sub-rectangles, transparency, disposal) and
+//!   packs them row-major into one RGBA8 auto-grid atlas:
+//!   `columns = ceil(sqrt(frame_count))`,
+//!   `rows = ceil(frame_count / columns)` (1 -> 1x1, 5 -> 3x2, 7 -> 3x3;
+//!   at most 240 frames, unused trailing cells transparent). The decoded
+//!   grid, cell dimensions and per-frame centisecond delays are exposed by
+//!   `voxy_render::ImageAsset::gif()` / `GifAtlasInfo`; the helper
+//!   `decode_gif_atlas` also returns the info directly. Author a sheet such as
+//!   `sheet: { texture: "ui/clip.gif", columns: 3, rows: 2, frame_count: 5 }`
+//!   with the decoder's grid, set `frames_per_second` (the player timing is
+//!   constant fps; per-frame GIF delays are metadata only, so author the
+//!   clip's average rate) and set `source_size` to one frame's pixel size
+//!   `[frame_width, frame_height]` (directly on [`UiImage`], or on the
+//!   player together with a non-`no_scaling` `aspect_ratio`, which writes it
+//!   into the image; the UV-span fallback covers the whole atlas, not one
+//!   cell). The existing sheet path then writes the cell UVs unchanged;
+//!   `loop`, `autoplay`, `start_frame`, seeking and checkpoint behave exactly
+//!   as for any other sheet. No player or codec change is involved.
 //! - `aspect_ratio` and `source_size` are synchronised into the same-owner
 //!   `UiImage` by every `sync`/`step` (and by `restore`). `no_scaling` never
 //!   writes aspect metadata: the authored `UiImage` fields stay exactly as
@@ -207,6 +232,9 @@ pub struct VideoPlayerElement {
     /// cell's `uv_min`/`uv_max` into the same-owner `UiImage`.
     /// `frames_per_second` still drives timing, and `source_size`/`aspect_ratio`
     /// keep their existing meaning (a sheet does not derive a source aspect).
+    /// The texture key may resolve to GIF bytes decoded by the host into an
+    /// auto-grid atlas: use the decoded `columns`/`rows`/`frame_count` here
+    /// and set `source_size` to `[frame_width, frame_height]` for aspect fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<VideoSpriteSheet>,
     /// Playback speed multiplier; finite and within `0.05..=16`. Defaults to

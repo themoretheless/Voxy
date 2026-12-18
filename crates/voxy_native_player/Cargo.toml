@@ -30,5 +30,8 @@ voxy_text = { path = "../voxy_text" }
 wgpu.workspace = true
 winit.workspace = true
 
+[dev-dependencies]
+gif = "0.14.2"
+
 [lints]
 workspace = true

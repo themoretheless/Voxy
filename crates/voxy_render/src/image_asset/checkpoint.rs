@@ -1,18 +1,17 @@
 use super::*;
 use crate::{GeometryArchiveLimits, GeometryCheckpointError, ImageCheckpoint};
 impl ImageAsset {
+    /// Serialises the RGBA pixels and dimensions into the unchanged version-1
+    /// wire shape. Decode-time GIF atlas metadata ([`ImageAsset::gif`]) is not
+    /// checkpointed; the restored asset keeps the same atlas pixels and size
+    /// but reports `gif() == None`.
     #[must_use]
     pub fn checkpoint(&self) -> ImageCheckpoint {
-        let Self {
-            width,
-            height,
-            rgba,
-        } = self;
         ImageCheckpoint {
             version: 1,
-            width: *width,
-            height: *height,
-            rgba: rgba.clone(),
+            width: self.width,
+            height: self.height,
+            rgba: self.rgba.clone(),
         }
     }
 }

@@ -12,6 +12,19 @@
 //! existing `source_size` / `aspect_ratio` / UV-span fallback rules; author
 //! `source_size` with the cell pixel size when non-square cells need an exact
 //! fit aspect.
+//!
+//! Animated GIF workflow: the sheet texture key may resolve to GIF bytes. The
+//! host's UI image loader decodes them with `voxy_render::ImageAsset::decode`
+//! (or `decode_gif_atlas`) into one RGBA8 atlas over the deterministic auto
+//! grid `columns = ceil(sqrt(frame_count))`,
+//! `rows = ceil(frame_count / columns)` — 1 -> 1x1, 5 -> 3x2, 7 -> 3x3, at
+//! most 240 frames, unused trailing cells transparent. Author the sheet with
+//! that grid, e.g. `{ texture: "ui/clip.gif", columns: 3, rows: 2,
+//! frame_count: 5 }`, set `frames_per_second` to the clip's average rate
+//! (GIF per-frame delays are metadata only and the player uses constant fps),
+//! and set `source_size` to the frame size returned by `ImageAsset::gif()`
+//! (`frame_width`/`frame_height`). The existing sheet path then writes the
+//! cell UVs unchanged for every host.
 
 use super::*;
 use crate::SceneUiRuntime;
@@ -35,7 +48,9 @@ pub struct VideoSpriteSheet {
     /// Grid rows, `1..=16`.
     pub rows: u32,
     /// Used frames, row-major from the top-left: `1..=240` and no more than
-    /// `columns * rows`. Unused trailing cells are allowed.
+    /// `columns * rows`. Unused trailing cells are allowed. For a decoded GIF
+    /// atlas this is `GifAtlasInfo::frame_count`, with `columns`/`rows` from
+    /// the same auto grid.
     pub frame_count: u32,
 }
 

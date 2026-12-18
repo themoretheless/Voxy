@@ -22,6 +22,7 @@ gltf = { workspace = true, features = ["utils", "names"] }
 openxr = { workspace = true, optional = true }
 raw-window-handle.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "hdr"] }
+gif = "0.14.2"
 voxy_core = { path = "../voxy_core" }
 voxy_lighting = { path = "../voxy_lighting" }
 voxy_mesher = { path = "../voxy_mesher" }

@@ -1443,6 +1443,51 @@ mod tests {
     }
 
     #[test]
+    fn video_schema_documents_the_gif_auto_grid_atlas_workflow() {
+        let schema = find_schema("game.video-player.v1").expect("video player schema");
+        for token in [
+            "GIF",
+            "auto grid",
+            "ceil(sqrt",
+            "1 -> 1x1",
+            "5 -> 3x2",
+            "7 -> 3x3",
+            "ui/clip.gif",
+            "delays",
+            "240",
+            "frame_width",
+            "average rate",
+        ] {
+            assert!(
+                schema.summary.contains(token),
+                "video schema summary misses GIF workflow token {token}"
+            );
+        }
+        // A 5-frame GIF auto grid is 3x2; its sheet descriptor is valid and
+        // uses the same row-major row/UV mapping as any other sheet.
+        let mut sample = schema.sample.clone();
+        sample.as_object_mut().unwrap().remove("frames");
+        sample["frames_per_second"] = json!(20.0);
+        sample["source_size"] = json!([2.0, 2.0]);
+        sample["sheet"] = json!({
+            "texture": "ui/clip.gif",
+            "columns": 3,
+            "rows": 2,
+            "frame_count": 5,
+        });
+        let parsed: voxy_gameplay::VideoPlayerElement =
+            serde_json::from_value(sample).expect("GIF sheet sample parses");
+        assert!(parsed.valid());
+        assert!(parsed.frames.is_empty());
+        assert_eq!(parsed.frame_count(), 5);
+        assert_eq!(
+            parsed.sheet.as_ref().unwrap().frame_uv(4),
+            Some([[1.0 / 3.0, 0.5], [2.0 / 3.0, 1.0]])
+        );
+        assert_eq!(parsed.source_size, Some([2.0, 2.0]));
+    }
+
+    #[test]
     fn navmesh_schemas_expose_defaults_and_validate_references_and_geometry() {
         let registry = crate::editor_component_registry().unwrap();
         let polygon = find_schema("game.nav-polygon.v1").unwrap();

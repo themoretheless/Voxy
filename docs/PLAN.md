@@ -1889,6 +1889,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   line_type` multiline (shaping/caret/click/selection, Enter-семантика,
   content filter). MCP каталог 119 схем; подробности —
   [unity-parity-round-40-2026-12-19.md](unity-parity-round-40-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 41: видео — animated GIF
+  decoding в `ImageAsset` → auto-grid sprite-sheet atlas (`GifAtlasInfo`,
+  `decode_gif_atlas`, MAX_GIF_FRAMES=240), GIF sheet workflow в editor/native/
+  web; PNG/JPEG unchanged. MCP каталог 119 схем; подробности —
+  [unity-parity-round-41-2026-12-19.md](unity-parity-round-41-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

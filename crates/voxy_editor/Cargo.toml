@@ -49,6 +49,9 @@ egui-wgpu = { version = "0.36.2", optional = true, default-features = false, fea
 egui-winit = { version = "0.36.2", optional = true, default-features = false, features = ["arboard", "bytemuck"] }
 rfd = { version = "0.17.2", optional = true }
 
+[dev-dependencies]
+gif = "0.14.2"
+
 [lints]
 workspace = true
 

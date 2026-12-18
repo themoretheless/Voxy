@@ -1,7 +1,15 @@
-//! PNG/JPEG assets with explicit source, dimension and decoded-buffer limits.
+//! PNG/JPEG/GIF assets with explicit source, dimension and decoded-buffer limits.
+//!
+//! Static PNG/JPEG files decode to one RGBA8 image. Animated GIFs (the
+//! `GIF87a`/`GIF89a` signatures) decode every frame, composite disposal and
+//! transparency onto the logical screen and pack the frames into a single
+//! RGBA8 sprite-sheet atlas. See [`decode_gif_atlas`], [`GifAtlasInfo`] and
+//! [`ImageAsset::gif`] for the auto-grid layout and per-frame delays.
 use image::{ImageDecoder, ImageFormat, ImageReader};
 use std::io::Cursor;
 mod checkpoint;
+mod gif_atlas;
+pub use gif_atlas::{GifAtlasInfo, MAX_GIF_FRAMES};
 
 #[derive(Clone, Copy, Debug)]
 pub struct ImageLimits {
@@ -9,6 +17,9 @@ pub struct ImageLimits {
     pub dimension: u32,
     /// Maximum combined decoded pixel buffer and RGBA8 conversion buffer.
     /// Decoder scratch allocations have a separate best-effort codec limit.
+    /// For a GIF atlas this bounds the peak RGBA allocation: the packed atlas
+    /// plus the composition canvas, reusable indexed frame buffer and (when a
+    /// frame uses `Previous` disposal) one restore snapshot.
     pub pixel_bytes: u64,
 }
 impl Default for ImageLimits {
@@ -25,19 +36,26 @@ pub struct ImageAsset {
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+    /// Decode-time GIF atlas metadata; never part of the checkpoint wire format.
+    gif: Option<GifAtlasInfo>,
 }
 #[derive(Debug)]
 pub enum ImageAssetError {
     LimitExceeded,
     UnsupportedFormat,
     Decode(image::ImageError),
+    /// Malformed, truncated or structurally invalid GIF data.
+    Gif(String),
 }
 impl std::fmt::Display for ImageAssetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::LimitExceeded => f.write_str("image asset limit exceeded"),
-            Self::UnsupportedFormat => f.write_str("only PNG and JPEG image assets are supported"),
+            Self::UnsupportedFormat => {
+                f.write_str("only PNG, JPEG and GIF image assets are supported")
+            }
             Self::Decode(error) => write!(f, "image decoding failed: {error}"),
+            Self::Gif(error) => write!(f, "GIF decoding failed: {error}"),
         }
     }
 }
@@ -76,15 +94,32 @@ impl ImageAsset {
             width,
             height,
             rgba,
+            gif: None,
         })
     }
-    /// Converts the first static PNG/JPEG image to straight-alpha RGBA8.
-    /// Pixels are uploaded as sRGB; ICC transforms and EXIF orientation are not applied.
+    /// Converts the first static PNG/JPEG image, or an animated GIF, to
+    /// straight-alpha RGBA8.
+    ///
+    /// PNG and JPEG pixels are uploaded as sRGB; ICC transforms and EXIF
+    /// orientation are not applied. GIF bytes (`GIF87a`/`GIF89a`) decode every
+    /// frame into one row-major sprite-sheet atlas: `columns = ceil(sqrt(frame_count))`,
+    /// `rows = ceil(frame_count / columns)`, cells are `frame_width x frame_height`
+    /// (the GIF logical screen) and unused trailing cells are transparent. Use
+    /// [`Self::gif`] or [`decode_gif_atlas`] for the grid, delays and frame count.
+    /// Every caller of this entry point (UI images, decals, particles, glTF and
+    /// material imports) therefore accepts GIF atlases; a caller that needs a
+    /// static single frame can inspect [`Self::gif`] and reject animated clips.
+    ///
     /// # Errors
-    /// Rejects unsupported/corrupt files and buffers exceeding the supplied limits.
+    /// Rejects unsupported/corrupt files and buffers exceeding the supplied
+    /// limits (for GIFs: source bytes, logical-screen/atlas dimensions, frame
+    /// count and peak decoded pixel bytes).
     pub fn decode(bytes: &[u8], limits: ImageLimits) -> Result<Self, ImageAssetError> {
         if bytes.len() > limits.source_bytes {
             return Err(ImageAssetError::LimitExceeded);
+        }
+        if gif_atlas::has_gif_magic(bytes) {
+            return decode_gif_atlas(bytes, limits).map(|(asset, _)| asset);
         }
         let format = image::guess_format(bytes).map_err(ImageAssetError::Decode)?;
         if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg) {
@@ -116,12 +151,36 @@ impl ImageAsset {
             width,
             height,
             rgba,
+            gif: None,
         })
+    }
+    /// Alias of the free [`decode_gif_atlas`] helper.
+    ///
+    /// # Errors
+    /// Same as [`decode_gif_atlas`].
+    pub fn decode_gif_atlas(
+        bytes: &[u8],
+        limits: ImageLimits,
+    ) -> Result<(Self, GifAtlasInfo), ImageAssetError> {
+        decode_gif_atlas(bytes, limits)
+    }
+    /// GIF atlas metadata from [`Self::decode`] or [`decode_gif_atlas`].
+    ///
+    /// Returns `Some` only for the decoded base atlas of a GIF asset: PNG/JPEG
+    /// assets, [`Self::from_rgba`] images, derived mip levels and
+    /// checkpoint-restored pixels return `None`. The RGBA atlas pixels and
+    /// dimensions still round-trip through `ImageCheckpoint`; the metadata
+    /// itself is decode-time only and is not part of the checkpoint wire format.
+    #[must_use]
+    pub fn gif(&self) -> Option<&GifAtlasInfo> {
+        self.gif.as_ref()
     }
     /// Build a complete box-filtered mip chain including this base image.
     /// RGB is averaged in linear light with alpha weighting, then encoded back
     /// to sRGB. Fully transparent output texels have zero RGB. Odd dimensions
     /// partition the entire source, preserving the final row and column.
+    /// The decoded GIF atlas metadata stays on level 0 only; derived mip levels
+    /// are plain RGBA images and report [`Self::gif`] as `None`.
     #[must_use]
     pub fn mip_chain(&self) -> Vec<Self> {
         let mut levels = vec![self.clone()];
@@ -176,6 +235,7 @@ impl ImageAsset {
                 width,
                 height,
                 rgba,
+                gif: None,
             });
         }
         levels
@@ -193,9 +253,42 @@ impl ImageAsset {
         &self.rgba
     }
 }
+/// Decodes a `GIF87a`/`GIF89a` animated clip into an RGBA8 sprite-sheet atlas
+/// plus its [`GifAtlasInfo`].
+///
+/// Every frame is composited onto the GIF logical screen (transparency,
+/// `Keep`/`Any`, `Background` and `Previous` disposal, sub-rectangles) and
+/// packed row-major into a deterministic auto grid: `columns = ceil(sqrt(frame_count))`,
+/// `rows = ceil(frame_count / columns)`; for example 1 -> 1x1, 5 -> 3x2 and
+/// 7 -> 3x3. Unused trailing cells are fully transparent. At most
+/// [`MAX_GIF_FRAMES`] frames are accepted, which keeps every grid inside the
+/// authored `VideoSpriteSheet` limits (16x16 cells, `frame_count <= 240`).
+/// Per-frame delays are preserved in centiseconds on the metadata; the video
+/// player has one constant `frames_per_second`, so author the clip's average
+/// rate for constant timing.
+///
+/// The returned asset is identical to [`ImageAsset::decode`]'s GIF result.
+///
+/// # Errors
+/// Rejects non-GIF input, malformed/truncated streams, frame rectangles
+/// outside the logical screen, more than [`MAX_GIF_FRAMES`] frames, and
+/// inputs exceeding [`ImageLimits`] (`source_bytes`, `dimension` for the
+/// logical screen and atlas axes, `pixel_bytes` for the peak RGBA
+/// allocation). GIF `Background` disposal and the logical-screen background
+/// are transparent (the background colour index is ignored).
+pub fn decode_gif_atlas(
+    bytes: &[u8],
+    limits: ImageLimits,
+) -> Result<(ImageAsset, GifAtlasInfo), ImageAssetError> {
+    let decoded = gif_atlas::decode(bytes, limits)?;
+    let mut asset = ImageAsset::from_rgba(decoded.width, decoded.height, decoded.rgba, limits)?;
+    asset.gif = Some(decoded.info.clone());
+    Ok((asset, decoded.info))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{GeometryArchiveLimits, ImageCheckpoint};
     use image::ImageEncoder;
     fn png() -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -214,6 +307,7 @@ mod tests {
         let asset = ImageAsset::decode(&png(), ImageLimits::default()).unwrap();
         assert_eq!((asset.width(), asset.height()), (2, 1));
         assert_eq!(asset.rgba(), &[255, 128, 0, 127, 0, 64, 255, 255]);
+        assert!(asset.gif().is_none());
     }
     #[test]
     fn mips_use_linear_light_and_ignore_transparent_color() {
@@ -221,18 +315,21 @@ mod tests {
             width: 2,
             height: 1,
             rgba: vec![0, 0, 0, 255, 255, 255, 255, 255],
+            gif: None,
         };
         assert_eq!(opaque.mip_chain()[1].rgba(), &[188, 188, 188, 255]);
         let alpha = ImageAsset {
             width: 2,
             height: 1,
             rgba: vec![255, 0, 0, 0, 0, 0, 255, 255],
+            gif: None,
         };
         assert_eq!(alpha.mip_chain()[1].rgba(), &[0, 0, 255, 128]);
         let clear = ImageAsset {
             width: 1,
             height: 2,
             rgba: vec![255, 0, 0, 0, 0, 255, 0, 0],
+            gif: None,
         };
         assert_eq!(clear.mip_chain()[1].rgba(), &[0, 0, 0, 0]);
     }
@@ -242,6 +339,7 @@ mod tests {
             width: 3,
             height: 1,
             rgba: vec![0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255],
+            gif: None,
         };
         let levels = image.mip_chain();
         assert_eq!(levels.len(), 2);
@@ -256,6 +354,7 @@ mod tests {
         let asset = ImageAsset::decode(&bytes, ImageLimits::default()).unwrap();
         assert_eq!(asset.rgba()[3], 255);
         assert!(asset.rgba()[0].abs_diff(120) <= 2);
+        assert!(asset.gif().is_none());
     }
     #[test]
     fn corruption_and_limits_rejected() {
@@ -278,6 +377,81 @@ mod tests {
         }
         assert!(ImageAsset::decode(&bytes[..bytes.len() / 2], ImageLimits::default()).is_err());
         assert!(ImageAsset::decode(b"not an image", ImageLimits::default()).is_err());
+    }
+    fn gif_fixture() -> Vec<u8> {
+        let mut pixels = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ];
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = gif::Encoder::new(&mut bytes, 2, 2, &[]).unwrap();
+            let mut frame = gif::Frame::from_rgba(2, 2, &mut pixels);
+            frame.delay = 4;
+            encoder.write_frame(&frame).unwrap();
+        }
+        bytes
+    }
+    #[test]
+    fn gif_metadata_survives_mips_on_level_zero_only_and_not_checkpoints() {
+        let asset = ImageAsset::decode(&gif_fixture(), ImageLimits::default()).unwrap();
+        let info = asset
+            .gif()
+            .expect("decoded GIF carries atlas metadata")
+            .clone();
+        assert_eq!(info.frame_count, 1);
+        assert_eq!((info.columns, info.rows), (1, 1));
+        let levels = asset.mip_chain();
+        assert_eq!(levels.len(), 2);
+        assert_eq!(levels[0].gif(), Some(&info));
+        assert!(
+            levels[1].gif().is_none(),
+            "derived mip levels are plain RGBA"
+        );
+        let limits = GeometryArchiveLimits::default();
+        let checkpoint = asset.checkpoint();
+        assert_eq!(
+            (checkpoint.version, checkpoint.width, checkpoint.height),
+            (1, 2, 2)
+        );
+        let wire = checkpoint.to_bytes(limits).unwrap();
+        let decoded = ImageCheckpoint::from_bytes(&wire, limits).unwrap();
+        assert_eq!(decoded, checkpoint);
+        let restored = decoded.prepare(limits).unwrap();
+        assert_eq!((restored.width(), restored.height()), (2, 2));
+        assert_eq!(restored.rgba(), asset.rgba());
+        assert!(
+            restored.gif().is_none(),
+            "GIF metadata is decode-time only and not part of the checkpoint wire format"
+        );
+        // The free helper returns the same atlas and metadata as `decode`.
+        let (helper_asset, helper_info) =
+            decode_gif_atlas(&gif_fixture(), ImageLimits::default()).unwrap();
+        assert_eq!(helper_info, info);
+        assert_eq!(helper_asset.rgba(), asset.rgba());
+        assert_eq!(
+            ImageAsset::decode_gif_atlas(&gif_fixture(), ImageLimits::default())
+                .unwrap()
+                .1,
+            info
+        );
+    }
+    #[test]
+    fn raw_rgba_and_static_images_have_no_gif_metadata() {
+        let image = ImageAsset::from_rgba(1, 1, vec![1, 2, 3, 4], ImageLimits::default()).unwrap();
+        assert!(image.gif().is_none());
+        let png = {
+            let mut bytes = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut bytes)
+                .write_image(&[1, 2, 3, 4], 1, 1, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            bytes
+        };
+        assert!(
+            ImageAsset::decode(&png, ImageLimits::default())
+                .unwrap()
+                .gif()
+                .is_none()
+        );
     }
     #[test]
     fn raw_rgba_admission_rejects_size_overflow_and_keeps_straight_alpha() {

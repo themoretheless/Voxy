@@ -86,11 +86,29 @@ ordinal/plural тонкостей (compact-decimal), limited table collections.
 Реализовано: image-sequence VideoPlayer (loop/autoplay/start_frame/fps/speed/
 seek/time), events/State/checkpoint, aspect fit, time_update_mode, step_frames/
 seek_relative/clock_time/is_looping, sprite-sheet atlas (`VideoSpriteSheet`),
-render_mode/time_reference/wait/skip metadata.
+render_mode/time_reference/wait/skip metadata; **GIF → sprite-sheet atlas**:
+`voxy_render::ImageAsset::decode`/`decode_gif_atlas` декодируют GIF87a/GIF89a
+(все кадры: sub-rect, transparency, disposal Keep/Any/Background/Previous) в
+один RGBA8-атлас с auto grid `columns=ceil(sqrt(frame_count))`,
+`rows=ceil(frame_count/columns)` (1→1x1, 5→3x2, 7→3x3; ≤240 кадров, пустые
+хвостовые ячейки прозрачны); `ImageAsset::gif()`/`GifAtlasInfo` — grid,
+`frame_width`/`frame_height`, `delays_cs`, `average_frames_per_second`;
+лимиты `ImageLimits` (source_bytes, dimension для логического экрана и осей
+атласа, pixel_bytes на пиковый RGBA-бюджет). Тот же
+`VideoPlayerElement.sheet` с `texture: "ui/clip.gif"` пишет UV ячейки без
+изменений; `source_size` = размер кадра (на `UiImage` или на плеере с
+non-no_scaling `aspect_ratio`); редактор/native/web UI loaders используют
+общий `ImageAsset::decode`; schema summary обновлён, каталог 119.
 
-Остаётся/ограничения: **нет реального декодирования видео/контейнеров
+Остаётся/ограничения: **нет реального декодирования видео-контейнеров
 (mp4/webm/mov)** и audio track; `VideoRenderMode`/`time_reference`/wait/skip —
 metadata only; нет URL/VideoClip/streaming; нет render targets/camera planes.
+GIF: background color index игнорируется (фон и Disposal Background →
+прозрачный, как в `image`/browser); кадровые задержки — metadata only
+(VideoPlayer использует постоянный `frames_per_second`, автор берёт
+`average_frames_per_second`); ≤240 кадров (auto grid ≤16×16); нет
+GIF-кодировщика/пережатия; размер ячейки = logical screen (sub-rect кадры
+вписываются в него).
 
 ## Web / native / editor hosts
 

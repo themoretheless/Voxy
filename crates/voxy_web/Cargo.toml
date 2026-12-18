@@ -34,6 +34,7 @@ wasm-bindgen-futures = "0.4.77"
 web-sys = { version = "0.3.104", features = ["DomRect", "HtmlCanvasElement", "Navigator", "Window"] }
 
 [dev-dependencies]
+gif = "0.14.2"
 glam.workspace = true
 serde_json.workspace = true
 voxy_animation = { path = "../voxy_animation" }

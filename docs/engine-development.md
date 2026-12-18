@@ -172,22 +172,57 @@ then fills two; pixel checks verify both final sprite regions. The same smoke
 uploads a white OBJ mesh, updates it to red in the existing
 allocation, rejects an oversized replacement and verifies the red pixels afterward.
 
-## PNG/JPEG texture assets
+## PNG/JPEG/GIF texture assets
 
-`ImageAsset::decode` accepts PNG/JPEG byte slices and yields tightly packed RGBA8
-with private dimensions and pixel storage exposed through read-only accessors.
-Source bytes, image dimensions and combined decoded/conversion pixel buffers have
-explicit limits. Decoder scratch allocation limits are best-effort, as documented
-by [image::Limits](https://docs.rs/image/0.25.10/image/struct.Limits.html); the API
+`ImageAsset::decode` accepts PNG/JPEG byte slices and `GIF87a`/`GIF89a` animated
+clips and yields tightly packed RGBA8 with private dimensions and pixel storage
+exposed through read-only accessors. Source bytes, image dimensions and combined
+decoded/conversion pixel buffers have explicit limits. Decoder scratch allocation
+limits are best-effort, as documented by
+[image::Limits](https://docs.rs/image/0.25.10/image/struct.Limits.html); the API
 does not promise a hard process-memory ceiling. No filesystem or network reads
-occur implicitly. Only PNG/JPEG codecs are enabled in the dependency.
+occur implicitly. PNG/JPEG use the `image` crate codecs; GIF framing and LZW
+decoding use `gif` 0.14.2 (`weezl`), without enabling an `image` GIF codec.
+
+GIF clips decode every frame, compositing sub-rectangles, transparency and
+disposal (`Keep`/`Any`, `Background`, `Previous`) onto the logical screen, and
+pack the composited frames row-major into one RGBA8 sprite-sheet atlas over the
+deterministic auto grid `columns = ceil(sqrt(frame_count))`,
+`rows = ceil(frame_count / columns)` (1 -> 1x1, 5 -> 3x2, 7 -> 3x3; at most 240
+frames; unused trailing cells transparent). Every cell is `frame_width x
+frame_height` = the logical-screen size. `ImageAsset::gif()` returns
+`GifAtlasInfo { frame_count, columns, rows, frame_width, frame_height, delays_cs }`;
+`decode_gif_atlas` returns that metadata directly alongside the asset. GIF limits
+are `source_bytes`, `dimension` (logical screen and both atlas axes), `pixel_bytes`
+(peak: atlas + composition canvas + reusable indexed frame buffer + one restore
+snapshot when a frame uses `Previous` disposal) and the frame cap. The
+logical-screen background colour index and `Background` disposal are transparent
+(web/`image`-crate compatible). Per-frame delays are centisecond metadata only;
+the video player uses one constant `frames_per_second` (author the clip's average
+rate). GIF metadata is decode-time only: `ImageCheckpoint` keeps the unchanged
+version-1 wire shape (width/height/rgba), so restored pixels report `gif() ==
+None`; derived mip levels are plain RGBA while level 0 keeps the metadata. Every
+caller of `ImageAsset::decode` (UI images, decals, particles, glTF/material
+imports) accepts GIF atlases.
+
+The GIF atlas feeds the existing `VideoPlayerElement.sheet` path: author
+`{ texture: "ui/clip.gif", columns: 3, rows: 2, frame_count: 5 }` with the decoded
+grid, set `frames_per_second` to the clip's average rate, and set `source_size` to
+`[frame_width, frame_height]` (on `UiImage`, or on the player together with a
+non-`no_scaling` `aspect_ratio`, which writes it into the image). The runtime
+writes the atlas key and the row-major cell `uv_min`/`uv_max` for every host;
+`loop`, `autoplay`, `start_frame`, seeking and checkpoint work as for any other
+sheet. No codec or video-player code change is involved. Editor, native and web
+UI image loaders share `ImageAsset::decode`; host tests cover the atlas decode,
+auto-grid sheet UVs and sampling a cell's pixels.
 
 PNG alpha is retained; JPEG receives opaque alpha. Current uploads treat pixels
 as sRGB, preserve row order, and do not apply EXIF orientation or ICC transforms.
-APNG animation, mip generation, texture compression and color-profile handling
-remain pending. Tests exercise exact PNG pixels, JPEG conversion, corrupt files,
-and all three budgets. The real GPU scene smoke decodes the file
-`examples/assets/tint.png` before upload and verifies tint/blending pixels.
+APNG animation, animated WebP, mip generation, texture compression and
+color-profile handling remain pending. Tests exercise exact PNG pixels, JPEG
+conversion, corrupt files, and all three budgets. The real GPU scene smoke
+decodes the file `examples/assets/tint.png` before upload and verifies
+tint/blending pixels.
 
 ## OBJ asset import
 

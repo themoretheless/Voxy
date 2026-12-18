@@ -37,6 +37,11 @@ fn ui_image_limits() -> ImageLimits {
     }
 }
 
+/// The one UI image decode entry point, shared by the scene loader and tests.
+fn decode_ui_image(raw: &[u8]) -> Result<ImageAsset, voxy_render::ImageAssetError> {
+    ImageAsset::decode(raw, ui_image_limits())
+}
+
 fn ui_image_sampling() -> TextureSampling {
     TextureSampling {
         min_filter: TextureFilter::Linear,
@@ -121,7 +126,6 @@ fn load_ui_image_assets(
     // its preloaded frame keys are not limited by the simultaneous static UI
     // image count. They still share the decoded RGBA8 byte budget below.
     keys.extend(frames);
-    let limits = ui_image_limits();
     let mut images = BTreeMap::new();
     let mut decoded_bytes = 0_u64;
     for key in keys {
@@ -131,7 +135,7 @@ fn load_ui_image_assets(
         let Ok(raw) = package.read(&source.observation_id(), MAX_DECAL_TEXTURE_SOURCE_BYTES) else {
             continue;
         };
-        let Ok(image) = ImageAsset::decode(&raw, limits) else {
+        let Ok(image) = decode_ui_image(&raw) else {
             continue;
         };
         decoded_bytes = crate::decal_cpu::charge_decal_bytes(
@@ -1277,6 +1281,106 @@ mod tests {
             (decorations[1].rect[3] - voxy_gameplay::ui_rich_text_thickness(20.0)).abs() < 1e-2
         );
         assert!(decorations[0].rect[1] > decorations[1].rect[1]);
+        Ok(())
+    }
+
+    /// 3-frame 2x2 GIF: solid red, green, blue, 5 cs per frame. Its auto grid
+    /// is columns = ceil(sqrt(3)) = 2, rows = ceil(3 / 2) = 2 -> 4x4 atlas.
+    fn gif_clip() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = gif::Encoder::new(&mut bytes, 2, 2, &[]).unwrap();
+            for color in [[255_u8, 0, 0], [0, 255, 0], [0, 0, 255]] {
+                let mut pixels = [color[0], color[1], color[2], 255].repeat(4);
+                let mut frame = gif::Frame::from_rgba(2, 2, &mut pixels);
+                frame.delay = 5;
+                encoder.write_frame(&frame).unwrap();
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn browser_video_sheet_samples_a_decoded_gif_atlas() -> Result<(), String> {
+        let atlas = decode_ui_image(&gif_clip()).map_err(|error| error.to_string())?;
+        let info = atlas.gif().expect("GIF atlas metadata").clone();
+        assert_eq!((atlas.width(), atlas.height()), (4, 4));
+        assert_eq!((info.frame_count, info.columns, info.rows), (3, 2, 2));
+        assert_eq!((info.frame_width, info.frame_height), (2, 2));
+        assert_eq!(info.delays_cs, vec![5, 5, 5]);
+        assert_eq!(info.average_frames_per_second(), Some(20.0));
+
+        let mut scene = SceneGraph::new(2);
+        let owner = scene
+            .spawn(None, Transform::default())
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [0.5; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiImage {
+                    texture: "ui/authored".into(),
+                    ..Default::default()
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let video: voxy_gameplay::VideoPlayerElement = serde_json::from_value(serde_json::json!({
+            "frames_per_second": 20.0,
+            "autoplay": true,
+            "aspect_ratio": "fit_inside",
+            "source_size": [info.frame_width as f32, info.frame_height as f32],
+            "sheet": {
+                "texture": "ui/clip.gif",
+                "columns": info.columns,
+                "rows": info.rows,
+                "frame_count": info.frame_count,
+            }
+        }))
+        .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(owner, video)
+            .map_err(|error| error.to_string())?;
+        // The sheet texture is preloaded through the video frame-key set, not
+        // the static UI image set.
+        let (images, frames) =
+            ui_texture_keys(&scene).map_err(|_| "ui_texture_keys failed".to_owned())?;
+        assert!(images.contains("ui/authored"));
+        assert!(!images.contains("ui/clip.gif"));
+        assert!(frames.contains("ui/clip.gif"));
+        let mut video =
+            voxy_gameplay::SceneVideoRuntime::build(&mut scene, 4).map_err(|e| e.to_string())?;
+        video
+            .step(&mut scene, 0.05)
+            .map_err(|error| error.to_string())?;
+        let mut ui = SceneUiRuntime::new(4);
+        ui.refresh(&scene, [100.0; 2])
+            .map_err(|error| error.to_string())?;
+        let snapshot = ui.snapshot().unwrap();
+        let image = snapshot.elements[0].image.as_ref().unwrap();
+        assert_eq!(image.texture, "ui/clip.gif");
+        assert_eq!((image.uv_min, image.uv_max), ([0.5, 0.0], [1.0, 0.5]));
+        assert_eq!(image.source_size, Some([2.0, 2.0]));
+        // Sampling the atlas at the centre of the UV-selected cell picks
+        // frame 1, which is solid green.
+        let x = (((image.uv_min[0] + image.uv_max[0]) * 0.5 * atlas.width() as f32) as u32)
+            .min(atlas.width() - 1);
+        let y = (((image.uv_min[1] + image.uv_max[1]) * 0.5 * atlas.height() as f32) as u32)
+            .min(atlas.height() - 1);
+        let offset = ((y * atlas.width() + x) * 4) as usize;
+        assert_eq!(&atlas.rgba()[offset..offset + 4], &[0, 255, 0, 255]);
         Ok(())
     }
 }
