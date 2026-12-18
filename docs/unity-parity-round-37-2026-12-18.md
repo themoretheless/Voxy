@@ -43,4 +43,9 @@ MCP-каталог остаётся **118** (новых authored-схем нет
 
 - Temp: gameplay 1782, editor 854, native 158, web 90; 3004 affected tests;
   clippy/fmt/wasm/depgraph/boundaries OK.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **8056 passed, 0 failed,
+  433 ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown
+  --lib --tests` — OK.
