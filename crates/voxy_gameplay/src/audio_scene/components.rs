@@ -13,11 +13,12 @@ use super::{
     AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
     AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
     AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M,
-    AUDIO_SOURCE_DOPPLER_LEVEL_MAX, AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX,
-    AUDIO_SOURCE_PAN_STEREO_MIN, AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN,
-    AUDIO_SOURCE_PRIORITY_DEFAULT, AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MAX,
-    AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPATIAL_BLEND_MAX,
-    AUDIO_SOURCE_SPATIAL_BLEND_MIN, AUDIO_SOURCE_SPREAD_MAX, AUDIO_SOURCE_SPREAD_MIN,
+    AUDIO_ROLLOFF_CUSTOM_CURVE_MAX_ANCHORS, AUDIO_SOURCE_DOPPLER_LEVEL_MAX,
+    AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX, AUDIO_SOURCE_PAN_STEREO_MIN,
+    AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN, AUDIO_SOURCE_PRIORITY_DEFAULT,
+    AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN,
+    AUDIO_SOURCE_SPATIAL_BLEND_MAX, AUDIO_SOURCE_SPATIAL_BLEND_MIN, AUDIO_SOURCE_SPREAD_MAX,
+    AUDIO_SOURCE_SPREAD_MIN,
 };
 
 /// Authored atmospheric conditions at the active listener.
@@ -129,8 +130,12 @@ impl AudioBus {
 /// `far`. Keeping `Legacy` as the default preserves the exact historical
 /// scene output. `Logarithmic` uses Unity's `near / distance` curve: unity at
 /// or inside `near` and falling as `near / distance` beyond it without a `far`
-/// cutoff (a zero `near` is silent beyond a coincident listener). The source
-/// `far` bound remains authored and validated for all modes.
+/// cutoff (a zero `near` is silent beyond a coincident listener). `Custom`
+/// samples the authored [`AudioSource::rolloff_custom_curve`] linearly over
+/// normalized distance `t = clamp((distance - near) / (far - near), 0, 1)`;
+/// anchors are uniform and the endpoints hold (`t = 0` reads the first anchor
+/// and `t = 1` the last, including beyond `far`). The source `far` bound
+/// remains authored and validated for all modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioRolloffMode {
@@ -142,12 +147,18 @@ pub enum AudioRolloffMode {
     Linear,
     /// Unity Logarithmic Rolloff: `near / d` (`1` at or inside `near`).
     Logarithmic,
+    /// Unity Custom Rolloff: linear sample of [`AudioSource::rolloff_custom_curve`]
+    /// at `t = clamp((distance - near) / (far - near), 0, 1)`; endpoints hold.
+    Custom,
 }
 impl AudioRolloffMode {
     /// Base distance attenuation factor in `[0, 1]` for a valid source range
     /// and a finite nonnegative `distance_m` with the legacy curve
     /// (`rolloff_factor == 1.0`). Invalid arguments defensively return `0`
-    /// rather than a nonfinite gain.
+    /// rather than a nonfinite gain. `Custom` has no curve through this helper
+    /// and defensively returns `0`; use
+    /// [`Self::attenuation_with_rolloff_factor_and_curve`] or
+    /// [`AudioSource::distance_attenuation`] for custom curves.
     #[must_use]
     pub fn attenuation(self, distance_m: f64, near: f32, far: f32) -> f64 {
         self.attenuation_with_rolloff_factor(distance_m, near, far, 1.0)
@@ -162,7 +173,8 @@ impl AudioRolloffMode {
     /// and below `1` flattens it; `1.0` returns the base curve bit-exactly.
     /// Authored validation bounds the factor to `0.1..=10.0` via
     /// [`AudioSource::valid`]; nonfinite/nonpositive factors and invalid
-    /// geometry defensively return `0.0`.
+    /// geometry defensively return `0.0`. `Custom` requires a curve and
+    /// therefore defensively returns `0.0` through this curve-less helper.
     #[must_use]
     pub fn attenuation_with_rolloff_factor(
         self,
@@ -170,6 +182,32 @@ impl AudioRolloffMode {
         near: f32,
         far: f32,
         rolloff_factor: f32,
+    ) -> f64 {
+        self.attenuation_with_rolloff_factor_and_curve(distance_m, near, far, rolloff_factor, &[])
+    }
+
+    /// Distance attenuation with the authored rolloff factor and a custom
+    /// curve.
+    ///
+    /// `Legacy`, `Linear` and `Logarithmic` ignore `custom_curve` bit-for-bit
+    /// and match [`Self::attenuation_with_rolloff_factor`]. For `Custom` the
+    /// base is the `custom_curve` sample at normalized distance
+    /// `t = clamp((distance_m - near) / (far - near), 0, 1)`: anchors are
+    /// uniformly spaced, linearly interpolated and endpoints hold outside
+    /// `0..=1`; one anchor is a constant curve. The sampled base is the
+    /// distance attenuation and is raised to `rolloff_factor` like the other
+    /// modes (`1.0` returns the base bit-exactly). A custom curve must contain
+    /// `1..=32` finite anchors in `0..=1`; invalid geometry, factors or curves
+    /// defensively return `0.0`. Clamping to `min_volume`/`max_volume` happens
+    /// afterwards in [`AudioSource::distance_attenuation`].
+    #[must_use]
+    pub fn attenuation_with_rolloff_factor_and_curve(
+        self,
+        distance_m: f64,
+        near: f32,
+        far: f32,
+        rolloff_factor: f32,
+        custom_curve: &[f32],
     ) -> f64 {
         if !rolloff_factor.is_finite()
             || rolloff_factor <= 0.0
@@ -193,6 +231,22 @@ impl AudioRolloffMode {
                     (f64::from(near) / distance_m).clamp(0.0, 1.0)
                 }
             }
+            Self::Custom => {
+                if custom_curve.is_empty() || !rolloff_custom_curve_valid(custom_curve) {
+                    return 0.0;
+                }
+                let t = ((distance_m - f64::from(near)) / f64::from(far - near)).clamp(0.0, 1.0);
+                let position = t * (custom_curve.len() - 1) as f64;
+                let index = position.floor() as usize;
+                if index >= custom_curve.len() - 1 {
+                    f64::from(custom_curve[custom_curve.len() - 1])
+                } else {
+                    let fraction = position - index as f64;
+                    let low = f64::from(custom_curve[index]);
+                    let high = f64::from(custom_curve[index + 1]);
+                    (low + (high - low) * fraction).clamp(0.0, 1.0)
+                }
+            }
         };
         if rolloff_factor == 1.0 {
             base
@@ -200,6 +254,18 @@ impl AudioRolloffMode {
             base.powf(f64::from(rolloff_factor))
         }
     }
+}
+
+/// Whether a custom rolloff curve is well-formed: at most
+/// [`AUDIO_ROLLOFF_CUSTOM_CURVE_MAX_ANCHORS`] uniformly spaced anchors, each
+/// finite and within `0..=1`. An empty curve is well-formed here but is only
+/// valid for non-`Custom` modes (see [`AudioSource::valid`]).
+#[must_use]
+pub fn rolloff_custom_curve_valid(curve: &[f32]) -> bool {
+    curve.len() <= AUDIO_ROLLOFF_CUSTOM_CURVE_MAX_ANCHORS
+        && curve
+            .iter()
+            .all(|anchor| anchor.is_finite() && (0.0..=1.0).contains(anchor))
 }
 
 /// How often Unity samples source/listener velocity for Doppler.
@@ -235,6 +301,20 @@ pub struct AudioSource {
     pub gain: f32,
     pub looping: bool,
     pub spatial: bool,
+    /// Unity `AudioSource.spatialize` metadata (default `false`; omitted from
+    /// JSON).
+    ///
+    /// Voxy always applies its deterministic analytic spatializer to sources
+    /// with a nonzero effective spatial weight and never loads a plug-in HRTF.
+    /// This flag is validated, extracted and checkpointed metadata only; it
+    /// changes no calculation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spatialize: bool,
+    /// Unity `AudioSource.spatializePostEffects` metadata (default `false`;
+    /// omitted from JSON). Voxy has no plug-in spatializer or post-effect
+    /// spatial stage, so this is metadata only and changes no calculation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spatialize_post_effects: bool,
     pub near: f32,
     pub far: f32,
     /// Per-source post-mix reverb send in `[0, 1]`; `1.0` (default/legacy) is the
@@ -275,14 +355,30 @@ pub struct AudioSource {
     /// Multiplies the fade slope as a power-law parameter: the `rolloff_mode`
     /// base attenuation is raised to this exponent (`base^rolloff_factor`).
     /// `1.0` is the exact legacy curve (bit-for-bit), larger values fade faster
-    /// and smaller values slower; all modes (`Legacy`, `Linear`, `Logarithmic`)
-    /// use it. `0.1..=10.0` is the validated authored range. The default is
-    /// omitted from JSON so legacy descriptors stay byte-identical.
+    /// and smaller values slower; all modes (`Legacy`, `Linear`, `Logarithmic`,
+    /// `Custom`) use it. `0.1..=10.0` is the validated authored range. The
+    /// default is omitted from JSON so legacy descriptors stay byte-identical.
     #[serde(
         default = "default_rolloff_factor",
         skip_serializing_if = "is_default_rolloff_factor"
     )]
     pub rolloff_factor: f32,
+    /// Uniform anchors for [`AudioRolloffMode::Custom`] (default empty; omitted
+    /// from JSON).
+    ///
+    /// Up to [`AUDIO_ROLLOFF_CUSTOM_CURVE_MAX_ANCHORS`] (32) finite anchors in
+    /// `0..=1` are sampled linearly over normalized distance
+    /// `t = clamp((distance - near) / (far - near), 0, 1)`; anchors are
+    /// uniformly spaced and the endpoints hold outside `0..=1` (`t = 0` reads
+    /// the first anchor, `t = 1` the last; one anchor is a constant curve).
+    /// The sampled value is the base distance attenuation, raised to
+    /// [`Self::rolloff_factor`] and clamped to `[min_volume, max_volume]` like
+    /// the built-in modes. A non-empty curve is required for `Custom`;
+    /// non-custom modes ignore the curve for attenuation (anchor shape is
+    /// still validated). Empty is valid in non-custom modes and the field is
+    /// omitted from JSON.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rolloff_custom_curve: Vec<f32>,
     /// Minimum distance attenuation in `0.0..=1.0` (default `0.0`).
     ///
     /// The distance-attenuation factor (after `rolloff_mode` and
@@ -523,6 +619,8 @@ impl Default for AudioSource {
             gain: 1.0,
             looping: false,
             spatial: true,
+            spatialize: false,
+            spatialize_post_effects: false,
             near: 1.0,
             far: 20.0,
             reverb_send: 1.0,
@@ -531,6 +629,7 @@ impl Default for AudioSource {
             mute: false,
             rolloff_mode: AudioRolloffMode::Legacy,
             rolloff_factor: 1.0,
+            rolloff_custom_curve: Vec::new(),
             min_volume: 0.0,
             max_volume: 1.0,
             velocity_update_mode: AudioVelocityUpdateMode::Auto,
@@ -586,6 +685,9 @@ impl AudioSource {
             && self.rolloff_factor.is_finite()
             && (AUDIO_SOURCE_ROLLOFF_FACTOR_MIN..=AUDIO_SOURCE_ROLLOFF_FACTOR_MAX)
                 .contains(&self.rolloff_factor)
+            && rolloff_custom_curve_valid(&self.rolloff_custom_curve)
+            && (self.rolloff_mode != AudioRolloffMode::Custom
+                || !self.rolloff_custom_curve.is_empty())
             && self.min_volume.is_finite()
             && (0.0..=1.0).contains(&self.min_volume)
             && self.max_volume.is_finite()
@@ -658,6 +760,13 @@ impl AudioSource {
     /// `rolloff_mode` base curve (raised to `rolloff_factor`) clamped to
     /// `[min_volume, max_volume]`.
     ///
+    /// For [`AudioRolloffMode::Custom`], `t = clamp((distance_m - near) /
+    /// (far - near), 0, 1)` indexes the uniform linear anchors of
+    /// [`Self::rolloff_custom_curve`]; endpoints hold outside `0..=1`, one
+    /// anchor is constant, and the sampled base is raised to `rolloff_factor`
+    /// exactly like the other modes. Legacy, Linear and Logarithmic remain
+    /// bit-identical and ignore the custom curve.
+    ///
     /// The clamp happens in the distance stage, before `spread`, cone,
     /// occlusion, elevation ILD, `spatial_blend` and `pan_stereo`: cone and
     /// occlusion can still lower the final per-ear gain below `min_volume`,
@@ -665,11 +774,12 @@ impl AudioSource {
     /// Defaults (`1.0`, `0.0`, `1.0`) return the legacy factor bit-exactly.
     #[must_use]
     pub fn distance_attenuation(&self, distance_m: f64) -> f64 {
-        let attenuation = self.rolloff_mode.attenuation_with_rolloff_factor(
+        let attenuation = self.rolloff_mode.attenuation_with_rolloff_factor_and_curve(
             distance_m,
             self.near,
             self.far,
             self.rolloff_factor,
+            &self.rolloff_custom_curve,
         );
         if !attenuation.is_finite() || !self.min_volume.is_finite() || !self.max_volume.is_finite()
         {

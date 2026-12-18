@@ -9,12 +9,12 @@ use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
     AudioHighPassFilter, AudioListener, AudioLocalizedClip, AudioLowPassFilter,
     AudioMixerGroupElement, AudioMixerSnapshotElement, AudioMixerSnapshotSelector,
-    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb, AudioSource,
-    BoxCollider, BoxTrigger, CharacterBody, CollisionLayers, FollowCamera, KinematicBody,
-    LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource, NavAgentElement,
-    NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement, NpcDestination,
-    NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind, RigidPointForce,
-    RigidPointLoads, UiElement,
+    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb,
+    AudioRolloffMode, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
+    FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
+    NavAgentElement, NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement,
+    NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
+    RigidPointForce, RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -394,7 +394,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, rolloff_factor 0.1..10 (default 1 = exact legacy curve; distance attenuation is the rolloff-mode base curve raised to rolloff_factor), min_volume/max_volume 0..1 (defaults 0/1, min<=max) clamping the distance-attenuation stage before spread/cone/occlusion/spatial_blend/pan (defaults omitted from JSON), velocity_update_mode auto|fixed_update|dynamic_update (default auto, omitted from JSON; aliases fixed/dynamic; metadata only, Doppler velocity derivation is unchanged), pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass (source filter-chain bypass; deserialization alias bypass_effects), optional mixer_group routing, per-source reverb send (reverb_send 0..1, default 1 = full legacy send), reverb_zone_mix 0..1 (default 1, omitted from JSON; effective mixer send = reverb_send * reverb_zone_mix, clamped), bypass_reverb_zones and bypass_listener_effects (both default false, omitted from JSON; bypass_reverb_zones zeroes only the wet send; bypass_listener_effects is the listener-level umbrella for listener pause, listener volume and shared reverb wet, without bypassing source filters or spatial cues), play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play), and ignore_listener_pause / ignore_listener_volume (both default false, omitted from JSON; true keeps the source advancing while AudioListener.pause is set / exempts its contribution from AudioListener.volume attenuation).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, rolloff_mode legacy|linear|logarithmic|custom (default legacy, omitted from JSON; custom samples rolloff_custom_curve), rolloff_factor 0.1..10 (default 1 = exact legacy curve; distance attenuation is the rolloff-mode base curve raised to rolloff_factor), rolloff_custom_curve (default empty, omitted from JSON; 1..=32 finite uniform anchors 0..1, required non-empty for custom, linearly sampled at t=clamp((distance-near)/(far-near),0,1) with held endpoints and 1 anchor constant; the sample is the distance-stage base attenuation before rolloff_factor and min/max clamping; non-custom modes ignore it), min_volume/max_volume 0..1 (defaults 0/1, min<=max) clamping the distance-attenuation stage before spread/cone/occlusion/spatial_blend/pan (defaults omitted from JSON), velocity_update_mode auto|fixed_update|dynamic_update (default auto, omitted from JSON; aliases fixed/dynamic; metadata only, Doppler velocity derivation is unchanged), pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), spatialize and spatialize_post_effects (both default false, omitted from JSON; metadata only: Voxy always applies its analytic spatializer for nonzero spatial weight, loads no plug-in HRTF and has no post-effect spatial stage), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass (source filter-chain bypass; deserialization alias bypass_effects), optional mixer_group routing, per-source reverb send (reverb_send 0..1, default 1 = full legacy send), reverb_zone_mix 0..1 (default 1, omitted from JSON; effective mixer send = reverb_send * reverb_zone_mix, clamped), bypass_reverb_zones and bypass_listener_effects (both default false, omitted from JSON; bypass_reverb_zones zeroes only the wet send; bypass_listener_effects is the listener-level umbrella for listener pause, listener volume and shared reverb wet, without bypassing source filters or spatial cues), play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play), and ignore_listener_pause / ignore_listener_volume (both default false, omitted from JSON; true keeps the source advancing while AudioListener.pause is set / exempts its contribution from AudioListener.volume attenuation).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -402,9 +402,13 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
                 gain: 1.0,
                 looping: false,
                 spatial: true,
+                spatialize: true,
+                spatialize_post_effects: true,
                 near: 1.0,
                 far: 20.0,
                 reverb_send: 1.0,
+                rolloff_mode: AudioRolloffMode::Custom,
+                rolloff_custom_curve: vec![1.0, 0.5, 0.0],
                 ..Default::default()
             },
         ),
@@ -1570,6 +1574,26 @@ mod tests {
             );
             assert!(schema.sample.get(field).is_none(), "{field}");
         }
+        for field in [
+            "rolloff_mode",
+            "rolloff_custom_curve",
+            "spatialize",
+            "spatialize_post_effects",
+        ] {
+            assert!(
+                schema.summary.contains(field),
+                "{field}: {}",
+                schema.summary
+            );
+            assert!(schema.sample.get(field).is_some(), "{field}");
+        }
+        assert_eq!(schema.sample["rolloff_mode"], json!("custom"));
+        assert_eq!(
+            schema.sample["rolloff_custom_curve"],
+            json!([1.0, 0.5, 0.0])
+        );
+        assert_eq!(schema.sample["spatialize"], json!(true));
+        assert_eq!(schema.sample["spatialize_post_effects"], json!(true));
         assert_eq!(
             schema.sample,
             serde_json::to_value(AudioSource {
@@ -1579,9 +1603,13 @@ mod tests {
                 gain: 1.0,
                 looping: false,
                 spatial: true,
+                spatialize: true,
+                spatialize_post_effects: true,
                 near: 1.0,
                 far: 20.0,
                 reverb_send: 1.0,
+                rolloff_mode: AudioRolloffMode::Custom,
+                rolloff_custom_curve: vec![1.0, 0.5, 0.0],
                 ..Default::default()
             })
             .unwrap()
@@ -1606,6 +1634,16 @@ mod tests {
         let loaded = doc.load(&registry, 8).unwrap();
         let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
         assert_eq!(snapshot.sources[0].reverb_send, 1.0);
+        assert_eq!(
+            snapshot.sources[0].descriptor.rolloff_mode,
+            AudioRolloffMode::Custom
+        );
+        assert_eq!(
+            snapshot.sources[0].descriptor.rolloff_custom_curve,
+            vec![1.0, 0.5, 0.0]
+        );
+        assert!(snapshot.sources[0].descriptor.spatialize);
+        assert!(snapshot.sources[0].descriptor.spatialize_post_effects);
         // Legacy source without reverb_send restores the full legacy send.
         let mut legacy_sample = schema.sample.clone();
         legacy_sample.as_object_mut().unwrap().remove("reverb_send");
@@ -1706,6 +1744,73 @@ mod tests {
                 "{error}"
             );
         }
+
+        // Custom rolloff requires 1..=32 finite anchors in 0..=1 through the
+        // authored schema; extraction reports the game.audio-source.v1 error.
+        let mut missing_curve = schema.sample.clone();
+        missing_curve
+            .as_object_mut()
+            .unwrap()
+            .remove("rolloff_custom_curve");
+        let mut empty_curve = schema.sample.clone();
+        empty_curve["rolloff_custom_curve"] = json!([]);
+        let mut too_many = schema.sample.clone();
+        too_many["rolloff_custom_curve"] = json!(vec![0.5_f32; 33]);
+        let mut above_one = schema.sample.clone();
+        above_one["rolloff_custom_curve"] = json!([1.0, 1.1, 0.0]);
+        let mut below_zero = schema.sample.clone();
+        below_zero["rolloff_custom_curve"] = json!([1.0, -0.1, 0.0]);
+        for (name, bad) in [
+            ("missing", missing_curve),
+            ("empty", empty_curve),
+            ("too many", too_many),
+            ("above one", above_one),
+            ("below zero", below_zero),
+        ] {
+            let mut components = BTreeMap::new();
+            components.insert(schema.schema.into(), bad);
+            let doc = SceneDocument {
+                version: 1,
+                objects: vec![object(components)],
+            };
+            let loaded = doc.load(&registry, 8).unwrap();
+            let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+            assert!(
+                error.to_string().contains("game.audio-source.v1"),
+                "{name}: {error}"
+            );
+        }
+
+        // Legacy scene JSON missing all new fields keeps the legacy defaults.
+        let mut legacy = schema.sample.clone();
+        for field in [
+            "rolloff_mode",
+            "rolloff_custom_curve",
+            "spatialize",
+            "spatialize_post_effects",
+        ] {
+            legacy.as_object_mut().unwrap().remove(field);
+        }
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), legacy);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(
+            snapshot.sources[0].descriptor.rolloff_mode,
+            AudioRolloffMode::Legacy
+        );
+        assert!(
+            snapshot.sources[0]
+                .descriptor
+                .rolloff_custom_curve
+                .is_empty()
+        );
+        assert!(!snapshot.sources[0].descriptor.spatialize);
+        assert!(!snapshot.sources[0].descriptor.spatialize_post_effects);
     }
 
     #[test]

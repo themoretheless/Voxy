@@ -277,7 +277,10 @@ pub(super) fn derive_velocity(old: [f32; 3], new: [f32; 3], elapsed_seconds: f64
 /// legacy route, while `360` yields an equal-level diffuse pair. ITD,
 /// head-shadow strength and pinna cues stay those of the actual source
 /// azimuth. `rolloff_factor` raises the mode's base distance attenuation to a
-/// power-law exponent; `min_volume`/`max_volume` clamp that distance stage
+/// power-law exponent, with `rolloff_mode: Custom` sampling the authored
+/// uniform linear `rolloff_custom_curve` anchors over normalized distance
+/// (held endpoints, single-anchor constant) before the exponent;
+/// `min_volume`/`max_volume` clamp that distance stage
 /// before spread, cone, occlusion, elevation ILD and `spatial_blend` (cone and
 /// occlusion may lower the final gain below `min_volume`; gain, mute, pan and
 /// mixer routing are outside the clamp).
@@ -288,8 +291,8 @@ pub(super) struct SpatialRouteInput<'a> {
     pub(super) forward: Option<[f32; 3]>,
     pub(super) cone: Option<AudioCone>,
     /// Source descriptor supplying `spatial`, `spatial_blend`, `pan_stereo`,
-    /// `spread`, `near`, `far`, `rolloff_mode`, `rolloff_factor`, `min_volume`
-    /// and `max_volume`.
+    /// `spread`, `near`, `far`, `rolloff_mode`, `rolloff_custom_curve`,
+    /// `rolloff_factor`, `min_volume` and `max_volume`.
     pub(super) descriptor: &'a AudioSource,
     pub(super) occlusion_gain: f32,
     pub(super) rate: u32,

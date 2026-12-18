@@ -951,10 +951,12 @@ fn upload_ui_tooltip(
 }
 
 /// Web glyphs for one `text_effect_passes()` pass: the final main pass reads
-/// per-glyph rich-text colours and `<b>` flags keyed by `PlacedGlyph.cluster`
-/// (a UTF-8 source byte offset) and adds the synthetic second glyph copy for
-/// bold. Shadow/outline passes keep their uniform pass colour and never add a
-/// bold copy. Legacy glyphs carry `None`, keeping the upload path unchanged.
+/// per-glyph rich-text colours and `<b>`/`<i>` flags keyed by
+/// `PlacedGlyph.cluster` (a UTF-8 source byte offset), adds the synthetic
+/// second glyph copy for bold and carries `UI_RICH_TEXT_ITALIC_SLANT` as the
+/// shear slope for italic (bold copies are sheared too). Shadow/outline passes
+/// keep their uniform pass colour, never add a bold copy and never shear.
+/// Legacy glyphs carry `None` / `0.0`, keeping the upload path unchanged.
 fn ui_text_pass_glyphs<'a>(
     label: &'a voxy_gameplay::PreparedUiText,
     element: &'a voxy_gameplay::UiElementSnapshot,
@@ -971,11 +973,13 @@ fn ui_text_pass_glyphs<'a>(
         let color = main
             .then(|| element.main_text_glyph_color(glyph.cluster as usize))
             .flatten();
+        let shear = if main { style.italic_shear() } else { 0.0 };
         let base = LabelGlyph {
             origin: glyph.origin,
             offset: glyph.region.origin,
             size: glyph.region.size,
             color,
+            shear,
         };
         let bold = (main && style.bold).then(|| LabelGlyph {
             origin: [
@@ -985,6 +989,7 @@ fn ui_text_pass_glyphs<'a>(
             offset: glyph.region.origin,
             size: glyph.region.size,
             color,
+            shear,
         });
         [Some(base), bold].into_iter().flatten()
     })

@@ -711,6 +711,60 @@ impl SceneAudioRuntime {
         self.reapply_source_spatial_route(owner)
     }
 
+    /// Changes the distance-rolloff mode for one active source and re-applies
+    /// its spatial gains (distance attenuation, then spread/cone/occlusion/
+    /// blend/pan) without restarting the voice. Switching to
+    /// [`AudioRolloffMode::Custom`] requires a non-empty
+    /// [`AudioSource::rolloff_custom_curve`]; switching back to `Legacy`,
+    /// `Linear` or `Logarithmic` ignores (but keeps) the authored curve.
+    /// Returns `Ok(false)` when the owner is absent.
+    /// # Errors
+    /// Rejects `Custom` without a non-empty curve or mixer failures.
+    pub fn set_source_rolloff_mode(
+        &mut self,
+        owner: NodeId,
+        mode: AudioRolloffMode,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if mode == AudioRolloffMode::Custom && entry.descriptor.rolloff_custom_curve.is_empty() {
+            return Err("audio source custom rolloff requires a non-empty curve".into());
+        }
+        entry.descriptor.rolloff_mode = mode;
+        self.reapply_source_spatial_route(owner)
+    }
+
+    /// Replaces the custom rolloff anchors for one active source and re-applies
+    /// its spatial gains without restarting the voice. Accepts up to 32 finite
+    /// anchors in `0..=1`; a non-empty curve is required while the source's
+    /// mode is [`AudioRolloffMode::Custom`], while non-custom modes accept an
+    /// empty curve and ignore non-empty anchors for attenuation. Returns
+    /// `Ok(false)` when the owner is absent.
+    /// # Errors
+    /// Rejects invalid anchors, an empty curve in `Custom` mode or mixer
+    /// failures.
+    pub fn set_source_rolloff_custom_curve(
+        &mut self,
+        owner: NodeId,
+        curve: &[f32],
+    ) -> Result<bool, GameplayError> {
+        if !rolloff_custom_curve_valid(curve) {
+            return Err(
+                "audio source rolloff custom curve must hold at most 32 finite anchors within 0..=1"
+                    .into(),
+            );
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if entry.descriptor.rolloff_mode == AudioRolloffMode::Custom && curve.is_empty() {
+            return Err("audio source custom rolloff requires a non-empty curve".into());
+        }
+        entry.descriptor.rolloff_custom_curve = curve.to_vec();
+        self.reapply_source_spatial_route(owner)
+    }
+
     /// Changes the minimum distance attenuation floor in `0.0..=1.0` for one
     /// active source and re-applies its spatial gains without restarting the
     /// voice. The floor applies to the distance stage only (cone/occlusion can
@@ -778,6 +832,43 @@ impl SceneAudioRuntime {
             return Ok(false);
         };
         entry.descriptor.velocity_update_mode = mode;
+        Ok(true)
+    }
+
+    /// Changes the metadata-only Unity `AudioSource.spatialize` flag for one
+    /// active source without restarting or re-routing it. Voxy's deterministic
+    /// analytic spatializer remains authoritative for every source with a
+    /// nonzero effective spatial weight and loads no plug-in HRTF, so the
+    /// calculation is unchanged. Returns `Ok(false)` for an absent owner.
+    /// # Errors
+    /// Never fails for a known owner.
+    pub fn set_source_spatialize(
+        &mut self,
+        owner: NodeId,
+        spatialize: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.spatialize = spatialize;
+        Ok(true)
+    }
+
+    /// Changes the metadata-only Unity `AudioSource.spatializePostEffects`
+    /// flag for one active source without restarting or re-routing it. Voxy
+    /// has no plug-in spatializer or post-effect spatial stage, so the
+    /// calculation is unchanged. Returns `Ok(false)` for an absent owner.
+    /// # Errors
+    /// Never fails for a known owner.
+    pub fn set_source_spatialize_post_effects(
+        &mut self,
+        owner: NodeId,
+        spatialize_post_effects: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.spatialize_post_effects = spatialize_post_effects;
         Ok(true)
     }
 

@@ -121,15 +121,16 @@
 //! them (identical settings are a state-preserving no-op, changed settings
 //! retune the restored voice).
 //! Scalar AudioSource parity fields (`pan_stereo`, `spatial_blend`, `spread`,
-//! `doppler_level`, `rolloff_factor`, `min_volume`, `max_volume`,
-//! `velocity_update_mode`, `reverb_zone_mix`, `bypass_reverb_zones`,
-//! `bypass_listener_effects`) travel inside the existing `descriptor` JSON with
-//! serde defaults: legacy wires missing them restore the legacy values (`0.0`,
-//! `None`, `0.0`, `1.0`, `1.0`, `0.0`, `1.0`, `auto`, `1.0`, `false`, `false`);
-//! defaults `spatial_blend: None`, `rolloff_factor: 1.0`, `min_volume: 0.0`,
-//! `max_volume: 1.0`, `velocity_update_mode: auto`, `reverb_zone_mix: 1.0` and
-//! both bypass flags `false` are omitted when serialized, so legacy no-blend
-//! wires remain byte-compatible; a saved voice send must equal
+//! `doppler_level`, `rolloff_factor`, `rolloff_custom_curve`, `min_volume`,
+//! `max_volume`, `velocity_update_mode`, `spatialize`, `spatialize_post_effects`,
+//! `reverb_zone_mix`, `bypass_reverb_zones`, `bypass_listener_effects`) travel
+//! inside the existing `descriptor` JSON with serde defaults: legacy wires
+//! missing them restore the legacy values; defaults `spatial_blend: None`,
+//! `rolloff_factor: 1.0`, `rolloff_custom_curve: []`, `min_volume: 0.0`,
+//! `max_volume: 1.0`, `velocity_update_mode: auto`, `spatialize: false`,
+//! `spatialize_post_effects: false`, `reverb_zone_mix: 1.0` and both bypass
+//! flags `false` are omitted when serialized, so legacy no-blend wires remain
+//! byte-compatible; a saved voice send must equal
 //! `descriptor.effective_reverb_send()`. Listener `velocity_update_mode` is
 //! carried as optional `listener_motion.velocity_update_mode` (omitted at
 //! `auto`; legacy wires restore `auto`). `spread` only changes the saved

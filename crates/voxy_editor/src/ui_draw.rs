@@ -3,13 +3,15 @@ use crate::EditorError;
 use glam::Vec2;
 use std::{collections::HashMap, sync::Arc};
 use voxy_gameplay::{PreparedUiText, SceneUiSnapshot, control_overlay_rects};
-use voxy_render::{SceneMesh, Sprite, SpriteBatch};
+use voxy_render::{SceneMesh, Sprite, SpriteBatch, UiGlyphQuad, push_ui_glyph_quad};
 use voxy_scene::NodeId;
 use voxy_text::TextRun;
 
 /// Aggregate UI text draw glyph budget; decoration passes may emit up to six
 /// copies (one shadow, four outline neighbours, main) of a prepared run and
-/// the main pass may add one faux-bold copy per glyph.
+/// the main pass may add one faux-bold copy per glyph. Faux-italic shear only
+/// changes a quad's vertices (up to eight after clipping), not this glyph
+/// count; its batch uses a larger vertex budget.
 const MAX_UI_TEXT_DRAW_GLYPHS: usize = 8192 * 7;
 
 // Both the renderer and non-visual layout diagnostics use this crop.
@@ -55,8 +57,69 @@ fn push_label_glyph(
     Ok(())
 }
 
+/// Un-sheared absolute logical glyph rectangle and size for one text pass.
+fn glyph_rect(
+    pass_rect: [f32; 4],
+    label: &PreparedUiText,
+    glyph: &voxy_text::PlacedGlyph,
+) -> [Vec2; 2] {
+    let origin = Vec2::new(
+        pass_rect[0] + label.align_offset,
+        pass_rect[1] + label.valign_offset,
+    ) + Vec2::from_array(glyph.origin);
+    let size = Vec2::new(glyph.region.size[0] as f32, glyph.region.size[1] as f32);
+    [origin, size]
+}
+
+/// Push one glyph quad (a main-pass glyph or the synthetic bold copy). A zero
+/// `shear` keeps the legacy axis-aligned crop path bit-for-bit; non-zero shear
+/// takes the shared faux-italic polygon path, which clips the sheared glyph
+/// exactly to `clip`. Returns whether visible geometry was emitted.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "glyph atlas, clip and label context mirror push_label_glyph"
+)]
+fn push_glyph_quad(
+    batch: &mut SpriteBatch,
+    glyph: &voxy_text::PlacedGlyph,
+    pass_rect: [f32; 4],
+    label: &PreparedUiText,
+    clip: [f32; 4],
+    viewport: Vec2,
+    color: [f32; 4],
+    atlas_size: Vec2,
+    shear: f32,
+) -> Result<bool, EditorError> {
+    if shear == 0.0 {
+        let Some(geometry) = glyph_geometry(pass_rect, label, glyph, clip) else {
+            return Ok(false);
+        };
+        push_label_glyph(batch, glyph, geometry, viewport, color, atlas_size)?;
+        return Ok(true);
+    }
+    let [origin, size] = glyph_rect(pass_rect, label, glyph);
+    let uv_min =
+        Vec2::new(glyph.region.origin[0] as f32, glyph.region.origin[1] as f32) / atlas_size;
+    let uv_max = uv_min + size / atlas_size;
+    let emitted = push_ui_glyph_quad(
+        batch,
+        UiGlyphQuad {
+            origin,
+            size,
+            uv_min,
+            uv_max,
+            color,
+            clip,
+            viewport,
+            shear,
+        },
+    )?;
+    Ok(emitted)
+}
+
 /// Push the synthetic second main-pass glyph copy for `<b>` at the shared
-/// logical offset. Returns whether a visible copy was emitted.
+/// logical offset, inheriting the main glyph's italic shear. Returns whether a
+/// visible copy was emitted.
 #[expect(
     clippy::too_many_arguments,
     reason = "glyph atlas, clip and label context mirror push_label_glyph"
@@ -70,6 +133,7 @@ fn push_bold_glyph_copy(
     viewport: Vec2,
     color: [f32; 4],
     atlas_size: Vec2,
+    shear: f32,
 ) -> Result<bool, EditorError> {
     let bold_rect = [
         pass_rect[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
@@ -77,11 +141,9 @@ fn push_bold_glyph_copy(
         pass_rect[2],
         pass_rect[3],
     ];
-    let Some(geometry) = glyph_geometry(bold_rect, label, glyph, clip) else {
-        return Ok(false);
-    };
-    push_label_glyph(batch, glyph, geometry, viewport, color, atlas_size)?;
-    Ok(true)
+    push_glyph_quad(
+        batch, glyph, bold_rect, label, clip, viewport, color, atlas_size, shear,
+    )
 }
 
 /// Push the untextured underline/strikethrough quad mesh for one label after
@@ -246,6 +308,10 @@ fn image_mesh(
     }))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single pass over snapshot elements keeps painter order explicit"
+)]
 pub(super) fn build(
     snapshot: &SceneUiSnapshot,
     text: &[PreparedUiText],
@@ -306,12 +372,22 @@ pub(super) fn build(
                     element.rect[2],
                     element.rect[3],
                 ];
-                let mut batch = SpriteBatch::new(8192);
+                // Sheared glyphs clip to convex polygons that can need up to
+                // eight vertices; double the quad budget only for an italic
+                // main pass so legacy capacity behaviour is unchanged.
+                let sheared = main
+                    && element
+                        .rich_text
+                        .as_deref()
+                        .is_some_and(|spans| spans.iter().any(|span| span.italic));
+                let mut batch = SpriteBatch::new(if sheared { 8192 * 2 } else { 8192 });
                 let mut visible = 0_usize;
                 let atlas_size = Vec2::new(dimensions[0] as f32, dimensions[1] as f32);
                 for glyph in label.run.glyphs() {
-                    let Some(geometry) = glyph_geometry(pass_rect, label, glyph, clip) else {
-                        continue;
+                    let style = if main {
+                        element.main_text_glyph_style(glyph.cluster as usize)
+                    } else {
+                        voxy_gameplay::UiRichTextStyle::default()
                     };
                     // Only the final main pass adopts rich-text span colours;
                     // shadow/outline passes always keep their own pass colour.
@@ -322,18 +398,28 @@ pub(super) fn build(
                     } else {
                         pass.color
                     };
-                    push_label_glyph(&mut batch, glyph, geometry, viewport, color, atlas_size)?;
+                    // Faux italic shears only the main pass (bold copies
+                    // inherit it); shadow/outline passes never shear.
+                    let shear = if main { style.italic_shear() } else { 0.0 };
+                    if !push_glyph_quad(
+                        &mut batch, glyph, pass_rect, label, clip, viewport, color, atlas_size,
+                        shear,
+                    )? {
+                        continue;
+                    }
                     visible += 1;
                     glyphs += 1;
                     if glyphs > MAX_UI_TEXT_DRAW_GLYPHS {
                         return Err("UI mesh glyph capacity".into());
                     }
                     // Faux bold: one extra main-pass glyph copy at the shared
-                    // synthetic offset. Shadow/outline passes never get it.
+                    // synthetic offset, sheared when the main glyph is italic.
+                    // Shadow/outline passes never get it.
                     if main
-                        && element.main_text_glyph_style(glyph.cluster as usize).bold
+                        && style.bold
                         && push_bold_glyph_copy(
                             &mut batch, glyph, pass_rect, label, clip, viewport, color, atlas_size,
+                            shear,
                         )?
                     {
                         visible += 1;
@@ -1255,6 +1341,19 @@ mod rich_text_tests {
         scene
     }
 
+    fn scene_at(content: &str, rich: bool, origin: [f32; 2], size: [f32; 2]) -> SceneGraph {
+        let mut scene = scene(content, rich);
+        let owner = if rich {
+            scene.components::<UiRichText>().next().unwrap().0
+        } else {
+            scene.components::<UiElement>().next().unwrap().0
+        };
+        let element = scene.component_mut::<UiElement>(owner).unwrap().unwrap();
+        element.origin = origin;
+        element.size = size;
+        scene
+    }
+
     fn quad_colors(draw: &UiDrawMesh) -> Vec<[f32; 4]> {
         draw.mesh
             .vertices()
@@ -1557,6 +1656,216 @@ mod rich_text_tests {
             assert!((base_span[1] * atlas_height as f32 - base_bounds[3]).abs() < 1e-2);
             assert!((copy_span[1] * atlas_height as f32 - copy_bounds[3]).abs() < 1e-2);
             for (copy_vertex, base_vertex) in copy.iter().zip(base) {
+                assert_eq!(copy_vertex.color, base_vertex.color);
+            }
+        }
+    }
+
+    #[test]
+    fn editor_rich_text_italic_shears_main_pass_quads_about_their_bottom_edge() {
+        let font = fixture_font();
+        let viewport = [200.0; 2];
+        let origin = [0.4, 0.15];
+        let size = [0.5, 0.3];
+        let mut legacy =
+            voxy_gameplay::extract_scene_ui(&scene_at("AB", false, origin, size), viewport, 4)
+                .unwrap();
+        legacy.elements[0].clip = Some([0.0, 0.0, 200.0, 200.0]);
+        let mut italic = voxy_gameplay::extract_scene_ui(
+            &scene_at("<i>AB</i>", true, origin, size),
+            viewport,
+            4,
+        )
+        .unwrap();
+        italic.elements[0].clip = Some([0.0, 0.0, 200.0, 200.0]);
+        let legacy_labels = voxy_gameplay::prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
+        let italic_labels = voxy_gameplay::prepare_ui_text(&italic, |_| Some(&font)).unwrap();
+        let legacy_draws = build(&legacy, &legacy_labels).unwrap();
+        let italic_draws = build(&italic, &italic_labels).unwrap();
+        assert_eq!(legacy_draws.len(), 6);
+        assert_eq!(
+            italic_draws.len(),
+            6,
+            "italic adds vertices, not draw layers"
+        );
+        let legacy_text = text_draws(&legacy_draws);
+        let italic_text = text_draws(&italic_draws);
+        // Shadow and the four outline passes stay exactly like the legacy run.
+        for (legacy_pass, italic_pass) in legacy_text[..5].iter().zip(&italic_text[..5]) {
+            assert_eq!(geometry_bits(legacy_pass), geometry_bits(italic_pass));
+        }
+        let legacy_main = legacy_text[5];
+        let italic_main = italic_text[5];
+        assert_eq!(legacy_main.mesh.vertices().len(), 2 * 4);
+        assert_eq!(italic_main.mesh.vertices().len(), 2 * 4);
+        let legacy_quads = legacy_main
+            .mesh
+            .vertices()
+            .chunks_exact(4)
+            .collect::<Vec<_>>();
+        let italic_quads = italic_main
+            .mesh
+            .vertices()
+            .chunks_exact(4)
+            .collect::<Vec<_>>();
+        let slant = voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT;
+        assert_eq!(slant, 0.2);
+        for (index, glyph) in italic_labels[0].run.glyphs().iter().enumerate() {
+            let shift = slant * glyph.region.size[1] as f32;
+            assert!(shift > 0.0);
+            let legacy_points: Vec<[f32; 2]> = legacy_quads[index]
+                .iter()
+                .map(|vertex| logical_vertex(vertex, viewport))
+                .collect();
+            let italic_points: Vec<[f32; 2]> = italic_quads[index]
+                .iter()
+                .map(|vertex| logical_vertex(vertex, viewport))
+                .collect();
+            // SpriteBatch order: bottom-left, bottom-right, top-right, top-left.
+            for corner in 0..2 {
+                assert!((italic_points[corner][0] - legacy_points[corner][0]).abs() < 1e-4);
+                assert!((italic_points[corner][1] - legacy_points[corner][1]).abs() < 1e-4);
+            }
+            for corner in 2..4 {
+                assert!(
+                    (italic_points[corner][0] - legacy_points[corner][0] - shift).abs() < 1e-4,
+                    "top corner {corner} must shift right by {shift}"
+                );
+                assert!((italic_points[corner][1] - legacy_points[corner][1]).abs() < 1e-4);
+            }
+            // Shearing only moves vertices: atlas UVs and colours are unchanged.
+            for (italic_vertex, legacy_vertex) in
+                italic_quads[index].iter().zip(legacy_quads[index])
+            {
+                assert_eq!(italic_vertex.uv, legacy_vertex.uv);
+                assert_eq!(italic_vertex.color, legacy_vertex.color);
+            }
+        }
+    }
+
+    #[test]
+    fn editor_rich_text_italic_clips_sheared_polygons_to_the_text_clip() {
+        let font = fixture_font();
+        let viewport = [200.0; 2];
+        let origin = [0.4, 0.15];
+        let size = [0.5, 0.3];
+        let mut snapshot = voxy_gameplay::extract_scene_ui(
+            &scene_at("<i>AB</i>", true, origin, size),
+            viewport,
+            4,
+        )
+        .unwrap();
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let first = &label.run.glyphs()[0];
+        let glyph_left = label.origin[0] + first.origin[0];
+        let glyph_top = label.origin[1] + first.origin[1];
+        let glyph_height = first.region.size[1] as f32;
+        // Cut the top quarter and a sliver of the sheared left edge so the
+        // first glyph quad becomes a five-vertex convex polygon.
+        let clip_top = glyph_top + glyph_height * 0.25;
+        let clip_left = glyph_left + voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT * glyph_height * 0.35;
+        snapshot.elements[0].clip = Some([clip_left, clip_top, 200.0 - clip_left, 120.0]);
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let draws = build(&snapshot, &labels).unwrap();
+        let text = text_draws(&draws);
+        assert_eq!(text.len(), 6);
+        let main = text[5];
+        let vertices = main.mesh.vertices();
+        assert!(
+            vertices.len() > 2 * 4,
+            "clipped sheared glyphs keep extra convex-polygon vertices: {}",
+            vertices.len()
+        );
+        assert_ne!(vertices.len() % 4, 0);
+        for vertex in vertices {
+            let point = logical_vertex(vertex, viewport);
+            assert!(
+                point[0] >= clip_left - 1e-3,
+                "x={} below clip left {clip_left}",
+                point[0]
+            );
+            assert!(
+                point[1] >= clip_top - 1e-3,
+                "y={} above clip top {clip_top}",
+                point[1]
+            );
+            assert!(point[0] <= 200.0 + 1e-3 && point[1] <= 140.0 + 1e-3);
+            assert!(vertex.uv[0].is_finite() && vertex.uv[1].is_finite());
+        }
+    }
+
+    #[test]
+    fn editor_rich_text_bold_italic_composes_with_a_sheared_bold_copy() {
+        let font = fixture_font();
+        let viewport = [200.0; 2];
+        let origin = [0.4, 0.15];
+        let size = [0.5, 0.3];
+        let mut legacy =
+            voxy_gameplay::extract_scene_ui(&scene_at("AB", false, origin, size), viewport, 4)
+                .unwrap();
+        legacy.elements[0].clip = Some([0.0, 0.0, 200.0, 200.0]);
+        let mut bold_italic = voxy_gameplay::extract_scene_ui(
+            &scene_at("<b><i>AB</i></b>", true, origin, size),
+            viewport,
+            4,
+        )
+        .unwrap();
+        bold_italic.elements[0].clip = Some([0.0, 0.0, 200.0, 200.0]);
+        let legacy_labels = voxy_gameplay::prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
+        let bold_labels = voxy_gameplay::prepare_ui_text(&bold_italic, |_| Some(&font)).unwrap();
+        let legacy_draws = build(&legacy, &legacy_labels).unwrap();
+        let bold_draws = build(&bold_italic, &bold_labels).unwrap();
+        assert_eq!(bold_draws.len(), 6);
+        let legacy_text = text_draws(&legacy_draws);
+        let bold_text = text_draws(&bold_draws);
+        for (legacy_pass, bold_pass) in legacy_text[..5].iter().zip(&bold_text[..5]) {
+            assert_eq!(geometry_bits(legacy_pass), geometry_bits(bold_pass));
+        }
+        let legacy_quads = legacy_text[5]
+            .mesh
+            .vertices()
+            .chunks_exact(4)
+            .collect::<Vec<_>>();
+        let main = bold_text[5];
+        assert_eq!(main.mesh.vertices().len(), 2 * 2 * 4);
+        let quads = main.mesh.vertices().chunks_exact(4).collect::<Vec<_>>();
+        let slant = voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT;
+        let bold = voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET;
+        for (index, glyph) in bold_labels[0].run.glyphs().iter().enumerate() {
+            let shift = slant * glyph.region.size[1] as f32;
+            let base: Vec<[f32; 2]> = legacy_quads[index]
+                .iter()
+                .map(|vertex| logical_vertex(vertex, viewport))
+                .collect();
+            let expected_base = [
+                [base[0][0], base[0][1]],
+                [base[1][0], base[1][1]],
+                [base[2][0] + shift, base[2][1]],
+                [base[3][0] + shift, base[3][1]],
+            ];
+            let expected_copy = [
+                [base[0][0] + bold[0], base[0][1] + bold[1]],
+                [base[1][0] + bold[0], base[1][1] + bold[1]],
+                [base[2][0] + bold[0] + shift, base[2][1] + bold[1]],
+                [base[3][0] + bold[0] + shift, base[3][1] + bold[1]],
+            ];
+            for (quad, expected) in [
+                (&quads[index * 2], expected_base),
+                (&quads[index * 2 + 1], expected_copy),
+            ] {
+                for (vertex, expected) in quad.iter().zip(expected) {
+                    let point = logical_vertex(vertex, viewport);
+                    assert!((point[0] - expected[0]).abs() < 1e-4);
+                    assert!((point[1] - expected[1]).abs() < 1e-4);
+                }
+            }
+            // The bold copy samples the same glyph atlas and colour as its
+            // sheared base copy; only geometry differs.
+            for (copy_vertex, base_vertex) in
+                quads[index * 2 + 1].iter().zip(quads[index * 2].iter())
+            {
+                assert_eq!(copy_vertex.uv, base_vertex.uv);
                 assert_eq!(copy_vertex.color, base_vertex.color);
             }
         }

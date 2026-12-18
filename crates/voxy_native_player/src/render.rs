@@ -809,13 +809,8 @@ fn ui_text_pass_layouts(
         .collect()
 }
 
-/// Renderer glyphs for one `text_effect_passes()` pass. Only the final main
-/// pass reads per-glyph rich-text colours and `<b>` flags, keyed by the shaped
-/// `PlacedGlyph.cluster` (a UTF-8 byte offset into the stripped source text).
-/// A bold main-pass glyph yields a second copy at
-/// `UI_RICH_TEXT_BOLD_OFFSET` (faux bold, same colour). Shadow/outline passes
-/// keep the uniform pass colour, never add a bold copy, and legacy labels carry
-/// `None` for every glyph, so the shared upload path stays bit-identical.
+/// Renderer glyphs for one `text_effect_passes()` pass. Only the main pass
+/// reads rich-text colours and `<b>`/`<i>` flags (italic shears via `shear`).
 fn ui_text_pass_glyphs<'a>(
     label: &'a voxy_gameplay::PreparedUiText,
     element: &'a voxy_gameplay::UiElementSnapshot,
@@ -832,11 +827,13 @@ fn ui_text_pass_glyphs<'a>(
         let color = main
             .then(|| element.main_text_glyph_color(glyph.cluster as usize))
             .flatten();
+        let shear = if main { style.italic_shear() } else { 0.0 };
         let base = voxy_render::LabelGlyph {
             origin: glyph.origin,
             offset: glyph.region.origin,
             size: glyph.region.size,
             color,
+            shear,
         };
         let bold = (main && style.bold).then(|| voxy_render::LabelGlyph {
             origin: [
@@ -846,6 +843,7 @@ fn ui_text_pass_glyphs<'a>(
             offset: glyph.region.origin,
             size: glyph.region.size,
             color,
+            shear,
         });
         [Some(base), bold].into_iter().flatten()
     })
@@ -3370,6 +3368,67 @@ mod text_effect_tests {
         assert_eq!(legacy_main.len(), 2);
         assert!(legacy_main.iter().all(|glyph| glyph.color.is_none()));
         assert!(legacy.elements[0].rich_text.is_none());
+    }
+
+    #[test]
+    fn native_rich_text_italic_shears_main_pass_only_and_bold_copies_shear_too() {
+        let Some(font) = unicode_test_font() else {
+            return;
+        };
+        let (scene, _) = style_effect_scene("<i>A</i> B");
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "A B");
+        assert_eq!(label.run.glyphs().len(), 2);
+        let slant = voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT;
+        // Shadow and outline passes never shear, have no bold copy and keep
+        // their un-styled glyph counts.
+        for pass_index in 0..5 {
+            let glyphs = ui_text_pass_glyphs(label, element, pass_index, 6).collect::<Vec<_>>();
+            assert_eq!(glyphs.len(), label.run.glyphs().len());
+            assert!(glyphs.iter().all(|glyph| glyph.shear == 0.0));
+        }
+        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
+        assert_eq!(main.len(), 2);
+        assert_eq!(main[0].shear, slant);
+        assert_eq!(main[1].shear, 0.0);
+        assert_eq!(main[0].origin, label.run.glyphs()[0].origin);
+        assert_eq!(main[1].origin, label.run.glyphs()[1].origin);
+
+        // `<b><i>` composes: the bold copy is offset by the shared bold vector
+        // and is sheared by the same slope as its base glyph.
+        let (scene, _) = style_effect_scene("<b><i>A</i></b>");
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        let shaped = label.run.glyphs();
+        assert_eq!(shaped.len(), 1);
+        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
+        assert_eq!(main.len(), 2, "italic base plus sheared bold copy");
+        assert_eq!(main[0].shear, slant);
+        assert_eq!(main[1].shear, slant);
+        assert_eq!(main[1].origin[0], shaped[0].origin[0] + 0.5);
+        assert_eq!(main[1].origin[1], shaped[0].origin[1]);
+        assert_eq!(main[1].size, shaped[0].region.size);
+        assert_eq!(main[1].offset, shaped[0].region.origin);
+        for pass_index in 0..5 {
+            assert!(
+                ui_text_pass_glyphs(label, element, pass_index, 6).all(|glyph| glyph.shear == 0.0)
+            );
+        }
+
+        // Legacy and style-free labels keep zero shear and no extra copies.
+        let (mut legacy, owner) = style_effect_scene("AB");
+        legacy.remove_component::<UiRichText>(owner).unwrap();
+        let legacy = voxy_gameplay::extract_scene_ui(&legacy, [128.0; 2], 1).unwrap();
+        let legacy_labels = prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
+        let legacy_main =
+            ui_text_pass_glyphs(&legacy_labels[0], &legacy.elements[0], 5, 6).collect::<Vec<_>>();
+        assert_eq!(legacy_main.len(), 2);
+        assert!(legacy_main.iter().all(|glyph| glyph.shear == 0.0));
     }
 
     #[test]

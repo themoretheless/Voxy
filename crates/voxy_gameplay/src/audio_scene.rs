@@ -50,23 +50,32 @@
 //! runtime ramps gain changes over the selected snapshot's bounded
 //! `transition_seconds` while re-applying bus routing without restarting voices.
 //! Authored [`AudioSource`] parity fields (`pitch` 0.01..=3, `mute`,
-//! `rolloff_mode` Legacy/Linear/Logarithmic, `rolloff_factor` 0.1..=10,
-//! `min_volume`/`max_volume` 0..=1, `velocity_update_mode`
-//! auto/fixed_update/dynamic_update, `priority` 0..=256, effect-filter
-//! `bypass`, `pan_stereo` -1..=1, `spatial_blend` optional 0..=1,
+//! `rolloff_mode` Legacy/Linear/Logarithmic/Custom, `rolloff_factor` 0.1..=10,
+//! `rolloff_custom_curve` up to 32 anchors, `spatialize` and
+//! `spatialize_post_effects` metadata flags, `min_volume`/`max_volume` 0..=1,
+//! `velocity_update_mode` auto/fixed_update/dynamic_update, `priority` 0..=256,
+//! effect-filter `bypass`, `pan_stereo` -1..=1, `spatial_blend` optional 0..=1,
 //! `spread` 0..=360, `doppler_level` 0..=1) and [`AudioListener`] `volume`
 //! (0..=1) / `pause`
 //! travel in the descriptor and snapshot with serde defaults preserving legacy
 //! scenes (`pitch 1`, `mute false`, `Legacy` rolloff, `rolloff_factor 1`,
-//! `min_volume 0`, `max_volume 1`, `velocity_update_mode auto`, `priority 128`,
-//! `bypass false`, `pan_stereo 0`, `spatial_blend None`, `spread 0`,
-//! `doppler_level 1`, listener `volume 1`, `pause false`). `rolloff_factor`
-//! raises the mode's base distance attenuation to a power-law exponent
-//! (`base^rolloff_factor`; `1` is bit-identical legacy); `min_volume` and
-//! `max_volume` clamp that distance stage before spread, cone, occlusion,
-//! elevation ILD, `spatial_blend` and pan (cone/occlusion can multiply below
-//! `min_volume`; gain/mute are separate). `velocity_update_mode` is validated
-//! metadata only: Voxy derives Doppler velocity from synchronized positions
+//! `rolloff_custom_curve []`, `spatialize false`, `spatialize_post_effects
+//! false`, `min_volume 0`, `max_volume 1`, `velocity_update_mode auto`,
+//! `priority 128`, `bypass false`, `pan_stereo 0`, `spatial_blend None`,
+//! `spread 0`, `doppler_level 1`, listener `volume 1`, `pause false`).
+//! `rolloff_factor` raises the mode's base distance attenuation to a
+//! power-law exponent (`base^rolloff_factor`; `1` is bit-identical legacy);
+//! `min_volume` and `max_volume` clamp that distance stage before spread,
+//! cone, occlusion, elevation ILD, `spatial_blend` and pan (cone/occlusion can
+//! multiply below `min_volume`; gain/mute are separate). `rolloff_mode: Custom`
+//! samples `rolloff_custom_curve` (1..=32 finite anchors in `0..=1`,
+//! required non-empty) linearly over
+//! `t = clamp((distance - near) / (far - near), 0, 1)` with uniform anchors,
+//! held endpoints and a single constant anchor; the sample is the base
+//! attenuation. `spatialize` / `spatialize_post_effects` are metadata only:
+//! Voxy always applies its analytic spatializer for a nonzero spatial weight
+//! and has no plug-in HRTF or post-effect spatial stage. `velocity_update_mode`
+//! is validated metadata only: Voxy derives Doppler velocity from synchronized positions
 //! identically for every mode. `spatial_blend` is an opt-in continuous
 //! 2D↔3D weight: `None` keeps the legacy boolean `spatial` semantics
 //! bit-exactly, while `Some(b)` (with `spatial == true`) blends the spatial
@@ -116,6 +125,8 @@ use voxy_scene::{NodeId, SceneGraph};
 use voxy_world::{CollisionShape, Sample, VoxelView, World};
 
 mod components;
+#[cfg(test)]
+mod custom_rolloff_tests;
 mod external_cache;
 mod filters;
 mod mixer;
@@ -124,7 +135,7 @@ mod random_container;
 mod range;
 pub use components::{
     AudioBus, AudioCone, AudioListener, AudioReverb, AudioReverbPreset, AudioRolloffMode,
-    AudioSource, AudioVelocityUpdateMode,
+    AudioSource, AudioVelocityUpdateMode, rolloff_custom_curve_valid,
 };
 pub use external_cache::{
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache,
@@ -390,6 +401,9 @@ pub const AUDIO_SOURCE_ROLLOFF_FACTOR_MIN: f32 = 0.1;
 /// Maximum authored [`AudioSource::rolloff_factor`] power-law exponent (`10.0`
 /// = a very steep fade).
 pub const AUDIO_SOURCE_ROLLOFF_FACTOR_MAX: f32 = 10.0;
+/// Maximum number of uniformly spaced anchors in an authored
+/// [`AudioSource::rolloff_custom_curve`] (`32`).
+pub const AUDIO_ROLLOFF_CUSTOM_CURVE_MAX_ANCHORS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioSourceSnapshot {
@@ -5055,6 +5069,7 @@ mod tests {
             ("legacy", AudioRolloffMode::Legacy),
             ("linear", AudioRolloffMode::Linear),
             ("logarithmic", AudioRolloffMode::Logarithmic),
+            ("custom", AudioRolloffMode::Custom),
         ] {
             let json = format!(r#""{name}""#);
             assert_eq!(
@@ -5062,7 +5077,7 @@ mod tests {
                 mode
             );
         }
-        assert!(serde_json::from_str::<AudioRolloffMode>(r#""custom""#).is_err());
+        assert!(serde_json::from_str::<AudioRolloffMode>(r#""custom""#).is_ok());
         assert_eq!(AudioRolloffMode::default(), AudioRolloffMode::Legacy);
         assert_eq!(AudioSource::default().pitch, 1.0);
         assert_eq!(AudioSource::default().priority, 128);

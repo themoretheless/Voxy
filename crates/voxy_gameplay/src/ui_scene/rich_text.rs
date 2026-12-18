@@ -14,25 +14,31 @@
 //!   basic named colours (`red`, `blue`, `green`, `white`, `black`, `yellow`,
 //!   `cyan`, `magenta`, `gray`, `grey`, `orange`, `purple`, `brown`, `pink`,
 //!   `lime`, `teal`, `navy`, `olive`, `maroon`, `silver`, `aqua`, `fuchsia`).
-//! - `<u>...</u>` underline, `<s>...</s>` strikethrough and `<b>...</b>` faux
-//!   bold. Bold is synthetic: the main pass paints one extra glyph copy at
-//!   [`UI_RICH_TEXT_BOLD_OFFSET`] logical pixels, not a heavier font face.
+//! - `<u>...</u>` underline, `<s>...</s>` strikethrough, `<b>...</b>` faux
+//!   bold and `<i>...</i>` faux italic. Bold is synthetic: the main pass
+//!   paints one extra glyph copy at [`UI_RICH_TEXT_BOLD_OFFSET`] logical
+//!   pixels, not a heavier font face. Italic is synthetic too: the main-pass
+//!   glyph quad is obliquely sheared (top edge right by
+//!   [`UI_RICH_TEXT_ITALIC_SLANT`] times the glyph height, bottom edge fixed),
+//!   not a slanted font face; shadow/outline passes are never sheared, bold
+//!   copies are sheared as well, and underline/strikethrough quads stay
+//!   horizontal.
 //! - `</color>` closes the innermost open colour; nested colours override the
 //!   enclosing colour for the bytes between their tags.
-//! - `</u>`, `</s>` and `</b>` close the innermost open tag of the same kind.
-//!   Each kind keeps its own stack, so properly nested tags compose and a
-//!   crossing close only removes its own kind (`<u><b>x</u>y</b>` leaves `y`
+//! - `</u>`, `</s>`, `</b>` and `</i>` close the innermost open tag of the same
+//!   kind. Each kind keeps its own stack, so properly nested tags compose and
+//!   a crossing close only removes its own kind (`<u><b>x</u>y</b>` leaves `y`
 //!   bold). Inner spans inherit outer flags; their own flags are added.
 //! - Tag names and hex digits and named colours are ASCII case-insensitive.
 //!   ASCII whitespace is allowed around `=` and before the closing `>`; it is
 //!   not allowed between `<` (or `</`) and the tag name.
 //! - `<<` produces one literal `<` (so `<<color=red>x` displays
 //!   `<color=red>x` without colouring it).
-//! - An unclosed `<color=...>`, `<u>`, `<s>` or `<b>` extends to the end of
-//!   the text. Unmatched closing tags and every malformed tag are copied
-//!   literally as plain text. A bare `<` that does not start a valid tag stays
-//!   literal too. Style tags take no value: `<u = 1>`, `<u x>` and `<b=1>` are
-//!   literal.
+//! - An unclosed `<color=...>`, `<u>`, `<s>`, `<b>` or `<i>` extends to the
+//!   end of the text. Unmatched closing tags and every malformed tag are
+//!   copied literally as plain text. A bare `<` that does not start a valid
+//!   tag stays literal too. Style tags take no value: `<u = 1>`, `<u x>` and
+//!   `<b=1>` are literal.
 //!
 //! Parsing happens after localization formatting/placeholder substitution (and
 //! pseudo-localization, which preserves recognised rich-text tags like format
@@ -40,10 +46,10 @@
 //! extraction replaces the snapshot's `UiText.content` with the stripped plain
 //! text and records effective, non-overlapping, sorted `UiRichTextSpan` byte
 //! ranges over that stripped text. A span carries an optional colour override
-//! and the accumulated underline/strikethrough/bold flags for its bytes; spans
-//! never split a UTF-8 character and adjacent runs with the same colour and
-//! flags are coalesced. A component present with no tag yields `Some(empty)`;
-//! absence yields `None` (legacy).
+//! and the accumulated underline/strikethrough/bold/italic flags for its
+//! bytes; spans never split a UTF-8 character and adjacent runs with the same
+//! colour and flags are coalesced. A component present with no tag yields
+//! `Some(empty)`; absence yields `None` (legacy).
 //!
 //! # Painting
 //!
@@ -69,7 +75,12 @@
 //! line (so spaces inside an underlined run are bridged); each line emits its
 //! underlines then its strikethroughs, top to bottom. Bold adds one more
 //! main-pass glyph copy at `+0.5` logical px; shadow/outline passes stay
-//! uniform colour copies and never carry styles.
+//! uniform colour copies and never carry styles. An italic glyph's main-pass
+//! quad has its top corners shifted right by `0.2 * glyph height` (the bottom
+//! corners stay on the un-sheared glyph bottom edge); the bold copy is shifted
+//! and sheared too. Underline/strikethrough decoration quads are unaffected
+//! by italic: they stay axis-aligned horizontal lines from
+//! [`UiElementSnapshot::rich_text_decorations`].
 //!
 //! The scene snapshot text budget counts the post-localization source text
 //! (markup included) before stripping, so markup cannot bypass the 65536-byte
@@ -88,6 +99,22 @@ pub const UI_RICH_TEXT_SCHEMA: &str = "game.ui-rich-text.v1";
 /// copy painted for `<b>...</b>` (main pass only). Faux bold is a coverage
 /// widening trick, not a heavier font face or a changed glyph advance.
 pub const UI_RICH_TEXT_BOLD_OFFSET: [f32; 2] = [0.5, 0.0];
+
+/// Faux-italic horizontal shear slope for `<i>...</i>` (main pass only): the
+/// top edge of a glyph quad moves right by `UI_RICH_TEXT_ITALIC_SLANT * glyph
+/// height` logical pixels while the bottom edge stays fixed. The oblique shear
+/// is applied to the main-pass glyph geometry only; shadow/outline passes stay
+/// un-sheared and bold copies are sheared too. It is a synthesized slant, not a
+/// slanted font face or a changed glyph advance.
+pub const UI_RICH_TEXT_ITALIC_SLANT: f32 = 0.2;
+
+/// Horizontal shift of a glyph quad's top edge for `<i>` at `height` logical
+/// pixels: `UI_RICH_TEXT_ITALIC_SLANT * height`. Hosts shear every main-pass
+/// italic glyph quad around its bottom edge by this amount.
+#[must_use]
+pub fn ui_rich_text_italic_shift(height: f32) -> f32 {
+    UI_RICH_TEXT_ITALIC_SLANT * height
+}
 
 /// Underline thickness as a fraction of the label font size, clamped to
 /// `1..=3` logical pixels.
@@ -116,10 +143,10 @@ pub fn ui_rich_text_underline_offset(size: f32) -> f32 {
     (size * UI_RICH_TEXT_UNDERLINE_RATIO).max(UI_RICH_TEXT_MIN_UNDERLINE_OFFSET)
 }
 
-/// Marker component enabling inline `<color>`/`<u>`/`<s>`/`<b>` markup on the
-/// same-owner `game.ui-element.v1` label. It has no fields (`{}`); attach it
-/// only to elements whose `UiText.content` should be parsed. Textless elements
-/// are valid no-ops; editable text-input owners are rejected.
+/// Marker component enabling inline `<color>`/`<u>`/`<s>`/`<b>`/`<i>` markup
+/// on the same-owner `game.ui-element.v1` label. It has no fields (`{}`);
+/// attach it only to elements whose `UiText.content` should be parsed.
+/// Textless elements are valid no-ops; editable text-input owners are rejected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiRichText {}
@@ -131,10 +158,12 @@ pub struct UiRichText {}
 /// its alpha by the snapshot `UiText.color` alpha at paint time; `None` keeps
 /// the base text colour (a style-only run such as `<u>text</u>`).
 ///
-/// `underline`, `strikethrough` and `bold` are the accumulated style flags for
-/// the run (all default `false`, so older snapshots/checkpoints that only
-/// spelled `start`/`end`/`color` still deserialize and stay valid). `bold` is
-/// faux bold: a second main-pass glyph copy, not a font weight.
+/// `underline`, `strikethrough`, `bold` and `italic` are the accumulated style
+/// flags for the run (all default `false`, so older snapshots/checkpoints that
+/// only spelled `start`/`end`/`color` still deserialize and stay valid). `bold`
+/// is faux bold: a second main-pass glyph copy, not a font weight. `italic` is
+/// faux italic: the main-pass glyph quad is sheared rightward at the top by
+/// `UI_RICH_TEXT_ITALIC_SLANT * glyph height`, not a slanted font face.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiRichTextSpan {
@@ -148,6 +177,8 @@ pub struct UiRichTextSpan {
     pub strikethrough: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub bold: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -158,7 +189,7 @@ fn is_false(value: &bool) -> bool {
 impl UiRichTextSpan {
     /// A span is non-empty, its optional colour is finite and within `0..=1`,
     /// and it carries at least one effective style (a colour override or one
-    /// of the style flags).
+    /// of the underline/strikethrough/bold/italic flags).
     #[must_use]
     pub fn valid(&self) -> bool {
         self.start < self.end
@@ -167,17 +198,36 @@ impl UiRichTextSpan {
                     .iter()
                     .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
             })
-            && (self.color.is_some() || self.underline || self.strikethrough || self.bold)
+            && (self.color.is_some()
+                || self.underline
+                || self.strikethrough
+                || self.bold
+                || self.italic)
     }
 }
 
-/// Resolved rich-text style flags for one glyph (`<u>`, `<s>`, `<b>`).
-/// `Default` means plain text: no decoration, no faux-bold copy.
+/// Resolved rich-text style flags for one glyph (`<u>`, `<s>`, `<b>`, `<i>`).
+/// `Default` means plain text: no decoration, no faux-bold copy and no
+/// faux-italic shear.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiRichTextStyle {
     pub underline: bool,
     pub strikethrough: bool,
     pub bold: bool,
+    pub italic: bool,
+}
+
+impl UiRichTextStyle {
+    /// Faux-italic shear slope for this glyph: `UI_RICH_TEXT_ITALIC_SLANT`
+    /// when `italic` is set, otherwise `0.0` (unsheared legacy geometry).
+    #[must_use]
+    pub fn italic_shear(self) -> f32 {
+        if self.italic {
+            UI_RICH_TEXT_ITALIC_SLANT
+        } else {
+            0.0
+        }
+    }
 }
 
 /// Which solid quad a [`UiRichTextDecoration`] paints.
@@ -209,7 +259,7 @@ pub struct ParsedUiRichText {
 
 /// True when `spans` are ordered, non-overlapping, non-empty UTF-8 byte ranges
 /// of `text`, each with a valid optional colour and at least one effective
-/// style (colour override or underline/strikethrough/bold flag).
+/// style (colour override or underline/strikethrough/bold/italic flag).
 #[must_use]
 pub fn rich_text_spans_valid(spans: &[UiRichTextSpan], text: &str) -> bool {
     let mut previous_end = 0;
@@ -251,6 +301,7 @@ enum StyleKind {
     Underline,
     Strikethrough,
     Bold,
+    Italic,
 }
 
 impl StyleKind {
@@ -261,6 +312,8 @@ impl StyleKind {
             Some(Self::Strikethrough)
         } else if name.eq_ignore_ascii_case("b") {
             Some(Self::Bold)
+        } else if name.eq_ignore_ascii_case("i") {
+            Some(Self::Italic)
         } else {
             None
         }
@@ -291,6 +344,7 @@ struct RunStyle {
     underline: bool,
     strikethrough: bool,
     bold: bool,
+    italic: bool,
 }
 
 fn run_style(stack: &[Frame]) -> RunStyle {
@@ -301,6 +355,7 @@ fn run_style(stack: &[Frame]) -> RunStyle {
             Frame::Style(StyleKind::Underline) => style.underline = true,
             Frame::Style(StyleKind::Strikethrough) => style.strikethrough = true,
             Frame::Style(StyleKind::Bold) => style.bold = true,
+            Frame::Style(StyleKind::Italic) => style.italic = true,
         }
     }
     style
@@ -454,8 +509,8 @@ fn scan_tag(source: &str, start: usize) -> Option<(Tag, usize)> {
     Some((tag, cursor + 1 - start))
 }
 
-/// Byte length of a well-formed `<color=...>`, `</color>`, `<u>`, `<s>` or
-/// `<b>` (opening or closing) tag starting at `index`, or `None`. Used by
+/// Byte length of a well-formed `<color=...>`, `</color>`, `<u>`, `<s>`, `<b>`
+/// or `<i>` (opening or closing) tag starting at `index`, or `None`. Used by
 /// pseudo-localization to keep markup intact while mapping the text between
 /// tags.
 #[must_use]
@@ -468,7 +523,12 @@ fn flush_span(spans: &mut Vec<UiRichTextSpan>, stack: &[Frame], start: usize, en
         return;
     }
     let style = run_style(stack);
-    if style.color.is_none() && !style.underline && !style.strikethrough && !style.bold {
+    if style.color.is_none()
+        && !style.underline
+        && !style.strikethrough
+        && !style.bold
+        && !style.italic
+    {
         return;
     }
     if let Some(last) = spans.last_mut()
@@ -477,6 +537,7 @@ fn flush_span(spans: &mut Vec<UiRichTextSpan>, stack: &[Frame], start: usize, en
         && last.underline == style.underline
         && last.strikethrough == style.strikethrough
         && last.bold == style.bold
+        && last.italic == style.italic
     {
         last.end = end;
         return;
@@ -488,6 +549,7 @@ fn flush_span(spans: &mut Vec<UiRichTextSpan>, stack: &[Frame], start: usize, en
         underline: style.underline,
         strikethrough: style.strikethrough,
         bold: style.bold,
+        italic: style.italic,
     });
 }
 
@@ -606,9 +668,9 @@ impl UiElementSnapshot {
         Some([color[0], color[1], color[2], color[3] * base[3]])
     }
 
-    /// Resolved `<u>`/`<s>`/`<b>` style flags for a glyph whose source cluster
-    /// begins at `cluster`. Plain text (including every legacy element without
-    /// `game.ui-rich-text.v1`, and text outside a styled span) yields
+    /// Resolved `<u>`/`<s>`/`<b>`/`<i>` style flags for a glyph whose source
+    /// cluster begins at `cluster`. Plain text (including every legacy element
+    /// without `game.ui-rich-text.v1`, and text outside a styled span) yields
     /// [`UiRichTextStyle::default`].
     #[must_use]
     pub fn main_text_glyph_style(&self, cluster: usize) -> UiRichTextStyle {
@@ -617,6 +679,7 @@ impl UiElementSnapshot {
                 underline: span.underline,
                 strikethrough: span.strikethrough,
                 bold: span.bold,
+                italic: span.italic,
             })
     }
 
@@ -641,7 +704,9 @@ impl UiElementSnapshot {
     /// ends the segment. Per line, underlines are returned before
     /// strikethroughs and lines are ordered top to bottom. Callers paint these
     /// quads after the main glyphs (and after any bold copy), before the next
-    /// element. Legacy and style-free labels return an empty list.
+    /// element. Legacy and style-free labels return an empty list. Faux italic
+    /// does not change these quads: underline and strikethrough stay
+    /// axis-aligned horizontal lines from the un-sheared glyph advance boxes.
     #[must_use]
     pub fn rich_text_decorations(&self, label: &PreparedUiText) -> Vec<UiRichTextDecoration> {
         let Some(text) = self.descriptor.text.as_ref() else {
@@ -936,6 +1001,22 @@ mod tests {
         strikethrough: bool,
         bold: bool,
     ) -> UiRichTextSpan {
+        styled_italic(start, end, color, underline, strikethrough, bold, false)
+    }
+
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "test helper mirrors every UiRichTextSpan flag"
+    )]
+    fn styled_italic(
+        start: usize,
+        end: usize,
+        color: Option<[f32; 4]>,
+        underline: bool,
+        strikethrough: bool,
+        bold: bool,
+        italic: bool,
+    ) -> UiRichTextSpan {
         UiRichTextSpan {
             start,
             end,
@@ -943,6 +1024,7 @@ mod tests {
             underline,
             strikethrough,
             bold,
+            italic,
         }
     }
 
@@ -1298,7 +1380,10 @@ mod tests {
         let mut scene = SceneGraph::new(2);
         let owner = scene.spawn(None, Transform::default()).unwrap();
         scene
-            .insert_component(owner, text_element("<color=red>Play</color>", [1.0; 4]))
+            .insert_component(
+                owner,
+                text_element("<color=red><i>Play</i></color>", [1.0; 4]),
+            )
             .unwrap();
         scene.insert_component(owner, UiRichText {}).unwrap();
         let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
@@ -1309,8 +1394,8 @@ mod tests {
                 owner,
                 UiAccessibility {
                     role: UiRole::Button,
-                    label: "<color=red>Play</color>".into(),
-                    description: "<color=red>Play</color>".into(),
+                    label: "<color=red><i>Play</i></color>".into(),
+                    description: "<color=red><i>Play</i></color>".into(),
                     hidden: false,
                 },
             )
@@ -1637,6 +1722,150 @@ mod tests {
     }
 
     #[test]
+    fn italic_tags_parse_inherit_compose_and_coalesce_with_existing_styles() {
+        let simple = parse_ui_rich_text("a<i>b</i>c");
+        assert_eq!(simple.text, "abc");
+        assert_eq!(
+            simple.spans.as_ref(),
+            &[styled_italic(1, 2, None, false, false, false, true)]
+        );
+        // ASCII case-insensitive names and whitespace before `>` work for
+        // opening and closing italic tags, like the other style tags.
+        let spaced = parse_ui_rich_text("<I >a</I > <i>b</i>");
+        assert_eq!(spaced.text, "a b");
+        assert_eq!(
+            spaced.spans.as_ref(),
+            &[
+                styled_italic(0, 1, None, false, false, false, true),
+                styled_italic(2, 3, None, false, false, false, true),
+            ]
+        );
+        // Inner flags inherit outer ones: italic composes with colour, bold,
+        // underline and strikethrough; closing restores the enclosing set.
+        let nested = parse_ui_rich_text("<color=red><b><i>a</i>b</b></color>");
+        assert_eq!(nested.text, "ab");
+        assert_eq!(
+            nested.spans.as_ref(),
+            &[
+                styled_italic(0, 1, Some(red()), false, false, true, true),
+                styled(1, 2, Some(red()), false, false, true),
+            ]
+        );
+        let all_flags = parse_ui_rich_text("<i><u><s><b>x</b></s></u></i>");
+        assert_eq!(all_flags.text, "x");
+        assert_eq!(
+            all_flags.spans.as_ref(),
+            &[styled_italic(0, 1, None, true, true, true, true)]
+        );
+        // A crossing close removes the innermost open tag of its own kind and
+        // leaves every other kind open (`y` stays bold/italic respectively).
+        let crossing = parse_ui_rich_text("<i><b>x</i>y</b>");
+        assert_eq!(crossing.text, "xy");
+        assert_eq!(
+            crossing.spans.as_ref(),
+            &[
+                styled_italic(0, 1, None, false, false, true, true),
+                styled(1, 2, None, false, false, true),
+            ]
+        );
+        let reverse_crossing = parse_ui_rich_text("<b><i>x</b>y</i>");
+        assert_eq!(reverse_crossing.text, "xy");
+        assert_eq!(
+            reverse_crossing.spans.as_ref(),
+            &[
+                styled_italic(0, 1, None, false, false, true, true),
+                styled_italic(1, 2, None, false, false, false, true),
+            ]
+        );
+        // Repeated same-kind tags keep the outer flag after the inner closes,
+        // and adjacent equal runs coalesce across tag boundaries.
+        let repeated = parse_ui_rich_text("<i>a<i>b</i>c</i>");
+        assert_eq!(repeated.text, "abc");
+        assert_eq!(
+            repeated.spans.as_ref(),
+            &[styled_italic(0, 3, None, false, false, false, true)]
+        );
+        let coalesced = parse_ui_rich_text("<i>a</i><i>b</i>");
+        assert_eq!(coalesced.text, "ab");
+        assert_eq!(
+            coalesced.spans.as_ref(),
+            &[styled_italic(0, 2, None, false, false, false, true)]
+        );
+        // Italic is its own kind: closing `</i>` does not close `</b>` and a
+        // bare unmatched `</i>` stays literal.
+        let unmatched = parse_ui_rich_text("a</i>b<i>c</i></i>d");
+        assert_eq!(unmatched.text, "a</i>bc</i>d");
+        assert_eq!(
+            unmatched.spans.as_ref(),
+            &[styled_italic(6, 7, None, false, false, false, true)]
+        );
+    }
+
+    #[test]
+    fn unclosed_and_malformed_italic_tags_follow_the_style_literal_rules() {
+        for source in [
+            "<i=1>x</i>",
+            "<i x>y</i>",
+            "<i = 1>z</i>",
+            "< i>z",
+            "<ii>x</ii>",
+            "<i",
+            "<i/>x",
+            "</i x>y",
+            "<i=>z</i>",
+            "</i>plain",
+        ] {
+            let parsed = parse_ui_rich_text(source);
+            assert_eq!(parsed.text, source, "malformed source must stay literal");
+            assert!(parsed.spans.is_empty(), "{source:?}");
+        }
+        // A malformed close stays literal inside an otherwise valid open and
+        // the unclosed `<i>` keeps extending over it.
+        let malformed_close = parse_ui_rich_text("<i>a</ i>");
+        assert_eq!(malformed_close.text, "a</ i>");
+        assert_eq!(
+            malformed_close.spans.as_ref(),
+            &[styled_italic(0, 6, None, false, false, false, true)]
+        );
+        // A redundant second close is unmatched and literal.
+        let spaced = parse_ui_rich_text("<i>a</i ></i>b");
+        assert_eq!(spaced.text, "a</i>b");
+        assert_eq!(
+            spaced.spans.as_ref(),
+            &[styled_italic(0, 1, None, false, false, false, true)]
+        );
+        // Unclosed italic spans extend to the end, inheriting through later
+        // colours and other opens.
+        let unclosed = parse_ui_rich_text("<i>a<color=red>b");
+        assert_eq!(unclosed.text, "ab");
+        assert_eq!(
+            unclosed.spans.as_ref(),
+            &[
+                styled_italic(0, 1, None, false, false, false, true),
+                styled_italic(1, 2, Some(red()), false, false, false, true),
+            ]
+        );
+        let multiple = parse_ui_rich_text("<i>a<b>b");
+        assert_eq!(multiple.text, "ab");
+        assert_eq!(
+            multiple.spans.as_ref(),
+            &[
+                styled_italic(0, 1, None, false, false, false, true),
+                styled_italic(1, 2, None, false, false, true, true),
+            ]
+        );
+        let escaped = parse_ui_rich_text("<<i>x</i>");
+        assert_eq!(escaped.text, "<i>x</i>");
+        assert!(escaped.spans.is_empty());
+        let escaped_open = parse_ui_rich_text("<<<i>x</i>");
+        assert_eq!(escaped_open.text, "<x");
+        assert_eq!(
+            escaped_open.spans.as_ref(),
+            &[styled_italic(1, 2, None, false, false, false, true)]
+        );
+    }
+
+    #[test]
     fn style_tags_nest_with_colours_and_crossing_closes_remove_their_own_kind() {
         let colour_wrap = parse_ui_rich_text("<color=#ff000080><u>a</u>b</color>");
         assert_eq!(colour_wrap.text, "ab");
@@ -1770,19 +1999,48 @@ mod tests {
         );
         let all = serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
             "start": 0, "end": 2, "color": [0.0, 0.0, 1.0, 1.0],
-            "underline": true, "strikethrough": true, "bold": true
+            "underline": true, "strikethrough": true, "bold": true, "italic": true
         }))
         .unwrap();
-        assert_eq!(all, styled(0, 2, Some(blue()), true, true, true));
+        assert_eq!(
+            all,
+            styled_italic(0, 2, Some(blue()), true, true, true, true)
+        );
+        assert_eq!(
+            serde_json::to_value(all).unwrap(),
+            serde_json::json!({
+                "start": 0, "end": 2, "color": [0.0, 0.0, 1.0, 1.0],
+                "underline": true, "strikethrough": true, "bold": true, "italic": true
+            })
+        );
+        // `italic` alone is an effective style and serde-defaults to false.
+        let italic_only = serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+            "start": 0, "end": 2, "italic": true
+        }))
+        .unwrap();
+        assert_eq!(
+            italic_only,
+            styled_italic(0, 2, None, false, false, false, true)
+        );
+        assert_eq!(
+            serde_json::to_value(italic_only).unwrap(),
+            serde_json::json!({"start": 0, "end": 2, "italic": true})
+        );
+        let no_italic = serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
+            "start": 0, "end": 2, "bold": true
+        }))
+        .unwrap();
+        assert!(!no_italic.italic);
         assert!(
             serde_json::from_value::<UiRichTextSpan>(serde_json::json!({
-                "start": 0, "end": 2, "italic": true
+                "start": 0, "end": 2, "italic": "yes"
             }))
             .is_err()
         );
 
         assert!(styled(0, 1, None, true, false, false).valid());
         assert!(styled(0, 1, None, false, false, true).valid());
+        assert!(styled_italic(0, 1, None, false, false, false, true).valid());
         assert!(styled(0, 1, Some(red()), true, true, true).valid());
         assert!(!styled(0, 1, None, false, false, false).valid());
         assert!(!styled(1, 1, None, true, false, false).valid());
@@ -1793,6 +2051,10 @@ mod tests {
         ));
         assert!(rich_text_spans_valid(
             &[styled(0, 1, None, false, false, true)],
+            "a"
+        ));
+        assert!(rich_text_spans_valid(
+            &[styled_italic(0, 1, None, false, false, false, true)],
             "a"
         ));
         assert!(!rich_text_spans_valid(
@@ -1834,6 +2096,7 @@ mod tests {
                 underline: true,
                 strikethrough: false,
                 bold: false,
+                italic: false,
             }
         );
         assert_eq!(element.main_text_glyph_color(0), None);
@@ -1843,8 +2106,109 @@ mod tests {
         assert_eq!([color[0], color[1], color[2]], [1.0, 0.0, 0.0]);
         assert!((color[3] - (128.0 / 255.0) * 0.5).abs() < f32::EPSILON);
         assert!(!element.main_text_glyph_style(6).bold);
+        assert!(!element.main_text_glyph_style(6).italic);
         assert!(element.main_text_glyph_style(13).bold);
+        assert!(!element.main_text_glyph_style(13).italic);
         assert_eq!(element.main_text_glyph_color(13), None);
+    }
+
+    #[test]
+    fn italic_style_survives_extraction_checkpoints_and_old_wire_defaults() {
+        let (scene, owner) = rich_scene("<i>It</i> <color=#ff000080><i><b>bi</b></i></color>");
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let element = &snapshot.elements[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "It bi");
+        assert_eq!(
+            element.rich_text.as_deref(),
+            Some(
+                &[
+                    styled_italic(0, 2, None, false, false, false, true),
+                    styled_italic(
+                        3,
+                        5,
+                        Some([1.0, 0.0, 0.0, 128.0 / 255.0]),
+                        false,
+                        false,
+                        true,
+                        true
+                    ),
+                ][..]
+            )
+        );
+        assert_eq!(
+            element.main_text_glyph_style(0),
+            UiRichTextStyle {
+                underline: false,
+                strikethrough: false,
+                bold: false,
+                italic: true,
+            }
+        );
+        assert!(element.main_text_glyph_style(3).bold);
+        assert!(element.main_text_glyph_style(3).italic);
+        assert_eq!(element.main_text_glyph_style(2), UiRichTextStyle::default());
+        assert_eq!(
+            element.main_text_glyph_style(0).italic_shear(),
+            UI_RICH_TEXT_ITALIC_SLANT
+        );
+        assert_eq!(element.main_text_glyph_style(2).italic_shear(), 0.0);
+        assert_eq!(element.main_text_glyph_color(0), None);
+        let color = element.main_text_glyph_color(3).unwrap();
+        assert_eq!([color[0], color[1], color[2]], [1.0, 0.0, 0.0]);
+        assert!((color[3] - (128.0 / 255.0) * 0.5).abs() < f32::EPSILON);
+
+        let id = ObjectId("italic".into());
+        let saved = snapshot.checkpoint(|_| Some(id.clone()), 100_000).unwrap();
+        let json = saved.to_json(100_000).unwrap();
+        assert!(json.contains("\"italic\":true"), "{json}");
+        let restored = saved.prepare(&scene, |_| Some(owner), 4, 100_000).unwrap();
+        assert_eq!(restored, snapshot);
+        assert!(restored.elements[0].main_text_glyph_style(0).italic);
+        assert!(restored.elements[0].main_text_glyph_style(3).bold);
+
+        // Old-wire coloured spans without `italic` still restore and default
+        // the new flag to false.
+        let (colour_scene, colour_owner) = rich_scene("<color=#ff000080><i>A</i></color>");
+        let colour_snapshot = extract_scene_ui(&colour_scene, [200.0; 2], 4).unwrap();
+        let colour_saved = colour_snapshot
+            .checkpoint(|_| Some(id.clone()), 100_000)
+            .unwrap();
+        let mut colour_wire: serde_json::Value =
+            serde_json::from_str(&colour_saved.to_json(100_000).unwrap()).unwrap();
+        colour_wire["layout"]["elements"][0]["rich_text"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("italic");
+        let colour_old =
+            crate::SceneUiSnapshotCheckpoint::from_json(&colour_wire.to_string(), 100_000).unwrap();
+        let colour_restored = colour_old
+            .prepare(&colour_scene, |_| Some(colour_owner), 4, 100_000)
+            .unwrap();
+        let colour_span = &colour_restored.elements[0].rich_text.as_deref().unwrap()[0];
+        assert_eq!(colour_span.color, Some([1.0, 0.0, 0.0, 128.0 / 255.0]));
+        assert!(!colour_span.italic);
+        assert!(!colour_restored.elements[0].main_text_glyph_style(0).italic);
+
+        // A style-only italic span has no representation without the flag, so
+        // an old-wire copy is rejected during snapshot preparation.
+        let (italic_scene, italic_owner) = rich_scene("<i>A</i>");
+        let italic_snapshot = extract_scene_ui(&italic_scene, [200.0; 2], 4).unwrap();
+        let italic_saved = italic_snapshot
+            .checkpoint(|_| Some(id.clone()), 100_000)
+            .unwrap();
+        let mut italic_wire: serde_json::Value =
+            serde_json::from_str(&italic_saved.to_json(100_000).unwrap()).unwrap();
+        italic_wire["layout"]["elements"][0]["rich_text"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("italic");
+        let stripped =
+            crate::SceneUiSnapshotCheckpoint::from_json(&italic_wire.to_string(), 100_000).unwrap();
+        assert!(
+            stripped
+                .prepare(&italic_scene, |_| Some(italic_owner), 4, 100_000)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1871,6 +2235,7 @@ mod tests {
             object.remove("underline");
             object.remove("strikethrough");
             object.remove("bold");
+            object.remove("italic");
         }
         let old =
             crate::SceneUiSnapshotCheckpoint::from_json(&old_wire.to_string(), 100_000).unwrap();
@@ -1882,9 +2247,10 @@ mod tests {
         assert!(
             old_spans
                 .iter()
-                .all(|span| !span.underline && !span.strikethrough && !span.bold)
+                .all(|span| !span.underline && !span.strikethrough && !span.bold && !span.italic)
         );
         assert!(!old_restored.elements[0].main_text_glyph_style(0).underline);
+        assert!(!old_restored.elements[0].main_text_glyph_style(0).italic);
         assert_eq!(
             old_restored.elements[0].main_text_glyph_color(0),
             snapshot.elements[0].main_text_glyph_color(0)
@@ -1920,17 +2286,22 @@ mod tests {
         assert_eq!(rich_text_tag_len("</s>", 0), Some(4));
         assert_eq!(rich_text_tag_len("<b>", 0), Some(3));
         assert_eq!(rich_text_tag_len("</b>", 0), Some(4));
+        assert_eq!(rich_text_tag_len("<i>", 0), Some(3));
+        assert_eq!(rich_text_tag_len("</I >", 0), Some(5));
         assert_eq!(rich_text_tag_len("x<u>", 1), Some(3));
         assert_eq!(rich_text_tag_len("<u=1>", 0), None);
-        let mapped = crate::pseudo_localize_text("<u><s>Play</s></u> <b>now</b>");
+        assert_eq!(rich_text_tag_len("<i=1>", 0), None);
+        let mapped = crate::pseudo_localize_text("<u><s>Play</s></u> <b>now</b> <i>it</i>");
         assert!(mapped.contains("<u><s>"));
         assert!(mapped.contains("</s></u>"));
         assert!(mapped.contains("<b>") && mapped.contains("</b>"));
+        assert!(mapped.contains("<i>") && mapped.contains("</i>"));
         let parsed = parse_ui_rich_text(&mapped);
         assert!(!parsed.text.contains('<') && !parsed.text.contains('>'));
-        assert_eq!(parsed.spans.len(), 2);
+        assert_eq!(parsed.spans.len(), 3);
         assert!(parsed.spans[0].underline && parsed.spans[0].strikethrough);
         assert!(parsed.spans[1].bold);
+        assert!(parsed.spans[2].italic);
     }
 
     fn geometry_font() -> Option<voxy_text::TextFont> {
@@ -2204,6 +2575,18 @@ mod tests {
         let element = &snapshot.elements[0];
         assert!(element.main_text_glyph_style(0).bold);
         assert!(element.rich_text_decorations(&labels[0]).is_empty());
+        // Italic likewise is a glyph-only style: it adds no decoration quads.
+        let (italic_scene, _) = rich_scene("<i>AB</i>");
+        let italic = extract_scene_ui(&italic_scene, [200.0; 2], 4).unwrap();
+        let italic_labels = prepare_ui_text(&italic, |_| Some(&font)).unwrap();
+        assert!(italic.elements[0].main_text_glyph_style(0).italic);
+        assert!(
+            italic.elements[0]
+                .rich_text_decorations(&italic_labels[0])
+                .is_empty()
+        );
+        assert_eq!(ui_rich_text_italic_shift(10.0), 2.0);
+        assert_eq!(UI_RICH_TEXT_ITALIC_SLANT, 0.2);
         let (plain_scene, _) = rich_scene("plain");
         let plain = extract_scene_ui(&plain_scene, [200.0; 2], 4).unwrap();
         let plain_labels = prepare_ui_text(&plain, |_| Some(&font)).unwrap();

@@ -84,12 +84,12 @@ pub use sprite_transition::{UI_SPRITE_TRANSITION_SCHEMA, UiSpriteTransition};
 mod rich_text;
 mod text_effects;
 pub use rich_text::{
-    ParsedUiRichText, UI_RICH_TEXT_BOLD_OFFSET, UI_RICH_TEXT_MAX_THICKNESS,
-    UI_RICH_TEXT_MIN_THICKNESS, UI_RICH_TEXT_MIN_UNDERLINE_OFFSET, UI_RICH_TEXT_SCHEMA,
-    UI_RICH_TEXT_THICKNESS_RATIO, UI_RICH_TEXT_UNDERLINE_RATIO, UiRichText, UiRichTextDecoration,
-    UiRichTextDecorationKind, UiRichTextSpan, UiRichTextStyle, parse_ui_rich_text,
-    rich_text_spans_valid, rich_text_tag_len, rich_text_valid, ui_rich_text_thickness,
-    ui_rich_text_underline_offset,
+    ParsedUiRichText, UI_RICH_TEXT_BOLD_OFFSET, UI_RICH_TEXT_ITALIC_SLANT,
+    UI_RICH_TEXT_MAX_THICKNESS, UI_RICH_TEXT_MIN_THICKNESS, UI_RICH_TEXT_MIN_UNDERLINE_OFFSET,
+    UI_RICH_TEXT_SCHEMA, UI_RICH_TEXT_THICKNESS_RATIO, UI_RICH_TEXT_UNDERLINE_RATIO, UiRichText,
+    UiRichTextDecoration, UiRichTextDecorationKind, UiRichTextSpan, UiRichTextStyle,
+    parse_ui_rich_text, rich_text_spans_valid, rich_text_tag_len, rich_text_valid,
+    ui_rich_text_italic_shift, ui_rich_text_thickness, ui_rich_text_underline_offset,
 };
 mod scroll;
 mod text_input;
@@ -340,8 +340,8 @@ pub struct UiElementSnapshot {
     pub text_spacing: Option<UiTextSpacing>,
     /// Optional sorted non-overlapping rich-text spans over
     /// `descriptor.text.content` (optional colour override + underline/
-    /// strikethrough/bold flags) parsed from `game.ui-rich-text.v1`; `None`
-    /// when the component is absent.
+    /// strikethrough/bold/italic flags) parsed from `game.ui-rich-text.v1`;
+    /// `None` when the component is absent.
     pub rich_text: Option<Box<[UiRichTextSpan]>>,
     /// Horizontal alignment for this element's text.
     pub text_align: UiTextAlign,

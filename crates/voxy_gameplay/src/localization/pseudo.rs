@@ -10,7 +10,7 @@
 //! choice bodies is pseudo-localized recursively so every branch stays
 //! eligible. An authored `selectordinal` keyword is preserved as written.
 //! Recognised UI rich-text tags (`<color=...>`, `</color>`, `<u>`/`</u>`,
-//! `<s>`/`</s>`, `<b>`/`</b>`, see
+//! `<s>`/`</s>`, `<b>`/`</b>`, `<i>`/`</i>`, see
 //! `game.ui-rich-text.v1`) are preserved verbatim for the same reason, so the
 //! rich-text parser can strip them after localization.
 //! Substituted argument values are supplied by the formatter after the template

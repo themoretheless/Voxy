@@ -214,6 +214,22 @@
 //! the same effective send without restarting voices.
 //! `AudioListener::velocity_update_mode` (default `Auto`) is metadata only,
 //! mirrored in the listener snapshot and checkpoint.
+//! `AudioSource.rolloff_custom_curve` (up to 32 uniform anchors in `0..=1`,
+//! default empty/omitted) extends `rolloff_mode: Custom`: the base distance
+//! attenuation is the linear sample at
+//! `t = clamp((distance - near) / (far - near), 0, 1)` with held endpoints
+//! and single-anchor support, after which `rolloff_factor` raises it to the
+//! power-law exponent and `min_volume`/`max_volume` clamp the distance stage
+//! exactly like Legacy/Linear/Logarithmic. Every distance-stage consumer
+//! shares `AudioSource::distance_attenuation` (initial sync, spatial re-routes
+//! and local setters, spread/cone/occlusion/elevation/blend/pan composition);
+//! `set_source_rolloff_mode` and `set_source_rolloff_custom_curve` reapply the
+//! route without restarting the voice, and the authored curve travels in the
+//! descriptor snapshot/checkpoint (omitted when empty, so legacy wires stay
+//! byte-identical). `spatialize` / `spatialize_post_effects` (default false,
+//! omitted) are metadata only: Voxy always applies its analytic spatializer
+//! for a nonzero spatial weight, loads no plug-in HRTF and has no post-effect
+//! spatial stage; local setters exist but change no calculation.
 //! Scalar AudioSource parity fields are applied on every sync without
 //! restarting voices: `pan_stereo` (-1..=1, default 0) is a final per-ear
 //! balance applied after spatial routing — positive values attenuate the left
@@ -289,7 +305,8 @@
 use crate::GameplayError;
 use crate::audio_scene::{
     AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPREAD_MAX,
-    AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode, validate_snapshot_mixer,
+    AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode, rolloff_custom_curve_valid,
+    validate_snapshot_mixer,
 };
 use crate::{
     AudioCone, AudioListenerSnapshot, AudioSource, AudioSourceSnapshot, AudioVelocityUpdateMode,
@@ -8504,3 +8521,6 @@ pub use checkpoint::{SceneAudioCheckpoint, SceneAudioCheckpointLimits};
 
 #[cfg(test)]
 mod rolloff_volume_tests;
+
+#[cfg(test)]
+mod custom_rolloff_tests;

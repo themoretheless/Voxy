@@ -234,6 +234,18 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.rolloff_factor)
     }
 
+    /// Authored custom rolloff anchors of one active source (default empty),
+    /// or `None` when the owner is absent. Up to 32 uniform anchors in `0..=1`;
+    /// only read for [`AudioRolloffMode::Custom`] (other modes ignore the
+    /// curve for attenuation). The returned slice borrows the runtime
+    /// descriptor.
+    #[must_use]
+    pub fn source_rolloff_custom_curve(&self, owner: NodeId) -> Option<&[f32]> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.rolloff_custom_curve.as_slice())
+    }
+
     /// Authored minimum distance attenuation of one active source
     /// (`0.0..=1.0`, legacy default `0.0`). Applied before cone/occlusion.
     #[must_use]
@@ -268,6 +280,28 @@ impl SceneAudioRuntime {
         self.sources
             .get(&owner)
             .map(|entry| entry.descriptor.spatial)
+    }
+
+    /// Authored metadata-only Unity `AudioSource.spatialize` flag of one active
+    /// source (default `false`), or `None` when the owner is absent. Voxy's
+    /// analytic spatializer is always used for a nonzero spatial weight; no
+    /// plug-in HRTF is loaded and this flag changes no calculation.
+    #[must_use]
+    pub fn source_spatialize(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.spatialize)
+    }
+
+    /// Authored metadata-only Unity `AudioSource.spatializePostEffects` flag of
+    /// one active source (default `false`), or `None` when the owner is
+    /// absent. Voxy has no post-effect spatial stage, so it changes no
+    /// calculation.
+    #[must_use]
+    pub fn source_spatialize_post_effects(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.spatialize_post_effects)
     }
 
     /// Authored stereo balance of one active source (`-1.0` = full left,
