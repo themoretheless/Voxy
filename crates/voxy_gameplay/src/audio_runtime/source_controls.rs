@@ -688,7 +688,9 @@ impl SceneAudioRuntime {
         Ok(true)
     }
 
-    /// Pauses or resumes one source without dropping its cursor.
+    /// Pauses or resumes one source without dropping its cursor. An explicit
+    /// pause still stops a source whose descriptor sets
+    /// `ignore_listener_pause`; the override composes with listener pause.
     /// # Errors
     /// Rejects mixer failures.
     pub fn set_source_paused(
@@ -703,6 +705,49 @@ impl SceneAudioRuntime {
             self.mixer.pause(voice, paused)?;
         }
         entry.paused_override = paused;
+        Ok(true)
+    }
+
+    /// Changes whether one active source ignores the active listener pause
+    /// without restarting its voice or changing its mixer voice id. Takes
+    /// effect on the next `render`: `true` keeps the source advancing while
+    /// `listener.pause` is set, while every other source keeps the legacy
+    /// freeze/silence. An explicit [`Self::set_source_paused`] override,
+    /// scene inactivity and the spatial-without-listener gate still pause the
+    /// source. Like other local setters, the authored snapshot value replaces
+    /// this on the next `synchronize`. Returns `Ok(false)` for an unknown
+    /// owner.
+    /// # Errors
+    /// Never fails for a known owner.
+    pub fn set_source_ignore_listener_pause(
+        &mut self,
+        owner: NodeId,
+        ignore: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.ignore_listener_pause = ignore;
+        Ok(true)
+    }
+
+    /// Changes whether one active source ignores the active listener master
+    /// volume without restarting its voice or changing its mixer voice id.
+    /// Takes effect on the next `render`; the default `false` applies
+    /// `listener.volume` to the source. Like other local setters, the authored
+    /// snapshot value replaces this on the next `synchronize`. Returns
+    /// `Ok(false)` for an unknown owner.
+    /// # Errors
+    /// Never fails for a known owner.
+    pub fn set_source_ignore_listener_volume(
+        &mut self,
+        owner: NodeId,
+        ignore: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.ignore_listener_volume = ignore;
         Ok(true)
     }
 

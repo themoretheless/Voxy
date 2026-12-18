@@ -279,17 +279,18 @@ pub use ui_scene::{
     MAX_UI_IMAGE_SOURCE_DIMENSION, MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE,
     MAX_UI_SPRITE_NAME_BYTES, MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES,
     MAX_UI_TEXT_OUTLINE_DISTANCE, MAX_UI_TEXT_SHADOW_OFFSET, MIN_UI_IMAGE_TILE,
-    MIN_UI_TEXT_OUTLINE_DISTANCE, SceneUiLocalizedExtras, SceneUiSnapshot,
-    UI_BUTTON_TRANSITION_SCHEMA, UI_IMAGE_SCHEMA, UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA,
-    UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UiAccessibility,
-    UiAccessibilityNode, UiButtonTransition, UiButtonVisualState, UiCanvasGroup, UiControl,
-    UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot, UiImage,
-    UiImageFillMethod, UiImageMode, UiImagePatch, UiRole, UiScroll, UiSpriteElement, UiSpriteImage,
-    UiTabPage, UiText, UiTextAlign, UiTextAlignment, UiTextEffectPass, UiTextInput, UiTextOutline,
-    UiTextScale, UiTextShadow, UiTextVAlign, UiTooltip, UiTooltipView, append_focus_ring,
-    control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
+    MIN_UI_TEXT_OUTLINE_DISTANCE, ParsedUiRichText, SceneUiLocalizedExtras, SceneUiSnapshot,
+    UI_BUTTON_TRANSITION_SCHEMA, UI_IMAGE_SCHEMA, UI_RICH_TEXT_SCHEMA, UI_SPRITE_IMAGE_SCHEMA,
+    UI_SPRITE_SCHEMA, UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA,
+    UiAccessibility, UiAccessibilityNode, UiButtonTransition, UiButtonVisualState, UiCanvasGroup,
+    UiControl, UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot, UiImage,
+    UiImageFillMethod, UiImageMode, UiImagePatch, UiRichText, UiRichTextSpan, UiRole, UiScroll,
+    UiSpriteElement, UiSpriteImage, UiTabPage, UiText, UiTextAlign, UiTextAlignment,
+    UiTextEffectPass, UiTextInput, UiTextOutline, UiTextScale, UiTextShadow, UiTextVAlign,
+    UiTooltip, UiTooltipView, append_focus_ring, control_overlay_rects, extract_scene_ui,
+    extract_scene_ui_with_localization, parse_ui_rich_text,
     resolve_all_scene_ui_localized_font_keys, resolve_all_scene_ui_localized_image_keys,
-    ui_image_patches,
+    rich_text_spans_valid, rich_text_tag_len, rich_text_valid, ui_image_patches,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -567,6 +568,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<UiTextScale>("game.ui-text-scale.v1")?;
     registry.register::<UiTextShadow>(UI_TEXT_SHADOW_SCHEMA)?;
     registry.register::<UiTextOutline>(UI_TEXT_OUTLINE_SCHEMA)?;
+    registry.register::<UiRichText>(UI_RICH_TEXT_SCHEMA)?;
     registry.register::<LocalizationTable>("game.localization-table.v1")?;
     registry.register::<LocalizationAssetTable>("game.localization-asset-table.v1")?;
     registry.register::<LocalizationLocale>("game.localization-locale.v1")?;

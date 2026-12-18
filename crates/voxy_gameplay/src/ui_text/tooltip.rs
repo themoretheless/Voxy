@@ -111,6 +111,7 @@ impl UiTooltipView {
             text_input_placeholder_active: false,
             text_shadow: None,
             text_outline: None,
+            rich_text: None,
             text_align: UiTextAlign::Center,
             text_valign: UiTextVAlign::Center,
             rect,

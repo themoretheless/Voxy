@@ -62,6 +62,9 @@ impl SceneUiSnapshot {
                     semantics.label.clone_from(current);
                 }
                 text.content.clone_from(current);
+                // Hint variants are plain display text: stale rich spans
+                // from the replaced label no longer describe these bytes.
+                element.rich_text = None;
             }
         }
     }

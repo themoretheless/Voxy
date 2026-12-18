@@ -7,9 +7,9 @@ use voxy_gameplay::{
     LocalizationTable, UiAccessibility, UiButtonTransition, UiCanvasGroup, UiControl, UiDropdown,
     UiDropdownOption, UiImage, UiImageFillMethod, UiImageMode, UiInputHints, UiLayoutChild,
     UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
-    UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRole, UiScroll, UiSpriteElement,
-    UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput, UiTextOutline, UiTextScale,
-    UiTextShadow, UiTooltip, VideoPlayerElement,
+    UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRichText, UiRole, UiScroll,
+    UiSpriteElement, UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput, UiTextOutline,
+    UiTextScale, UiTextShadow, UiTooltip, VideoPlayerElement,
 };
 
 #[expect(
@@ -338,6 +338,12 @@ fn layout_and_text() -> Vec<SchemaEntry> {
             "ui",
             "Unity Outline-style four-neighbour ring (left, right, up, down copies at ±distance logical pixels) behind a same-owner game.ui-element.v1 label, above the shadow and below the main text: own RGBA colour (0..=1, default opaque black) and distance 0.5..=16 (default 1.0); CanvasGroup alpha multiplies, textless elements are no-ops.",
             &UiTextOutline::default(),
+        ),
+        entry(
+            "game.ui-rich-text.v1",
+            "ui",
+            "Marker on a same-owner game.ui-element.v1 label enabling inline Unity-style colour markup: <color=#RGB|#RRGGBB|#RRGGBBAA>...</color>, basic named colours, case-insensitive tag names/hex, nested colours override, unclosed colour extends to the end, << escapes '<', malformed or unmatched tags stay literal. Parsed after localization/pseudo/format; snapshot UiText.content is stripped plain text and carries sorted non-overlapping byte-range spans whose RGB replaces the main glyph colour and whose alpha multiplies UiText.color alpha (CanvasGroup alpha included). Shadow/outline passes keep their own colours; textless elements are no-ops; editable game.ui-text-input.v1 owners are rejected.",
+            &UiRichText::default(),
         ),
         entry(
             "game.ui-input-hints.v1",

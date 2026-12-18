@@ -7,6 +7,9 @@
 //! placeholders, `plural`/`select` category keys and `number` patterns are
 //! never transformed, while the literal text inside `plural`/`select` choice
 //! bodies is pseudo-localized recursively so every branch stays eligible.
+//! Recognised UI rich-text colour tags (`<color=...>` / `</color>`, see
+//! `game.ui-rich-text.v1`) are preserved verbatim for the same reason, so the
+//! rich-text parser can strip them after localization.
 //! Substituted argument values are supplied by the formatter after the template
 //! transform and therefore stay exact.
 //!
@@ -186,10 +189,32 @@ fn push_fragment(text: &str, out: &mut String, budget: usize, depth: usize) -> b
                     index += 1;
                 }
             }
+            b'<' => {
+                // Recognised rich-text colour tags are structural like format
+                // directives: keep the tag verbatim and only map the text
+                // between tags. Malformed or non-tag `<` still maps literally.
+                if let Some(length) = super::super::ui_scene::rich_text_tag_len(text, index) {
+                    if out.len().saturating_add(length) > budget {
+                        return false;
+                    }
+                    out.push_str(&text[index..index + length]);
+                    index += length;
+                } else {
+                    if out.len().saturating_add(1) > budget {
+                        return false;
+                    }
+                    out.push('<');
+                    index += 1;
+                }
+            }
             _ => {
                 let start = index;
                 index += 1;
-                while index < bytes.len() && bytes[index] != b'{' && bytes[index] != b'}' {
+                while index < bytes.len()
+                    && bytes[index] != b'{'
+                    && bytes[index] != b'}'
+                    && bytes[index] != b'<'
+                {
                     index += 1;
                 }
                 if !push_mapped(&text[start..index], out, budget) {
@@ -266,6 +291,23 @@ mod tests {
             "[42, Привет! — 中文 😀]"
         );
         assert_eq!(pseudo_localize_text(""), "[]");
+    }
+
+    #[test]
+    fn recognised_color_tags_stay_verbatim_while_their_text_is_pseudo_localized() {
+        assert_eq!(
+            pseudo_localize_text("Hi <color=#FF0000>Red</color> {name}"),
+            "[Ĥí <color=#FF0000>Ŕéď</color> {name}]"
+        );
+        assert_eq!(
+            pseudo_localize_text("<COLOR = red>Play</Color > and </color>"),
+            "[<COLOR = red>Ƥļáý</Color > áñď </color>]"
+        );
+        // Malformed/non-rich angle text keeps the legacy mapping behaviour.
+        assert_eq!(
+            pseudo_localize_text("<color=nope>Ab</color>"),
+            "[<çöļöŕ=ñöƥé>Áƀ</color>]"
+        );
     }
 
     #[test]

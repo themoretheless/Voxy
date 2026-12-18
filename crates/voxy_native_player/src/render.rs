@@ -119,6 +119,7 @@ pub fn overlay_line(
         text_input_placeholder_active: false,
         text_shadow: None,
         text_outline: None,
+        rich_text: None,
         text_align,
         text_valign: voxy_gameplay::UiTextVAlign::Center,
         rect,
@@ -777,6 +778,32 @@ fn ui_text_pass_layouts(
         .collect()
 }
 
+/// Renderer glyphs for one `text_effect_passes()` pass. Only the final main
+/// pass reads per-glyph colours from rich-text spans, keyed by the shaped
+/// `PlacedGlyph.cluster` (a UTF-8 byte offset into the stripped source text).
+/// Shadow/outline passes keep the uniform pass colour and legacy labels carry
+/// `None`, so the shared upload path stays bit-identical.
+fn ui_text_pass_glyphs<'a>(
+    label: &'a voxy_gameplay::PreparedUiText,
+    element: &'a voxy_gameplay::UiElementSnapshot,
+    pass_index: usize,
+    pass_count: usize,
+) -> impl Iterator<Item = voxy_render::LabelGlyph> + 'a {
+    let main = pass_index + 1 == pass_count;
+    label
+        .run
+        .glyphs()
+        .iter()
+        .map(move |glyph| voxy_render::LabelGlyph {
+            origin: glyph.origin,
+            offset: glyph.region.origin,
+            size: glyph.region.size,
+            color: main
+                .then(|| element.main_text_glyph_color(glyph.cluster as usize))
+                .flatten(),
+        })
+}
+
 fn build_ui_text_draws(
     renderer: &SceneRenderer,
     device: &wgpu::Device,
@@ -793,16 +820,10 @@ fn build_ui_text_draws(
     }
     let atlas = label.run.atlas();
     let mut draws = Vec::new();
-    for (origin, color) in ui_text_pass_layouts(label, element) {
-        let glyphs = label
-            .run
-            .glyphs()
-            .iter()
-            .map(|glyph| voxy_render::LabelGlyph {
-                origin: glyph.origin,
-                offset: glyph.region.origin,
-                size: glyph.region.size,
-            });
+    let layouts = ui_text_pass_layouts(label, element);
+    let pass_count = layouts.len();
+    for (pass_index, (origin, color)) in layouts.into_iter().enumerate() {
+        let glyphs = ui_text_pass_glyphs(label, element, pass_index, pass_count);
         if let Some(draw) = voxy_render::upload_ui_label(
             renderer,
             device,
@@ -2910,7 +2931,9 @@ mod control_tests {
 #[cfg(test)]
 mod text_effect_tests {
     use super::*;
-    use voxy_gameplay::{UiCanvasGroup, UiElement, UiText, UiTextOutline, UiTextShadow};
+    use voxy_gameplay::{
+        UiCanvasGroup, UiElement, UiRichText, UiText, UiTextOutline, UiTextShadow,
+    };
 
     fn effect_scene(with_outline: bool) -> voxy_scene::SceneGraph {
         let mut scene = voxy_scene::SceneGraph::new(1);
@@ -3017,6 +3040,126 @@ mod text_effect_tests {
         assert_eq!(
             layouts[0].1,
             element.descriptor.text.as_ref().unwrap().color
+        );
+    }
+
+    fn unicode_test_font() -> Option<voxy_text::TextFont> {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())?;
+        voxy_text::TextFont::parse(
+            &bytes,
+            voxy_text::FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .ok()
+    }
+
+    fn rich_effect_scene() -> (voxy_scene::SceneGraph, voxy_scene::NodeId) {
+        let mut scene = voxy_scene::SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: "A <color=#ff0000>B</color>".into(),
+                        size: 20.0,
+                        color: [1.0, 0.9, 0.8, 0.6],
+                    }),
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, UiRichText {}).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextShadow {
+                    offset: [2.0, 3.0],
+                    color: [0.25, 0.5, 0.75, 0.8],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextOutline {
+                    color: [0.1, 0.2, 0.3, 1.0],
+                    distance: 1.5,
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    #[test]
+    fn native_rich_text_tints_only_main_glyphs_by_source_cluster_byte_offset() {
+        let Some(font) = unicode_test_font() else {
+            eprintln!("skipping native rich text test: no Unicode system font");
+            return;
+        };
+        let (mut scene, owner) = rich_effect_scene();
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "A B");
+        assert_eq!(element.rich_text.as_deref().unwrap().len(), 1);
+        // `cluster` is a source byte offset, not a glyph index: the space at
+        // byte 1 is omitted and "B" carries cluster byte 2.
+        let clusters = label
+            .run
+            .glyphs()
+            .iter()
+            .map(|glyph| glyph.cluster as usize)
+            .collect::<Vec<_>>();
+        assert_eq!(clusters, [0, 2]);
+        let layouts = ui_text_pass_layouts(label, element);
+        assert_eq!(layouts.len(), 6);
+        // Shadow and four outline passes keep their uniform pass colours.
+        for pass_index in 0..5 {
+            let glyphs = ui_text_pass_glyphs(label, element, pass_index, 6).collect::<Vec<_>>();
+            assert_eq!(glyphs.len(), label.run.glyphs().len());
+            assert!(glyphs.iter().all(|glyph| glyph.color.is_none()));
+        }
+        assert_eq!(layouts[0].1, [0.25, 0.5, 0.75, 0.8]);
+        for layout in &layouts[1..5] {
+            assert_eq!(layout.1, [0.1, 0.2, 0.3, 1.0]);
+        }
+        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
+        for (glyph, shaped) in main.iter().zip(label.run.glyphs()) {
+            if shaped.cluster == 2 {
+                let color = glyph.color.expect("rich span glyph colour");
+                assert_eq!([color[0], color[1], color[2]], [1.0, 0.0, 0.0]);
+                assert!((color[3] - 0.6).abs() < f32::EPSILON);
+            } else {
+                assert!(glyph.color.is_none());
+            }
+        }
+        // A legacy label leaves every glyph uncoloured so the main pass keeps
+        // `UiText.color` exactly as before.
+        scene.remove_component::<UiRichText>(owner).unwrap();
+        let legacy = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let legacy_labels = prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
+        let legacy_element = &legacy.elements[0];
+        assert!(legacy_element.rich_text.is_none());
+        assert!(
+            ui_text_pass_glyphs(&legacy_labels[0], legacy_element, 5, 6)
+                .all(|glyph| glyph.color.is_none())
         );
     }
 }

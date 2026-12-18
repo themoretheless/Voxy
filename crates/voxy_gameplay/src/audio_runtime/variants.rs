@@ -334,6 +334,23 @@ impl SceneAudioRuntime {
     /// residual far-ear head-shadow/pinna IIR state is truncated. The first
     /// output frame applies the first step of each active gain ramp.
     ///
+    /// Listener pause freezes the mixer exactly as before unless at least one
+    /// unpaused live voice belongs to a source with
+    /// `AudioSource::ignore_listener_pause`: those voices keep rendering while
+    /// every other unpaused live voice is temporarily paused for this render
+    /// and restored afterwards (voice ids, ramp state and persisted paused
+    /// flags are untouched). The shared mixer bus gain ramps and post-mix
+    /// reverb still advance whenever an ignoring voice renders during listener
+    /// pause; per-voice cursor, gain, filter and spatial history do not.
+    ///
+    /// Listener volume scales the final stereo output exactly as before while
+    /// no unpaused live source sets `AudioSource::ignore_listener_volume`. If
+    /// one does, the mixer scales every other rendered voice's dry and
+    /// reverb-send contribution by `volume` before the shared post-mix reverb
+    /// and clamp instead; voices whose source ignores listener volume stay at
+    /// unit scale. The shared reverb wet tail is therefore not rescaled
+    /// retroactively when the volume changes mid-tail.
+    ///
     /// A scene with a live AudioRandomContainer voice is mixed one frame at a
     /// time so loop wraps select and install the next variant clip at the
     /// exact boundary; legacy-only scenes keep the single mixer call.
@@ -343,20 +360,133 @@ impl SceneAudioRuntime {
             self.refresh_completed_sources();
             return;
         };
-        if listener.pause {
+        if listener.pause && !self.has_advancing_ignore_listener_pause() {
             // Pausing does not consume mixer state: cursors, gain ramps,
             // filters, ITD history and reverb tails all resume unchanged.
             output.fill([0.0; 2]);
             return;
         }
-        self.render_audio(output);
-        if listener.volume != 1.0 {
-            for frame in output {
-                frame[0] *= listener.volume;
-                frame[1] *= listener.volume;
-            }
+        if listener.pause {
+            self.render_while_listener_paused(output, listener.volume);
+        } else {
+            self.render_audio_for_listener_volume(output, listener.volume);
         }
         self.refresh_completed_sources();
+    }
+
+    /// Whether any voice that listener pause would otherwise freeze must keep
+    /// advancing: its source sets `ignore_listener_pause`, the voice is live
+    /// and not already paused by an explicit override, scene inactivity or the
+    /// spatial-without-listener gate. Without such a voice the legacy pause
+    /// path (silence and no mixer call) is kept exactly.
+    fn has_advancing_ignore_listener_pause(&self) -> bool {
+        self.sources.values().any(|entry| {
+            entry.descriptor.ignore_listener_pause
+                && entry.voice.is_some_and(|voice| {
+                    self.mixer.paused(voice) == Some(false)
+                        && self.mixer.voice_time(voice).is_some()
+                })
+        })
+    }
+
+    /// Renders while the active listener is paused and at least one ignoring
+    /// voice must advance. Every other unpaused live voice is paused in the
+    /// mixer only for the duration of the render, so its cursor, ramps,
+    /// filters and spatial history freeze exactly like the legacy paused path;
+    /// its previous paused flag is restored immediately afterwards. The
+    /// shared bus gain ramps and post-mix reverb still advance (mixer-global
+    /// state), and the next unpaused render resumes into that shared state.
+    fn render_while_listener_paused(&mut self, output: &mut [[f32; 2]], volume: f32) {
+        let mut temporarily_paused = Vec::new();
+        for entry in self.sources.values() {
+            let Some(voice) = entry.voice else { continue };
+            if entry.descriptor.ignore_listener_pause
+                || self.mixer.paused(voice) != Some(false)
+                || self.mixer.voice_time(voice).is_none()
+            {
+                continue;
+            }
+            if self.mixer.pause(voice, true).is_ok() {
+                temporarily_paused.push(voice);
+            }
+        }
+        self.render_audio_for_listener_volume(output, volume);
+        for voice in temporarily_paused {
+            // Paused voices are skipped by the mixer, so they cannot finish
+            // during this render; a stale handle is ignored defensively.
+            let _ = self.mixer.pause(voice, false);
+        }
+    }
+
+    /// Applies listener volume to the current block with the legacy path when
+    /// possible: `volume == 1.0` or no unpaused live source sets
+    /// `ignore_listener_volume` keeps the historical render + final
+    /// post-multiply exactly. Otherwise the per-voice scaled mixer path is
+    /// used (see [`Mixer::render_scaled`]).
+    fn render_audio_for_listener_volume(&mut self, output: &mut [[f32; 2]], volume: f32) {
+        if volume == 1.0 {
+            self.render_audio(output);
+            return;
+        }
+        let ignored = self.ignoring_listener_volume_voice_ids();
+        if ignored.is_empty() {
+            self.render_audio(output);
+            for frame in output {
+                frame[0] *= volume;
+                frame[1] *= volume;
+            }
+            return;
+        }
+        self.render_audio_scaled(output, volume, &ignored);
+    }
+
+    /// Unpaused live voices of sources that set `ignore_listener_volume`.
+    /// Called after any temporary listener-pause pausing, so only voices that
+    /// actually render are listed; a paused ignoring voice must not switch the
+    /// whole block to the scaled path.
+    fn ignoring_listener_volume_voice_ids(&self) -> Vec<VoiceId> {
+        self.sources
+            .values()
+            .filter(|entry| entry.descriptor.ignore_listener_volume)
+            .filter_map(|entry| entry.voice)
+            .filter(|voice| {
+                self.mixer.voice_time(*voice).is_some() && self.mixer.paused(*voice) == Some(false)
+            })
+            .collect()
+    }
+
+    /// Per-voice listener-volume render: ignoring voices keep unit scale,
+    /// every other rendered voice is scaled by `volume` before the shared sum
+    /// and post-mix reverb. See [`Self::render`] for the listener-volume rules
+    /// and the shared-reverb caveat.
+    fn render_audio_scaled(&mut self, output: &mut [[f32; 2]], volume: f32, ignored: &[VoiceId]) {
+        let variant_aware = self.sources.values().any(|entry| {
+            entry.variants.is_some()
+                && entry
+                    .voice
+                    .is_some_and(|voice| self.mixer.voice_time(voice).is_some())
+        });
+        if !variant_aware {
+            self.mixer.render_scaled(output, |voice| {
+                if ignored.contains(&voice) {
+                    1.0
+                } else {
+                    volume
+                }
+            });
+            return;
+        }
+        for frame in output {
+            self.mixer
+                .render_scaled(std::slice::from_mut(frame), |voice| {
+                    if ignored.contains(&voice) {
+                        1.0
+                    } else {
+                        volume
+                    }
+                });
+            self.advance_variant_wraps();
+        }
     }
 
     /// Renders one block. Legacy-only scenes (no container source with a live

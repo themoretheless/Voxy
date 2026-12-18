@@ -286,6 +286,34 @@ pub struct AudioSource {
     /// is omitted from JSON, so legacy descriptors stay byte-identical.
     #[serde(default = "default_play_on_awake", skip_serializing_if = "is_true")]
     pub play_on_awake: bool,
+    /// Unity-style `ignoreListenerPause` (legacy/default `false`).
+    ///
+    /// When an active listener is paused, a live voice of this source keeps
+    /// advancing and rendering normally while every other source keeps the
+    /// legacy pause behaviour: its cursor, gain ramps, filters and spatial
+    /// history freeze and it contributes silence. The mixer pauses the other
+    /// voices only for the duration of a paused render and restores their
+    /// previous paused flags afterwards, so voice ids, `is_source_playing`,
+    /// `source_paused` and checkpoints stay on the legacy pause state. An
+    /// explicit `set_source_paused(true)`, scene inactivity and the
+    /// spatial-without-listener gate still pause this source. The shared
+    /// post-mix reverb and mixer bus gain ramps continue to advance while any
+    /// ignoring voice renders during listener pause. `false` is omitted from
+    /// JSON; legacy descriptors deserialize `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ignore_listener_pause: bool,
+    /// Unity-style `ignoreListenerVolume` (legacy/default `false`).
+    ///
+    /// While an active listener sets `volume != 1.0`, a live voice of this
+    /// source is exempt from the master attenuation. Scenes without any
+    /// unpaused live source setting this flag keep the exact legacy
+    /// final-output multiply. With one present, the mixer scales each other
+    /// rendered voice's dry and reverb-send contribution by `volume` before the
+    /// shared post-mix reverb/sum/clamp (the shared wet tail is therefore not
+    /// rescaled retroactively). `false` is omitted from JSON; legacy
+    /// descriptors deserialize `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ignore_listener_volume: bool,
 }
 fn default_reverb_send() -> f32 {
     1.0
@@ -302,6 +330,10 @@ fn default_doppler_level() -> f32 {
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_true(value: &bool) -> bool {
     *value
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 fn default_play_on_awake() -> bool {
     true
@@ -332,6 +364,8 @@ impl Default for AudioSource {
             spread: 0.0,
             doppler_level: 1.0,
             play_on_awake: true,
+            ignore_listener_pause: false,
+            ignore_listener_volume: false,
         }
     }
 }

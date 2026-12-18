@@ -103,6 +103,29 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.play_on_awake)
     }
 
+    /// Whether one active source ignores the active listener pause
+    /// (`AudioSource::ignore_listener_pause`), or `None` when the owner is
+    /// absent. The default `false` keeps the legacy pause behaviour; `true`
+    /// keeps the source's live voice advancing and rendering while
+    /// `listener.pause` is set.
+    #[must_use]
+    pub fn source_ignore_listener_pause(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.ignore_listener_pause)
+    }
+
+    /// Whether one active source ignores the active listener master volume
+    /// (`AudioSource::ignore_listener_volume`), or `None` when the owner is
+    /// absent. The default `false` applies `listener.volume`; `true` exempts
+    /// the source's rendered contribution from that attenuation.
+    #[must_use]
+    pub fn source_ignore_listener_volume(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.ignore_listener_volume)
+    }
+
     /// Whether one active source currently wants to play: `Some(true)` for a
     /// live (playing or paused) voice and for a capacity-deferred source,
     /// `Some(false)` for an explicitly stopped, consumed one-shot or

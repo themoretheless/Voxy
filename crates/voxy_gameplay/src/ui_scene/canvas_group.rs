@@ -546,6 +546,7 @@ mod tests {
                 text_input_placeholder_active: false,
                 text_shadow: None,
                 text_outline: None,
+                rich_text: None,
                 text_align: UiTextAlign::Start,
                 text_valign: UiTextVAlign::Top,
                 rect: [100.0, 100.0, 200.0, 50.0],

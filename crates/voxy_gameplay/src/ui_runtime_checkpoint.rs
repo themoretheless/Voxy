@@ -43,6 +43,8 @@ struct Element {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_outline: Option<crate::UiTextOutline>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    rich_text: Option<Box<[crate::UiRichTextSpan]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Layout>,
@@ -161,6 +163,7 @@ impl SceneUiRuntime {
                 text_input: element.text_input.clone(),
                 text_shadow: element.text_shadow,
                 text_outline: element.text_outline,
+                rich_text: element.rich_text.clone(),
                 layout: Layout::capture(element),
                 text: self
                     .text_inputs
@@ -434,6 +437,18 @@ impl SceneUiCheckpoint {
             {
                 return Err("invalid UI checkpoint text effect".into());
             }
+            if saved.text_input.is_some() && saved.rich_text.is_some() {
+                return Err("invalid UI checkpoint rich text".into());
+            }
+            if let Some(spans) = &saved.rich_text
+                && !saved
+                    .descriptor
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| crate::rich_text_spans_valid(spans, &text.content))
+            {
+                return Err("invalid UI checkpoint rich text".into());
+            }
             if let Some(state) = button_state_from_checkpoint(scene, owner, saved.button)? {
                 runtime.button_transitions.insert(owner, state);
             }
@@ -450,6 +465,7 @@ impl SceneUiCheckpoint {
                 text_input_placeholder_active: false,
                 text_shadow: saved.text_shadow,
                 text_outline: saved.text_outline,
+                rich_text: saved.rich_text.clone(),
                 text_align: layout.alignment.align,
                 text_valign: layout.alignment.vertical,
                 rect,
@@ -573,6 +589,7 @@ impl SceneUiSnapshot {
                     text_input: element.text_input.clone(),
                     text_shadow: element.text_shadow,
                     text_outline: element.text_outline,
+                    rich_text: element.rich_text.clone(),
                     layout: Layout::capture(element),
                     text: None,
                     rect: element.rect.map(f32::to_bits),

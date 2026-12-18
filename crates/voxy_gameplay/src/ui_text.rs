@@ -117,6 +117,7 @@ fn validate_text_source(snapshot: &SceneUiSnapshot) -> Result<(), GameplayError>
     let mut text_bytes = 0_usize;
     for element in &snapshot.elements {
         if !element.descriptor.valid()
+            || !crate::rich_text_valid(element)
             || element.rect.iter().any(|value| !value.is_finite())
             || element.clip.is_some_and(|clip| {
                 clip.iter().any(|value| !value.is_finite()) || clip[2] <= 0.0 || clip[3] <= 0.0

@@ -1208,6 +1208,22 @@ impl Mixer {
     /// head-shadow/pinna IIR state is truncated. The first output frame applies
     /// the first step of each active gain ramp.
     pub fn render(&mut self, output: &mut [[f32; 2]]) {
+        self.render_scaled(output, |_| 1.0);
+    }
+
+    /// Overwrites caller-owned stereo output with a per-voice output scale.
+    ///
+    /// State advancement is identical to [`Self::render`] in every respect
+    /// (gain/bus/ramps, filters and ITD, reverb, drains, voice release and
+    /// block-partition independence), except that each rendered voice's dry and
+    /// post-mix reverb-send contribution is multiplied by `voice_scale(voice)`
+    /// before the shared sum. `voice_scale` is read once per rendered frame per
+    /// unpaused voice. Returning `1.0` for every voice is bit-identical to
+    /// [`Self::render`]; the scale never changes voice gains, ramp state or
+    /// checkpoints and paused voices are skipped before it is read. Out-of-range
+    /// or non-finite scales are the caller's responsibility (the scene runtime
+    /// only passes a validated listener volume in `[0, 1]`).
+    pub fn render_scaled(&mut self, output: &mut [[f32; 2]], voice_scale: impl Fn(VoiceId) -> f32) {
         for frame in output {
             for bus in &mut self.buses {
                 bus.advance();
@@ -1221,13 +1237,16 @@ impl Mixer {
                 }
                 voice.gain.advance();
                 let gain = voice.gain.current * self.buses[voice.bus].current;
+                let scale = f64::from(voice_scale(voice.id));
                 // ITD is applied per ear before gain/bus/channel and dry/wet
                 // routing; `itd_delay == None` (itd == 0) keeps the legacy bits.
                 let (spatialized, release) = next_voice_sample(voice, self.rate);
                 for channel in 0..2 {
                     voice.channels[channel].advance();
-                    let contribution =
-                        f64::from(spatialized[channel]) * gain * voice.channels[channel].current;
+                    let contribution = f64::from(spatialized[channel])
+                        * gain
+                        * voice.channels[channel].current
+                        * scale;
                     sum[channel] += contribution;
                     // send == 1.0 multiplies by exactly one, so an all-full-send
                     // mix keeps the legacy reverb input bit-identical.
@@ -1343,6 +1362,98 @@ mod tests {
         mixer.ramp_voice_gain(id, 1.0, 0).unwrap();
         mixer.render(&mut first);
         assert_eq!(first, [[1.0; 2]; 2]);
+    }
+    #[test]
+    fn render_scaled_scales_selected_voices_and_unit_scale_is_bit_identical() {
+        let left = clip(vec![[0.5, 0.0]; 4]);
+        let right = clip(vec![[0.0, 0.5]; 4]);
+        let build = || {
+            let mut mixer = Mixer::new(48_000, 2, 1).unwrap();
+            mixer.play(left.clone(), 0, 1.0, true).unwrap();
+            let right_voice = mixer.play(right.clone(), 0, 1.0, true).unwrap();
+            (mixer, right_voice)
+        };
+        let (mut plain, _) = build();
+        let (mut unit, _) = build();
+        let (mut scaled, right_voice) = build();
+        let mut plain_out = [[0.0; 2]; 5];
+        let mut unit_out = [[0.0; 2]; 5];
+        let mut scaled_out = [[0.0; 2]; 5];
+        plain.render(&mut plain_out);
+        unit.render_scaled(&mut unit_out, |_| 1.0);
+        scaled.render_scaled(&mut scaled_out, |voice| {
+            if voice == right_voice { 0.5 } else { 1.0 }
+        });
+        assert_eq!(bits(&plain_out), bits(&unit_out));
+        assert_eq!(plain_out, [[0.5, 0.5]; 5]);
+        assert_eq!(scaled_out, [[0.5, 0.25]; 5]);
+
+        // Scaled rendering stays block-partition independent.
+        let (mut whole, whole_right) = build();
+        let (mut split, split_right) = build();
+        let mut whole_out = [[0.0; 2]; 5];
+        let mut split_out = [[0.0; 2]; 5];
+        whole.render_scaled(
+            &mut whole_out,
+            |voice| {
+                if voice == whole_right { 0.5 } else { 1.0 }
+            },
+        );
+        split.render_scaled(&mut split_out[..2], |voice| {
+            if voice == split_right { 0.5 } else { 1.0 }
+        });
+        split.render_scaled(&mut [], |_| 1.0);
+        split.render_scaled(&mut split_out[2..], |voice| {
+            if voice == split_right { 0.5 } else { 1.0 }
+        });
+        assert_eq!(bits(&whole_out), bits(&split_out));
+    }
+    #[test]
+    fn render_scaled_reverb_and_ramp_state_follow_the_legacy_render_path() {
+        let pcm = clip(vec![
+            [0.25, -0.5],
+            [0.5, 0.125],
+            [0.75, 0.25],
+            [0.125, -0.25],
+        ]);
+        let reverb = ReverbSettings {
+            rt60_seconds: 0.6,
+            wet: 0.4,
+            damping: 0.2,
+            pre_delay: 0.01,
+        };
+        let build = || {
+            let mut mixer = Mixer::new(48_000, 2, 1).unwrap();
+            mixer.set_reverb(Some(reverb)).unwrap();
+            let a = mixer.play(pcm.clone(), 0, 0.9, true).unwrap();
+            let b = mixer.play(pcm.clone(), 0, 0.4, true).unwrap();
+            mixer.ramp_voice_gain(a, 0.2, 17).unwrap();
+            mixer.ramp_voice_gain(b, 0.7, 5).unwrap();
+            mixer.ramp_bus_gain(0, 0.3, 11).unwrap();
+            (mixer, a, b)
+        };
+        let (mut plain, _, _) = build();
+        let (mut unit, _, _) = build();
+        let mut plain_out = vec![[0.0; 2]; 23];
+        let mut unit_out = vec![[0.0; 2]; 23];
+        plain.render(&mut plain_out);
+        unit.render_scaled(&mut unit_out, |_| 1.0);
+        assert_eq!(bits(&plain_out), bits(&unit_out));
+
+        // Scaling a voice before the shared reverb send is equivalent to
+        // lowering that voice's gain for both dry and wet paths.
+        let build_one = |gain: f32| {
+            let mut mixer = Mixer::new(48_000, 1, 1).unwrap();
+            mixer.set_reverb(Some(reverb)).unwrap();
+            mixer.play(pcm.clone(), 0, gain, true).unwrap();
+            mixer
+        };
+        let (mut half_gain, mut scaled) = (build_one(0.5), build_one(1.0));
+        let mut half_gain_out = vec![[0.0; 2]; 16];
+        let mut scaled_out = vec![[0.0; 2]; 16];
+        half_gain.render(&mut half_gain_out);
+        scaled.render_scaled(&mut scaled_out, |_| 0.5);
+        assert_eq!(bits(&half_gain_out), bits(&scaled_out));
     }
     #[test]
     fn ramp_results_are_block_partition_independent() {

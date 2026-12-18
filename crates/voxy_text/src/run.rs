@@ -19,6 +19,10 @@ pub struct RunOptions {
 pub struct PlacedGlyph {
     pub region: GlyphRegion,
     pub origin: [f32; 2],
+    /// UTF-8 byte offset into the source text passed to the layout that shaped
+    /// this glyph. Paragraph layouts map wrapped lines and collapsed
+    /// whitespace back to the full source text, so this is always a source
+    /// byte offset rather than a glyph index or a line-local offset.
     pub cluster: u32,
 }
 /// Visual-order bidi runs for one single-line paragraph: source byte ranges
@@ -76,6 +80,54 @@ fn cluster_trailing_byte(text: &str, byte: usize, limit: usize) -> Option<usize>
         end = end.checked_add(next.len_utf8())?;
     }
     Some(end.min(limit))
+}
+
+/// Map line-local byte offsets back to the full source `text` for the greedy
+/// whitespace-splitting line builder shared by paragraph layouts. That builder
+/// keeps every non-whitespace character in source order and collapses each
+/// separator run to one ASCII space; whitespace maps to the first source byte
+/// of its run so a collapsed space still points at its source separator.
+fn line_source_offsets(text: &str, lines: &[String]) -> Vec<Vec<usize>> {
+    let mut source = text.char_indices().peekable();
+    let mut maps = Vec::with_capacity(lines.len());
+    for line in lines {
+        let mut map = vec![0_usize; line.len()];
+        for (line_byte, character) in line.char_indices() {
+            let source_byte = if character.is_whitespace() {
+                source.peek().map_or(text.len(), |&(byte, _)| byte)
+            } else {
+                loop {
+                    match source.peek().copied() {
+                        Some((_, source_character)) if source_character.is_whitespace() => {
+                            source.next();
+                        }
+                        Some((byte, source_character)) if source_character == character => {
+                            source.next();
+                            break byte;
+                        }
+                        Some((byte, _)) => break byte,
+                        None => break text.len(),
+                    }
+                }
+            };
+            map[line_byte..line_byte + character.len_utf8()].fill(source_byte);
+        }
+        maps.push(map);
+    }
+    maps
+}
+
+/// Replaces line-local cluster offsets with full-source byte offsets before
+/// the glyphs enter the shared font-run/atlas builder.
+fn remap_line_clusters(shaped: &mut [ShapedGlyph], map: &[usize]) -> Result<(), TextError> {
+    for glyph in shaped {
+        let source = map
+            .get(glyph.cluster as usize)
+            .copied()
+            .unwrap_or(glyph.cluster as usize);
+        glyph.cluster = u32::try_from(source).map_err(|_| TextError::Capacity)?;
+    }
+    Ok(())
 }
 /// Choose canonical visual x per UTF-8 boundary and interpolate any boundary
 /// that has no direct glyph/run edge (for example inside multiple spaces).
@@ -673,9 +725,12 @@ impl TextFont {
     }
 
     /// Lays out explicit paragraphs and greedy word wrapping into one atlas.
-    /// Clusters are local to each visual line; this type is a drawable layout,
-    /// not an editable caret model. A single word wider than `max_width` is
-    /// allowed to overflow rather than being split mid-word.
+    /// Every placed glyph's `cluster` is a UTF-8 byte offset into the full
+    /// source `text`; wrapped lines are mapped back to their source positions
+    /// and whitespace collapsed by word splitting maps to its source run start.
+    /// This is a drawable layout, not an editable caret model. A single word
+    /// wider than `max_width` is allowed to overflow rather than being split
+    /// mid-word.
     /// # Errors
     /// Rejects invalid width/line budgets, carriage returns, oversized text and
     /// all shaping/raster/atlas errors.
@@ -721,9 +776,11 @@ impl TextFont {
                 return Err(TextError::Capacity);
             }
         }
+        let source_maps = line_source_offsets(text, &lines);
         let mut runs = Vec::with_capacity(lines.len());
         for (index, line) in lines.into_iter().enumerate() {
-            let shaped = self.shape_bidi(&line, options, 16)?;
+            let mut shaped = self.shape_bidi(&line, options, 16)?;
+            remap_line_clusters(&mut shaped, &source_maps[index])?;
             let y = baseline[1] + index as f32 * line_height;
             runs.push((0, shaped, [baseline[0], y]));
         }
@@ -848,6 +905,8 @@ impl TextFont {
 
     /// Lays out LTR paragraphs while choosing a fallback face per character.
     /// RTL text must use [`Self::prepare_paragraph`] on a single covering face.
+    /// Like [`Self::prepare_paragraph`], every placed glyph's `cluster` is a
+    /// UTF-8 byte offset into the full source `text`.
     /// # Errors
     /// Rejects invalid width/line budgets, RTL input, carriage returns, oversized
     /// text and shaping/raster/atlas failures.
@@ -900,10 +959,12 @@ impl TextFont {
                 return Err(TextError::Capacity);
             }
         }
+        let source_maps = line_source_offsets(text, &lines);
         let mut runs = Vec::new();
         for (index, line) in lines.into_iter().enumerate() {
             let y = baseline[1] + index as f32 * line_height;
-            for (font_index, shaped) in shape_fallback_groups(&line, &fonts, options, 64)? {
+            for (font_index, mut shaped) in shape_fallback_groups(&line, &fonts, options, 64)? {
+                remap_line_clusters(&mut shaped, &source_maps[index])?;
                 runs.push((font_index, shaped, [baseline[0], y]));
             }
         }
@@ -1251,6 +1312,82 @@ mod tests {
         assert!(
             font.prepare_paragraph("a\rb", [0.0, 20.0], options, 55.0, 4)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn paragraph_clusters_are_global_source_byte_offsets_across_lines_and_collapsed_whitespace() {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .expect("Unicode font fixture");
+        let font = TextFont::parse(
+            &bytes,
+            FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .unwrap();
+        let options = RunOptions {
+            size: 20.0,
+            direction: RunDirection::Guess,
+            max_text_bytes: 256,
+            max_glyphs: 128,
+            atlas_size: [256, 256],
+            max_atlas_pixels: 65536,
+        };
+        let text = "one two three four";
+        let paragraph = font
+            .prepare_paragraph(text, [0.0, 20.0], options, 55.0, 8)
+            .unwrap();
+        let clusters = paragraph
+            .glyphs()
+            .iter()
+            .map(|glyph| glyph.cluster as usize)
+            .collect::<Vec<_>>();
+        let first_y = paragraph.glyphs()[0].origin[1];
+        assert!(
+            paragraph
+                .glyphs()
+                .iter()
+                .any(|glyph| (glyph.origin[1] - first_y).abs() > 1.0)
+        );
+        // A wrapped line keeps its source offset: clusters strictly increase
+        // instead of restarting at zero for each visual line.
+        assert!(
+            clusters.windows(2).all(|pair| pair[0] < pair[1]),
+            "{clusters:?}"
+        );
+        assert!(clusters.iter().all(|byte| text.is_char_boundary(*byte)));
+
+        let spaced = "a   b";
+        let collapsed = font
+            .prepare_paragraph(spaced, [0.0, 20.0], options, 500.0, 4)
+            .unwrap();
+        assert_eq!(
+            collapsed
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster as usize)
+                .collect::<Vec<_>>(),
+            [0, 4]
+        );
+        let newline = font
+            .prepare_paragraph("a\nb", [0.0, 20.0], options, 500.0, 4)
+            .unwrap();
+        assert_eq!(
+            newline
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster as usize)
+                .collect::<Vec<_>>(),
+            [0, 2]
         );
     }
 

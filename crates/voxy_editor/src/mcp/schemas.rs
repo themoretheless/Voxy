@@ -394,7 +394,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass-filters, optional mixer_group routing, per-source reverb send (0..1, default 1 = full legacy send), and play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass-filters, optional mixer_group routing, per-source reverb send (0..1, default 1 = full legacy send), play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play), and ignore_listener_pause / ignore_listener_volume (both default false, omitted from JSON; true keeps the source advancing while AudioListener.pause is set / exempts its contribution from AudioListener.volume attenuation).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -551,7 +551,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 112);
+        assert_eq!(schemas.len(), 113);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -1052,6 +1052,25 @@ mod tests {
         let loaded = doc.load(&registry, 8).unwrap();
         let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
         assert!(!snapshot.sources[0].descriptor.play_on_awake);
+        // ignore_listener_pause / ignore_listener_volume default to false and
+        // are omitted from legacy JSON; true is extracted into the descriptor.
+        assert!(schema.summary.contains("ignore_listener_pause"));
+        assert!(schema.summary.contains("ignore_listener_volume"));
+        assert!(schema.sample.get("ignore_listener_pause").is_none());
+        assert!(schema.sample.get("ignore_listener_volume").is_none());
+        let mut ignoring_sample = schema.sample.clone();
+        ignoring_sample["ignore_listener_pause"] = json!(true);
+        ignoring_sample["ignore_listener_volume"] = json!(true);
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), ignoring_sample);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert!(snapshot.sources[0].descriptor.ignore_listener_pause);
+        assert!(snapshot.sources[0].descriptor.ignore_listener_volume);
         for invalid in [json!(-0.1), json!(1.1)] {
             let mut bad = schema.sample.clone();
             bad["reverb_send"] = invalid;

@@ -14,6 +14,9 @@ pub struct LabelGlyph {
     pub origin: [f32; 2],
     pub offset: [usize; 2],
     pub size: [usize; 2],
+    /// Optional per-glyph colour replacing the label's `LabelAtlas::color`.
+    /// `None` keeps the legacy single-colour pass bit-for-bit.
+    pub color: Option<[f32; 4]>,
 }
 
 /// Single-channel glyph coverage with a layout and a clip rectangle.
@@ -69,8 +72,9 @@ pub fn upload_ui_label(
         if (crop_max - crop_min).min_element() <= 0.0 {
             continue;
         }
-        let mut sprite = Sprite::from_logical_rect(origin, size, viewport, color)
-            .map_err(|error| error.to_string())?;
+        let mut sprite =
+            Sprite::from_logical_rect(origin, size, viewport, glyph.color.unwrap_or(color))
+                .map_err(|error| error.to_string())?;
         let atlas_size = Vec2::new(dimensions[0] as f32, dimensions[1] as f32);
         sprite.uv_min = Vec2::new(glyph.offset[0] as f32, glyph.offset[1] as f32) / atlas_size;
         sprite.uv_max = sprite.uv_min + size / atlas_size;
@@ -239,6 +243,54 @@ fn label_draw_key(
             hash ^= value as u64;
             hash = hash.wrapping_mul(FNV_PRIME);
         }
+        if let Some(color) = glyph.color {
+            // Only rich-text glyphs add colour to the key; `None` keeps the
+            // legacy key sequence byte-for-byte.
+            hash ^= u64::from(0x9E37_79B9_u32);
+            hash = hash.wrapping_mul(FNV_PRIME);
+            for value in color {
+                hash ^= u64::from(value.to_bits());
+                hash = hash.wrapping_mul(FNV_PRIME);
+            }
+        }
     }
     hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph(color: Option<[f32; 4]>) -> LabelGlyph {
+        LabelGlyph {
+            origin: [1.0, 2.0],
+            offset: [3, 4],
+            size: [5, 6],
+            color,
+        }
+    }
+
+    #[test]
+    fn label_draw_key_tracks_per_glyph_colors_without_changing_legacy_none() {
+        let key = |glyphs: &[LabelGlyph]| {
+            label_draw_key(
+                [8, 8],
+                &[0; 64],
+                [1.0, 2.0],
+                [0.0, 0.0, 10.0, 10.0],
+                [0.5, 0.5, 0.5, 1.0],
+                Vec2::new(100.0, 100.0),
+                glyphs,
+            )
+        };
+        let legacy = key(&[glyph(None)]);
+        assert_eq!(legacy, key(&[glyph(None)]));
+        let red = key(&[glyph(Some([1.0, 0.0, 0.0, 1.0]))]);
+        let blue = key(&[glyph(Some([0.0, 0.0, 1.0, 1.0]))]);
+        assert_ne!(legacy, red);
+        assert_ne!(red, blue);
+        let mut alpha = [0.0, 0.0, 1.0, 1.0];
+        alpha[3] = 0.5;
+        assert_ne!(blue, key(&[glyph(Some(alpha))]));
+    }
 }

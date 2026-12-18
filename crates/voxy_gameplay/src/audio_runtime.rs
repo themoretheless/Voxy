@@ -157,6 +157,33 @@
 //! volume/pause and chorus `feedback`/`wet_mix_2`/`wet_mix_3` travel as
 //! optional checkpoint fields (legacy wires restore `1.0`/`false` and
 //! zero-valued extension defaults).
+//! `AudioSource::ignore_listener_pause` (default `false`) keeps a live voice
+//! advancing while the listener is paused: on a paused `render` with at least
+//! one unpaused live ignoring voice, every other unpaused live voice is paused
+//! in the mixer for that render only and its previous paused flag is restored
+//! afterwards, so voice ids, `is_source_playing`, `source_paused`, admission
+//! and checkpoints stay on the legacy state. There is no global mixer skip in
+//! that path; ignoring voices render normally and the other voices freeze
+//! exactly like the old pause path (cursor, gain ramps, filters, spatial
+//! history). An explicit [`SceneAudioRuntime::set_source_paused`], scene
+//! inactivity and the spatial-without-listener gate still pause an ignoring
+//! source. Shared mixer bus gain ramps and the shared post-mix reverb advance
+//! whenever an ignoring voice renders during listener pause; the next
+//! unpaused render resumes into that shared state (deterministic caveat).
+//! Scenes without an unpaused live ignoring voice keep the exact old pause
+//! path (silence, no mixer call, no state advance).
+//! `AudioSource::ignore_listener_volume` (default `false`) exempts a live
+//! voice from the listener master volume. While no unpaused live source sets
+//! it, `listener.volume != 1.0` keeps the exact old post-multiply of the final
+//! stereo output. When one does, `Mixer::render_scaled` scales each other
+//! rendered voice's dry and reverb-send contribution by the volume before the
+//! shared post-mix reverb and clamp; ignoring voices keep unit scale. A wet
+//! tail built from non-ignoring sources is therefore not retroactively
+//! rescaled when the volume changes mid-tail; a volume of `0` still leaves
+//! ignoring voices audible and silences non-ignoring dry/send contributions.
+//! Neither field restarts a voice, changes a voice id, or uses RNG; both
+//! travel in the `descriptor` checkpoint JSON via serde defaults and are
+//! omitted when false, so legacy scene/checkpoint JSON stays byte-identical.
 //! Scalar AudioSource parity fields are applied on every sync without
 //! restarting voices: `pan_stereo` (-1..=1, default 0) is a final per-ear
 //! balance applied after spatial routing — positive values attenuate the left
@@ -257,6 +284,8 @@ use mixer_controls::{MixerRuntimeModel, mixer_frames_for_seconds};
 use playback::PlaybackState;
 use variants::VariantState;
 
+#[cfg(test)]
+mod listener_ignore_tests;
 #[cfg(test)]
 mod mixer_group_tests;
 #[cfg(test)]

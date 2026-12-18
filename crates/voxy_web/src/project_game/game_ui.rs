@@ -694,7 +694,9 @@ fn upload_ui_text_labels(
             .ok_or_else(|| error("stale UI text owner"))?;
         let atlas = label.run.atlas();
         // A legacy label has exactly one pass, so its upload is unchanged.
-        for pass in element.text_effect_passes() {
+        let passes = element.text_effect_passes();
+        let pass_count = passes.len();
+        for (pass_index, pass) in passes.into_iter().enumerate() {
             bytes = bytes
                 .checked_sub(atlas.alpha().len() * 4)
                 .ok_or_else(|| error("browser UI texture budget exceeded"))?;
@@ -709,11 +711,7 @@ fn upload_ui_text_labels(
                 clip: label.clip,
                 viewport,
             };
-            let glyphs = label.run.glyphs().iter().map(|glyph| LabelGlyph {
-                origin: glyph.origin,
-                offset: glyph.region.origin,
-                size: glyph.region.size,
-            });
+            let glyphs = ui_text_pass_glyphs(&label, element, pass_index, pass_count);
             if let Some(draw) = upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs)
                 .map_err(error)?
             {
@@ -722,6 +720,27 @@ fn upload_ui_text_labels(
         }
     }
     Ok(labels)
+}
+
+/// Web glyphs for one `text_effect_passes()` pass: the final main pass reads
+/// rich-text per-glyph colours keyed by the shaped `PlacedGlyph.cluster`
+/// (a UTF-8 source byte offset); decoration passes keep their own uniform pass
+/// colour and legacy glyphs carry `None`.
+fn ui_text_pass_glyphs<'a>(
+    label: &'a voxy_gameplay::PreparedUiText,
+    element: &'a voxy_gameplay::UiElementSnapshot,
+    pass_index: usize,
+    pass_count: usize,
+) -> impl Iterator<Item = LabelGlyph> + 'a {
+    let main = pass_index + 1 == pass_count;
+    label.run.glyphs().iter().map(move |glyph| LabelGlyph {
+        origin: glyph.origin,
+        offset: glyph.region.origin,
+        size: glyph.region.size,
+        color: main
+            .then(|| element.main_text_glyph_color(glyph.cluster as usize))
+            .flatten(),
+    })
 }
 
 #[cfg(test)]

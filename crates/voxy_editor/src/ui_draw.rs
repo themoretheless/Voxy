@@ -218,7 +218,10 @@ pub(super) fn build(
             // Shadow, then the four outline copies, then the main text. A
             // legacy element yields exactly the single main pass, preserving
             // its draw output bit-for-bit.
-            for pass in element.text_effect_passes() {
+            let passes = element.text_effect_passes();
+            let pass_count = passes.len();
+            for (pass_index, pass) in passes.into_iter().enumerate() {
+                let main = pass_index + 1 == pass_count;
                 let pass_rect = [
                     element.rect[0] + pass.offset[0],
                     element.rect[1] + pass.offset[1],
@@ -233,7 +236,16 @@ pub(super) fn build(
                     else {
                         continue;
                     };
-                    let mut sprite = Sprite::from_logical_rect(origin, size, viewport, pass.color)?;
+                    // Only the final main pass adopts rich-text span colours;
+                    // shadow/outline passes always keep their own pass colour.
+                    let color = if main {
+                        element
+                            .main_text_glyph_color(glyph.cluster as usize)
+                            .unwrap_or(pass.color)
+                    } else {
+                        pass.color
+                    };
+                    let mut sprite = Sprite::from_logical_rect(origin, size, viewport, color)?;
                     let atlas_size = Vec2::new(dimensions[0] as f32, dimensions[1] as f32);
                     sprite.uv_min =
                         Vec2::new(glyph.region.origin[0] as f32, glyph.region.origin[1] as f32)
@@ -1019,5 +1031,222 @@ mod focus_tests {
                 assert!(y >= clip[1] - 0.001 && y <= clip[1] + clip[3] + 0.001);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod rich_text_tests {
+    use super::*;
+    use voxy_gameplay::{UiElement, UiRichText, UiText, UiTextOutline, UiTextShadow};
+    use voxy_scene::{SceneGraph, Transform};
+
+    fn fixture_font() -> voxy_text::TextFont {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .expect("Unicode font fixture");
+        voxy_text::TextFont::parse(
+            &bytes,
+            voxy_text::FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .unwrap()
+    }
+
+    fn element(content: &str) -> UiElement {
+        UiElement {
+            origin: [0.0; 2],
+            size: [1.0; 2],
+            color: [0.0; 4],
+            layer: 0,
+            enabled: true,
+            action: None,
+            text: Some(UiText {
+                font: "font".into(),
+                content: content.into(),
+                size: 20.0,
+                color: [0.8, 0.7, 0.6, 0.5],
+            }),
+        }
+    }
+
+    fn scene(content: &str, rich: bool) -> SceneGraph {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, element(content)).unwrap();
+        if rich {
+            scene.insert_component(owner, UiRichText {}).unwrap();
+        }
+        scene
+            .insert_component(
+                owner,
+                UiTextShadow {
+                    offset: [2.0, 3.0],
+                    color: [0.1, 0.2, 0.3, 0.4],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextOutline {
+                    color: [0.5, 0.6, 0.7, 0.8],
+                    distance: 1.0,
+                },
+            )
+            .unwrap();
+        scene
+    }
+
+    fn quad_colors(draw: &UiDrawMesh) -> Vec<[f32; 4]> {
+        draw.mesh
+            .vertices()
+            .chunks_exact(4)
+            .map(|quad| quad[0].color)
+            .collect()
+    }
+
+    fn geometry_bits(draw: &UiDrawMesh) -> Vec<u32> {
+        draw.mesh
+            .vertices()
+            .iter()
+            .flat_map(|vertex| {
+                vertex
+                    .position
+                    .into_iter()
+                    .chain(vertex.uv)
+                    .chain(vertex.color)
+                    .map(f32::to_bits)
+            })
+            .chain(draw.mesh.indices().iter().copied())
+            .collect()
+    }
+
+    fn text_draws(draws: &[UiDrawMesh]) -> Vec<&UiDrawMesh> {
+        draws.iter().filter(|draw| draw.atlas.is_some()).collect()
+    }
+
+    #[test]
+    fn editor_rich_text_tints_main_glyphs_by_cluster_byte_offset_only() {
+        let font = fixture_font();
+        let snapshot = voxy_gameplay::extract_scene_ui(
+            &scene("A <color=#ff0000>B</color>", true),
+            [200.0; 2],
+            4,
+        )
+        .unwrap();
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        assert_eq!(labels[0].source.content, "A B");
+        assert_eq!(
+            labels[0]
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster as usize)
+                .collect::<Vec<_>>(),
+            [0, 2],
+            "cluster is a source byte offset; the omitted space is byte 1"
+        );
+        let draws = build(&snapshot, &labels).unwrap();
+        let text = text_draws(&draws);
+        assert_eq!(text.len(), 6, "shadow + 4 outline passes + main");
+        // Shadow and outline keep their own uniform decoration colours.
+        for decoration in &text[..5] {
+            let colors = quad_colors(decoration);
+            assert!(!colors.is_empty());
+            assert!(
+                colors.iter().all(|color| {
+                    *color == [0.1, 0.2, 0.3, 0.4] || *color == [0.5, 0.6, 0.7, 0.8]
+                })
+            );
+        }
+        let main = quad_colors(text[5]);
+        assert_eq!(main.len(), 2);
+        assert_eq!(main[0], [0.8, 0.7, 0.6, 0.5]);
+        assert_eq!(main[1], [1.0, 0.0, 0.0, 0.5]);
+        // The authored scene is untouched; the snapshot only holds the plain text.
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "A B"
+        );
+    }
+
+    #[test]
+    fn editor_markup_without_color_tags_is_bit_identical_to_the_legacy_draw() {
+        let font = fixture_font();
+        let legacy = voxy_gameplay::extract_scene_ui(&scene("A B", false), [200.0; 2], 4).unwrap();
+        let tagged = voxy_gameplay::extract_scene_ui(&scene("A B", true), [200.0; 2], 4).unwrap();
+        assert!(legacy.elements[0].rich_text.is_none());
+        assert_eq!(tagged.elements[0].rich_text.as_deref(), Some(&[][..]));
+        let legacy_labels = voxy_gameplay::prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
+        let tagged_labels = voxy_gameplay::prepare_ui_text(&tagged, |_| Some(&font)).unwrap();
+        let legacy_draws = build(&legacy, &legacy_labels).unwrap();
+        let tagged_draws = build(&tagged, &tagged_labels).unwrap();
+        assert_eq!(legacy_draws.len(), tagged_draws.len());
+        for (left, right) in legacy_draws.iter().zip(&tagged_draws) {
+            assert_eq!(left.atlas.is_some(), right.atlas.is_some());
+            assert_eq!(geometry_bits(left), geometry_bits(right));
+        }
+        let main = quad_colors(text_draws(&legacy_draws).last().unwrap());
+        assert!(main.iter().all(|color| *color == [0.8, 0.7, 0.6, 0.5]));
+    }
+
+    #[test]
+    fn editor_rich_text_colors_wrapped_second_line_glyphs() {
+        let font = fixture_font();
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut value = element("a <color=#ff0000>b</color> c");
+        value.size = [0.08, 1.0];
+        scene.insert_component(owner, value).unwrap();
+        scene.insert_component(owner, UiRichText {}).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "a b c"
+        );
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let clusters = labels[0]
+            .run
+            .glyphs()
+            .iter()
+            .map(|glyph| glyph.cluster as usize)
+            .collect::<Vec<_>>();
+        // Wrapped lines keep global source byte offsets: 0, 2 and 4 (not 0, 0, 0).
+        assert_eq!(clusters, [0, 2, 4]);
+        let first_y = labels[0].run.glyphs()[0].origin[1];
+        assert!(
+            labels[0]
+                .run
+                .glyphs()
+                .iter()
+                .any(|glyph| (glyph.origin[1] - first_y).abs() > 1.0),
+            "the narrow clip must wrap the label"
+        );
+        let draws = build(&snapshot, &labels).unwrap();
+        let text = text_draws(&draws);
+        assert_eq!(text.len(), 1);
+        let colors = quad_colors(text[0]);
+        assert_eq!(colors.len(), 3);
+        assert_eq!(colors[0], [0.8, 0.7, 0.6, 0.5]);
+        assert_eq!(colors[1], [1.0, 0.0, 0.0, 0.5]);
+        assert_eq!(colors[2], [0.8, 0.7, 0.6, 0.5]);
     }
 }

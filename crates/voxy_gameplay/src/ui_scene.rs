@@ -263,7 +263,12 @@ pub use sprite::{
     MAX_UI_SPRITE_NAME_BYTES, MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES,
     UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA, UiSpriteElement, UiSpriteImage,
 };
+mod rich_text;
 mod text_effects;
+pub use rich_text::{
+    ParsedUiRichText, UI_RICH_TEXT_SCHEMA, UiRichText, UiRichTextSpan, parse_ui_rich_text,
+    rich_text_spans_valid, rich_text_tag_len, rich_text_valid,
+};
 mod text_input;
 pub use text_effects::{
     MAX_UI_TEXT_OUTLINE_DISTANCE, MAX_UI_TEXT_SHADOW_OFFSET, MIN_UI_TEXT_OUTLINE_DISTANCE,
@@ -525,6 +530,9 @@ pub struct UiElementSnapshot {
     /// Optional Unity-style text outline; its alpha already includes the effective
     /// `UiCanvasGroup` multiplier. `None` when no `game.ui-text-outline.v1` exists.
     pub text_outline: Option<UiTextOutline>,
+    /// Optional sorted non-overlapping colour spans over `descriptor.text.content`
+    /// parsed from `game.ui-rich-text.v1`; `None` when the component is absent.
+    pub rich_text: Option<Box<[UiRichTextSpan]>>,
     /// Horizontal alignment for this element's text.
     pub text_align: UiTextAlign,
     /// Vertical alignment for this element's text.
@@ -663,6 +671,7 @@ struct UiDescriptors {
     layouts: HashMap<NodeId, UiLayoutGroup>,
     layout_children: HashMap<NodeId, UiLayoutChild>,
     text_alignments: HashMap<NodeId, UiTextAlignment>,
+    rich_text: HashMap<NodeId, Box<[UiRichTextSpan]>>,
     canvas_groups: HashMap<NodeId, UiCanvasGroup>,
 }
 
@@ -680,6 +689,7 @@ fn collect_ui_descriptors(
         ..UiDescriptors::default()
     };
     text_effects::validate(scene)?;
+    rich_text::validate(scene)?;
     let mut text_bytes = 0_usize;
     let resolved_localization = localization::resolve_scene_ui_localization(scene)?;
     let sprites = sprite::collect_sprites(scene)?;
@@ -701,16 +711,20 @@ fn collect_ui_descriptors(
         {
             text.font.clone_from(font);
         }
+        let source_bytes = descriptor
+            .text
+            .as_ref()
+            .map_or(0, |text| text.content.len());
         text_bytes = text_bytes
-            .checked_add(
-                descriptor
-                    .text
-                    .as_ref()
-                    .map_or(0, |text| text.content.len()),
-            )
+            .checked_add(source_bytes)
             .ok_or("scene UI text capacity")?;
         if text_bytes > 65536 {
             return Err("scene UI text capacity".into());
+        }
+        // Rich markup is parsed after localization/format; the budget above
+        // counts post-localization source bytes before stripping.
+        if let Some(spans) = rich_text::prepare_element(scene, owner, &mut descriptor)? {
+            descriptors.rich_text.insert(owner, spans);
         }
         descriptors.elements.insert(owner, descriptor);
     }
@@ -766,7 +780,13 @@ fn collect_ui_descriptors(
             return Err("invalid game.ui-accessibility.v1 descriptor".into());
         }
         let mut localized = semantics.clone();
-        localization::localize_accessibility(owner, &mut localized, &resolved_localization.text);
+        rich_text::localize_accessibility(
+            scene,
+            owner,
+            &mut localized,
+            &resolved_localization.text,
+            &descriptors,
+        )?;
         descriptors.accessibility.insert(owner, localized);
     }
     for (owner, input) in scene.components::<UiTextInput>() {
@@ -1408,6 +1428,7 @@ pub fn extract_scene_ui(
             text_input_placeholder_active: false,
             text_shadow,
             text_outline,
+            rich_text: descriptors.rich_text.get(&owner).cloned(),
             text_align: descriptors
                 .text_alignments
                 .get(&owner)
