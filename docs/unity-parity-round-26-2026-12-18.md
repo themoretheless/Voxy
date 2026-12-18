@@ -84,4 +84,9 @@ MCP-каталог остаётся **114** (новых authored-схем нет
 
 - Temp: gameplay 1623/1616, localization 93, editor 817, native 134,
   player 30, web 49.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7796 passed, 0 failed,
+  433 ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown
+  --lib --tests` — OK.
