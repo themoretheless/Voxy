@@ -75,6 +75,8 @@ struct Layout {
     text_best_fit: Option<crate::UiTextBestFit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_overflow: Option<crate::UiTextOverflow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aspect_ratio_fitter: Option<crate::UiAspectRatioFitter>,
 }
 impl Layout {
     fn capture(element: &crate::UiElementSnapshot) -> Option<Self> {
@@ -94,6 +96,7 @@ impl Layout {
             text_spacing: element.text_spacing,
             text_best_fit: element.text_best_fit,
             text_overflow: element.text_overflow,
+            aspect_ratio_fitter: element.aspect_ratio_fitter,
         };
         (layout != Self::default()).then_some(layout)
     }
@@ -462,6 +465,12 @@ impl SceneUiCheckpoint {
             {
                 return Err("invalid UI checkpoint text overflow".into());
             }
+            if layout
+                .aspect_ratio_fitter
+                .is_some_and(|fitter| !fitter.valid())
+            {
+                return Err("invalid UI checkpoint aspect ratio fitter".into());
+            }
             if saved.image.as_ref().is_some_and(|image| !image.valid()) {
                 return Err("invalid UI checkpoint image".into());
             }
@@ -501,6 +510,7 @@ impl SceneUiCheckpoint {
                 text_spacing: layout.text_spacing,
                 text_best_fit: layout.text_best_fit,
                 text_overflow: layout.text_overflow,
+                aspect_ratio_fitter: layout.aspect_ratio_fitter,
                 rich_text: saved.rich_text.clone(),
                 text_align: layout.alignment.align,
                 text_valign: layout.alignment.vertical,
@@ -1265,6 +1275,125 @@ mod tests {
             .prepare(&plain, |_| Some(plain_owner), 4, 100000)
             .unwrap();
         assert_eq!(restored, legacy_snapshot);
+    }
+
+    #[test]
+    fn checkpoints_preserve_aspect_ratio_fitter_descriptor_and_restore_fitted_rect() {
+        let mut graph = SceneGraph::new(1);
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        let mut value = element(Some("fit"));
+        value.origin = [0.0, 0.0];
+        value.size = [0.25, 0.5];
+        graph.insert_component(owner, value).unwrap();
+        let fitter = crate::UiAspectRatioFitter {
+            aspect_ratio: 2.0,
+            mode: crate::UiAspectMode::FitInParent,
+        };
+        graph.insert_component(owner, fitter).unwrap();
+        let viewport = [1000.0, 800.0];
+        let snapshot = crate::extract_scene_ui(&graph, viewport, 4).unwrap();
+        assert_eq!(snapshot.elements[0].rect, [0.0, 150.0, 1000.0, 500.0]);
+        assert_eq!(snapshot.elements[0].aspect_ratio_fitter, Some(fitter));
+
+        let id = ObjectId("aspect".into());
+        let saved = snapshot.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let json = saved.to_json(100000).unwrap();
+        assert!(json.contains("\"aspect_ratio_fitter\""));
+        assert!(json.contains("\"aspect_ratio\":2.0"));
+        assert!(json.contains("\"mode\":\"fit_in_parent\""));
+        // Only the descriptor is stored; the resolved fitted rect remains the
+        // regular snapshot rect/clip derived at extraction (no extra key).
+        assert!(!json.contains("fitted_rect"));
+        let loaded = SceneUiSnapshotCheckpoint::from_json(&json, 100000).unwrap();
+        let restored = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored, snapshot);
+        assert_eq!(restored.elements[0].rect, [0.0, 150.0, 1000.0, 500.0]);
+        assert_eq!(restored.elements[0].clip, snapshot.elements[0].clip);
+        assert_eq!(restored.elements[0].aspect_ratio_fitter, Some(fitter));
+
+        let mut runtime = SceneUiRuntime::new(4);
+        runtime.refresh(&graph, viewport).unwrap();
+        let runtime_checkpoint = runtime.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let runtime_json = runtime_checkpoint.to_json(100000).unwrap();
+        assert!(runtime_json.contains("\"aspect_ratio_fitter\""));
+        let loaded_runtime = SceneUiCheckpoint::from_json(&runtime_json, 100000).unwrap();
+        let restored_runtime = loaded_runtime
+            .prepare(&graph, |_| Some(owner), 4, 100000)
+            .unwrap();
+        assert_eq!(restored_runtime.snapshot(), runtime.snapshot());
+        let admitted = crate::extract_scene_ui(&graph, viewport, 4).unwrap();
+        assert!(restored_runtime.snapshot_matches_layout(&admitted));
+
+        for (field, value) in [
+            ("aspect_ratio", serde_json::json!(0.0)),
+            ("aspect_ratio", serde_json::json!(0.009)),
+            ("aspect_ratio", serde_json::json!(10000.1)),
+            ("aspect_ratio", serde_json::json!("NaN")),
+            ("mode", serde_json::json!("stretch")),
+        ] {
+            let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+            bad["layout"]["elements"][0]["layout"]["aspect_ratio_fitter"][field] = value;
+            let rejected = match SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000) {
+                Ok(bad) => bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err(),
+                Err(_) => true,
+            };
+            assert!(rejected, "invalid {field} must reject");
+        }
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["layout"]["elements"][0]["layout"]["aspect_ratio_fitter"]["enabled"] =
+            serde_json::json!(true);
+        assert!(SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).is_err());
+    }
+
+    #[test]
+    fn legacy_checkpoints_without_aspect_ratio_fitter_keep_none_and_plain_wire_exact() {
+        let mut graph = SceneGraph::new(1);
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        let mut value = element(Some("fit"));
+        value.size = [0.25, 0.5];
+        graph.insert_component(owner, value).unwrap();
+        graph
+            .insert_component(
+                owner,
+                crate::UiAspectRatioFitter {
+                    aspect_ratio: 2.0,
+                    mode: crate::UiAspectMode::FitInParent,
+                },
+            )
+            .unwrap();
+        let snapshot = crate::extract_scene_ui(&graph, [1000.0, 800.0], 4).unwrap();
+        let saved = snapshot
+            .checkpoint(|_| Some(ObjectId("aspect".into())), 100000)
+            .unwrap();
+        let json = saved.to_json(100000).unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy["layout"]["elements"][0]["layout"]
+            .as_object_mut()
+            .unwrap()
+            .remove("aspect_ratio_fitter");
+        let legacy = SceneUiSnapshotCheckpoint::from_json(&legacy.to_string(), 100000).unwrap();
+        let restored = legacy.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored.elements[0].aspect_ratio_fitter, None);
+        // A legacy payload keeps its saved extracted geometry untouched.
+        assert_eq!(restored.elements[0].rect, [0.0, 150.0, 1000.0, 500.0]);
+
+        let mut plain = SceneGraph::new(1);
+        let plain_owner = plain.spawn(None, Transform::default()).unwrap();
+        plain
+            .insert_component(plain_owner, element(Some("plain")))
+            .unwrap();
+        let plain_snapshot = crate::extract_scene_ui(&plain, [1000.0, 800.0], 4).unwrap();
+        let plain_json = plain_snapshot
+            .checkpoint(|_| Some(ObjectId("plain".into())), 100000)
+            .unwrap()
+            .to_json(100000)
+            .unwrap();
+        assert!(!plain_json.contains("aspect_ratio_fitter"));
+        let plain_restored = SceneUiSnapshotCheckpoint::from_json(&plain_json, 100000)
+            .unwrap()
+            .prepare(&plain, |_| Some(plain_owner), 4, 100000)
+            .unwrap();
+        assert_eq!(plain_restored, plain_snapshot);
     }
 
     #[test]

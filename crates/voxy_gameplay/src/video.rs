@@ -11,12 +11,15 @@
 //! flows through every host that polls [`crate::SceneUiSnapshot`] images.
 //!
 //! Limits and non-goals:
-//! - No container parsing and no codec decoding. Every frame is an independent
-//!   texture asset key resolved by the host's UI image pipeline.
-//! - No audio track, subtitles, URL/stream sources, blending, render textures
-//!   or Unity object API. Video aspect modes are implemented by writing the
-//!   matching `UiImage.aspect_fit` (and optional `source_size`) into the
-//!   same-owner image; see [`VideoPlayerElement::aspect_ratio`].
+//! - No container parsing and no codec or audio decoding. Every frame is an
+//!   independent texture asset key resolved by the host's UI image pipeline.
+//!   Voxy has no audio output path: a player has no audio tracks unless
+//!   `audio_track_count` metadata declares them, and audio metadata never
+//!   decodes, mixes or plays anything. No subtitles, URL/stream sources,
+//!   blending, render textures or Unity object API. Video aspect modes are
+//!   implemented by writing the matching `UiImage.aspect_fit` (and optional
+//!   `source_size`) into the same-owner image; see
+//!   [`VideoPlayerElement::aspect_ratio`].
 //! - Events are a bounded, runtime-only log (no callbacks). [`VideoPlayerEvent`]
 //!   records `Played`, `Paused`, `Stopped`, `Seeked`, the step-driven frame
 //!   change `FrameReady`, `Looped` and `Completed`. Events are edge-triggered:
@@ -65,6 +68,15 @@
 //!   no timescale, render targets, decoder startup wait or external clock: all
 //!   modes advance by the same `dt` and always jump to the target frame, so
 //!   `skip_on_drop = false` is accepted metadata that cannot be honoured.
+//!   Audio metadata is derived the same way: `audio_output_mode` (`none`
+//!   default, `audio_source`, `direct`), `audio_track_count` (default `0`: no
+//!   audio tracks unless metadata declares them), `controlled_audio_track_count`
+//!   (default `0`, `<= audio_track_count`), `controlled_audio_tracks`
+//!   (per-slot indices `< audio_track_count`, at most
+//!   `controlled_audio_track_count` entries; unlisted slots map to
+//!   themselves), `mute` (default `false`) and `volume` (default `1.0`,
+//!   `0..=1`). Voxy decodes no audio: audio metadata changes no clock, picture
+//!   or event and is never checkpointed.
 //! - `loop` wraps to frame 0 (not to `start_frame`); `start_frame` selects the
 //!   initial frame and is where [`SceneVideoRuntime::stop`] rewinds to.
 //! - Event order is deterministic. Manual API events are appended at call time,
@@ -114,10 +126,17 @@ mod controls;
 #[path = "ui_runtime/video/metadata.rs"]
 mod metadata;
 use metadata::VideoMetadata;
-pub use metadata::{VideoAspectRatio, VideoRenderMode, VideoTimeReference, VideoTimeUpdateMode};
+pub use metadata::{
+    MAX_VIDEO_AUDIO_TRACKS, MAX_VIDEO_VOLUME, MIN_VIDEO_VOLUME, VideoAspectRatio,
+    VideoAudioOutputMode, VideoRenderMode, VideoTimeReference, VideoTimeUpdateMode,
+};
 #[path = "ui_runtime/video/sheet.rs"]
 mod sheet;
 pub use sheet::{MAX_VIDEO_SHEET_AXIS, VideoSpriteSheet};
+#[path = "ui_runtime/video/state.rs"]
+mod state;
+use state::video_state;
+pub use state::{VideoEventKind, VideoPlaybackStatus, VideoPlayerEvent, VideoPlayerState};
 
 /// Schema name for an authored image-sequence video player.
 pub const VIDEO_PLAYER_SCHEMA: &str = "game.video-player.v1";
@@ -273,6 +292,42 @@ pub struct VideoPlayerElement {
         skip_serializing_if = "metadata::is_true"
     )]
     pub skip_on_drop: bool,
+    /// Unity `VideoPlayer.audioOutputMode` metadata: `none` (default),
+    /// `audio_source` or `direct`. Voxy decodes no audio, so this only
+    /// describes the intended host output and changes no clock or picture.
+    #[serde(
+        default,
+        skip_serializing_if = "metadata::video_audio_output_mode_is_default"
+    )]
+    pub audio_output_mode: VideoAudioOutputMode,
+    /// Number of audio tracks the clip declares (the Unity `audioTrackCount`
+    /// analogue, authored here because Voxy has no container parser). `0`
+    /// (default) means no audio tracks; omitted from JSON.
+    #[serde(default, skip_serializing_if = "metadata::is_zero_u16")]
+    pub audio_track_count: u16,
+    /// Number of audio tracks the player controls (Unity
+    /// `controlledAudioTrackCount`), `0..=audio_track_count`; default `0`,
+    /// omitted from JSON.
+    #[serde(default, skip_serializing_if = "metadata::is_zero_u16")]
+    pub controlled_audio_track_count: u16,
+    /// Explicit per-slot controlled track indices (Unity
+    /// `controlledAudioTrack(i)`): each must be `< audio_track_count` and at
+    /// most `controlled_audio_track_count` entries may be listed; unlisted
+    /// slots map to themselves. Empty by default and omitted from JSON.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controlled_audio_tracks: Vec<u16>,
+    /// Unity Video Player component `mute` metadata; default `false`, omitted
+    /// from JSON. No audio is decoded, mixed or output.
+    #[serde(default, skip_serializing_if = "metadata::is_false")]
+    pub mute: bool,
+    /// Unity Video Player component `volume` metadata, finite and in
+    /// `0.0..=1.0`; default `1.0`, omitted from JSON. No audio is decoded,
+    /// mixed or output.
+    #[serde(
+        default = "metadata::default_video_volume",
+        skip_serializing_if = "metadata::is_one"
+    )]
+    pub volume: f32,
 }
 
 fn valid_video_frame_key(key: &str) -> bool {
@@ -284,10 +339,11 @@ fn valid_video_name(name: &str) -> bool {
 }
 
 impl VideoPlayerElement {
-    /// Rejects malformed frame lists or sheets, rates, start indices and names.
-    /// Owner requirements (a same-owner `UiElement` and `UiImage`) are checked
-    /// by [`validate_video_player_descriptors`]. Metadata enums and bools have
-    /// no invalid Rust values; unknown enum spellings and non-bool JSON are
+    /// Rejects malformed frame lists or sheets, rates, start indices, names and
+    /// audio metadata (counts, controlled track indices, volume). Owner
+    /// requirements (a same-owner `UiElement` and `UiImage`) are checked by
+    /// [`validate_video_player_descriptors`]. Metadata enums and bools have no
+    /// invalid Rust values; unknown enum spellings and wrong JSON types are
     /// rejected during deserialization.
     #[must_use]
     pub fn valid(&self) -> bool {
@@ -312,6 +368,7 @@ impl VideoPlayerElement {
             })
             && self.start_frame < self.frame_count()
             && self.name.as_deref().is_none_or(valid_video_name)
+            && metadata::video_audio_metadata_valid(self)
     }
 
     /// Number of authored frames in this clip: the sheet's `frame_count` when
@@ -352,96 +409,6 @@ pub fn validate_video_player_descriptors(scene: &SceneGraph) -> Result<(), Gamep
     Ok(())
 }
 
-/// Playback clock state of one video player.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VideoPlaybackStatus {
-    /// Not advancing. Stop rewinds to `start_frame`; `play` resumes or restarts.
-    #[default]
-    Stopped,
-    /// Not advancing; `play` resumes from the current frame and elapsed time.
-    Paused,
-    /// Advancing every [`SceneVideoRuntime::step`], when active and enabled.
-    Playing,
-}
-
-/// What a [`VideoPlayerEvent`] records.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VideoEventKind {
-    /// A tracked player's status changed to `Playing` through
-    /// [`SceneVideoRuntime::play`].
-    Played,
-    /// A playing player was paused by [`SceneVideoRuntime::pause`].
-    Paused,
-    /// A tracked player was rewound and stopped by [`SceneVideoRuntime::stop`].
-    Stopped,
-    /// [`SceneVideoRuntime::seek`], [`SceneVideoRuntime::seek_time`] or
-    /// [`SceneVideoRuntime::seek_relative`] repositioned a player.
-    Seeked,
-    /// A [`SceneVideoRuntime::step`] or [`SceneVideoRuntime::step_frames`]
-    /// displayed a different frame index than the one shown before the call
-    /// (clock advance, manual frame step or reconciled settings).
-    FrameReady,
-    /// A looping [`SceneVideoRuntime::step`] crossed the end of the clip, or a
-    /// looping [`SceneVideoRuntime::step_frames`] wrapped past either boundary.
-    Looped,
-    /// A non-looping [`SceneVideoRuntime::step`] reached the end of the clip
-    /// and stopped on its last frame, or a non-looping
-    /// [`SceneVideoRuntime::step_frames`] requested a frame past the last frame
-    /// (manual stepping keeps its status).
-    Completed,
-}
-
-/// One runtime-only playback event recorded by [`SceneVideoRuntime`].
-///
-/// `frame` and `time` describe the player immediately after the transition:
-/// after the step for `FrameReady`/`Looped`/`Completed`, and after the call for
-/// a manual API event. Events are not serialized and are not part of
-/// [`SceneVideoRuntimeCheckpoint`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct VideoPlayerEvent {
-    /// Owner of the `VideoPlayerElement`.
-    pub owner: NodeId,
-    /// What happened.
-    pub kind: VideoEventKind,
-    /// Frame index displayed immediately after the event.
-    pub frame: usize,
-    /// Clip position in seconds immediately after the event.
-    pub time: f64,
-}
-
-/// Snapshot of one video player's runtime state.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct VideoPlayerState {
-    /// Owner of the `VideoPlayerElement`.
-    pub owner: NodeId,
-    /// Current absolute frame index in the selected source (`frames` or sheet cell).
-    pub frame: usize,
-    /// Seconds accumulated toward the next frame transition; always in
-    /// `[0, 1 / frames_per_second)`.
-    pub elapsed: f64,
-    /// Current playback status.
-    pub status: VideoPlaybackStatus,
-    /// Effective playback speed multiplier applied to `step` deltas.
-    pub playback_speed: f32,
-    /// Authored [`VideoTimeUpdateMode`] metadata of the descriptor. This
-    /// fixed-step runtime has no timescale, so it does not affect `step`.
-    pub time_update_mode: VideoTimeUpdateMode,
-    /// Authored [`VideoRenderMode`] metadata of the descriptor (metadata only:
-    /// frames always go to the same-owner `UiImage`).
-    pub render_mode: VideoRenderMode,
-    /// Authored [`VideoTimeReference`] metadata of the descriptor (fixed-step
-    /// clock only; no external clock is fed).
-    pub time_reference: VideoTimeReference,
-    /// Authored `wait_for_first_frame` metadata (frames are immediately ready).
-    pub wait_for_first_frame: bool,
-    /// Authored `skip_on_drop` metadata (the fixed-step clock always jumps to
-    /// the target frame; `false` cannot be honoured).
-    pub skip_on_drop: bool,
-    /// Current clip position in seconds: `frame / frames_per_second + elapsed`.
-    pub time: f64,
-}
-
 /// Per-owner clock state. Only indices/bits are stored; the frame list stays in
 /// the authored descriptor, so runtime memory is independent of frame count.
 #[derive(Clone, Debug)]
@@ -478,22 +445,6 @@ impl VideoAspectState {
             authored_source_size: image.source_size,
             applied_fit: None,
         }
-    }
-}
-
-fn video_state(owner: NodeId, entry: &VideoEntry) -> VideoPlayerState {
-    VideoPlayerState {
-        owner,
-        frame: entry.frame,
-        elapsed: entry.elapsed,
-        status: entry.status,
-        playback_speed: entry.playback_speed,
-        time_update_mode: entry.metadata.time_update_mode,
-        render_mode: entry.metadata.render_mode,
-        time_reference: entry.metadata.time_reference,
-        wait_for_first_frame: entry.metadata.wait_for_first_frame,
-        skip_on_drop: entry.metadata.skip_on_drop,
-        time: entry.frame as f64 / f64::from(entry.fps) + entry.elapsed,
     }
 }
 
@@ -966,7 +917,7 @@ impl SceneVideoRuntime {
                     start_frame,
                     playback_speed,
                     looping,
-                    metadata,
+                    metadata: metadata.clone(),
                     aspect,
                 });
                 reconcile_video_entry(
@@ -1342,7 +1293,7 @@ impl SceneVideoRuntime {
                 start_frame: saved_entry.start_frame,
                 playback_speed: f32::from_bits(saved_entry.playback_speed_bits),
                 looping,
-                metadata,
+                metadata: metadata.clone(),
                 aspect,
             };
             reconcile_video_entry(
@@ -1523,6 +1474,12 @@ mod tests {
             time_reference: VideoTimeReference::Freerun,
             wait_for_first_frame: false,
             skip_on_drop: true,
+            audio_output_mode: VideoAudioOutputMode::None,
+            audio_track_count: 0,
+            controlled_audio_track_count: 0,
+            controlled_audio_tracks: Vec::new(),
+            mute: false,
+            volume: 1.0,
             looping: true,
             autoplay: true,
             start_frame: 0,
@@ -1604,6 +1561,12 @@ mod tests {
             time_reference: VideoTimeReference::InternalTime,
             wait_for_first_frame: true,
             skip_on_drop: false,
+            audio_output_mode: VideoAudioOutputMode::AudioSource,
+            audio_track_count: 2,
+            controlled_audio_track_count: 2,
+            controlled_audio_tracks: vec![1, 0],
+            mute: true,
+            volume: 0.5,
             looping: false,
             autoplay: true,
             start_frame: 1,
@@ -1622,6 +1585,12 @@ mod tests {
         assert!(text.contains("\"time_reference\":\"internal_time\""));
         assert!(text.contains("\"wait_for_first_frame\":true"));
         assert!(text.contains("\"skip_on_drop\":false"));
+        assert!(text.contains("\"audio_output_mode\":\"audio_source\""));
+        assert!(text.contains("\"audio_track_count\":2"));
+        assert!(text.contains("\"controlled_audio_track_count\":2"));
+        assert!(text.contains("\"controlled_audio_tracks\":[1,0]"));
+        assert!(text.contains("\"mute\":true"));
+        assert!(text.contains("\"volume\":0.5"));
         assert_eq!(
             serde_json::from_str::<VideoPlayerElement>(&text).unwrap(),
             full
@@ -5326,6 +5295,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers metadata absence in checkpoints and descriptor-derived restore"
+    )]
     fn video_metadata_is_not_checkpointed_and_restore_derives_it_from_descriptor() {
         let mut scene = SceneGraph::new(4);
         let owner = spawn_ui(&mut scene);
@@ -5334,6 +5307,12 @@ mod tests {
         descriptor.time_reference = VideoTimeReference::ExternalTime;
         descriptor.wait_for_first_frame = true;
         descriptor.skip_on_drop = false;
+        descriptor.audio_output_mode = VideoAudioOutputMode::Direct;
+        descriptor.audio_track_count = 3;
+        descriptor.controlled_audio_track_count = 3;
+        descriptor.controlled_audio_tracks = vec![2, 0];
+        descriptor.mute = true;
+        descriptor.volume = 0.25;
         scene.insert_component(owner, descriptor.clone()).unwrap();
         let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
         runtime.step(&mut scene, 0.3).unwrap();
@@ -5342,6 +5321,12 @@ mod tests {
         assert_eq!(before.time_reference, VideoTimeReference::ExternalTime);
         assert!(before.wait_for_first_frame);
         assert!(!before.skip_on_drop);
+        assert_eq!(before.audio_output_mode, VideoAudioOutputMode::Direct);
+        assert_eq!(before.audio_track_count, 3);
+        assert_eq!(before.controlled_audio_track_count, 3);
+        assert_eq!(before.controlled_audio_tracks, vec![2, 0]);
+        assert!(before.mute);
+        assert_eq!(before.volume, 0.25);
 
         let saved = runtime
             .checkpoint(|_| Some(ObjectId("owner".into())), 4096)
@@ -5354,6 +5339,12 @@ mod tests {
             "time_reference",
             "wait_for_first_frame",
             "skip_on_drop",
+            "audio_output_mode",
+            "audio_track_count",
+            "controlled_audio_track_count",
+            "controlled_audio_tracks",
+            "mute",
+            "volume",
         ] {
             assert!(
                 !json.contains(key),
@@ -5366,6 +5357,12 @@ mod tests {
         }
         let decoded = SceneVideoRuntimeCheckpoint::from_json(&json, 4096).unwrap();
         assert_eq!(decoded, saved);
+        let mut with_audio = value.clone();
+        with_audio["entries"][0]["audio_output_mode"] = serde_json::json!("direct");
+        assert!(
+            SceneVideoRuntimeCheckpoint::from_json(&with_audio.to_string(), 4096).is_err(),
+            "audio metadata must not be an accepted checkpoint field"
+        );
 
         // Same descriptor: the saved clock is restored and metadata is derived
         // from that descriptor again.
@@ -5386,6 +5383,12 @@ mod tests {
         assert_eq!(state.time_reference, VideoTimeReference::ExternalTime);
         assert!(state.wait_for_first_frame);
         assert!(!state.skip_on_drop);
+        assert_eq!(state.audio_output_mode, VideoAudioOutputMode::Direct);
+        assert_eq!(state.audio_track_count, 3);
+        assert_eq!(state.controlled_audio_track_count, 3);
+        assert_eq!(state.controlled_audio_tracks, vec![2, 0]);
+        assert!(state.mute);
+        assert_eq!(state.volume, 0.25);
         assert_eq!(
             restored.render_mode(same_owner),
             Some(VideoRenderMode::MaterialOverride)
@@ -5396,6 +5399,22 @@ mod tests {
         );
         assert_eq!(restored.wait_for_first_frame(same_owner), Some(true));
         assert_eq!(restored.skip_on_drop(same_owner), Some(false));
+        assert_eq!(
+            restored.audio_output_mode(same_owner),
+            Some(VideoAudioOutputMode::Direct)
+        );
+        assert_eq!(restored.audio_track_count(same_owner), Some(3));
+        assert_eq!(restored.controlled_audio_track_count(same_owner), Some(3));
+        assert_eq!(
+            restored.controlled_audio_tracks(same_owner),
+            Some([2u16, 0].as_slice())
+        );
+        assert_eq!(restored.controlled_audio_track(same_owner, 0), Some(2));
+        assert_eq!(restored.controlled_audio_track(same_owner, 1), Some(0));
+        assert_eq!(restored.controlled_audio_track(same_owner, 2), Some(2));
+        assert_eq!(restored.controlled_audio_track(same_owner, 3), None);
+        assert_eq!(restored.mute(same_owner), Some(true));
+        assert_eq!(restored.volume(same_owner), Some(0.25));
 
         // The checkpoint stores no metadata: restore takes the edited
         // descriptor's values without disturbing the saved clock.
@@ -5406,6 +5425,12 @@ mod tests {
         edited.time_reference = VideoTimeReference::InternalTime;
         edited.wait_for_first_frame = false;
         edited.skip_on_drop = true;
+        edited.audio_output_mode = VideoAudioOutputMode::AudioSource;
+        edited.audio_track_count = 1;
+        edited.controlled_audio_track_count = 1;
+        edited.controlled_audio_tracks = vec![0];
+        edited.mute = false;
+        edited.volume = 1.0;
         edited_scene.insert_component(edited_owner, edited).unwrap();
         let mut changed = SceneVideoRuntime::new(4);
         changed
@@ -5416,8 +5441,386 @@ mod tests {
         assert_eq!(state.time_reference, VideoTimeReference::InternalTime);
         assert!(!state.wait_for_first_frame);
         assert!(state.skip_on_drop);
+        assert_eq!(state.audio_output_mode, VideoAudioOutputMode::AudioSource);
+        assert_eq!(state.audio_track_count, 1);
+        assert_eq!(state.controlled_audio_track_count, 1);
+        assert_eq!(state.controlled_audio_tracks, vec![0]);
+        assert!(!state.mute);
+        assert_eq!(state.volume, 1.0);
+        assert_eq!(
+            changed.audio_output_mode(edited_owner),
+            Some(VideoAudioOutputMode::AudioSource)
+        );
+        assert_eq!(changed.audio_track_count(edited_owner), Some(1));
+        assert_eq!(changed.controlled_audio_track_count(edited_owner), Some(1));
+        assert_eq!(
+            changed.controlled_audio_tracks(edited_owner),
+            Some([0u16].as_slice())
+        );
+        assert_eq!(changed.controlled_audio_track(edited_owner, 0), Some(0));
+        assert_eq!(changed.controlled_audio_track(edited_owner, 1), None);
+        assert_eq!(changed.mute(edited_owner), Some(false));
+        assert_eq!(changed.volume(edited_owner), Some(1.0));
         assert_eq!(state.frame, before.frame);
         assert_eq!(state.elapsed.to_bits(), before.elapsed.to_bits());
         assert_eq!(state.time.to_bits(), before.time.to_bits());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers audio defaults, enum spellings, legacy JSON and unknown/wrong fields"
+    )]
+    fn video_audio_metadata_defaults_serde_validation_and_legacy_json() {
+        assert_eq!(VideoAudioOutputMode::default(), VideoAudioOutputMode::None);
+        let legacy = r#"{"frames":["ui/f0","ui/f1"],"frames_per_second":10.0,"playback_speed":1.0,"loop":true,"autoplay":false,"start_frame":0}"#;
+        let descriptor: VideoPlayerElement = serde_json::from_str(legacy).unwrap();
+        assert!(descriptor.valid());
+        assert_eq!(descriptor.audio_output_mode, VideoAudioOutputMode::None);
+        assert_eq!(descriptor.audio_track_count, 0);
+        assert_eq!(descriptor.controlled_audio_track_count, 0);
+        assert!(descriptor.controlled_audio_tracks.is_empty());
+        assert!(!descriptor.mute);
+        assert_eq!(descriptor.volume, 1.0);
+        assert_eq!(serde_json::to_string(&descriptor).unwrap(), legacy);
+        let encoded = serde_json::to_value(&descriptor).unwrap();
+        for key in [
+            "audio_output_mode",
+            "audio_track_count",
+            "controlled_audio_track_count",
+            "controlled_audio_tracks",
+            "mute",
+            "volume",
+        ] {
+            assert!(encoded.get(key).is_none(), "default {key} must be omitted");
+        }
+
+        // Spelling every audio default explicitly is still canonical legacy JSON.
+        let explicit: VideoPlayerElement = serde_json::from_value(serde_json::json!({
+            "frames": ["ui/f0", "ui/f1"],
+            "frames_per_second": 10.0,
+            "audio_output_mode": "none",
+            "audio_track_count": 0,
+            "controlled_audio_track_count": 0,
+            "controlled_audio_tracks": [],
+            "mute": false,
+            "volume": 1.0,
+        }))
+        .unwrap();
+        assert!(explicit.valid());
+        assert_eq!(serde_json::to_string(&explicit).unwrap(), legacy);
+
+        for (name, mode) in [
+            ("none", VideoAudioOutputMode::None),
+            ("audio_source", VideoAudioOutputMode::AudioSource),
+            ("direct", VideoAudioOutputMode::Direct),
+        ] {
+            let parsed: VideoPlayerElement = serde_json::from_value(serde_json::json!({
+                "frames": ["ui/f0"],
+                "frames_per_second": 10.0,
+                "audio_output_mode": name,
+            }))
+            .unwrap();
+            assert!(parsed.valid());
+            assert_eq!(parsed.audio_output_mode, mode);
+            let encoded = serde_json::to_value(&parsed).unwrap();
+            if mode == VideoAudioOutputMode::None {
+                assert!(encoded.get("audio_output_mode").is_none());
+            } else {
+                assert_eq!(encoded["audio_output_mode"], name);
+                assert_eq!(
+                    serde_json::from_value::<VideoPlayerElement>(encoded).unwrap(),
+                    parsed
+                );
+            }
+        }
+        for bad in [
+            serde_json::json!("AudioSource"),
+            serde_json::json!("audioSource"),
+            serde_json::json!("source"),
+            serde_json::json!("Direct"),
+            serde_json::json!(0),
+            serde_json::json!(null),
+        ] {
+            let candidate = serde_json::json!({
+                "frames": ["ui/f0"],
+                "frames_per_second": 10.0,
+                "audio_output_mode": bad,
+            });
+            assert!(
+                serde_json::from_value::<VideoPlayerElement>(candidate).is_err(),
+                "invalid audio_output_mode accepted"
+            );
+        }
+
+        // Non-default audio metadata serializes and round-trips.
+        let mut full = player(&["ui/f0", "ui/f1"], 10.0);
+        full.audio_output_mode = VideoAudioOutputMode::Direct;
+        full.audio_track_count = 2;
+        full.controlled_audio_track_count = 2;
+        full.controlled_audio_tracks = vec![1, 0];
+        full.mute = true;
+        full.volume = 0.25;
+        assert!(full.valid());
+        let text = serde_json::to_string(&full).unwrap();
+        assert!(text.contains("\"audio_output_mode\":\"direct\""));
+        assert!(text.contains("\"audio_track_count\":2"));
+        assert!(text.contains("\"controlled_audio_track_count\":2"));
+        assert!(text.contains("\"controlled_audio_tracks\":[1,0]"));
+        assert!(text.contains("\"mute\":true"));
+        assert!(text.contains("\"volume\":0.25"));
+        assert_eq!(
+            serde_json::from_str::<VideoPlayerElement>(&text).unwrap(),
+            full
+        );
+
+        for key in [
+            "audioOutputMode",
+            "audioTrackCount",
+            "controlledAudioTrackCount",
+            "controlledAudioTracks",
+        ] {
+            let mut candidate = serde_json::json!({
+                "frames": ["ui/f0"],
+                "frames_per_second": 10.0,
+            });
+            candidate[key] = serde_json::json!(false);
+            assert!(
+                serde_json::from_value::<VideoPlayerElement>(candidate).is_err(),
+                "unknown audio metadata key {key} accepted"
+            );
+        }
+        for (key, value) in [
+            ("audio_output_mode", serde_json::json!(1)),
+            ("audio_track_count", serde_json::json!(-1)),
+            ("audio_track_count", serde_json::json!(1.5)),
+            ("controlled_audio_track_count", serde_json::json!("1")),
+            ("controlled_audio_tracks", serde_json::json!(1)),
+            ("mute", serde_json::json!(1)),
+            ("volume", serde_json::json!("1")),
+        ] {
+            let mut candidate = serde_json::json!({
+                "frames": ["ui/f0"],
+                "frames_per_second": 10.0,
+            });
+            candidate[key] = value;
+            assert!(
+                serde_json::from_value::<VideoPlayerElement>(candidate).is_err(),
+                "invalid {key} audio metadata accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn video_audio_metadata_validation_boundaries() {
+        let audio = |track_count: u16, controlled: u16, tracks: Vec<u16>, volume: f32| {
+            let mut descriptor = player(&["ui/f0"], 10.0);
+            descriptor.audio_track_count = track_count;
+            descriptor.controlled_audio_track_count = controlled;
+            descriptor.controlled_audio_tracks = tracks;
+            descriptor.volume = volume;
+            descriptor
+        };
+        // Volume accepts the closed 0..=1 range and rejects non-finite values.
+        for volume in [0.0, f32::MIN_POSITIVE, 0.5, 1.0] {
+            assert!(audio(0, 0, vec![], volume).valid(), "volume {volume}");
+        }
+        for volume in [-0.001, 1.001, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(!audio(0, 0, vec![], volume).valid(), "volume {volume}");
+        }
+        // Track count is capped at Unity's 64 controlled-track maximum.
+        assert!(audio(MAX_VIDEO_AUDIO_TRACKS, 0, vec![], 1.0).valid());
+        assert!(!audio(MAX_VIDEO_AUDIO_TRACKS + 1, 0, vec![], 1.0).valid());
+        // The controlled slot count cannot exceed the declared track count.
+        assert!(audio(2, 2, vec![], 1.0).valid());
+        assert!(!audio(2, 3, vec![], 1.0).valid());
+        assert!(!audio(0, 1, vec![], 1.0).valid());
+        // Each listed slot index must be a declared track and the list is at
+        // most one entry per controlled slot. A shorter list leaves later slots
+        // mapped to themselves; duplicate mappings are accepted as authored.
+        assert!(audio(2, 2, vec![1, 0], 1.0).valid());
+        assert!(audio(2, 2, vec![1, 1], 1.0).valid());
+        assert!(!audio(2, 2, vec![0, 2], 1.0).valid());
+        assert!(!audio(2, 1, vec![0, 1], 1.0).valid());
+        assert!(audio(2, 2, vec![0], 1.0).valid());
+        assert!(!audio(1, 1, vec![u16::MAX], 1.0).valid());
+        let all: Vec<u16> = (0..MAX_VIDEO_AUDIO_TRACKS).rev().collect();
+        assert!(
+            audio(
+                MAX_VIDEO_AUDIO_TRACKS,
+                MAX_VIDEO_AUDIO_TRACKS,
+                all.clone(),
+                1.0
+            )
+            .valid()
+        );
+        let mut too_long = all;
+        too_long.push(0);
+        assert!(
+            !audio(
+                MAX_VIDEO_AUDIO_TRACKS,
+                MAX_VIDEO_AUDIO_TRACKS,
+                too_long,
+                1.0
+            )
+            .valid()
+        );
+        // Audio metadata does not bypass the existing descriptor validation.
+        let mut bad_fps = audio(2, 2, vec![1, 0], 0.5);
+        bad_fps.frames_per_second = 0.0;
+        assert!(!bad_fps.valid());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers audio metadata state/getter sync and metadata-only clock"
+    )]
+    fn video_audio_metadata_state_getters_sync_and_metadata_only_clock() {
+        fn trace(mode: VideoAudioOutputMode, mute: bool, volume: f32) -> VideoPlayerState {
+            let mut scene = SceneGraph::new(4);
+            let owner = spawn_ui(&mut scene);
+            let mut descriptor = player(&["f0", "f1", "f2", "f3"], 4.0);
+            descriptor.audio_output_mode = mode;
+            descriptor.audio_track_count = 3;
+            descriptor.controlled_audio_track_count = 3;
+            descriptor.controlled_audio_tracks = vec![2, 0];
+            descriptor.mute = mute;
+            descriptor.volume = volume;
+            scene.insert_component(owner, descriptor).unwrap();
+            let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+            let state = runtime.state(owner).unwrap();
+            assert_eq!(state.audio_output_mode, mode);
+            assert_eq!(state.audio_track_count, 3);
+            assert_eq!(state.controlled_audio_track_count, 3);
+            assert_eq!(state.controlled_audio_tracks, vec![2, 0]);
+            assert_eq!(state.mute, mute);
+            assert_eq!(state.volume, volume);
+            assert_eq!(runtime.audio_output_mode(owner), Some(mode));
+            assert_eq!(runtime.audio_track_count(owner), Some(3));
+            assert_eq!(runtime.controlled_audio_track_count(owner), Some(3));
+            assert_eq!(
+                runtime.controlled_audio_tracks(owner),
+                Some([2u16, 0].as_slice())
+            );
+            assert_eq!(runtime.controlled_audio_track(owner, 0), Some(2));
+            assert_eq!(runtime.controlled_audio_track(owner, 1), Some(0));
+            assert_eq!(runtime.controlled_audio_track(owner, 2), Some(2));
+            assert_eq!(runtime.controlled_audio_track(owner, 3), None);
+            assert_eq!(runtime.mute(owner), Some(mute));
+            assert_eq!(runtime.volume(owner), Some(volume));
+            assert_eq!(runtime.states().next().unwrap(), state);
+            for dt in [0.03, 0.07, 0.11, 0.4, 0.05] {
+                runtime.step(&mut scene, dt).unwrap();
+            }
+            let state = runtime.state(owner).unwrap();
+            assert_eq!(state.audio_output_mode, mode);
+            assert_eq!(state.audio_track_count, 3);
+            assert_eq!(state.controlled_audio_track_count, 3);
+            assert_eq!(state.controlled_audio_tracks, vec![2, 0]);
+            assert_eq!(state.mute, mute);
+            assert_eq!(state.volume, volume);
+            state
+        }
+
+        let baseline = trace(VideoAudioOutputMode::None, false, 1.0);
+        assert_eq!(baseline.frame, 2);
+        let mut checked = 0;
+        for mode in [
+            VideoAudioOutputMode::None,
+            VideoAudioOutputMode::AudioSource,
+            VideoAudioOutputMode::Direct,
+        ] {
+            for mute in [false, true] {
+                for volume in [0.0, 0.5, 1.0] {
+                    let state = trace(mode, mute, volume);
+                    assert_eq!(state.frame, baseline.frame);
+                    assert_eq!(state.elapsed.to_bits(), baseline.elapsed.to_bits());
+                    assert_eq!(state.time.to_bits(), baseline.time.to_bits());
+                    assert_eq!(state.status, baseline.status);
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 18);
+
+        // An audio metadata edit is reconciled on sync without moving the clock
+        // or recording an event; getters and state reflect the new descriptor.
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        scene
+            .insert_component(owner, player(&["f0", "f1", "f2"], 10.0))
+            .unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.1).unwrap();
+        runtime.clear_events();
+        let before = runtime.state(owner).unwrap();
+        assert_eq!(before.audio_output_mode, VideoAudioOutputMode::None);
+        assert_eq!(runtime.controlled_audio_track(owner, 0), None);
+        let mut edited = player(&["f0", "f1", "f2"], 10.0);
+        edited.audio_output_mode = VideoAudioOutputMode::Direct;
+        edited.audio_track_count = 3;
+        edited.controlled_audio_track_count = 3;
+        edited.controlled_audio_tracks = vec![2];
+        edited.mute = true;
+        edited.volume = 0.25;
+        scene.insert_component(owner, edited).unwrap();
+        runtime.sync(&mut scene).unwrap();
+        let after = runtime.state(owner).unwrap();
+        assert_eq!(after.audio_output_mode, VideoAudioOutputMode::Direct);
+        assert_eq!(after.audio_track_count, 3);
+        assert_eq!(after.controlled_audio_track_count, 3);
+        assert_eq!(after.controlled_audio_tracks, vec![2]);
+        assert!(after.mute);
+        assert_eq!(after.volume, 0.25);
+        assert_eq!(
+            runtime.audio_output_mode(owner),
+            Some(VideoAudioOutputMode::Direct)
+        );
+        assert_eq!(runtime.audio_track_count(owner), Some(3));
+        assert_eq!(runtime.controlled_audio_track_count(owner), Some(3));
+        assert_eq!(
+            runtime.controlled_audio_tracks(owner),
+            Some([2u16].as_slice())
+        );
+        assert_eq!(runtime.controlled_audio_track(owner, 0), Some(2));
+        assert_eq!(runtime.controlled_audio_track(owner, 1), Some(1));
+        assert_eq!(runtime.controlled_audio_track(owner, 2), Some(2));
+        assert_eq!(runtime.mute(owner), Some(true));
+        assert_eq!(runtime.volume(owner), Some(0.25));
+        assert_eq!(after.frame, before.frame);
+        assert_eq!(after.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(after.status, before.status);
+        assert_eq!(after.time.to_bits(), before.time.to_bits());
+        assert!(runtime.events().is_empty());
+
+        // A step reconciles audio metadata edits too.
+        let mut stepped = player(&["f0", "f1", "f2"], 10.0);
+        stepped.audio_output_mode = VideoAudioOutputMode::AudioSource;
+        stepped.audio_track_count = 1;
+        stepped.controlled_audio_track_count = 1;
+        stepped.mute = false;
+        stepped.volume = 0.0;
+        scene.insert_component(owner, stepped).unwrap();
+        runtime.step(&mut scene, 0.0).unwrap();
+        let stepped_state = runtime.state(owner).unwrap();
+        assert_eq!(
+            stepped_state.audio_output_mode,
+            VideoAudioOutputMode::AudioSource
+        );
+        assert_eq!(stepped_state.audio_track_count, 1);
+        assert_eq!(stepped_state.controlled_audio_track_count, 1);
+        assert!(stepped_state.controlled_audio_tracks.is_empty());
+        assert!(!stepped_state.mute);
+        assert_eq!(stepped_state.volume, 0.0);
+
+        let stranger = scene.spawn(None, Transform::default()).unwrap();
+        assert_eq!(runtime.audio_output_mode(stranger), None);
+        assert_eq!(runtime.audio_track_count(stranger), None);
+        assert_eq!(runtime.controlled_audio_track_count(stranger), None);
+        assert_eq!(runtime.controlled_audio_tracks(stranger), None);
+        assert_eq!(runtime.controlled_audio_track(stranger, 0), None);
+        assert_eq!(runtime.mute(stranger), None);
+        assert_eq!(runtime.volume(stranger), None);
     }
 }

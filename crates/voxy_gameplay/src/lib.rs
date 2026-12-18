@@ -273,13 +273,14 @@ pub use ui_layout::{
     UiLayoutAlign, UiLayoutChild, UiLayoutDirection, UiLayoutGroup, UiLayoutJustify,
 };
 pub use ui_runtime::video::{
-    MAX_VIDEO_EVENTS, MAX_VIDEO_FPS, MAX_VIDEO_FRAME_KEY_BYTES, MAX_VIDEO_FRAMES,
-    MAX_VIDEO_NAME_BYTES, MAX_VIDEO_PLAYBACK_SPEED, MAX_VIDEO_PLAYERS, MAX_VIDEO_SHEET_AXIS,
-    MAX_VIDEO_SOURCE_DIMENSION, MIN_VIDEO_FPS, MIN_VIDEO_PLAYBACK_SPEED,
-    MIN_VIDEO_SOURCE_DIMENSION, SceneVideoRuntime, SceneVideoRuntimeCheckpoint,
-    VIDEO_CHECKPOINT_VERSION, VIDEO_PLAYER_SCHEMA, VideoAspectRatio, VideoEventKind,
-    VideoPlaybackStatus, VideoPlayerElement, VideoPlayerEvent, VideoPlayerState, VideoRenderMode,
-    VideoSpriteSheet, VideoTimeReference, VideoTimeUpdateMode, validate_video_player_descriptors,
+    MAX_VIDEO_AUDIO_TRACKS, MAX_VIDEO_EVENTS, MAX_VIDEO_FPS, MAX_VIDEO_FRAME_KEY_BYTES,
+    MAX_VIDEO_FRAMES, MAX_VIDEO_NAME_BYTES, MAX_VIDEO_PLAYBACK_SPEED, MAX_VIDEO_PLAYERS,
+    MAX_VIDEO_SHEET_AXIS, MAX_VIDEO_SOURCE_DIMENSION, MAX_VIDEO_VOLUME, MIN_VIDEO_FPS,
+    MIN_VIDEO_PLAYBACK_SPEED, MIN_VIDEO_SOURCE_DIMENSION, MIN_VIDEO_VOLUME, SceneVideoRuntime,
+    SceneVideoRuntimeCheckpoint, VIDEO_CHECKPOINT_VERSION, VIDEO_PLAYER_SCHEMA, VideoAspectRatio,
+    VideoAudioOutputMode, VideoEventKind, VideoPlaybackStatus, VideoPlayerElement,
+    VideoPlayerEvent, VideoPlayerState, VideoRenderMode, VideoSpriteSheet, VideoTimeReference,
+    VideoTimeUpdateMode, validate_video_player_descriptors,
 };
 pub use ui_runtime::{
     FocusDirection, SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, TextCaretLayout,
@@ -288,36 +289,37 @@ pub use ui_runtime::{
 pub use ui_runtime::{TextCursorMove, UiTextEvent};
 pub use ui_scene::canvas_group::{MAX_UI_CANVAS_GROUPS, UI_CANVAS_GROUP_SCHEMA};
 pub use ui_scene::{
-    DEFAULT_UI_TEXT_BEST_FIT_MAX_SIZE, DEFAULT_UI_TEXT_BEST_FIT_MIN_SIZE,
+    DEFAULT_UI_ASPECT_RATIO, DEFAULT_UI_TEXT_BEST_FIT_MAX_SIZE, DEFAULT_UI_TEXT_BEST_FIT_MIN_SIZE,
     DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, DEFAULT_UI_TEXT_OVERFLOW_MAX_LINES,
-    MAX_UI_IMAGE_ASPECT_RATIO, MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_PATCHES,
-    MAX_UI_IMAGE_SOURCE_DIMENSION, MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE,
-    MAX_UI_SPRITE_NAME_BYTES, MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES,
+    MAX_UI_ASPECT_FIT_EXTENT, MAX_UI_ASPECT_RATIO, MAX_UI_IMAGE_ASPECT_RATIO, MAX_UI_IMAGE_BORDER,
+    MAX_UI_IMAGE_PATCHES, MAX_UI_IMAGE_SOURCE_DIMENSION, MAX_UI_IMAGE_TEXTURE_KEY_BYTES,
+    MAX_UI_IMAGE_TILE, MAX_UI_SPRITE_NAME_BYTES, MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES,
     MAX_UI_TEXT_BEST_FIT_SIZE, MAX_UI_TEXT_CHARACTER_SPACING, MAX_UI_TEXT_LINE_SPACING,
     MAX_UI_TEXT_OUTLINE_DISTANCE, MAX_UI_TEXT_OVERFLOW_MAX_LINES, MAX_UI_TEXT_SHADOW_OFFSET,
-    MAX_UI_TEXT_WORD_SPACING, MIN_UI_IMAGE_ASPECT_RATIO, MIN_UI_IMAGE_TILE,
+    MAX_UI_TEXT_WORD_SPACING, MIN_UI_ASPECT_RATIO, MIN_UI_IMAGE_ASPECT_RATIO, MIN_UI_IMAGE_TILE,
     MIN_UI_TEXT_BEST_FIT_SIZE, MIN_UI_TEXT_CHARACTER_SPACING, MIN_UI_TEXT_LINE_SPACING,
     MIN_UI_TEXT_OUTLINE_DISTANCE, MIN_UI_TEXT_OVERFLOW_MAX_LINES, MIN_UI_TEXT_WORD_SPACING,
-    ParsedUiRichText, SceneUiLocalizedExtras, SceneUiSnapshot, UI_BUTTON_TRANSITION_SCHEMA,
-    UI_IMAGE_SCHEMA, UI_RICH_TEXT_BOLD_OFFSET, UI_RICH_TEXT_ITALIC_SLANT,
-    UI_RICH_TEXT_MAX_THICKNESS, UI_RICH_TEXT_MIN_THICKNESS, UI_RICH_TEXT_MIN_UNDERLINE_OFFSET,
-    UI_RICH_TEXT_SCHEMA, UI_RICH_TEXT_THICKNESS_RATIO, UI_RICH_TEXT_UNDERLINE_RATIO,
-    UI_SCROLL_DEFAULT_DECELERATION_RATE, UI_SCROLL_MAX_OVERSCROLL, UI_SPRITE_IMAGE_SCHEMA,
-    UI_SPRITE_SCHEMA, UI_SPRITE_TRANSITION_SCHEMA, UI_TEXT_BEST_FIT_SCHEMA, UI_TEXT_ELLIPSIS,
-    UI_TEXT_INPUT_PASSWORD_MASK, UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA,
-    UI_TEXT_OVERFLOW_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UI_TEXT_SPACING_SCHEMA, UiAccessibility,
-    UiAccessibilityNode, UiButtonTransition, UiButtonVisualState, UiCanvasGroup, UiControl,
-    UiControlDirection, UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot,
-    UiImage, UiImageAspectFit, UiImageFillMethod, UiImageMode, UiImagePatch, UiRichText,
-    UiRichTextDecoration, UiRichTextDecorationKind, UiRichTextSpan, UiRichTextStyle, UiRole,
-    UiScroll, UiSpriteElement, UiSpriteImage, UiSpriteTransition, UiTabPage, UiText, UiTextAlign,
-    UiTextAlignment, UiTextBestFit, UiTextEffectPass, UiTextInput, UiTextInputContentType,
-    UiTextOutline, UiTextOverflow, UiTextScale, UiTextShadow, UiTextSpacing, UiTextVAlign,
-    UiTooltip, UiTooltipView, append_focus_ring, control_overlay_rects, extract_scene_ui,
-    extract_scene_ui_with_localization, parse_ui_rich_text,
-    resolve_all_scene_ui_localized_font_keys, resolve_all_scene_ui_localized_image_keys,
-    rich_text_spans_valid, rich_text_tag_len, rich_text_valid, ui_image_patches,
-    ui_rich_text_italic_shift, ui_rich_text_thickness, ui_rich_text_underline_offset,
+    ParsedUiRichText, SceneUiLocalizedExtras, SceneUiSnapshot, UI_ASPECT_RATIO_FITTER_SCHEMA,
+    UI_BUTTON_TRANSITION_SCHEMA, UI_IMAGE_SCHEMA, UI_RICH_TEXT_BOLD_OFFSET,
+    UI_RICH_TEXT_ITALIC_SLANT, UI_RICH_TEXT_MAX_THICKNESS, UI_RICH_TEXT_MIN_THICKNESS,
+    UI_RICH_TEXT_MIN_UNDERLINE_OFFSET, UI_RICH_TEXT_SCHEMA, UI_RICH_TEXT_THICKNESS_RATIO,
+    UI_RICH_TEXT_UNDERLINE_RATIO, UI_SCROLL_DEFAULT_DECELERATION_RATE, UI_SCROLL_MAX_OVERSCROLL,
+    UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA, UI_SPRITE_TRANSITION_SCHEMA, UI_TEXT_BEST_FIT_SCHEMA,
+    UI_TEXT_ELLIPSIS, UI_TEXT_INPUT_PASSWORD_MASK, UI_TEXT_OUTLINE_DIRECTIONS,
+    UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_OVERFLOW_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UI_TEXT_SPACING_SCHEMA,
+    UiAccessibility, UiAccessibilityNode, UiAspectMode, UiAspectRatioFitter, UiButtonTransition,
+    UiButtonVisualState, UiCanvasGroup, UiControl, UiControlDirection, UiControlKind, UiDropdown,
+    UiDropdownOption, UiElement, UiElementSnapshot, UiImage, UiImageAspectFit, UiImageFillMethod,
+    UiImageMode, UiImagePatch, UiRichText, UiRichTextDecoration, UiRichTextDecorationKind,
+    UiRichTextSpan, UiRichTextStyle, UiRole, UiScroll, UiSpriteElement, UiSpriteImage,
+    UiSpriteTransition, UiTabPage, UiText, UiTextAlign, UiTextAlignment, UiTextBestFit,
+    UiTextEffectPass, UiTextInput, UiTextInputContentType, UiTextOutline, UiTextOverflow,
+    UiTextScale, UiTextShadow, UiTextSpacing, UiTextVAlign, UiTooltip, UiTooltipView,
+    append_focus_ring, control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
+    parse_ui_rich_text, resolve_all_scene_ui_localized_font_keys,
+    resolve_all_scene_ui_localized_image_keys, rich_text_spans_valid, rich_text_tag_len,
+    rich_text_valid, ui_image_patches, ui_rich_text_italic_shift, ui_rich_text_thickness,
+    ui_rich_text_underline_offset,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -598,6 +600,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<UiTextSpacing>(UI_TEXT_SPACING_SCHEMA)?;
     registry.register::<UiTextBestFit>(UI_TEXT_BEST_FIT_SCHEMA)?;
     registry.register::<UiTextOverflow>(UI_TEXT_OVERFLOW_SCHEMA)?;
+    registry.register::<UiAspectRatioFitter>(UI_ASPECT_RATIO_FITTER_SCHEMA)?;
     registry.register::<UiRichText>(UI_RICH_TEXT_SCHEMA)?;
     registry.register::<LocalizationTable>("game.localization-table.v1")?;
     registry.register::<LocalizationAssetTable>("game.localization-asset-table.v1")?;

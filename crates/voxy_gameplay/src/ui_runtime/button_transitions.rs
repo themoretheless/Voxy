@@ -187,7 +187,10 @@ impl SceneUiRuntime {
     /// running video player writes (current texture, sheet cell UVs and aspect
     /// metadata). Hosts that compare a runtime snapshot with an eagerly
     /// extracted layout should use this so hover/pressed colours, sprite swaps
-    /// and video playback do not invalidate input admission.
+    /// and video playback do not invalidate input admission. The `rect` and
+    /// `clip` an aspect-ratio-fitted owner derives at extraction are likewise
+    /// treated as runtime-derived; the fitted owner's authored descriptor
+    /// (aspect ratio, mode, origin and size) still detects real edits.
     #[must_use]
     pub fn snapshot_matches_layout(&self, admitted: &SceneUiSnapshot) -> bool {
         let Some(live) = self.snapshot.as_ref() else {
@@ -213,6 +216,14 @@ impl SceneUiRuntime {
             }
             if self.sprite_transitions.contains_key(&element.owner) {
                 element.image.clone_from(&authored.image);
+            }
+            if element.aspect_ratio_fitter.is_some() || authored.aspect_ratio_fitter.is_some() {
+                // Extraction resolves the fitted rect (and its clip) from the
+                // descriptor and parent chain. Ignore that derived geometry
+                // here: `aspect_ratio_fitter` and `descriptor` above still
+                // compare every authored aspect/mode/origin/size edit.
+                element.rect = authored.rect;
+                element.clip = authored.clip;
             }
             self.normalize_video_layout_image(
                 element.owner,

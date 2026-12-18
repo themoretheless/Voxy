@@ -2737,6 +2737,72 @@ mod tests {
     }
 
     #[test]
+    fn aspect_fitted_rect_drives_pointer_hit_raycast_and_tooltip_anchor() {
+        let mut scene = SceneGraph::new(2);
+        let back = scene.spawn(None, Transform::default()).unwrap();
+        let mut back_value = element_at([0.0, 0.0], [1.0, 0.2], Some("back"));
+        back_value.layer = 0;
+        scene.insert_component(back, back_value).unwrap();
+        let fitted = scene.spawn(None, Transform::default()).unwrap();
+        let mut fitted_value = element_at([0.0, 0.0], [0.25, 0.5], Some("fit"));
+        fitted_value.layer = 1;
+        scene.insert_component(fitted, fitted_value).unwrap();
+        scene
+            .insert_component(
+                fitted,
+                crate::UiAspectRatioFitter {
+                    aspect_ratio: 2.0,
+                    mode: crate::UiAspectMode::FitInParent,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                fitted,
+                crate::UiTooltip {
+                    text: "tip".into(),
+                    font: "interface".into(),
+                    delay: 0.0,
+                },
+            )
+            .unwrap();
+        let viewport = [1000.0, 800.0];
+        let mut ui = SceneUiRuntime::new(4);
+        ui.refresh(&scene, viewport).unwrap();
+        let snapshot = ui.snapshot().unwrap();
+        let fitted_snapshot = snapshot
+            .elements
+            .iter()
+            .find(|value| value.owner == fitted)
+            .unwrap();
+        assert_eq!(fitted_snapshot.rect, [0.0, 150.0, 1000.0, 500.0]);
+        assert_eq!(fitted_snapshot.clip, Some([0.0, 150.0, 1000.0, 500.0]));
+
+        // Inside the fitted rect but outside the authored [0, 0, 250, 400]
+        // slot: the fitted element is the topmost raycast target.
+        assert_eq!(ui.pointer_target([700.0, 400.0]), Some((fitted, true)));
+        assert!(ui.interactive_at([700.0, 400.0]));
+        // Authored-only strips fall through to the background element (top
+        // 160 px) or to nothing; the fitted rect does not include them.
+        assert_eq!(ui.pointer_target([100.0, 50.0]), Some((back, true)));
+        assert_eq!(ui.pointer_target([100.0, 700.0]), None);
+        assert!(!ui.interactive_at([100.0, 700.0]));
+
+        ui.pointer_move(Some([700.0, 400.0]));
+        ui.update_hover(&scene, 0.0).unwrap();
+        assert_eq!(ui.tooltip().unwrap().anchor, [0.0, 150.0, 1000.0, 500.0]);
+        assert!(ui.pointer_press().unwrap());
+        let (_, event) = ui.pointer_release();
+        assert_eq!(
+            event,
+            Some(UiActionEvent {
+                owner: fitted,
+                action: "fit".into()
+            })
+        );
+    }
+
+    #[test]
     fn accessibility_focus_owner_moves_keyboard_focus() {
         let mut scene = SceneGraph::new(2);
         let first = scene.spawn(None, Transform::default()).unwrap();
@@ -3422,7 +3488,9 @@ mod button_transition_runtime_tests {
     use crate::ui_scene::{
         UiButtonTransition, UiButtonVisualState, UiCanvasGroup, UiTextOutline, UiTextShadow,
     };
-    use crate::{UiElement, UiImage, UiText, UiTooltip, extract_scene_ui};
+    use crate::{
+        UiAspectMode, UiAspectRatioFitter, UiElement, UiImage, UiText, UiTooltip, extract_scene_ui,
+    };
     use voxy_scene::Transform;
 
     const NORMAL: [f32; 4] = [0.1, 0.2, 0.3, 1.0];
@@ -3869,6 +3937,72 @@ mod button_transition_runtime_tests {
         assert!(!ui.snapshot_matches_layout(&changed));
         assert!(!SceneUiRuntime::new(1).snapshot_matches_layout(&authored));
         assert_eq!(owner, ui.snapshot().unwrap().elements[0].owner);
+    }
+
+    #[test]
+    fn snapshot_matches_layout_ignores_aspect_fitted_rect_but_keeps_authored_edits() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(owner, button([0.0, 0.0], [0.25, 0.5], Some("fit")))
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiAspectRatioFitter {
+                    aspect_ratio: 2.0,
+                    mode: UiAspectMode::FitInParent,
+                },
+            )
+            .unwrap();
+        let viewport = [1000.0, 800.0];
+        let admitted = extract_scene_ui(&scene, viewport, 4).unwrap();
+        assert_eq!(admitted.elements[0].rect, [0.0, 150.0, 1000.0, 500.0]);
+        let mut ui = SceneUiRuntime::new(4);
+        ui.refresh(&scene, viewport).unwrap();
+        assert_eq!(ui.snapshot().unwrap(), &admitted);
+        assert!(ui.snapshot_matches_layout(&admitted));
+
+        // An admitted layout that carries the authored pre-fit rect is still
+        // accepted: the fitted rect is derived from the descriptor at
+        // extraction and is treated as runtime-derived.
+        let mut prefit = admitted.clone();
+        prefit.elements[0].rect = [0.0, 0.0, 250.0, 400.0];
+        prefit.elements[0].clip = Some([0.0, 0.0, 250.0, 400.0]);
+        assert!(ui.snapshot_matches_layout(&prefit));
+
+        // Authored descriptor edits (including aspect/mode) remain real changes.
+        let mut changed = admitted.clone();
+        changed.elements[0].aspect_ratio_fitter = Some(UiAspectRatioFitter {
+            aspect_ratio: 3.0,
+            mode: UiAspectMode::FitInParent,
+        });
+        assert!(!ui.snapshot_matches_layout(&changed));
+        let mut changed = admitted.clone();
+        changed.elements[0].aspect_ratio_fitter = None;
+        assert!(!ui.snapshot_matches_layout(&changed));
+        let mut changed = admitted.clone();
+        changed.elements[0].descriptor.origin = [0.1, 0.0];
+        assert!(!ui.snapshot_matches_layout(&changed));
+
+        // A real ratio edit re-extracts a different fitted rect and rejects
+        // the previous admission.
+        scene
+            .insert_component(
+                owner,
+                UiAspectRatioFitter {
+                    aspect_ratio: 1.0,
+                    mode: UiAspectMode::FitInParent,
+                },
+            )
+            .unwrap();
+        ui.refresh(&scene, viewport).unwrap();
+        assert_eq!(
+            ui.snapshot().unwrap().elements[0].rect,
+            [100.0, 0.0, 800.0, 800.0]
+        );
+        assert!(!ui.snapshot_matches_layout(&admitted));
+        assert!(ui.snapshot_matches_layout(ui.snapshot().unwrap()));
     }
 
     #[test]

@@ -61,6 +61,11 @@ impl UiElement {
 
 mod control;
 pub use control::{UiControl, UiControlDirection, UiControlKind};
+mod aspect_ratio_fitter;
+pub use aspect_ratio_fitter::{
+    DEFAULT_UI_ASPECT_RATIO, MAX_UI_ASPECT_FIT_EXTENT, MAX_UI_ASPECT_RATIO, MIN_UI_ASPECT_RATIO,
+    UI_ASPECT_RATIO_FITTER_SCHEMA, UiAspectMode, UiAspectRatioFitter,
+};
 mod overlay;
 pub use overlay::{append_focus_ring, control_overlay_rects};
 pub mod button_style;
@@ -359,6 +364,12 @@ pub struct UiElementSnapshot {
     /// `None` when no `game.ui-text-overflow.v1` exists. The visible text,
     /// line count and truncation state are derived by `prepare_ui_text*`.
     pub text_overflow: Option<UiTextOverflow>,
+    /// Optional Unity `AspectRatioFitter`-style rect policy attached to this
+    /// element; `None` when no `game.ui-aspect-ratio-fitter.v1` exists. The
+    /// fitted `rect` (and its derived `clip`) is already resolved by
+    /// extraction: this descriptor is stored so hosts/checkpoints can inspect
+    /// or validate the policy without mutating the authored `UiElement`.
+    pub aspect_ratio_fitter: Option<UiAspectRatioFitter>,
     /// Optional sorted non-overlapping rich-text spans over
     /// `descriptor.text.content` (optional colour override + underline/
     /// strikethrough/bold/italic flags) parsed from `game.ui-rich-text.v1`;
@@ -369,8 +380,11 @@ pub struct UiElementSnapshot {
     /// Vertical alignment for this element's text.
     pub text_valign: UiTextVAlign,
     /// Logical viewport pixels, before clipping, used for text placement.
+    /// Already includes any `UiAspectRatioFitter` adjustment resolved at
+    /// extraction (and any fitted parent rect it is resolved against).
     pub rect: [f32; 4],
-    /// Visible intersection with every UI ancestor and the viewport.
+    /// Visible intersection with every UI ancestor and the viewport, using the
+    /// fitted rect for aspect-ratio-fitted owners.
     pub clip: Option<[f32; 4]>,
     /// Authored scroll offset of this element's content (zero for normal nodes).
     pub scroll: [f32; 2],
@@ -505,6 +519,7 @@ struct UiDescriptors {
     text_spacings: HashMap<NodeId, UiTextSpacing>,
     text_best_fits: HashMap<NodeId, UiTextBestFit>,
     text_overflows: HashMap<NodeId, UiTextOverflow>,
+    aspect_ratio_fitters: HashMap<NodeId, UiAspectRatioFitter>,
     rich_text: HashMap<NodeId, Box<[UiRichTextSpan]>>,
     canvas_groups: HashMap<NodeId, UiCanvasGroup>,
 }
@@ -523,6 +538,7 @@ fn collect_ui_descriptors(
         text_spacings: text_spacing::collect(scene)?,
         text_best_fits: text_best_fit::collect(scene)?,
         text_overflows: text_overflow::collect(scene)?,
+        aspect_ratio_fitters: aspect_ratio_fitter::collect(scene)?,
         ..UiDescriptors::default()
     };
     text_effects::validate(scene)?;
@@ -1231,6 +1247,18 @@ pub fn extract_scene_ui(
             {
                 return Err("scene UI layout overflow".into());
             }
+            if let Some(fitter) = descriptors.aspect_ratio_fitters.get(&node)
+                && let Some(fitted) = fitter.fitted_rect(rect, parent_rect)
+            {
+                rect = fitted;
+                if rect[2] <= 0.0
+                    || rect[3] <= 0.0
+                    || !(rect[0] + rect[2]).is_finite()
+                    || !(rect[1] + rect[3]).is_finite()
+                {
+                    return Err("scene UI layout overflow".into());
+                }
+            }
             clip = clip.and_then(|parent| intersection(parent, rect));
             enabled &= element.enabled;
             parent_rect = rect;
@@ -1270,6 +1298,7 @@ pub fn extract_scene_ui(
             text_spacing: descriptors.text_spacings.get(&owner).copied(),
             text_best_fit: descriptors.text_best_fits.get(&owner).copied(),
             text_overflow: descriptors.text_overflows.get(&owner).copied(),
+            aspect_ratio_fitter: descriptors.aspect_ratio_fitters.get(&owner).copied(),
             text_align: descriptors
                 .text_alignments
                 .get(&owner)

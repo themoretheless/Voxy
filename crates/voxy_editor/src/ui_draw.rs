@@ -643,6 +643,56 @@ mod tests {
     }
 
     #[test]
+    fn aspect_fitted_element_mesh_uses_the_fitted_rect() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [0.25, 0.5],
+                    color: [0.2, 0.3, 0.4, 1.0],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiAspectRatioFitter {
+                    aspect_ratio: 2.0,
+                    mode: voxy_gameplay::UiAspectMode::FitInParent,
+                },
+            )
+            .unwrap();
+        let viewport = [1000.0, 800.0];
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, viewport, 4).unwrap();
+        assert_eq!(snapshot.elements[0].rect, [0.0, 150.0, 1000.0, 500.0]);
+        let draws = build(&snapshot, &[]).unwrap();
+        assert_eq!(draws.len(), 1);
+        let (mut min, mut max) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        for vertex in draws[0].mesh.vertices() {
+            let point = logical_vertex(vertex, viewport);
+            for axis in 0..2 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        for (actual, expected) in [
+            (min[0], 0.0),
+            (min[1], 150.0),
+            (max[0], 1000.0),
+            (max[1], 650.0),
+        ] {
+            assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
+        }
+    }
+
+    #[test]
     fn fractional_layout_does_not_round_unclipped_glyph_crop_beyond_one() {
         let bytes = [
             "/System/Library/Fonts/Supplemental/Arial.ttf",

@@ -16,6 +16,11 @@
 //!   frame is ready at discovery and `true` does not defer the initial write.
 //! - `skip_on_drop`: the fixed-step clock always jumps to the target frame of a
 //!   multi-frame step; `false` is accepted metadata that cannot be honoured.
+//! - Audio: `audio_output_mode` (`none` default, `audio_source`, `direct`),
+//!   `audio_track_count` (default `0`; a player has no audio tracks unless
+//!   metadata declares them), `controlled_audio_track_count`,
+//!   `controlled_audio_tracks`, `mute` and `volume`. Voxy decodes no audio
+//!   and has no output path: these values only round-trip and are reported.
 use super::*;
 
 /// Unity `VideoPlayer.aspectRatio`-like fit selection for an image-sequence
@@ -155,6 +160,84 @@ pub(super) fn video_time_reference_is_default(value: &VideoTimeReference) -> boo
     *value == VideoTimeReference::Freerun
 }
 
+/// Unity `VideoPlayer.audioOutputMode` metadata.
+///
+/// Voxy decodes no audio and has no audio output path, so every variant is
+/// accepted metadata that only describes the intended host output: `none`
+/// (default) declares no audio output, `audio_source` selects an
+/// AudioSource-like host output and `direct` selects direct output. No audio
+/// is decoded, mixed or played in any mode.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoAudioOutputMode {
+    /// No audio output (default).
+    #[default]
+    None,
+    /// Audio would route to host AudioSource-like outputs (metadata only).
+    AudioSource,
+    /// Audio would route directly to the host output (metadata only).
+    Direct,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if predicate requires a reference argument"
+)]
+pub(super) fn video_audio_output_mode_is_default(value: &VideoAudioOutputMode) -> bool {
+    *value == VideoAudioOutputMode::None
+}
+
+/// Maximum number of audio tracks a player may declare. Matches Unity's
+/// `VideoPlayer.controlledAudioTrackMaxCount` (64).
+pub const MAX_VIDEO_AUDIO_TRACKS: u16 = 64;
+/// Lowest accepted [`VideoPlayerElement::volume`]: `0.0` is silent.
+pub const MIN_VIDEO_VOLUME: f32 = 0.0;
+/// Highest accepted [`VideoPlayerElement::volume`]: `1.0` is full volume.
+pub const MAX_VIDEO_VOLUME: f32 = 1.0;
+
+/// Default for [`VideoPlayerElement::volume`]: `1.0` is omitted from JSON so
+/// legacy descriptors stay byte-identical.
+pub(super) const fn default_video_volume() -> f32 {
+    1.0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if predicate requires a reference argument"
+)]
+pub(super) fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if predicate requires a reference argument"
+)]
+pub(super) fn is_one(value: &f32) -> bool {
+    *value == 1.0
+}
+
+/// Range-checks the authored audio metadata of one descriptor.
+///
+/// `audio_track_count` is bounded by [`MAX_VIDEO_AUDIO_TRACKS`] (Unity's
+/// `controlledAudioTrackMaxCount`), the controlled slot count cannot exceed
+/// the declared track count, the explicit per-slot list holds at most one
+/// entry per controlled slot and every listed index is a declared track
+/// (`< audio_track_count`). `volume` must be finite and in `0.0..=1.0`.
+pub(super) fn video_audio_metadata_valid(descriptor: &VideoPlayerElement) -> bool {
+    let track_count = descriptor.audio_track_count;
+    let controlled_count = descriptor.controlled_audio_track_count;
+    track_count <= MAX_VIDEO_AUDIO_TRACKS
+        && controlled_count <= track_count
+        && descriptor.controlled_audio_tracks.len() <= usize::from(controlled_count)
+        && descriptor
+            .controlled_audio_tracks
+            .iter()
+            .all(|track| *track < track_count)
+        && descriptor.volume.is_finite()
+        && (MIN_VIDEO_VOLUME..=MAX_VIDEO_VOLUME).contains(&descriptor.volume)
+}
+
 /// Default for [`VideoPlayerElement::skip_on_drop`]: `true` matches the
 /// runtime's always-jump-to-target-frame fixed-step clock and keeps legacy
 /// descriptors byte-identical (the default is omitted from JSON).
@@ -179,13 +262,19 @@ pub(super) fn is_true(value: &bool) -> bool {
 }
 
 /// Descriptor metadata snapshotted into one runtime entry.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct VideoMetadata {
     pub(super) time_update_mode: VideoTimeUpdateMode,
     pub(super) render_mode: VideoRenderMode,
     pub(super) time_reference: VideoTimeReference,
     pub(super) wait_for_first_frame: bool,
     pub(super) skip_on_drop: bool,
+    pub(super) audio_output_mode: VideoAudioOutputMode,
+    pub(super) audio_track_count: u16,
+    pub(super) controlled_audio_track_count: u16,
+    pub(super) controlled_audio_tracks: Vec<u16>,
+    pub(super) mute: bool,
+    pub(super) volume: f32,
 }
 
 impl VideoMetadata {
@@ -196,6 +285,12 @@ impl VideoMetadata {
             time_reference: descriptor.time_reference,
             wait_for_first_frame: descriptor.wait_for_first_frame,
             skip_on_drop: descriptor.skip_on_drop,
+            audio_output_mode: descriptor.audio_output_mode,
+            audio_track_count: descriptor.audio_track_count,
+            controlled_audio_track_count: descriptor.controlled_audio_track_count,
+            controlled_audio_tracks: descriptor.controlled_audio_tracks.clone(),
+            mute: descriptor.mute,
+            volume: descriptor.volume,
         }
     }
 }
@@ -249,5 +344,80 @@ impl SceneVideoRuntime {
         self.entries
             .get(&owner)
             .map(|entry| entry.metadata.skip_on_drop)
+    }
+
+    /// Authored [`VideoAudioOutputMode`] metadata of one tracked player, as
+    /// reconciled from the descriptor. Voxy decodes no audio: no mode selects
+    /// an output path or changes the clock, picture or event log.
+    #[must_use]
+    pub fn audio_output_mode(&self, owner: NodeId) -> Option<VideoAudioOutputMode> {
+        self.entries
+            .get(&owner)
+            .map(|entry| entry.metadata.audio_output_mode)
+    }
+
+    /// Authored number of audio tracks the clip declares (the Unity
+    /// `audioTrackCount` analogue). `0` (the default) means no audio tracks:
+    /// a player has no audio unless metadata declares them. Voxy decodes no
+    /// audio in any case.
+    #[must_use]
+    pub fn audio_track_count(&self, owner: NodeId) -> Option<u16> {
+        self.entries
+            .get(&owner)
+            .map(|entry| entry.metadata.audio_track_count)
+    }
+
+    /// Authored number of controlled audio track slots of one tracked player
+    /// (the Unity `controlledAudioTrackCount` analogue); always
+    /// `0..=audio_track_count`.
+    #[must_use]
+    pub fn controlled_audio_track_count(&self, owner: NodeId) -> Option<u16> {
+        self.entries
+            .get(&owner)
+            .map(|entry| entry.metadata.controlled_audio_track_count)
+    }
+
+    /// Authored explicit per-slot controlled track indices of one tracked
+    /// player. An empty slice means no per-slot list was authored; unlisted
+    /// slots map to themselves, as reported by [`Self::controlled_audio_track`].
+    #[must_use]
+    pub fn controlled_audio_tracks(&self, owner: NodeId) -> Option<&[u16]> {
+        self.entries
+            .get(&owner)
+            .map(|entry| entry.metadata.controlled_audio_tracks.as_slice())
+    }
+
+    /// Effective audio track index controlled at `slot` (Unity
+    /// `controlledAudioTrack(i)`): the authored `controlled_audio_tracks`
+    /// entry when present, otherwise `slot` itself. `None` for an untracked
+    /// owner or when `slot >= controlled_audio_track_count`.
+    #[must_use]
+    pub fn controlled_audio_track(&self, owner: NodeId, slot: u16) -> Option<u16> {
+        let entry = self.entries.get(&owner)?;
+        if slot >= entry.metadata.controlled_audio_track_count {
+            return None;
+        }
+        Some(
+            entry
+                .metadata
+                .controlled_audio_tracks
+                .get(usize::from(slot))
+                .copied()
+                .unwrap_or(slot),
+        )
+    }
+
+    /// Authored `mute` metadata of one tracked player. Voxy decodes no audio,
+    /// so this only round-trips and is reported.
+    #[must_use]
+    pub fn mute(&self, owner: NodeId) -> Option<bool> {
+        self.entries.get(&owner).map(|entry| entry.metadata.mute)
+    }
+
+    /// Authored `volume` metadata of one tracked player, in `0.0..=1.0`. Voxy
+    /// decodes no audio, so this only round-trips and is reported.
+    #[must_use]
+    pub fn volume(&self, owner: NodeId) -> Option<f32> {
+        self.entries.get(&owner).map(|entry| entry.metadata.volume)
     }
 }

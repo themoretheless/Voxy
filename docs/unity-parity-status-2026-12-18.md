@@ -6,7 +6,7 @@
 описывает состояние до раундов и во многом устарел; раунды 1–35 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **118** схем. Полный test suite: **8036 passed, 0 failed, 433
+- MCP-каталог: **119** схем. Полный test suite: **8036 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
 - Раунды 1–35 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
@@ -61,7 +61,7 @@ profiles → ошибка; raycast straight-segment planar.
 Реализовано: image modes (simple/sliced/tiled/filled, fillMethod/origin/amount,
 preserve aspect, aspect-fit), sprites/atlas, `UiSpriteImage`/`UiSpriteTransition`
 (normal/hover/pressed/disabled), button color transitions, text shadow/outline/
-rich text colors + `<u>/<s>/<b>/<i>`, text alignment, text scale, UiTextSpacing
+rich text colors + `<u>/<s>/<b>/<i>`, text alignment, text scale, UiAspectRatioFitter, UiTextSpacing
 (line/character/word), UiTextBestFit, UiTextOverflow (max lines/ellipsis),
 input placeholder/read-only/content types/password masking, dropdown/tabs/
 checkbox/radio/slider (direction), scroll inertia+elasticity, CanvasGroup,

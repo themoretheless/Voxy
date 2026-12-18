@@ -121,6 +121,7 @@ impl UiTooltipView {
             text_spacing: None,
             text_best_fit: None,
             text_overflow: None,
+            aspect_ratio_fitter: None,
             rich_text: None,
             text_align: UiTextAlign::Center,
             text_valign: UiTextVAlign::Center,

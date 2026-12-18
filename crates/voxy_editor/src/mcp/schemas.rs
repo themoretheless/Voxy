@@ -560,7 +560,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 118);
+        assert_eq!(schemas.len(), 119);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -807,6 +807,85 @@ mod tests {
         let mut unknown = entry.sample.clone();
         unknown["enabled"] = json!(true);
         assert!(serde_json::from_value::<voxy_gameplay::UiTextOverflow>(unknown).is_err());
+    }
+
+    #[test]
+    fn aspect_ratio_fitter_schema_exposes_defaults_and_roundtrips_on_same_owner_element() {
+        let registry = crate::editor_component_registry().unwrap();
+        let entry = find_schema("game.ui-aspect-ratio-fitter.v1").unwrap();
+        assert_eq!(entry.category, "ui");
+        let ratio = entry.sample["aspect_ratio"].as_f64().expect("aspect ratio");
+        assert!((ratio - 16.0 / 9.0).abs() < 1e-5, "{ratio}");
+        assert_eq!(entry.sample["mode"], json!("fit_in_parent"));
+        assert!(entry.summary.contains("AspectRatioFitter"));
+        assert!(entry.summary.contains("width_controls_height"));
+        assert!(entry.summary.contains("height_controls_width"));
+        assert!(entry.summary.contains("envelope_parent"));
+        assert!(entry.summary.contains("layout groups"));
+        assert_eq!(
+            registry.default_component_json(entry.schema),
+            Some(entry.sample.clone())
+        );
+        let fitter: voxy_gameplay::UiAspectRatioFitter =
+            serde_json::from_value(entry.sample.clone()).unwrap();
+        assert_eq!(fitter.aspect_ratio, 1.777_777_8);
+        assert_eq!(fitter.mode, voxy_gameplay::UiAspectMode::FitInParent);
+        assert!(fitter.valid());
+        assert_eq!(
+            voxy_gameplay::UiAspectRatioFitter::default(),
+            voxy_gameplay::UiAspectRatioFitter {
+                aspect_ratio: 1.0,
+                mode: voxy_gameplay::UiAspectMode::WidthControlsHeight,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(voxy_gameplay::UiAspectRatioFitter::default()).unwrap(),
+            json!({"aspect_ratio": 1.0, "mode": "width_controls_height"})
+        );
+
+        let mut element = find_schema("game.ui-element.v1").unwrap().sample;
+        element["origin"] = json!([0.0, 0.0]);
+        element["size"] = json!([0.25, 0.5]);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![SceneObject {
+                id: ObjectId("menu".into()),
+                parent: None,
+                name: "Menu".into(),
+                active: true,
+                translation: [0.0; 3],
+                precise_translation_bits: None,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                components: BTreeMap::from([
+                    ("game.ui-element.v1".into(), element),
+                    (entry.schema.into(), entry.sample.clone()),
+                ]),
+            }],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&loaded.graph, [1000.0, 800.0], 8).unwrap();
+        assert_eq!(snapshot.elements[0].aspect_ratio_fitter, Some(fitter));
+        assert_eq!(snapshot.elements[0].rect, [0.0, 118.75, 1000.0, 562.5]);
+        assert_eq!(
+            snapshot.elements[0].clip,
+            Some([0.0, 118.75, 1000.0, 562.5])
+        );
+        assert_eq!(loaded.capture(&registry).unwrap(), doc);
+
+        let mut invalid = doc.clone();
+        invalid.objects[0]
+            .components
+            .get_mut("game.ui-aspect-ratio-fitter.v1")
+            .unwrap()["aspect_ratio"] = json!(0.0);
+        let invalid = invalid.load(&registry, 8).unwrap();
+        assert!(
+            voxy_gameplay::extract_scene_ui(&invalid.graph, [1000.0, 800.0], 8).is_err(),
+            "aspect_ratio 0 must reject during extraction"
+        );
+        let mut unknown = entry.sample.clone();
+        unknown["enabled"] = json!(true);
+        assert!(serde_json::from_value::<voxy_gameplay::UiAspectRatioFitter>(unknown).is_err());
     }
 
     #[test]
@@ -1146,6 +1225,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers every authored video metadata field and both sample shapes"
+    )]
     fn video_player_schema_documents_metadata_and_keeps_legacy_sample() {
         let schema = find_schema("game.video-player.v1").expect("video player schema");
         for token in [
@@ -1161,6 +1244,14 @@ mod tests {
             "freerun",
             "internal_time",
             "external_time",
+            "audio_output_mode",
+            "audio_source",
+            "direct",
+            "audio_track_count",
+            "controlled_audio_track_count",
+            "controlled_audio_tracks",
+            "mute",
+            "volume",
         ] {
             assert!(
                 schema.summary.contains(token),
@@ -1174,6 +1265,12 @@ mod tests {
             "time_reference",
             "wait_for_first_frame",
             "skip_on_drop",
+            "audio_output_mode",
+            "audio_track_count",
+            "controlled_audio_track_count",
+            "controlled_audio_tracks",
+            "mute",
+            "volume",
         ] {
             assert!(
                 schema.sample.get(key).is_none(),
@@ -1190,6 +1287,15 @@ mod tests {
         );
         assert!(!parsed.wait_for_first_frame);
         assert!(parsed.skip_on_drop);
+        assert_eq!(
+            parsed.audio_output_mode,
+            voxy_gameplay::VideoAudioOutputMode::None
+        );
+        assert_eq!(parsed.audio_track_count, 0);
+        assert_eq!(parsed.controlled_audio_track_count, 0);
+        assert!(parsed.controlled_audio_tracks.is_empty());
+        assert!(!parsed.mute);
+        assert_eq!(parsed.volume, 1.0);
         assert_eq!(serde_json::to_value(&parsed).unwrap(), schema.sample);
 
         // Non-default metadata is valid descriptor JSON for the schema.
@@ -1198,6 +1304,12 @@ mod tests {
         metadata["time_reference"] = json!("external_time");
         metadata["wait_for_first_frame"] = json!(true);
         metadata["skip_on_drop"] = json!(false);
+        metadata["audio_output_mode"] = json!("direct");
+        metadata["audio_track_count"] = json!(2);
+        metadata["controlled_audio_track_count"] = json!(2);
+        metadata["controlled_audio_tracks"] = json!([1, 0]);
+        metadata["mute"] = json!(true);
+        metadata["volume"] = json!(0.75);
         let parsed: voxy_gameplay::VideoPlayerElement =
             serde_json::from_value(metadata.clone()).unwrap();
         assert!(parsed.valid());
@@ -1211,6 +1323,15 @@ mod tests {
         );
         assert!(parsed.wait_for_first_frame);
         assert!(!parsed.skip_on_drop);
+        assert_eq!(
+            parsed.audio_output_mode,
+            voxy_gameplay::VideoAudioOutputMode::Direct
+        );
+        assert_eq!(parsed.audio_track_count, 2);
+        assert_eq!(parsed.controlled_audio_track_count, 2);
+        assert_eq!(parsed.controlled_audio_tracks, vec![1, 0]);
+        assert!(parsed.mute);
+        assert_eq!(parsed.volume, 0.75);
         assert_eq!(
             serde_json::to_value(&parsed).unwrap(),
             metadata,

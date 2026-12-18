@@ -1234,6 +1234,58 @@ mod tests {
     }
 
     #[test]
+    fn portable_restore_keeps_aspect_fitted_layout_admitted() {
+        let mut loaded = voxy_scene::SceneDocument {
+            version: voxy_scene::SceneDocument::CURRENT_VERSION,
+            objects: Vec::new(),
+        }
+        .load(&voxy_scene::ComponentRegistry::default(), 1)
+        .unwrap();
+        let node = loaded.graph.spawn(None, Transform::default()).unwrap();
+        loaded
+            .identify(node, voxy_scene::ObjectId("fit".into()))
+            .unwrap();
+        loaded.graph.insert_component(node, button()).unwrap();
+        loaded
+            .graph
+            .insert_component(
+                node,
+                voxy_gameplay::UiAspectRatioFitter {
+                    aspect_ratio: 2.0,
+                    mode: voxy_gameplay::UiAspectMode::FitInParent,
+                },
+            )
+            .unwrap();
+        let size = [960.0, 540.0];
+        let visible = voxy_gameplay::extract_scene_ui(&loaded.graph, size, 128).unwrap();
+        assert_eq!(visible.elements[0].rect, [0.0, 30.0, 960.0, 480.0]);
+        let mut live = GameUiInput::portable_start(&loaded.graph).unwrap();
+        assert!(
+            live.admit_presented(&loaded.graph, size, Some(&visible))
+                .unwrap()
+        );
+        live.update_hover(&mut loaded.graph, size).unwrap();
+        let (ui, keys) = live.portable_checkpoint(&loaded.checkpoint_view()).unwrap();
+        let mut restored = GameUiInput::restore_portable(&loaded, &ui, keys).unwrap();
+        assert!(
+            restored
+                .admit_presented(&loaded.graph, size, Some(&visible))
+                .unwrap()
+        );
+        assert!(restored.matches_admitted_layout(&visible));
+        // The restored snapshot keeps the fitted geometry and descriptor.
+        let snapshot = restored.runtime.snapshot().unwrap();
+        assert_eq!(snapshot.elements[0].rect, [0.0, 30.0, 960.0, 480.0]);
+        assert_eq!(
+            snapshot.elements[0].aspect_ratio_fitter,
+            Some(voxy_gameplay::UiAspectRatioFitter {
+                aspect_ratio: 2.0,
+                mode: voxy_gameplay::UiAspectMode::FitInParent,
+            })
+        );
+    }
+
+    #[test]
     fn portable_restore_keeps_sprite_transition_hover_and_admits_the_authored_layout() {
         let mut loaded = voxy_scene::SceneDocument {
             version: voxy_scene::SceneDocument::CURRENT_VERSION,

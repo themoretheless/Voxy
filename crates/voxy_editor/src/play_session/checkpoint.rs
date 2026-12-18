@@ -3084,6 +3084,12 @@ pub(crate) mod tests {
                     time_reference: voxy_gameplay::VideoTimeReference::ExternalTime,
                     wait_for_first_frame: true,
                     skip_on_drop: false,
+                    audio_output_mode: voxy_gameplay::VideoAudioOutputMode::Direct,
+                    audio_track_count: 2,
+                    controlled_audio_track_count: 2,
+                    controlled_audio_tracks: vec![1, 0],
+                    mute: true,
+                    volume: 0.25,
                     looping: true,
                     autoplay: true,
                     start_frame: 0,
@@ -3129,6 +3135,15 @@ pub(crate) mod tests {
         );
         assert!(before.wait_for_first_frame);
         assert!(!before.skip_on_drop);
+        assert_eq!(
+            before.audio_output_mode,
+            voxy_gameplay::VideoAudioOutputMode::Direct
+        );
+        assert_eq!(before.audio_track_count, 2);
+        assert_eq!(before.controlled_audio_track_count, 2);
+        assert_eq!(before.controlled_audio_tracks, vec![1, 0]);
+        assert!(before.mute);
+        assert_eq!(before.volume, 0.25);
         close_time(before.time, 0.6);
 
         let saved = capture(&original, &model, &registry);
@@ -3139,6 +3154,12 @@ pub(crate) mod tests {
             "time_reference",
             "wait_for_first_frame",
             "skip_on_drop",
+            "audio_output_mode",
+            "audio_track_count",
+            "controlled_audio_track_count",
+            "controlled_audio_tracks",
+            "mute",
+            "volume",
         ] {
             assert!(
                 saved_video["entries"][0].get(key).is_none(),
@@ -3174,6 +3195,18 @@ pub(crate) mod tests {
         assert_eq!(restored.time_reference, before.time_reference);
         assert_eq!(restored.wait_for_first_frame, before.wait_for_first_frame);
         assert_eq!(restored.skip_on_drop, before.skip_on_drop);
+        assert_eq!(restored.audio_output_mode, before.audio_output_mode);
+        assert_eq!(restored.audio_track_count, before.audio_track_count);
+        assert_eq!(
+            restored.controlled_audio_track_count,
+            before.controlled_audio_track_count
+        );
+        assert_eq!(
+            restored.controlled_audio_tracks,
+            before.controlled_audio_tracks
+        );
+        assert_eq!(restored.mute, before.mute);
+        assert_eq!(restored.volume, before.volume);
         assert_eq!(
             resumed
                 .scene
@@ -3294,6 +3327,14 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(discovered.frame, 0);
         assert_eq!(discovered.playback_speed, 2.0);
+        assert_eq!(discovered.audio_output_mode, before.audio_output_mode);
+        assert_eq!(discovered.audio_track_count, before.audio_track_count);
+        assert_eq!(
+            discovered.controlled_audio_tracks,
+            before.controlled_audio_tracks
+        );
+        assert_eq!(discovered.mute, before.mute);
+        assert_eq!(discovered.volume, before.volume);
         assert_eq!(
             discovered.status,
             voxy_gameplay::VideoPlaybackStatus::Playing
