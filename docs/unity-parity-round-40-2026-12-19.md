@@ -90,4 +90,9 @@ MCP-каталог остаётся **119** (новых authored-схем нет
 ## Проверка
 
 - Temp: navbake gameplay1839/editor861/native159; multiline full 8166.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **8179 passed, 0 failed,
+  433 ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown
+  --lib --tests` — OK.
