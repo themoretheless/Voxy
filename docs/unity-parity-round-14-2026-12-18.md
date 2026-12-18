@@ -105,5 +105,9 @@ MCP-каталог остаётся **109** (новых authored-схем нет
 
 - `cargo test -p voxy_web --lib` — 24 passed; wasm check OK.
 - `cargo test -p voxy_gameplay --lib` — 1320 passed; `voxy_navigation` 46.
-- editor tests/web wasm/full suite — после интеграции в чистом worktree.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7396 passed, 0 failed,
+  433 ignored**. Навигация под line budget разбита на
+  `navigation/{link.rs,region.rs,route.rs}`.
