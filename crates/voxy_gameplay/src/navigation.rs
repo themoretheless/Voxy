@@ -16,9 +16,11 @@ mod dynamic;
 mod follower_state;
 pub(crate) mod follower_step;
 mod group;
+mod link;
 mod navmesh;
 mod obstacle;
 mod query;
+mod region;
 mod velocity_avoidance;
 #[allow(
     unused_imports,
@@ -56,8 +58,11 @@ pub use group::{
     MIN_NAV_GROUP_REGION_AREA, MIN_NAV_GROUP_SLOPE_DEGREES, MIN_NAV_GROUP_TILE_SIZE,
     MIN_NAV_GROUP_VOXEL_SIZE, NavGroupElement,
 };
+use link::validate_grid_link_descriptors;
+pub use link::{MAX_NAV_LINK_WIDTH, MIN_NAV_LINK_WIDTH, NavLinkElement};
 pub use navmesh::{NavMeshLinkElement, NavPolygonElement, NpcNavMeshDestination, SceneNavMesh};
 pub use obstacle::{MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES, NavObstacleElement};
+use region::prune_small_walkable_regions;
 #[allow(
     unused_imports,
     reason = "re-exported by voxy_gameplay for authoring and MCP schemas"
@@ -122,121 +127,6 @@ fn agent_radius_cells(
         return Err(SceneNavigationError::Region);
     }
     Ok(cells as usize)
-}
-
-/// Inclusive minimum authored grid-link width in metres (legacy point link).
-pub const MIN_NAV_LINK_WIDTH: f32 = 0.0;
-/// Inclusive maximum authored grid-link width in metres.
-pub const MAX_NAV_LINK_WIDTH: f32 = 100.0;
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
-fn is_zero_link_width(value: &f32) -> bool {
-    *value == 0.0
-}
-
-/// Authored world-space off-mesh connection. Endpoints are resolved to grid
-/// cells when a navigation grid is built; the component owns no runtime state.
-///
-/// `width` is validated Unity `NavMeshLink.width` parity metadata in metres
-/// (`0..=100`, default 0 = legacy point link). Sampled grid links connect exact
-/// endpoint cell pairs and there is no link-proximity acceptance in routing, so
-/// `width` does not change endpoint resolution or traversal.
-///
-/// `area` optionally names an active [`NavAreaElement`]. When set, the link's
-/// authored `cost` is multiplied by that area's effective cost multiplier (its
-/// authored `cost`, or the destination query's `cost_overrides` entry for the
-/// area) and clamped to the 1.0 minimum link-cost floor required by the A*
-/// heuristic. Without `area`, traversal cost is exactly `cost`. `area` only
-/// changes link cost: a destination `area_filter` still gates grid cells and
-/// does not filter links by this name.
-///
-/// `agent_group` optionally names an active [`NavGroupElement`]. The link is
-/// applied only when the using destination resolves to a group of that name;
-/// group-less contexts (for example `SceneNavigationGrid::add_authored_links`)
-/// skip it. Both references are validated against active descriptors by
-/// [`validate_navigation_metadata`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NavLinkElement {
-    pub from: [f32; 3],
-    pub to: [f32; 3],
-    pub cost: f32,
-    #[serde(default)]
-    pub bidirectional: bool,
-    /// Link width in metres, `0..=100` (default 0 = legacy point link).
-    /// Validated and fingerprinted metadata; sampled grid links are exact
-    /// cell-to-cell connections and do not use width for proximity acceptance.
-    #[serde(default, skip_serializing_if = "is_zero_link_width")]
-    pub width: f32,
-    /// Optional active [`NavAreaElement`] name whose cost multiplies link cost.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub area: Option<String>,
-    /// Optional active [`NavGroupElement`] name gating link use by group.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_group: Option<String>,
-}
-
-impl Default for NavLinkElement {
-    /// Valid neutral link from `[0, 0, 0]` to `[1, 0, 0]` with cost 1 and all
-    /// optional fields at their legacy defaults.
-    fn default() -> Self {
-        Self {
-            from: [0.0; 3],
-            to: [1.0, 0.0, 0.0],
-            cost: 1.0,
-            bidirectional: false,
-            width: 0.0,
-            area: None,
-            agent_group: None,
-        }
-    }
-}
-
-impl NavLinkElement {
-    #[must_use]
-    pub fn valid(&self) -> bool {
-        self.from.iter().all(|value| value.is_finite())
-            && self.to.iter().all(|value| value.is_finite())
-            && self.from != self.to
-            && self.cost.is_finite()
-            && self.cost >= 1.0
-            && self.cost <= 1_000_000.0
-            && self.width.is_finite()
-            && (MIN_NAV_LINK_WIDTH..=MAX_NAV_LINK_WIDTH).contains(&self.width)
-            && self.area.as_deref().is_none_or(NavAreaElement::valid_name)
-            && self
-                .agent_group
-                .as_deref()
-                .is_none_or(NavGroupElement::valid_name)
-    }
-}
-
-fn validate_grid_link_descriptors(scene: &SceneGraph) -> Result<(), SceneNavigationError> {
-    let mut area_refs = Vec::new();
-    let mut group_refs = Vec::new();
-    for (_, link) in scene.components::<NavLinkElement>() {
-        if !link.valid() {
-            return Err(SceneNavigationError::AuthoredLink);
-        }
-        if let Some(name) = &link.area {
-            area_refs.push(name.as_str());
-        }
-        if let Some(name) = &link.agent_group {
-            group_refs.push(name.as_str());
-        }
-    }
-    if !area_refs.is_empty() {
-        let active = area::active_names(scene)?;
-        for name in area_refs {
-            if !active.contains(name) {
-                return Err(SceneNavigationError::UnknownNavArea);
-            }
-        }
-    }
-    for name in group_refs {
-        let _ = group::resolve(scene, name)?;
-    }
-    Ok(())
 }
 
 /// Validates scene-wide navigation metadata: [`NavGroupElement`] descriptors,
@@ -848,87 +738,6 @@ impl SceneNavigationGrid {
             })
             .collect()
     }
-}
-
-/// Blocks whole 4-neighbour (edge-adjacent) walkable connected components
-/// whose sampled area `cells * cell_size²` is strictly below `min_region_area`.
-///
-/// Walkability is evaluated from the finished heightfield (after clearance,
-/// obstacle inflation, bounds and area filters), so all blocking inputs are
-/// known. Diagonal-only cell contact does not join two components. Components
-/// containing the start or goal are pruned like any other; `min_region_area`
-/// `0.0` skips this pass and preserves legacy grids exactly.
-fn prune_small_walkable_regions(
-    grid: &mut HeightfieldNavGrid,
-    width: usize,
-    depth: usize,
-    cell_size: f32,
-    min_region_area: f32,
-) -> Result<(), SceneNavigationError> {
-    if min_region_area <= 0.0 {
-        return Ok(());
-    }
-    let count = width
-        .checked_mul(depth)
-        .ok_or(SceneNavigationError::Region)?;
-    let mut visited = vec![false; count];
-    let mut stack = Vec::new();
-    let mut component = Vec::new();
-    let minimum_area = f64::from(min_region_area);
-    let cell_area = f64::from(cell_size) * f64::from(cell_size);
-    for z in 0..depth {
-        for x in 0..width {
-            let index = z * width + x;
-            if visited[index] {
-                continue;
-            }
-            visited[index] = true;
-            let start = Cell { x, y: z };
-            if grid.walkable_elevation(start)?.is_none() {
-                continue;
-            }
-            component.clear();
-            stack.clear();
-            stack.push(start);
-            while let Some(cell) = stack.pop() {
-                component.push(cell);
-                let neighbours = [
-                    (cell.x > 0).then(|| Cell {
-                        x: cell.x - 1,
-                        y: cell.y,
-                    }),
-                    (cell.x + 1 < width).then(|| Cell {
-                        x: cell.x + 1,
-                        y: cell.y,
-                    }),
-                    (cell.y > 0).then(|| Cell {
-                        x: cell.x,
-                        y: cell.y - 1,
-                    }),
-                    (cell.y + 1 < depth).then(|| Cell {
-                        x: cell.x,
-                        y: cell.y + 1,
-                    }),
-                ];
-                for next in neighbours.into_iter().flatten() {
-                    let next_index = next.y * width + next.x;
-                    if visited[next_index] {
-                        continue;
-                    }
-                    visited[next_index] = true;
-                    if grid.walkable_elevation(next)?.is_some() {
-                        stack.push(next);
-                    }
-                }
-            }
-            if component.len() as f64 * cell_area < minimum_area {
-                for cell in &component {
-                    grid.set_blocked(*cell, true)?;
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// A scene-authored goal within a single navigation layer.
