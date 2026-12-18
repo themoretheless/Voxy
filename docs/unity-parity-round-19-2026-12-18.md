@@ -78,4 +78,8 @@ MCP-каталог 112 → **113** схем (`game.ui-rich-text.v1`).
 
 - Temp: gameplay 1436/1431, voxy_text 25, voxy_render 419, editor 804,
   native 124, web 41, voxy_audio 112.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7572 passed, 0 failed,
+  433 ignored**.
