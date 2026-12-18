@@ -7,6 +7,11 @@
 //! vertices whose particle age is older than `lifetime` seconds. The history is
 //! removed together with its particle, and pausing freezes both.
 //!
+//! With `Local` simulation space every stored world-space vertex is also
+//! transformed by the emitter's per-step follow delta (see `simulation_space`),
+//! so the whole trail stays in the emitter's local frame and moves, orbits and
+//! scales with the emitter; `World` trails keep their historical positions.
+//!
 //! Settings are captured with the particle at birth (like its size and color);
 //! `ParticleSystem::set_emitter` only affects particles spawned afterwards.
 //! Sub-emitter children use the target emitter's trail settings, because the
@@ -19,8 +24,8 @@
 //! the oldest tail vertex uses `width_end`. Vertex colors follow the particle's
 //! `color` -> `end_color` transition at the age the vertex was sampled, then
 //! alpha is multiplied by the strip fade (`alpha_start` at the head, `alpha_end`
-//! at the tail). The web client has no particle renderer, so trail snapshots
-//! have no web consumer.
+//! at the tail). The editor, native player and browser player consume these
+//! strips as tapered screen quads painted behind their billboard sprites.
 //!
 //! With `color_over_lifetime` set, `ParticleSystem::step` writes both `color`
 //! and `end_color` to the current gradient sample
@@ -174,6 +179,18 @@ impl TrailState {
         Self {
             config,
             points: vec![TrailPoint { position, age: 0.0 }],
+        }
+    }
+
+    /// Applies the emitter's `Local` simulation-space follow delta to every
+    /// stored world-space vertex. Non-finite results are skipped so a
+    /// degenerate transform cannot poison the history.
+    pub(super) fn transform(&mut self, delta: Mat4) {
+        for point in &mut self.points {
+            let position = delta.transform_point3(Vec3::from_array(point.position));
+            if position.is_finite() {
+                point.position = position.to_array();
+            }
         }
     }
 

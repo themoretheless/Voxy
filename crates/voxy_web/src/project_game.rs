@@ -592,7 +592,7 @@ impl ProjectGame {
             },
         )
         .map_err(error)?;
-        let interface = game_ui::Interface::new(package, assets, graph)?;
+        let interface = game_ui::Interface::new(package, assets, graph, dynamics.particles())?;
         let sound = sound::Sound::new(package, assets, graph)?;
         let graphics = ProjectGraphics::build(
             package,
@@ -1099,15 +1099,19 @@ impl ProjectGame {
         let fog = voxy_scene::FogVolume::active_single(graph).map_err(error)?;
         self.graphics.lighting.refresh(gpu, graph, fog.is_some())?;
         let shadow = self.graphics.lighting.shadow.as_ref();
-        self.graphics
-            .display
-            .update(gpu, &mut self.interface, &self.loaded.graph, size)?;
+        self.graphics.display.update(
+            gpu,
+            &mut self.interface,
+            &self.loaded.graph,
+            size,
+            self.dynamics.particles(),
+        )?;
         let queue = gpu.queue;
         let camera = self.scene_camera(size, fog.is_some())?;
         // Build the particle overlay before world draws borrow `graphics`
         // mutably for this frame. Billboard projection uses the resolved scene
         // camera before the opaque-depth fit, matching native/editor.
-        let particle_geometry =
+        let particle_draws =
             game_ui::particle_overlay(gpu, self.dynamics.particles(), camera, size)?;
         let viewport = [size.x.max(1.0) as u32, size.y.max(1.0) as u32];
         let mut worlds = Vec::with_capacity(self.graphics.instances.len());
@@ -1234,11 +1238,9 @@ impl ProjectGame {
             });
         }
         let world_count = draws.len();
-        self.graphics.display.append(
-            &self.graphics.texture,
-            particle_geometry.as_ref(),
-            &mut draws,
-        );
+        self.graphics
+            .display
+            .append(&self.graphics.texture, &particle_draws, &mut draws);
         if let Some((owner, volume)) = fog {
             let world = self
                 .simulation

@@ -105,6 +105,7 @@ fn plain_legacy_emitter() -> ParticleEmitter3D {
         trail: None,
         texture: None,
         texture_sheet: None,
+        simulation_space: ParticleSimulationSpace3D::World,
     }
 }
 

@@ -35,6 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             to: [2.5, 0.0, 0.5],
             cost: 2.0,
             bidirectional: true,
+            ..NavLinkElement::default()
         },
     )?;
     let settings = SceneNavigationSettings {

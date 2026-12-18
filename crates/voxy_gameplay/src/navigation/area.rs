@@ -215,7 +215,7 @@ impl AreaFilter {
     }
 }
 
-fn active_names(scene: &SceneGraph) -> Result<BTreeSet<String>, SceneNavigationError> {
+pub(crate) fn active_names(scene: &SceneGraph) -> Result<BTreeSet<String>, SceneNavigationError> {
     let mut active = BTreeSet::new();
     for (node, area) in scene.components::<NavAreaElement>() {
         if scene

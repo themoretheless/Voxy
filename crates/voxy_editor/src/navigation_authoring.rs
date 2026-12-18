@@ -32,6 +32,7 @@ pub(crate) fn schema_field_label<'a>(schema: &str, path: &'a str) -> Option<&'a 
         SCHEMA => Some(field_label(path)),
         "game.nav-polygon.v1" => nav_polygon_field_label(path),
         "game.nav-mesh-link.v1" => nav_mesh_link_field_label(path),
+        "game.nav-link.v1" => nav_link_field_label(path),
         "game.npc-nav-mesh-destination.v1" => nav_destination_field_label(path),
         "game.nav-group.v1" => nav_group_field_label(path),
         "game.nav-bounds.v1" => nav_bounds_field_label(path),
@@ -105,6 +106,23 @@ fn nav_destination_field_label(path: &str) -> Option<&'static str> {
     })
 }
 
+fn nav_link_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/from/0" => "Link from X",
+        "/from/1" => "Link from Y",
+        "/from/2" => "Link from Z",
+        "/to/0" => "Link to X",
+        "/to/1" => "Link to Y",
+        "/to/2" => "Link to Z",
+        "/cost" => "Link cost",
+        "/bidirectional" => "Bidirectional",
+        "/width" => "Link width (m)",
+        "/area" => "Link area",
+        "/agent_group" => "Agent group",
+        _ => return None,
+    })
+}
+
 fn nav_obstacle_field_label(path: &str) -> Option<&'static str> {
     Some(match path {
         "/shape" => "Obstacle shape",
@@ -124,6 +142,15 @@ fn nav_group_field_label(path: &str) -> Option<&'static str> {
         "/max_climb_height" => "Max climb (m)",
         "/max_slope_degrees" => "Max slope (degrees)",
         "/radius" => "Agent radius (m)",
+        "/ledge_drop_height" => "Ledge drop height (m)",
+        "/max_jump_across_distance" => "Max jump across distance (m)",
+        "/min_region_area" => "Min region area (m²)",
+        "/override_voxel_size" => "Override voxel size",
+        "/voxel_size" => "Voxel size (m)",
+        "/override_tile_size" => "Override tile size",
+        "/tile_size" => "Tile size (voxels)",
+        "/max_job_workers" => "Max job workers",
+        "/build_height_mesh" => "Build height mesh",
         _ => return None,
     })
 }
@@ -319,5 +346,48 @@ mod tests {
         assert_eq!(schema_field_label("game.nav-agent.v1", "/speed/0"), None);
         assert_eq!(schema_field_label("game.nav-agent.v1", "/unknown"), None);
         assert_eq!(schema_field_label("game.character.v1", "/goal/0"), None);
+    }
+
+    #[test]
+    fn navigation_link_and_group_build_setting_labels_are_schema_aware() {
+        for (path, label) in [
+            ("/from/0", "Link from X"),
+            ("/from/1", "Link from Y"),
+            ("/from/2", "Link from Z"),
+            ("/to/0", "Link to X"),
+            ("/to/1", "Link to Y"),
+            ("/to/2", "Link to Z"),
+            ("/cost", "Link cost"),
+            ("/bidirectional", "Bidirectional"),
+            ("/width", "Link width (m)"),
+            ("/area", "Link area"),
+            ("/agent_group", "Agent group"),
+        ] {
+            assert_eq!(schema_field_label("game.nav-link.v1", path), Some(label));
+        }
+        for path in ["/from", "/from/3", "/area/0", "/unknown"] {
+            assert_eq!(schema_field_label("game.nav-link.v1", path), None);
+        }
+        for (path, label) in [
+            ("/name", "Group name"),
+            ("/height", "Agent height (m)"),
+            ("/max_climb_height", "Max climb (m)"),
+            ("/max_slope_degrees", "Max slope (degrees)"),
+            ("/radius", "Agent radius (m)"),
+            ("/ledge_drop_height", "Ledge drop height (m)"),
+            ("/max_jump_across_distance", "Max jump across distance (m)"),
+            ("/min_region_area", "Min region area (m²)"),
+            ("/override_voxel_size", "Override voxel size"),
+            ("/voxel_size", "Voxel size (m)"),
+            ("/override_tile_size", "Override tile size"),
+            ("/tile_size", "Tile size (voxels)"),
+            ("/max_job_workers", "Max job workers"),
+            ("/build_height_mesh", "Build height mesh"),
+        ] {
+            assert_eq!(schema_field_label("game.nav-group.v1", path), Some(label));
+        }
+        for path in ["/unknown", "/ledge_drop_height/x", "/tile_size/0"] {
+            assert_eq!(schema_field_label("game.nav-group.v1", path), None);
+        }
     }
 }

@@ -1015,12 +1015,16 @@ fn route_suffix_matches(old: &NpcRoute, position: DVec3, candidate: &NpcRoute) -
     matches(&candidate.waypoints) || candidate.waypoints.get(1..).is_some_and(matches)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one deterministic digest covers geometry, navigation descriptors and resolved links"
+)]
 fn compute_fingerprint(
     scene: &SceneGraph,
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> NavigationFingerprint {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"voxy.navigation.fingerprint.v5");
+    hasher.update(b"voxy.navigation.fingerprint.v6");
     let mut boxes = Vec::new();
     for (node, collider) in scene.components::<crate::BoxCollider>() {
         if !scene.active_in_hierarchy(node).unwrap_or(false) || !is_static_box(scene, node) {
@@ -1098,6 +1102,9 @@ fn compute_fingerprint(
         }
         hash_f32(hasher, link.cost);
         hasher.update(&[u8::from(link.bidirectional)]);
+        hash_f32(hasher, link.width);
+        hash_optional_str(hasher, link.area.as_deref());
+        hash_optional_str(hasher, link.agent_group.as_deref());
     });
     hash_navigation_metadata(&mut hasher, scene);
     let mut resolved = Vec::new();
@@ -1128,6 +1135,15 @@ fn hash_navigation_metadata(hasher: &mut blake3::Hasher, scene: &SceneGraph) {
         hash_f32(hasher, group.max_climb_height);
         hash_f32(hasher, group.max_slope_degrees);
         hash_f32(hasher, group.radius);
+        hash_f32(hasher, group.ledge_drop_height);
+        hash_f32(hasher, group.max_jump_across_distance);
+        hash_f32(hasher, group.min_region_area);
+        hasher.update(&[u8::from(group.override_voxel_size)]);
+        hash_f32(hasher, group.voxel_size);
+        hasher.update(&[u8::from(group.override_tile_size)]);
+        hasher.update(&group.tile_size.to_le_bytes());
+        hasher.update(&group.max_job_workers.to_le_bytes());
+        hasher.update(&[u8::from(group.build_height_mesh)]);
     });
     hash_components::<NavBoundsElement>(hasher, scene, NAV_BOUNDS_TAG, |hasher, bounds| {
         for value in bounds.min {
@@ -1294,6 +1310,18 @@ fn hash_option_node(hasher: &mut blake3::Hasher, node: Option<NodeId>) {
         Some(node) => {
             hasher.update(&[1]);
             hash_node(hasher, node);
+        }
+        None => {
+            hasher.update(&[0]);
+        }
+    }
+}
+
+fn hash_optional_str(hasher: &mut blake3::Hasher, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            hasher.update(&[1]);
+            hash_str(hasher, value);
         }
         None => {
             hasher.update(&[0]);
@@ -2143,6 +2171,7 @@ mod tests {
                 max_climb_height: 0.02,
                 max_slope_degrees: 30.0,
                 radius: 0.0,
+                ..NavGroupElement::default()
             },
         )?;
         let mut destination = grid_destination([3, 2], [2.5, 0.5]);
@@ -2236,6 +2265,7 @@ mod tests {
                 max_climb_height: 0.02,
                 max_slope_degrees: 45.0,
                 radius: 0.0,
+                ..NavGroupElement::default()
             },
         )?;
         let with_group_component = refresh(&mut runtime, &scene)?;
@@ -2789,6 +2819,96 @@ mod tests {
             points(runtime.route(owner).expect("replanned route")),
             baseline
         );
+        Ok(())
+    }
+
+    #[test]
+    fn group_build_settings_and_link_fields_change_fingerprint() -> TestResult {
+        let (mut scene, owner) = grid_scene(3, 1)?;
+        let group_node = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            group_node,
+            NavGroupElement {
+                name: "guard".into(),
+                height: 0.4,
+                max_climb_height: 0.02,
+                max_slope_degrees: 45.0,
+                radius: 0.0,
+                ..NavGroupElement::default()
+            },
+        )?;
+        let area_node = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            area_node,
+            NavAreaElement {
+                name: "road".into(),
+                cost: 1.0,
+                min: [10.0, -1.0, 10.0],
+                max: [11.0, 1.0, 11.0],
+            },
+        )?;
+        let link = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            link,
+            NavLinkElement {
+                from: [0.5, 0.0, 0.5],
+                to: [2.5, 0.0, 0.5],
+                cost: 2.0,
+                bidirectional: true,
+                ..NavLinkElement::default()
+            },
+        )?;
+        scene
+            .component_mut::<NpcDestination>(owner)?
+            .expect("destination")
+            .group = Some("guard".into());
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        let mut fingerprint = runtime.fingerprint().expect("fingerprint");
+
+        for index in 0..9 {
+            {
+                let group = scene
+                    .component_mut::<NavGroupElement>(group_node)?
+                    .expect("group");
+                match index {
+                    0 => group.ledge_drop_height = 0.5,
+                    1 => group.max_jump_across_distance = 2.0,
+                    2 => group.min_region_area = 0.5,
+                    3 => group.override_voxel_size = true,
+                    4 => group.voxel_size = 0.25,
+                    5 => group.override_tile_size = true,
+                    6 => group.tile_size = 128,
+                    7 => group.max_job_workers = 4,
+                    _ => group.build_height_mesh = true,
+                }
+            }
+            let _ = refresh(&mut runtime, &scene)?;
+            let next = runtime.fingerprint().expect("fingerprint");
+            assert_ne!(
+                next, fingerprint,
+                "group build-setting index {index} must change the fingerprint"
+            );
+            fingerprint = next;
+        }
+        for (index, field) in ["width", "area", "agent_group"].into_iter().enumerate() {
+            {
+                let link = scene.component_mut::<NavLinkElement>(link)?.expect("link");
+                match index {
+                    0 => link.width = 1.0,
+                    1 => link.area = Some("road".into()),
+                    _ => link.agent_group = Some("guard".into()),
+                }
+            }
+            let _ = refresh(&mut runtime, &scene)?;
+            let next = runtime.fingerprint().expect("fingerprint");
+            assert_ne!(
+                next, fingerprint,
+                "link field {field} must change the fingerprint"
+            );
+            fingerprint = next;
+        }
         Ok(())
     }
 }

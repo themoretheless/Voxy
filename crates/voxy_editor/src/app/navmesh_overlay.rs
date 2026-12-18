@@ -2324,8 +2324,12 @@ mod tests {
             to: [2.5, 0.0, 0.5],
             cost: 2.0,
             bidirectional: true,
+            ..NavLinkElement::default()
         };
-        fixture.scene.insert_component(link, bridge).unwrap();
+        fixture
+            .scene
+            .insert_component(link, bridge.clone())
+            .unwrap();
         let linked = fixture.build(Some(owner), NavMeshOverlayStyle::default());
         assert_eq!(linked.grid_region_count, 1);
         assert_eq!(linked.grid_cell_count, 3);
@@ -2364,7 +2368,7 @@ mod tests {
                     from: bridge.to,
                     to: bridge.from,
                     bidirectional: false,
-                    ..bridge
+                    ..bridge.clone()
                 },
             )
             .unwrap();
@@ -2391,6 +2395,7 @@ mod tests {
                     to: [2.5, 0.0, 0.5],
                     cost: 2.0,
                     bidirectional: true,
+                    ..NavLinkElement::default()
                 },
             )
             .unwrap();
@@ -2414,7 +2419,7 @@ mod tests {
                 invalid,
                 NavLinkElement {
                     cost: 0.5,
-                    ..bridge
+                    ..bridge.clone()
                 },
             )
             .unwrap();
@@ -2485,6 +2490,7 @@ mod tests {
                         to: centers[to],
                         cost: 1.0,
                         bidirectional: true,
+                        ..NavLinkElement::default()
                     },
                 )
                 .unwrap();
@@ -2835,6 +2841,7 @@ mod tests {
                     to: [2.0, 0.0, 0.0],
                     cost: 1.0,
                     bidirectional: false,
+                    ..NavLinkElement::default()
                 },
             )
             .unwrap();
@@ -2848,6 +2855,7 @@ mod tests {
                     to: [2.0, 0.0, 1.0],
                     cost: 4.0,
                     bidirectional: true,
+                    ..NavLinkElement::default()
                 },
             )
             .unwrap();
@@ -2881,6 +2889,7 @@ mod tests {
                     to: [2.0, 0.0, 0.0],
                     cost: 4.0,
                     bidirectional: false,
+                    ..NavLinkElement::default()
                 },
             )
             .unwrap();
@@ -2899,6 +2908,7 @@ mod tests {
                     to: [1.0, 0.0, 1.0],
                     cost: 2.0,
                     bidirectional: true,
+                    ..NavLinkElement::default()
                 },
             )
             .unwrap();
@@ -2912,6 +2922,7 @@ mod tests {
                     to: [1.0, 0.0, 0.0],
                     cost: 2.0,
                     bidirectional: true,
+                    ..NavLinkElement::default()
                 },
             )
             .unwrap();
@@ -2931,6 +2942,7 @@ mod tests {
                         to: [index as f32 + 1.0, 0.0, 0.0],
                         cost: 1.0,
                         bidirectional: false,
+                        ..NavLinkElement::default()
                     },
                 )
                 .unwrap();
@@ -3018,6 +3030,7 @@ mod tests {
                     to: [1.75, 0.2, 0.75],
                     cost: 2.0,
                     bidirectional: true,
+                    ..NavLinkElement::default()
                 },
             )
             .unwrap();
@@ -3262,6 +3275,7 @@ mod tests {
                     to: [2.75, 0.2, 0.75],
                     cost: 1.0,
                     bidirectional: true,
+                    ..NavLinkElement::default()
                 },
             )
             .unwrap();

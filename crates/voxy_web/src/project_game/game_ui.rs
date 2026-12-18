@@ -16,7 +16,7 @@ use voxy_player::{
 use voxy_render::{
     ImageAsset, ImageLimits, LabelAtlas, LabelGlyph, SceneCamera, SceneDraw, SceneGeometry,
     SceneMesh, SceneTexture, SceneTransform, Sprite, SpriteBatch, TextureFilter, TextureSampling,
-    UiTextDraw, upload_ui_label, upload_ui_quads, upload_ui_rects,
+    UiTextDraw, upload_ui_label, upload_ui_rects,
 };
 use voxy_scene::{NodeId, SceneGraph, SceneSimulation};
 use wasm_bindgen::JsValue;
@@ -82,16 +82,23 @@ fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<Str
     Ok((images, frames))
 }
 
-/// Decode the project UI image assets once for a loaded scene. The packaged
-/// project is immutable, so this follows the web decal table: missing,
-/// undecodable or over-limit images stay absent and draw with the white
-/// fallback, while count and RGBA8 mip-chain byte budgets are enforced.
+/// Decode the project UI image assets and particle billboard texture keys once
+/// for a loaded scene. Particle keys share the UI image asset table, decode
+/// limits and budgets: authored emitter textures are preloaded before their
+/// first spawn (including hidden emitters), and the live system adds retired
+/// emitters that still own particles. The packaged project is immutable, so
+/// this follows the web decal table: missing, undecodable or over-limit images
+/// stay absent and draw with the white fallback, while count and RGBA8
+/// mip-chain byte budgets are enforced across UI images, video frames and
+/// particle textures.
 fn load_ui_image_assets(
     package: &ResourcePackage,
     assets: &AssetLocations,
     graph: &SceneGraph,
+    particles: &voxy_gameplay::ParticleSystem,
 ) -> Result<BTreeMap<String, ImageAsset>, JsValue> {
     let (mut keys, frames) = ui_texture_keys(graph)?;
+    keys.extend(crate::particle_cpu::preload_texture_keys(graph, particles));
     if keys.len() > MAX_DECAL_TEXTURES {
         return Err(error("UI image texture count budget exceeded"));
     }
@@ -164,32 +171,57 @@ fn ui_image_meshes(
     Ok(meshes)
 }
 
-/// Builds the untextured screen-space particle billboard overlay for one
-/// frame. Uses the resolved scene camera before the opaque-depth fit (matching
-/// the native/editor billboard path) and the same logical-pixel viewport as
-/// the HUD. An empty or fully culled system returns `None` so particle-free
-/// scenes never upload overlay geometry.
+/// One uploaded particle overlay batch: logical texture key plus geometry.
+///
+/// `texture: None` covers trails, untextured billboards and the legacy
+/// untextured mesh; it paints through the white fallback. `Some(key)` resolves
+/// through the shared UI image texture cache in [`Display::append`]; missing
+/// or undecodable keys also fall back to white with the quad's UVs and tint.
+#[derive(Debug)]
+pub(super) struct ParticleDraw {
+    pub(super) texture: Option<String>,
+    pub(super) geometry: SceneGeometry,
+}
+
+/// Builds and uploads the screen-space particle overlay for one frame: trail
+/// ribbons first, then far-to-near texture-coalesced billboards (or the legacy
+/// single untextured mesh when no live particle is textured). Uses the
+/// resolved scene camera before the opaque-depth fit (matching the
+/// native/editor billboard path) and the same logical-pixel viewport as the
+/// HUD. An empty or fully culled system returns no draws so particle-free
+/// scenes never upload overlay geometry or add a draw.
 pub(super) fn particle_overlay(
     gpu: Gpu<'_>,
     particles: &voxy_gameplay::ParticleSystem,
     camera: Option<SceneCamera>,
     viewport: Vec2,
-) -> Result<Option<SceneGeometry>, JsValue> {
+) -> Result<Vec<ParticleDraw>, JsValue> {
     if particles.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let Some(view_projection) = camera
         .map(SceneCamera::view_projection)
         .transpose()
         .map_err(error)?
     else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let quads = crate::particle_cpu::billboards(particles.particles(), view_projection, viewport);
-    if quads.is_empty() {
-        return Ok(None);
+    let trails = particles.trail_strips();
+    let batches =
+        crate::particle_cpu::overlay_batches(particles, &trails, view_projection, viewport)
+            .map_err(error)?;
+    let mut draws = Vec::with_capacity(batches.len());
+    for batch in batches {
+        let geometry = gpu
+            .renderer
+            .upload_mesh(gpu.device, &batch.mesh)
+            .map_err(error)?;
+        draws.push(ParticleDraw {
+            texture: batch.texture,
+            geometry,
+        });
     }
-    upload_ui_quads(gpu.renderer, gpu.device, viewport, &quads).map_err(error)
+    Ok(draws)
 }
 
 /// Publish exact glyph caret boundaries for a pointer press on an editable
@@ -235,6 +267,7 @@ impl Interface {
         package: &ResourcePackage,
         assets: &AssetLocations,
         graph: &SceneGraph,
+        particles: &voxy_gameplay::ParticleSystem,
     ) -> Result<Self, JsValue> {
         let fonts =
             load_scene_fonts(assets, graph, |id, limit| package.read(id, limit)).map_err(error)?;
@@ -243,7 +276,7 @@ impl Interface {
         let viewport = [1280., 720.];
         let mut ui = SceneUiRuntime::new(128);
         ui.refresh(graph, viewport).map_err(error)?;
-        let image_assets = load_ui_image_assets(package, assets, graph)?;
+        let image_assets = load_ui_image_assets(package, assets, graph, particles)?;
         Ok(Self {
             ui,
             handlers,
@@ -389,12 +422,42 @@ impl Display {
         interface.ui.advance_transitions(dt as f32);
     }
 
+    /// Uploads one decoded UI/particle image asset the first time its logical
+    /// key is drawn into the shared texture cache. Missing or undecodable
+    /// assets stay absent, so callers select the white fallback instead of
+    /// retrying the decode every frame.
+    fn ensure_image_texture(
+        &mut self,
+        gpu: Gpu<'_>,
+        interface: &Interface,
+        key: &str,
+    ) -> Result<(), JsValue> {
+        if self.image_textures.contains_key(key) {
+            return Ok(());
+        }
+        let Some(asset) = interface.image_assets.get(key) else {
+            return Ok(());
+        };
+        let texture = gpu
+            .renderer
+            .upload_image_mips(
+                gpu.device,
+                gpu.queue,
+                &asset.mip_chain(),
+                ui_image_sampling(),
+            )
+            .map_err(error)?;
+        self.image_textures.insert(key.to_owned(), Rc::new(texture));
+        Ok(())
+    }
+
     pub(super) fn update(
         &mut self,
         gpu: Gpu<'_>,
         interface: &mut Interface,
         graph: &SceneGraph,
         viewport: Vec2,
+        particles: &voxy_gameplay::ParticleSystem,
     ) -> Result<(), JsValue> {
         interface.viewport = viewport.to_array();
         self.advance_button_transitions(interface);
@@ -402,6 +465,13 @@ impl Display {
             .ui
             .refresh(graph, interface.viewport)
             .map_err(error)?;
+        // Particle billboard textures share the UI image asset table and lazily
+        // populate the same GPU texture cache as visible UI images. Upload them
+        // before the no-snapshot early return: particle-only scenes have no HUD
+        // snapshot but still need their atlas textures.
+        for key in particles.particle_texture_keys() {
+            self.ensure_image_texture(gpu, interface, key)?;
+        }
         let Some(snapshot) = interface.ui.snapshot_with_text() else {
             self.last = None;
             self.panels = None;
@@ -442,22 +512,7 @@ impl Display {
             let Some(image) = element.image.as_ref() else {
                 continue;
             };
-            if self.image_textures.contains_key(&image.texture) {
-                continue;
-            }
-            if let Some(asset) = interface.image_assets.get(&image.texture) {
-                let texture = gpu
-                    .renderer
-                    .upload_image_mips(
-                        gpu.device,
-                        gpu.queue,
-                        &asset.mip_chain(),
-                        ui_image_sampling(),
-                    )
-                    .map_err(error)?;
-                self.image_textures
-                    .insert(image.texture.clone(), Rc::new(texture));
-            }
+            self.ensure_image_texture(gpu, interface, &image.texture)?;
         }
         let mut images = Vec::new();
         for (texture, mesh) in ui_image_meshes(&snapshot, viewport).map_err(error)? {
@@ -507,13 +562,16 @@ impl Display {
         Ok(())
     }
 
-    /// Appends this HUD layer in painter order. `particles` is the optional
-    /// screen-space particle billboard batch, painted after panels and before
-    /// UI images/text to match the native overlay ordering.
+    /// Appends this HUD layer in painter order. `particles` are the
+    /// screen-space particle batches (trail ribbons first, then billboards),
+    /// painted after panels and before UI images/text to match the native
+    /// overlay ordering. Each batch's logical key resolves through the shared
+    /// UI image texture cache; `None` (trails, untextured billboards, legacy
+    /// mesh) and missing/undecodable keys use the white fallback texture.
     pub(super) fn append<'a>(
         &'a self,
         white: &'a SceneTexture,
-        particles: Option<&'a SceneGeometry>,
+        particles: &'a [ParticleDraw],
         draws: &mut Vec<SceneDraw<'a>>,
     ) {
         if let Some(panels) = &self.panels {
@@ -524,10 +582,15 @@ impl Display {
                 overlay: true,
             });
         }
-        if let Some(particles) = particles {
+        for particle in particles {
+            let texture = particle
+                .texture
+                .as_deref()
+                .and_then(|key| self.image_textures.get(key))
+                .map_or(white, Rc::as_ref);
             draws.push(SceneDraw {
-                geometry: particles,
-                texture: white,
+                geometry: &particle.geometry,
+                texture,
                 transform: &self.transform,
                 overlay: true,
             });

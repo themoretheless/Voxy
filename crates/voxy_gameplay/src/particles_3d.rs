@@ -16,6 +16,7 @@ mod modules;
 mod prewarm;
 mod random;
 mod shapes;
+mod simulation_space;
 mod sub_emitter;
 mod texture_sheet;
 mod trails;
@@ -24,11 +25,14 @@ mod world_collision;
 pub use collision_events::{MAX_COLLISION_EVENTS, ParticleCollisionEvent3D};
 use curves::EmitterCurves3D;
 pub use curves::{ParticleCurve3D, ParticleCurveKey3D, ParticleGradient3D, ParticleGradientKey3D};
+pub use external_forces::ParticleExternalForceElement;
 use helpers::*;
 pub use lifecycle::ParticleBurst3D;
 use module_step::ParticleBase3D;
 pub use modules::{ParticleModule3D, ParticleModuleSpace3D};
 pub use shapes::{ParticleFieldShape3D, ParticleShape3D};
+pub use simulation_space::ParticleSimulationSpace3D;
+pub use sub_emitter::ParticleSubEmitter3D;
 use texture_sheet::valid_particle_texture_key;
 pub use texture_sheet::{
     MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
@@ -56,56 +60,6 @@ pub fn validate_particle_external_forces(scene: &SceneGraph) -> Result<(), Gamep
 /// sampled in one `ParticleSystem::step`.
 pub const MAX_EXTERNAL_FORCE_VOLUMES: usize = 32;
 
-fn default_enabled() -> bool {
-    true
-}
-
-/// One world-space constant force volume attached to an active scene node.
-///
-/// A Unity-style external-force volume for
-/// [`ParticleModule3D::ExternalForces`]. The volume is axis-aligned: the
-/// owning node's composed world translation is its origin, `offset` is added
-/// in world axes, and node rotation/scale are ignored (like navigation
-/// obstacles). `force` is a world-space acceleration vector. The volume is
-/// sampled from the live scene on every `ParticleSystem::step`; see the
-/// `external_forces` module documentation for containment, ordering and budget
-/// semantics. Attach it on an effectively active node; components on inactive
-/// nodes and components with `enabled == false` are ignored.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ParticleExternalForceElement {
-    /// World-space volume shape around the node's world translation + `offset`.
-    pub shape: ParticleFieldShape3D,
-    /// World-axis offset added to the node's world translation (`±1000`).
-    #[serde(default)]
-    pub offset: [f32; 3],
-    /// Constant world-space acceleration inside the volume (`±10000`).
-    pub force: [f32; 3],
-    /// Disabled volumes are ignored and do not count toward the volume budget.
-    #[serde(default = "default_enabled")]
-    pub enabled: bool,
-}
-
-impl ParticleExternalForceElement {
-    /// Largest accepted world-space force component (world units/second²).
-    pub const MAX_FORCE_ACCELERATION: f32 = 10_000.0;
-    /// Largest accepted `offset` component in world units.
-    pub const MAX_OFFSET: f32 = 1_000.0;
-
-    #[must_use]
-    pub fn valid(&self) -> bool {
-        self.shape.valid()
-            && self
-                .offset
-                .iter()
-                .all(|value| value.is_finite() && value.abs() <= Self::MAX_OFFSET)
-            && self
-                .force
-                .iter()
-                .all(|value| value.is_finite() && value.abs() <= Self::MAX_FORCE_ACCELERATION)
-    }
-}
-
 fn default_particle_gravity() -> f32 {
     -9.81
 }
@@ -121,65 +75,12 @@ fn default_sub_emitter_count() -> u32 {
 fn default_sub_emitter_max_depth() -> u32 {
     1
 }
-
 fn valid_emitter_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= ParticleEmitter3D::MAX_NAME_LEN
 }
 
 fn valid_billboard_range(min: f32, max: f32, limit: f32) -> bool {
     min.is_finite() && max.is_finite() && min >= -limit && max <= limit && min <= max
-}
-
-/// One child-emitter rule triggered by a parent particle's birth or death.
-///
-/// `target` names an active emitter in the same scene (`ParticleEmitter3D.name`).
-/// Child particles use the target emitter's descriptor and modules, spawn at
-/// the parent particle's position, and carry the parent's recursion depth plus
-/// one. A rule fires only while `parent_depth < max_depth`, so cycles terminate
-/// after at most [`ParticleSubEmitter3D::MAX_DEPTH`] generations. `count` is
-/// bounded per trigger and the system-wide particle `capacity` caps all output.
-/// Sub-emitter spawning is triggered emission: unlike continuous `rate`, it
-/// ignores the target's `enabled` flag but requires the target to be active.
-/// `inherit_velocity` adds `parent_velocity * inherit_velocity` to each child.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ParticleSubEmitter3D {
-    /// Unique `name` of an active emitter whose descriptor spawns the children.
-    pub target: String,
-    /// Fire when a parent particle is spawned.
-    #[serde(default)]
-    pub on_birth: bool,
-    /// Fire when a parent particle expires or is killed by a collider.
-    #[serde(default)]
-    pub on_death: bool,
-    /// Children spawned per firing parent particle (bounded by capacity).
-    #[serde(default = "default_sub_emitter_count")]
-    pub count: u32,
-    /// Children may be spawned while parent depth is below this value.
-    #[serde(default = "default_sub_emitter_max_depth")]
-    pub max_depth: u32,
-    /// Fraction of the parent's velocity added to each child's velocity.
-    #[serde(default)]
-    pub inherit_velocity: f32,
-}
-
-impl ParticleSubEmitter3D {
-    /// Maximum sub-emitter rules accepted on one emitter.
-    pub const MAX_PER_EMITTER: usize = 16;
-    /// Maximum children spawned by one trigger.
-    pub const MAX_COUNT: u32 = 64;
-    /// Hard recursion limit: children may not exceed this depth.
-    pub const MAX_DEPTH: u32 = 8;
-
-    #[must_use]
-    pub fn valid(&self) -> bool {
-        valid_emitter_name(&self.target)
-            && (self.on_birth || self.on_death)
-            && (1..=Self::MAX_COUNT).contains(&self.count)
-            && (1..=Self::MAX_DEPTH).contains(&self.max_depth)
-            && self.inherit_velocity.is_finite()
-            && (0.0..=1.0).contains(&self.inherit_velocity)
-    }
 }
 
 /// Bounded radial particle emitter anchored to an active scene node.
@@ -271,6 +172,18 @@ pub struct ParticleEmitter3D {
     /// world distance and is not scaled, but is suppressed at `0.0`.
     #[serde(default = "default_simulation_speed", skip_serializing_if = "is_one")]
     pub simulation_speed: f32,
+    /// Unity-style simulation space: `World` (default, legacy behavior) keeps
+    /// particles at their world positions when the emitter moves; `Local`
+    /// simulates particles in the emitter node's local frame so they follow
+    /// its translation, rotation and scale after birth. `Local` applies the
+    /// emitter's per-step world-transform delta to existing particles (and
+    /// trails), spawns local offsets/directions transformed to world, and
+    /// keeps world gravity/forces/collisions/triggers unchanged. See the
+    /// `simulation_space` module documentation for the exact semantics,
+    /// world-stage interactions and tracking lifecycle. Serialized only when
+    /// not `World`, so legacy descriptors and goldens stay byte-identical.
+    #[serde(default, skip_serializing_if = "simulation_space::is_world")]
+    pub simulation_space: ParticleSimulationSpace3D,
     /// Extra continuous emission proportional to world distance travelled.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rate_over_distance: f32,
@@ -382,6 +295,7 @@ impl Default for ParticleEmitter3D {
             start_delay: 0.0,
             prewarm: false,
             simulation_speed: 1.0,
+            simulation_space: ParticleSimulationSpace3D::World,
             rate_over_distance: 0.0,
             bursts: Vec::new(),
             damping: 0.0,
@@ -491,7 +405,9 @@ impl ParticleEmitter3D {
     }
 }
 
-/// One live particle. Positions/velocities are world-space.
+/// One live particle. Positions/velocities are world-space; `Local` simulation
+/// space keeps them in the emitter frame by applying the emitter's per-step
+/// transform delta to these fields (see `simulation_space`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Particle3D {
     pub position: [f32; 3],
@@ -516,6 +432,9 @@ struct EmitterState {
     /// Last observed world transform, retained while live particles still need
     /// this emitter's modules after its node leaves the active scene.
     world: Mat4,
+    /// Emitter world transform last followed by the `Local` simulation-space
+    /// delta. Seeded at activation and advanced by every processed step.
+    local_world: Mat4,
     emitter: ParticleEmitter3D,
     accumulator: f32,
     /// Seconds since this emitter became active (including start delays).
@@ -536,6 +455,7 @@ impl EmitterState {
             id,
             active: true,
             world,
+            local_world: world,
             emitter,
             accumulator: 0.0,
             clock: 0.0,
@@ -713,7 +633,13 @@ impl ParticleSystem {
                 state.active = true;
                 state.world = world;
                 let trigger_changed = state.emitter.modules != emitter.modules;
+                let space_changed = state.emitter.simulation_space != emitter.simulation_space;
                 state.emitter = emitter.clone();
+                if space_changed {
+                    // Rebasing the local frame at the current transform avoids
+                    // a retroactive follow jump when the space mode changes.
+                    state.local_world = world;
+                }
                 if trigger_changed {
                     trigger_resets.push(state.id);
                 }
@@ -918,7 +844,8 @@ impl ParticleSystem {
             _ => Vec::new(),
         };
         let mut spawn_jobs: Vec<(u32, Vec3, ParticleEmitter3D, usize)> = Vec::new();
-        for state in &mut self.emitters {
+        let mut follow_deltas: Vec<Option<Mat4>> = vec![None; self.emitters.len()];
+        for (index, state) in self.emitters.iter_mut().enumerate() {
             if !state.active || prewarm.is_some_and(|id| state.id != id) {
                 continue;
             }
@@ -932,6 +859,11 @@ impl ParticleSystem {
             };
             state.velocity = module_step::emitter_velocity(delta, effective_dt);
             state.last_origin = origin;
+            if state.emitter.simulation_space == ParticleSimulationSpace3D::Local {
+                follow_deltas[index] =
+                    simulation_space::follow_delta(state.local_world, state.world);
+                state.local_world = state.world;
+            }
             let old_clock = state.clock;
             let new_clock = old_clock + f64::from(effective_dt);
             state.clock = new_clock;
@@ -1062,6 +994,17 @@ impl ParticleSystem {
                     dt,
                 ),
             };
+            // `Local` simulation space: existing particles follow the emitter's
+            // transform delta before this step's world-space integration. New
+            // particles spawned above are already in the current world frame.
+            if index < warm_start
+                && let Some(delta) =
+                    emitter_index.and_then(|emitter_index| follow_deltas[emitter_index])
+                && simulation_space::apply_follow_delta(particle, delta)
+                && let Some(trail) = particle_trails[index].as_mut()
+            {
+                trail.transform(delta);
+            }
             module_step::integrate_particle(
                 particle,
                 modules,
@@ -1142,6 +1085,11 @@ impl ParticleSystem {
         if !matrix.is_finite() {
             return Err("invalid particle emitter transform".into());
         }
+        if count > 0 && emitter.simulation_space == ParticleSimulationSpace3D::Local {
+            // A burst can run between ticks after the node moved: catch existing
+            // local particles up to this transform before spawning new ones.
+            self.follow_local_emitter_now(index, matrix);
+        }
         let before = self.particles.len();
         self.spawn_particles(
             matrix.w_axis.truncate(),
@@ -1180,7 +1128,11 @@ impl ParticleSystem {
             return Ok(false);
         };
         let emitter_id = state.id;
+        let space_changed = state.emitter.simulation_space != emitter.simulation_space;
         state.emitter = emitter;
+        if space_changed {
+            state.local_world = state.world;
+        }
         self.reset_trigger_states(emitter_id);
         Ok(true)
     }
@@ -1200,12 +1152,28 @@ impl ParticleSystem {
     ) {
         // Emitter velocity is the previous step's origin delta; before the
         // first step initial/burst spawns inherit zero. Module multipliers sum.
-        let state = self.emitters.iter().find(|state| state.id == emitter_id);
+        let state_index = self
+            .emitters
+            .iter()
+            .position(|state| state.id == emitter_id);
+        let state = state_index.map(|index| &self.emitters[index]);
         let emitter_velocity = state.map_or(Vec3::ZERO, |state| state.velocity);
         // `LifetimeByEmitterSpeed` reads the same measured emitter velocity and
         // only scales the spawn lifetime; existing particles keep theirs.
         let lifetime = lifetime_speed::spawn_lifetime(emitter, emitter_velocity);
-        let trigger_inverse = state.map_or(Mat4::IDENTITY, |state| state.world.inverse());
+        let (world, trigger_inverse) = state.map_or((Mat4::IDENTITY, Mat4::IDENTITY), |state| {
+            (state.world, state.world.inverse())
+        });
+        if emitter.simulation_space == ParticleSimulationSpace3D::Local
+            && let Some(index) = state_index
+            && self.emitters[index].local_world != world
+        {
+            // Catch up an emitter with a pending follow delta before spawning
+            // (a reactivation burst, or a prewarm sub-emitter target this pass
+            // did not advance). Otherwise the next step's delta would also
+            // move the freshly born particles.
+            self.follow_local_emitter_now(index, world);
+        }
         let inherit_multiplier: f32 = emitter
             .modules
             .iter()
@@ -1220,6 +1188,11 @@ impl ParticleSystem {
             let direction = self.random_emitter_direction(emitter);
             let jitter = self.random_shape_point(emitter.shape);
             let mut velocity = direction * emitter.speed + jitter;
+            // `Local` spawns sample the legacy local offset/direction and then
+            // transform them into world with the emitter's current matrix.
+            if emitter.simulation_space == ParticleSimulationSpace3D::Local {
+                velocity = world.transform_vector3(velocity);
+            }
             if inherited_velocity != Vec3::ZERO {
                 velocity += inherited_velocity;
             }
@@ -1244,7 +1217,11 @@ impl ParticleSystem {
             let rotation = self.random_range(emitter.rotation_min, emitter.rotation_max);
             let angular_velocity =
                 self.random_range(emitter.angular_velocity_min, emitter.angular_velocity_max);
-            let position = (origin + jitter).to_array();
+            let position = if emitter.simulation_space == ParticleSimulationSpace3D::Local {
+                (origin + world.transform_vector3(jitter)).to_array()
+            } else {
+                (origin + jitter).to_array()
+            };
             let trigger_mask = trigger::spawn_mask(&emitter.modules, trigger_inverse, position);
             let end_color = emitter.color_end.unwrap_or(color);
             let end_size = emitter.size_end.unwrap_or(size);
@@ -1324,6 +1301,8 @@ impl ParticleSystem {
     /// transform). `clear` does not reseed the RNG: the re-prewarm continues
     /// the existing deterministic stream. To keep an empty state after `clear`,
     /// deactivate the emitter or set `prewarm = false` first.
+    /// `Local` simulation-space tracking restarts at each emitter's last
+    /// observed world transform, so clearing never leaves a pending jump.
     pub fn clear(&mut self) {
         self.particles.clear();
         self.particle_emitters.clear();
@@ -1336,6 +1315,7 @@ impl ParticleSystem {
         self.collision_events.clear();
         for state in &mut self.emitters {
             state.reset_emission();
+            state.local_world = state.world;
         }
         let prewarm_ids: Vec<u32> = self
             .emitters

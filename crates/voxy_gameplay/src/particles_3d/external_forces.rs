@@ -48,6 +48,56 @@
 
 use super::*;
 
+fn default_enabled() -> bool {
+    true
+}
+
+/// One world-space constant force volume attached to an active scene node.
+///
+/// A Unity-style external-force volume for
+/// [`ParticleModule3D::ExternalForces`]. The volume is axis-aligned: the
+/// owning node's composed world translation is its origin, `offset` is added
+/// in world axes, and node rotation/scale are ignored (like navigation
+/// obstacles). `force` is a world-space acceleration vector. The volume is
+/// sampled from the live scene on every `ParticleSystem::step`; see the
+/// `external_forces` module documentation for containment, ordering and budget
+/// semantics. Attach it on an effectively active node; components on inactive
+/// nodes and components with `enabled == false` are ignored.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParticleExternalForceElement {
+    /// World-space volume shape around the node's world translation + `offset`.
+    pub shape: ParticleFieldShape3D,
+    /// World-axis offset added to the node's world translation (`±1000`).
+    #[serde(default)]
+    pub offset: [f32; 3],
+    /// Constant world-space acceleration inside the volume (`±10000`).
+    pub force: [f32; 3],
+    /// Disabled volumes are ignored and do not count toward the volume budget.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+impl ParticleExternalForceElement {
+    /// Largest accepted world-space force component (world units/second²).
+    pub const MAX_FORCE_ACCELERATION: f32 = 10_000.0;
+    /// Largest accepted `offset` component in world units.
+    pub const MAX_OFFSET: f32 = 1_000.0;
+
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.shape.valid()
+            && self
+                .offset
+                .iter()
+                .all(|value| value.is_finite() && value.abs() <= Self::MAX_OFFSET)
+            && self
+                .force
+                .iter()
+                .all(|value| value.is_finite() && value.abs() <= Self::MAX_FORCE_ACCELERATION)
+    }
+}
+
 /// One validated, active volume resolved for the current step.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ExternalForceVolume {

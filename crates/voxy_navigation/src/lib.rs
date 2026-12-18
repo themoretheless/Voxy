@@ -476,6 +476,8 @@ pub struct HeightfieldNavGrid {
     max_step_height: f32,
     max_slope_tan: f32,
     min_clearance: f32,
+    ledge_drop_height: f32,
+    max_jump_across_distance: f32,
     elevations: Vec<f32>,
     ceiling_clearances: Vec<f32>,
     blocked: Vec<bool>,
@@ -526,12 +528,47 @@ impl HeightfieldNavGrid {
             max_step_height,
             max_slope_tan,
             min_clearance,
+            ledge_drop_height: 0.0,
+            max_jump_across_distance: 0.0,
             elevations: vec![0.0; count],
             ceiling_clearances: vec![f32::INFINITY; count],
             blocked: vec![false; count],
             links: Vec::new(),
             cost_multipliers: vec![1.0; count],
         })
+    }
+
+    /// Configures optional heightfield connectivity beyond ordinary adjacent
+    /// steps. Both limits default to `0.0`, which keeps the legacy 8-connected
+    /// step/slope-only behaviour:
+    ///
+    /// - `ledge_drop_height` (metres) allows stepping to an adjacent standable
+    ///   cell that is lower than the current cell by at most this height, even
+    ///   when the drop exceeds `max_step_height` or `max_slope_tan`. Ascending
+    ///   moves are never relaxed.
+    /// - `max_jump_across_distance` (metres, horizontal centre distance) lets
+    ///   the A* search take a direct jump edge between standable cells within
+    ///   that distance, even when the cells between them are blocked. The jump
+    ///   still requires the target to satisfy the same step/slope or ledge-drop
+    ///   elevation test as a normal move and costs its horizontal cell distance.
+    ///
+    /// # Errors
+    /// Rejects non-finite or negative limits.
+    pub fn set_connectivity_limits(
+        &mut self,
+        ledge_drop_height: f32,
+        max_jump_across_distance: f32,
+    ) -> Result<(), NavigationError> {
+        if !ledge_drop_height.is_finite()
+            || ledge_drop_height < 0.0
+            || !max_jump_across_distance.is_finite()
+            || max_jump_across_distance < 0.0
+        {
+            return Err(NavigationError::Dimensions);
+        }
+        self.ledge_drop_height = ledge_drop_height;
+        self.max_jump_across_distance = max_jump_across_distance;
+        Ok(())
     }
 
     fn index(&self, cell: Cell) -> Result<usize, NavigationError> {
@@ -684,15 +721,25 @@ impl HeightfieldNavGrid {
         if !self.is_standable(from) || !self.is_standable(to) {
             return false;
         }
-        let dh = (self.elevations[to] - self.elevations[from]).abs();
-        let slope = dh / self.cell_size;
-        dh <= self.max_step_height && slope <= self.max_slope_tan
+        let dh = self.elevations[to] - self.elevations[from];
+        let step = dh.abs();
+        let slope = step / self.cell_size;
+        if step <= self.max_step_height && slope <= self.max_slope_tan {
+            return true;
+        }
+        // A higher ledge may only be descended, and only within the configured
+        // drop limit. This branch is unreachable for the legacy default 0.0.
+        dh < 0.0 && -dh <= self.ledge_drop_height
     }
 
     /// Finds an A* path over 8-connected cells and explicit off-mesh links while
     /// respecting step height, slope, headroom and inflated obstacles.
     /// # Errors
     /// Rejects invalid/blocked endpoints, budget exhaustion, or unreachable goals.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "step expansion, link relaxation and jump relaxation share one A* loop"
+    )]
     pub fn find_path_3d(
         &self,
         start: Cell,
@@ -738,6 +785,15 @@ impl HeightfieldNavGrid {
             let current = self.cell(entry.index);
             self.relax_links(
                 current,
+                entry.cost,
+                &mut dist,
+                &mut parents,
+                &mut queue,
+                goal,
+                min_cost,
+            );
+            self.relax_jumps(
+                entry.index,
                 entry.cost,
                 &mut dist,
                 &mut parents,
@@ -797,6 +853,72 @@ impl HeightfieldNavGrid {
             }
         }
         Err(NavigationError::Unreachable)
+    }
+
+    /// Relaxes jump edges to standable cells within `max_jump_across_distance`.
+    /// `max_jump_across_distance == 0.0` scans nothing, preserving legacy A*.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "jump relaxation shares the search scratch and heuristic scale without allocating"
+    )]
+    fn relax_jumps(
+        &self,
+        current_idx: usize,
+        cost: f32,
+        dist: &mut [f32],
+        parents: &mut [usize],
+        queue: &mut BinaryHeap<QueueEntry>,
+        goal: Cell,
+        min_cost: f32,
+    ) {
+        if self.max_jump_across_distance <= 0.0 {
+            return;
+        }
+        let horizontal_cells = f64::from(self.max_jump_across_distance) / f64::from(self.cell_size);
+        let reach = (horizontal_cells.ceil() as i64).min(self.width.max(self.height) as i64);
+        if reach <= 1 {
+            return;
+        }
+        let current = self.cell(current_idx);
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                // Adjacent cells are handled by the regular step expansion,
+                // including its diagonal corner rule.
+                if dx.abs() <= 1 && dy.abs() <= 1 {
+                    continue;
+                }
+                let distance = ((dx * dx + dy * dy) as f64).sqrt();
+                if distance > horizontal_cells + 1e-9 {
+                    continue;
+                }
+                let nx = current.x as i64 + dx;
+                let ny = current.y as i64 + dy;
+                if nx < 0 || ny < 0 || nx >= self.width as i64 || ny >= self.height as i64 {
+                    continue;
+                }
+                let next = Cell {
+                    x: nx as usize,
+                    y: ny as usize,
+                };
+                let Ok(next_idx) = self.index(next) else {
+                    continue;
+                };
+                if !self.can_step(current_idx, next_idx) {
+                    continue;
+                }
+                let step = distance as f32;
+                let next_cost = cost + step * self.cost_multipliers[next_idx];
+                if next_cost + 1e-5 < dist[next_idx] {
+                    dist[next_idx] = next_cost;
+                    parents[next_idx] = current_idx;
+                    queue.push(QueueEntry {
+                        estimated: next_cost + self.heuristic(next, goal, next) * min_cost,
+                        cost: next_cost,
+                        index: next_idx,
+                    });
+                }
+            }
+        }
     }
 
     #[expect(
@@ -1166,5 +1288,89 @@ mod tests {
         assert_eq!(grid.walkable_elevation(cell(2, 1)).unwrap(), None);
         grid.set_blocked(cell(2, 1), false).unwrap();
         assert_eq!(grid.walkable_elevation(cell(2, 1)).unwrap(), Some(2.5));
+    }
+
+    #[test]
+    fn connectivity_limits_default_to_legacy_and_reject_invalid_values() {
+        let mut grid = HeightfieldNavGrid::new(2, 1, 2, 1.0, 0.02, 0.6, 1.8).unwrap();
+        assert_eq!(
+            grid.set_connectivity_limits(f32::NAN, 0.0),
+            Err(NavigationError::Dimensions)
+        );
+        assert_eq!(
+            grid.set_connectivity_limits(0.0, -0.1),
+            Err(NavigationError::Dimensions)
+        );
+        assert_eq!(
+            grid.set_connectivity_limits(-0.1, 0.0),
+            Err(NavigationError::Dimensions)
+        );
+        assert_eq!(
+            grid.set_connectivity_limits(0.0, f32::INFINITY),
+            Err(NavigationError::Dimensions)
+        );
+        grid.set_connectivity_limits(0.0, 0.0).unwrap();
+
+        grid.set_span(cell(0, 0), 0.0, 3.0, false).unwrap();
+        grid.set_span(cell(1, 0), -0.5, 3.0, false).unwrap();
+        assert_eq!(
+            grid.find_path_3d(cell(0, 0), cell(1, 0), 16),
+            Err(NavigationError::Unreachable)
+        );
+    }
+
+    #[test]
+    fn ledge_drop_height_relaxes_only_descending_adjacent_drops() {
+        let mut grid = HeightfieldNavGrid::new(2, 1, 2, 1.0, 0.02, 0.6, 1.8).unwrap();
+        grid.set_span(cell(0, 0), 0.0, 3.0, false).unwrap();
+        grid.set_span(cell(1, 0), -0.5, 3.0, false).unwrap();
+
+        grid.set_connectivity_limits(0.49, 0.0).unwrap();
+        assert_eq!(
+            grid.find_path_3d(cell(0, 0), cell(1, 0), 16),
+            Err(NavigationError::Unreachable)
+        );
+
+        grid.set_connectivity_limits(0.5, 0.0).unwrap();
+        let drop = grid.find_path_3d(cell(0, 0), cell(1, 0), 16).unwrap();
+        assert_eq!(drop.cells, vec![cell(0, 0), cell(1, 0)]);
+        // The limit relaxes descents only: climbing back up still needs a legal
+        // step/slope, not the ledge drop allowance.
+        assert_eq!(
+            grid.find_path_3d(cell(1, 0), cell(0, 0), 16),
+            Err(NavigationError::Unreachable)
+        );
+    }
+
+    #[test]
+    fn max_jump_across_distance_bridges_blocked_gaps_up_to_the_limit() {
+        let build = || {
+            let mut grid = HeightfieldNavGrid::new(3, 1, 3, 1.0, 0.02, 0.6, 1.8).unwrap();
+            grid.set_span(cell(1, 0), 0.0, 0.0, true).unwrap();
+            grid
+        };
+        let mut grid = build();
+        assert_eq!(
+            grid.find_path_3d(cell(0, 0), cell(2, 0), 16),
+            Err(NavigationError::Unreachable)
+        );
+
+        grid.set_connectivity_limits(0.0, 1.99).unwrap();
+        assert_eq!(
+            grid.find_path_3d(cell(0, 0), cell(2, 0), 16),
+            Err(NavigationError::Unreachable)
+        );
+
+        grid.set_connectivity_limits(0.0, 2.0).unwrap();
+        let jumped = grid.find_path_3d(cell(0, 0), cell(2, 0), 16).unwrap();
+        assert_eq!(jumped.cells, vec![cell(0, 0), cell(2, 0)]);
+        assert_eq!(jumped.expanded, 1);
+
+        // A jump does not bypass the target's elevation rule.
+        grid.set_span(cell(2, 0), 2.0, 3.0, false).unwrap();
+        assert_eq!(
+            grid.find_path_3d(cell(0, 0), cell(2, 0), 16),
+            Err(NavigationError::Unreachable)
+        );
     }
 }

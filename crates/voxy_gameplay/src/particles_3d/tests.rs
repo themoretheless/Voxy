@@ -45,6 +45,7 @@ fn emitter_scene(rate: f32, lifetime: f32) -> (SceneGraph, NodeId) {
                 trail: None,
                 texture: None,
                 texture_sheet: None,
+                simulation_space: ParticleSimulationSpace3D::World,
             },
         )
         .unwrap();
@@ -127,6 +128,7 @@ fn bursts_and_emitter_replacement_are_bounded() {
                     trail: None,
                     texture: None,
                     texture_sheet: None,
+                    simulation_space: ParticleSimulationSpace3D::World,
                 }
             )
             .unwrap()
@@ -173,6 +175,7 @@ fn bursts_and_emitter_replacement_are_bounded() {
                     trail: None,
                     texture: None,
                     texture_sheet: None,
+                    simulation_space: ParticleSimulationSpace3D::World,
                 }
             )
             .is_err()
@@ -223,6 +226,7 @@ fn spawn_shapes_bound_particle_origins() {
                 trail: None,
                 texture: None,
                 texture_sheet: None,
+                simulation_space: ParticleSimulationSpace3D::World,
             },
         )
         .unwrap();
@@ -285,6 +289,7 @@ fn cone_emitter_aligns_velocities_with_direction() {
                 trail: None,
                 texture: None,
                 texture_sheet: None,
+                simulation_space: ParticleSimulationSpace3D::World,
             },
         )
         .unwrap();
@@ -334,6 +339,7 @@ fn cone_emitter_aligns_velocities_with_direction() {
             trail: None,
             texture: None,
             texture_sheet: None,
+            simulation_space: ParticleSimulationSpace3D::World,
         }
         .valid()
     );
@@ -404,6 +410,7 @@ fn damping_decays_particle_velocity() {
                 trail: None,
                 texture: None,
                 texture_sheet: None,
+                simulation_space: ParticleSimulationSpace3D::World,
             },
         )
         .unwrap();
@@ -462,6 +469,7 @@ fn color_and_size_jitter_are_bounded_and_varied() {
                 trail: None,
                 texture: None,
                 texture_sheet: None,
+                simulation_space: ParticleSimulationSpace3D::World,
             },
         )
         .unwrap();
@@ -518,6 +526,7 @@ fn color_and_size_jitter_are_bounded_and_varied() {
             trail: None,
             texture: None,
             texture_sheet: None,
+            simulation_space: ParticleSimulationSpace3D::World,
         }
         .valid()
     );
@@ -564,6 +573,7 @@ fn runtime_spawn_sync_and_remove_emitter() {
         trail: None,
         texture: None,
         texture_sheet: None,
+        simulation_space: ParticleSimulationSpace3D::World,
     };
     let owner = system
         .spawn(&mut scene, None, Transform::default(), emitter.clone())
@@ -633,6 +643,7 @@ fn module_emitter(gravity: f32, modules: Vec<ParticleModule3D>) -> ParticleEmitt
         trail: None,
         texture: None,
         texture_sheet: None,
+        simulation_space: ParticleSimulationSpace3D::World,
     }
 }
 
@@ -1554,6 +1565,7 @@ mod external_forces;
 mod legacy_golden;
 mod lifetime_by_emitter_speed;
 mod modules;
+mod simulation_space;
 mod texture_sheet;
 mod trail;
 mod trigger;
