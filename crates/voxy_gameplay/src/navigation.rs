@@ -13,7 +13,7 @@ mod agent;
 mod area;
 mod bounds;
 mod dynamic;
-mod follower_step;
+pub(crate) mod follower_step;
 mod group;
 mod navmesh;
 mod obstacle;
@@ -1225,6 +1225,105 @@ impl SceneNavigationGrid {
 }
 
 impl NavigationFollower {
+    /// Builds a follower from an already-published route for `owner`.
+    ///
+    /// Hosts that plan routes through [`NavigationRuntime`] (for example the
+    /// editor Play loop) adopt followers with this constructor and then step
+    /// them with [`step_navigation_followers`]. The initial waypoint cursor is
+    /// inferred from the owner's world translation, so an adopted, restored or
+    /// partly traversed route continues instead of restarting at its first
+    /// waypoint. The per-agent acceleration state starts at rest.
+    ///
+    /// # Errors
+    /// Rejects inactive owners, owners without a [`CharacterBody`], malformed
+    /// [`NavAgentElement`] descriptors and foreign scenes.
+    pub fn from_route(
+        scene: &SceneGraph,
+        owner: NodeId,
+        route: &NpcRoute,
+    ) -> Result<Self, SceneNavigationError> {
+        if !scene
+            .active_in_hierarchy(owner)
+            .map_err(PhysicsError::from)?
+            || scene
+                .component::<CharacterBody>(owner)
+                .map_err(PhysicsError::from)?
+                .is_none()
+        {
+            return Err(PhysicsError::InvalidMotion.into());
+        }
+        if let Some(agent) = scene
+            .component::<NavAgentElement>(owner)
+            .map_err(PhysicsError::from)?
+            && !agent.valid()
+        {
+            return Err(SceneNavigationError::AuthoredNavAgent);
+        }
+        let position = crate::character_world::translation(scene, owner)?.as_dvec3();
+        let waypoints: Vec<DVec3> = route
+            .waypoints()
+            .iter()
+            .copied()
+            .map(DVec3::from_array)
+            .collect();
+        let next =
+            dynamic::remaining_waypoint_index(route.waypoints(), position).min(waypoints.len());
+        Ok(Self {
+            scene: scene.identity(),
+            owner,
+            waypoints,
+            next,
+            tolerance: NpcRoute::ARRIVAL_TOLERANCE,
+            agent: None,
+        })
+    }
+
+    /// Rebinds this follower to a route for the same owner after a dynamic
+    /// refresh replaced or replanned its waypoints.
+    ///
+    /// Returns `true` when the waypoint sequence is unchanged and the cursor and
+    /// per-agent speed state were kept. Otherwise the cursor is inferred from
+    /// the owner's current world position (so a route planned from the current
+    /// position is not walked backwards) and the acceleration state is kept so
+    /// an in-flight agent does not stop and restart on every replan.
+    ///
+    /// # Errors
+    /// Rejects foreign scenes and missing owner translations.
+    pub fn rebind_route(
+        &mut self,
+        scene: &SceneGraph,
+        route: &NpcRoute,
+    ) -> Result<bool, SceneNavigationError> {
+        if self.scene != scene.identity() {
+            return Err(PhysicsError::InvalidMotion.into());
+        }
+        let unchanged = self.waypoints.len() == route.waypoints().len()
+            && self
+                .waypoints
+                .iter()
+                .zip(route.waypoints())
+                .all(|(current, target)| current.to_array() == *target);
+        if unchanged {
+            return Ok(true);
+        }
+        let position = crate::character_world::translation(scene, self.owner)?.as_dvec3();
+        self.waypoints = route
+            .waypoints()
+            .iter()
+            .copied()
+            .map(DVec3::from_array)
+            .collect();
+        self.next = dynamic::remaining_waypoint_index(route.waypoints(), position)
+            .min(self.waypoints.len());
+        Ok(false)
+    }
+
+    /// Owner node this follower steers.
+    #[must_use]
+    pub fn owner(&self) -> NodeId {
+        self.owner
+    }
+
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.next == self.waypoints.len()
@@ -1494,6 +1593,69 @@ mod tests {
         let position = scene.local(player)?.translation;
         assert!((position.x - 2.5).abs() < 1e-4);
         assert!((position.z - 0.5).abs() < 1e-4);
+        Ok(())
+    }
+
+    #[test]
+    fn follower_from_route_infers_progress_and_rebinds_replanned_waypoints()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = SceneGraph::new(8);
+        let owner = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(0.5, 0.1, 0.5),
+                ..Default::default()
+            },
+        )?;
+        let route = NpcRoute::new(vec![[0.5, 0.0, 0.5], [1.5, 0.0, 0.5], [2.5, 0.0, 0.5]])?;
+        assert!(matches!(
+            NavigationFollower::from_route(&scene, owner, &route),
+            Err(SceneNavigationError::Physics(PhysicsError::InvalidMotion))
+        ));
+        scene.insert_component(
+            owner,
+            CharacterBody {
+                half_extents: [0.1; 3],
+                speed: 3.,
+                ..Default::default()
+            },
+        )?;
+        let follower = NavigationFollower::from_route(&scene, owner, &route)?;
+        assert_eq!(follower.owner(), owner);
+        assert_eq!(follower.next, 1, "the start waypoint is already reached");
+        assert!(!follower.is_finished());
+        scene.set_local(
+            owner,
+            Transform {
+                translation: Vec3::new(1.9, 0.1, 0.5),
+                ..Default::default()
+            },
+        )?;
+        let mut follower = NavigationFollower::from_route(&scene, owner, &route)?;
+        assert_eq!(follower.next, 2, "adoption infers progress from position");
+        let foreign = SceneGraph::new(8);
+        assert!(matches!(
+            follower.rebind_route(&foreign, &route),
+            Err(SceneNavigationError::Physics(PhysicsError::InvalidMotion))
+        ));
+        assert!(follower.rebind_route(&scene, &route)?);
+        assert_eq!(follower.next, 2);
+        let replanned = NpcRoute::new(vec![[1.9, 0.0, 0.5], [1.9, 0.0, 1.5], [2.5, 0.0, 1.5]])?;
+        assert!(!follower.rebind_route(&scene, &replanned)?);
+        assert_eq!(follower.next, 1);
+        let invalid_owner = scene.spawn(None, Transform::default())?;
+        scene.insert_component(invalid_owner, CharacterBody::default())?;
+        scene.insert_component(
+            invalid_owner,
+            NavAgentElement {
+                speed: 0.0,
+                ..Default::default()
+            },
+        )?;
+        assert!(matches!(
+            NavigationFollower::from_route(&scene, invalid_owner, &route),
+            Err(SceneNavigationError::AuthoredNavAgent)
+        ));
         Ok(())
     }
 

@@ -1,20 +1,48 @@
 //! Fixed-step follower movement: route planning, local avoidance, facing and commit.
 //!
-//! [`step_navigation_followers`] is re-exported from [`super`] and is the only
-//! public entry point. Planning, avoidance and facing are computed from the
-//! tick-start state before any follower is moved; if any validation or physics
-//! step fails, the call returns an error and leaves every follower's cursor and
-//! agent state unchanged.
+//! [`step_navigation_followers`] is re-exported from [`super`] and is the public
+//! autonomous entry point. Hosts that own the surrounding fixed-step
+//! transaction (the editor Play loop runs navigation in the animation-aware
+//! character tick) split the same calculation with
+//! [`CharacterPhysics::begin_navigation_followers`] and
+//! [`CharacterPhysics::commit_navigation_followers`], aborting a rejected tick
+//! through [`CharacterPhysics::abort_navigation_followers`]. Planning,
+//! avoidance and facing are computed from the tick-start state before any
+//! follower is moved; if any validation or physics step fails, the call
+//! returns an error and leaves every follower's cursor and agent state
+//! unchanged.
 
 use super::agent;
 use super::velocity_avoidance::NavAvoidanceMode;
 use super::{NavAgentElement, NavigationFollower, planar_delta};
-use crate::{CharacterBody, CharacterPhysics, PhysicsError};
+use crate::{CharacterBody, CharacterMotion, CharacterPhysics, PhysicsError};
 use glam::{DQuat, DVec2, DVec3, Vec3};
 use std::collections::HashSet;
 use voxy_input::InputMap;
 use voxy_navigation::avoidance::{VelocityObstacleAgent, sampled_velocity_obstacle_velocities};
 use voxy_scene::{NodeId, SceneGraph};
+
+/// Explicit follower motions and navigation-driven owners staged for one tick.
+#[derive(Debug)]
+pub(crate) struct NavigationFollowerStaging {
+    /// Every follower owner; these bodies skip legacy route steering and the
+    /// shared player input for the staged tick so they move exactly once.
+    pub(crate) owners: Vec<NodeId>,
+    /// Planned explicit motions (only followers with a displacement/rotation).
+    pub(crate) motions: Vec<CharacterMotion>,
+}
+
+/// Planned follower tick retained between staging and its post-step commit.
+#[derive(Debug)]
+pub(crate) struct NavigationFollowerTick {
+    motions: Vec<CharacterMotion>,
+    positions: Vec<DVec3>,
+    cursors: Vec<usize>,
+    agents: Vec<Option<NavAgentElement>>,
+    states: Vec<Option<agent::FollowerAgentState>>,
+    pub(crate) staging: Option<NavigationFollowerStaging>,
+    pub(crate) applied: bool,
+}
 
 /// Advances one shared physics tick and commits all route cursors after collision resolution.
 /// Use a neutral input map for autonomous-only simulation. An input map with active
@@ -47,10 +75,6 @@ use voxy_scene::{NodeId, SceneGraph};
 /// Rejects duplicate or foreign followers, inactive or detached characters,
 /// malformed agent descriptors and physics failures. Rejected physics ticks
 /// preserve route cursors and per-follower agent state.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one staged tick validates, plans acceleration/avoidance/facing and commits all followers atomically"
-)]
 pub fn step_navigation_followers(
     physics: &mut CharacterPhysics,
     scene: &mut SceneGraph,
@@ -58,6 +82,83 @@ pub fn step_navigation_followers(
     dt: f64,
     followers: &mut [NavigationFollower],
 ) -> Result<(), PhysicsError> {
+    let tick = plan_follower_tick(physics, scene, dt, followers)?;
+    physics.fixed_step_with_rigid_motion(scene, input, dt, &tick.motions)?;
+    commit_follower_tick(physics, dt, followers, tick);
+    Ok(())
+}
+
+impl CharacterPhysics {
+    /// Plans `followers` for this fixed tick from tick-start state and stages
+    /// their explicit motions for the next `fixed_step`-family call.
+    ///
+    /// The engine's animation-aware fixed step consumes the staging whether it
+    /// succeeds or fails. On success the host calls
+    /// [`Self::commit_navigation_followers`] before the next tick; after a
+    /// rejected tick it calls [`Self::abort_navigation_followers`]. Staged
+    /// follower owners skip legacy `NpcRoute` steering and the shared player
+    /// input for that tick, so the planned displacement (and facing) applies
+    /// exactly once, together with any animation root motion. A rejected tick
+    /// leaves follower cursors and agent state unchanged.
+    ///
+    /// # Errors
+    /// Rejects duplicate or foreign followers, inactive or detached characters,
+    /// malformed agent descriptors and invalid timesteps, with the same
+    /// admission as [`step_navigation_followers`].
+    pub fn begin_navigation_followers(
+        &mut self,
+        scene: &SceneGraph,
+        dt: f64,
+        followers: &mut [NavigationFollower],
+    ) -> Result<(), PhysicsError> {
+        self.navigation_tick = None;
+        let mut tick = plan_follower_tick(self, scene, dt, followers)?;
+        tick.staging = Some(NavigationFollowerStaging {
+            owners: followers.iter().map(NavigationFollower::owner).collect(),
+            motions: tick.motions.clone(),
+        });
+        self.navigation_tick = Some(tick);
+        Ok(())
+    }
+
+    /// Commits follower cursors and accepted acceleration state after a
+    /// successful fixed step that consumed the staged navigation motions.
+    ///
+    /// # Errors
+    /// Rejects a missing, aborted or not-yet-consumed staged tick.
+    pub fn commit_navigation_followers(
+        &mut self,
+        dt: f64,
+        followers: &mut [NavigationFollower],
+    ) -> Result<(), PhysicsError> {
+        let Some(tick) = self.navigation_tick.take() else {
+            return Err(PhysicsError::InvalidMotion);
+        };
+        if !tick.applied {
+            return Err(PhysicsError::InvalidMotion);
+        }
+        commit_follower_tick(self, dt, followers, tick);
+        Ok(())
+    }
+
+    /// Discards the staged follower tick without committing cursor or agent
+    /// state; calling it when nothing is staged is a no-op.
+    pub fn abort_navigation_followers(&mut self) {
+        self.navigation_tick = None;
+    }
+}
+
+/// Plans one follower tick from tick-start accepted state without mutating it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one staged tick validates, plans acceleration/avoidance/facing before any follower is moved"
+)]
+fn plan_follower_tick(
+    physics: &CharacterPhysics,
+    scene: &SceneGraph,
+    dt: f64,
+    followers: &mut [NavigationFollower],
+) -> Result<NavigationFollowerTick, PhysicsError> {
     if !dt.is_finite() || dt <= 0. {
         return Err(PhysicsError::InvalidStep);
     }
@@ -216,7 +317,6 @@ pub fn step_navigation_followers(
     }
 
     let mut rotations = vec![Vec3::ZERO; followers.len()];
-    let mut any_rotation = false;
     for index in 0..followers.len() {
         let (Some(agent), Some(displacement)) = (agents[index], displacements[index]) else {
             continue;
@@ -243,40 +343,46 @@ pub fn step_navigation_followers(
         );
         if angular != DVec3::ZERO {
             rotations[index] = angular.as_vec3();
-            any_rotation = true;
         }
     }
 
-    if any_rotation {
-        let motions: Vec<crate::CharacterMotion> = (0..followers.len())
-            .filter_map(|index| {
-                displacements[index].map(|displacement| crate::CharacterMotion {
-                    owner: followers[index].owner,
-                    displacement: displacement.as_vec3(),
-                    angular_displacement: rotations[index],
-                })
+    let motions = (0..followers.len())
+        .filter_map(|index| {
+            displacements[index].map(|displacement| CharacterMotion {
+                owner: followers[index].owner,
+                displacement: displacement.as_vec3(),
+                angular_displacement: rotations[index],
             })
-            .collect();
-        physics.fixed_step_with_rigid_motion(scene, input, dt, &motions)?;
-    } else {
-        let motions: Vec<(NodeId, Vec3)> = (0..followers.len())
-            .filter_map(|index| {
-                displacements[index]
-                    .map(|displacement| (followers[index].owner, displacement.as_vec3()))
-            })
-            .collect();
-        physics.fixed_step_with_motion(scene, input, dt, &motions)?;
-    }
+        })
+        .collect();
+    Ok(NavigationFollowerTick {
+        motions,
+        positions,
+        cursors,
+        agents,
+        states,
+        staging: None,
+        applied: false,
+    })
+}
 
+/// Commits cursors and accepted per-agent state after the tick succeeded.
+fn commit_follower_tick(
+    physics: &CharacterPhysics,
+    dt: f64,
+    followers: &mut [NavigationFollower],
+    tick: NavigationFollowerTick,
+) {
     for (index, follower) in followers.iter_mut().enumerate() {
         let position_after = physics
             .states
             .get(&follower.owner)
-            .map_or(positions[index], |body| {
+            .map_or(tick.positions[index], |body| {
                 crate::precise_center(body.state.body)
             });
-        let mut next = follower.cursor_at(cursors[index], position_after);
-        let state = if let (Some(agent), Some(mut state)) = (agents[index], states[index]) {
+        let mut next = follower.cursor_at(tick.cursors[index], position_after);
+        let state = if let (Some(agent), Some(mut state)) = (tick.agents[index], tick.states[index])
+        {
             if next + 1 == follower.waypoints.len()
                 && planar_delta(follower.waypoints[next], position_after).length()
                     <= f64::from(agent.stopping_distance) + follower.tolerance
@@ -286,7 +392,7 @@ pub fn step_navigation_followers(
             if next == follower.waypoints.len() {
                 None
             } else {
-                let delta = planar_delta(position_after, positions[index]);
+                let delta = planar_delta(position_after, tick.positions[index]);
                 state.velocity = [delta.x / dt, delta.z / dt];
                 Some(state)
             }
@@ -296,5 +402,4 @@ pub fn step_navigation_followers(
         follower.next = next;
         follower.agent = state;
     }
-    Ok(())
 }

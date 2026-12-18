@@ -1,9 +1,18 @@
-//! Screen-space particle overlay geometry for the editor viewport.
+//! Screen-space particle overlay geometry and texture cache for the editor viewport.
+use crate::prefab_authoring::AuthoringProject;
 use crate::*;
 use glam::{Mat4, Vec2, Vec4};
-use std::collections::BTreeSet;
-use voxy_gameplay::{ParticleSystem, ParticleTrailStrip3D};
-use voxy_render::{SceneMesh, Sprite, SpriteBatch};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use voxy_assets::{AssetId, AssetLocations, AssetSourceProvider, SourcePath, SourceStamp};
+use voxy_gameplay::{
+    MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES,
+    MAX_DECAL_TEXTURES, ParticleSystem, ParticleTrailStrip3D,
+};
+use voxy_render::{
+    ImageAsset, ImageLimits, SceneGeometry, SceneMesh, SceneRenderer, SceneTexture, Sprite,
+    SpriteBatch, TextureFilter, TextureSampling,
+};
 
 /// One depth-keyed logical-pixel quad: `(ndc_z, [x, y, width, height], rgba, rotation)`.
 type KeyedQuad = (f32, [f32; 4], [f32; 4], f32);
@@ -170,20 +179,16 @@ pub(crate) fn build_mesh(
 /// overlay.
 ///
 /// `texture` is the logical asset key returned by `ParticleSystem`; `None`
-/// batches cover billboards of untextured emitters that share the same depth
-/// sort and must draw through the editor's white fallback texture. Geometry is
-/// in the same logical-pixel, top-left-origin overlay space as [`build_mesh`]
-/// and carries the per-quad UV atlas rectangle, billboard rotation and tint.
+/// batches cover trails, the legacy untextured mesh and billboards of
+/// untextured emitters, and draw through the editor's white fallback texture.
+/// Geometry is in the same logical-pixel, top-left-origin overlay space as
+/// [`build_mesh`] and carries the per-quad UV atlas rectangle, billboard
+/// rotation and tint.
 ///
-/// The editor viewport does not yet hold a particle texture cache, so this is
-/// the tested pure-geometry half of editor support: wiring it into
-/// `app/viewport.rs` needs a texture cache refreshed from
-/// [`particle_texture_keys`] plus one textured `SceneDraw` per returned batch.
-#[allow(dead_code)] // viewport draw-list wiring is the remaining integration step
+/// The viewport resolves each batch's key through [`ParticleTextures::texture`];
+/// a `None` key, or a missing/undecodable entry, selects the white fallback.
 pub(crate) struct ParticleSpriteBatch {
-    #[allow(dead_code)]
     pub(crate) texture: Option<String>,
-    #[allow(dead_code)]
     pub(crate) mesh: SceneMesh,
 }
 
@@ -205,10 +210,8 @@ struct TexturedBillboard {
 /// order, as `texture: None` with full `[0, 0, 1, 1]` UVs — is emitted far to
 /// near and split into contiguous runs sharing one texture key. Each quad
 /// carries its `ParticleSystem::sprite_frame` UV rectangle, billboard rotation
-/// and interpolated tint. Trails are not included here: the legacy path stays
-/// their source, and the viewport should paint trail geometry before these
-/// batches.
-#[allow(dead_code)] // viewport draw-list wiring is the remaining integration step
+/// and interpolated tint. Trails are not included here: [`build_overlay_batches`]
+/// paints their legacy mesh before these batches.
 pub(crate) fn build_textured_batches(
     system: &ParticleSystem,
     view_projection: Mat4,
@@ -267,16 +270,309 @@ pub(crate) fn build_textured_batches(
     Ok(batches)
 }
 
+/// Complete particle overlay painter list for one viewport.
+///
+/// Untextured systems return exactly the legacy single [`build_mesh`] mesh as
+/// one `texture: None` batch, so the old white-quad path stays bit-for-bit
+/// identical. Once any live particle is textured, the optional trail-only mesh
+/// is emitted first (trails always paint behind billboards) followed by the
+/// depth-sorted, texture-coalesced batches from [`build_textured_batches`],
+/// which include untextured billboards in the same depth order. A `None` key
+/// resolves through the viewport's white fallback.
+pub(crate) fn build_overlay_batches(
+    system: &ParticleSystem,
+    trails: &[ParticleTrailStrip3D],
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Result<Vec<ParticleSpriteBatch>, EditorError> {
+    if !system.has_textured_particles() {
+        return Ok(
+            build_mesh(system.particles(), trails, view_projection, viewport)?
+                .map(|mesh| ParticleSpriteBatch {
+                    texture: None,
+                    mesh,
+                })
+                .into_iter()
+                .collect(),
+        );
+    }
+    let mut batches = Vec::new();
+    if let Some(mesh) = build_mesh(&[], trails, view_projection, viewport)? {
+        batches.push(ParticleSpriteBatch {
+            texture: None,
+            mesh,
+        });
+    }
+    batches.extend(build_textured_batches(system, view_projection, viewport)?);
+    Ok(batches)
+}
+
+/// One uploaded particle overlay draw: its geometry plus the logical texture
+/// key the viewport resolves through [`ParticleTextures`] (falling back to the
+/// white viewport texture) when assembling `SceneDraw`s in painter order.
+#[derive(Debug)]
+pub(crate) struct UploadedParticleBatch {
+    pub(crate) texture: Option<String>,
+    pub(crate) geometry: SceneGeometry,
+}
+
 /// Texture keys the editor should load for the live particle system: active
 /// emitters plus retired emitters that still own particles, before the first
 /// texture is drawn.
-#[allow(dead_code)] // viewport texture-cache wiring is the remaining integration step
 pub(crate) fn particle_texture_keys(system: &ParticleSystem) -> BTreeSet<String> {
     system
         .particle_texture_keys()
         .into_iter()
         .map(str::to_owned)
         .collect()
+}
+
+fn particle_image_limits() -> ImageLimits {
+    ImageLimits {
+        source_bytes: MAX_DECAL_TEXTURE_SOURCE_BYTES,
+        dimension: MAX_DECAL_TEXTURE_DIMENSION,
+        pixel_bytes: MAX_DECAL_TEXTURE_PIXEL_BYTES,
+    }
+}
+
+fn particle_texture_sampling() -> TextureSampling {
+    TextureSampling {
+        min_filter: TextureFilter::Linear,
+        mag_filter: TextureFilter::Linear,
+        mipmap_filter: Some(TextureFilter::Linear),
+        ..Default::default()
+    }
+}
+
+/// Uploaded RGBA8 mip-chain bytes: base level plus every mip level produced by
+/// `ImageAsset::mip_chain` (matching linear mip sampling).
+fn particle_texture_mip_bytes(width: u32, height: u32) -> u64 {
+    let (mut width, mut height) = (u64::from(width), u64::from(height));
+    let mut bytes = 0_u64;
+    loop {
+        bytes = bytes.saturating_add(width.saturating_mul(height).saturating_mul(4));
+        if width <= 1 && height <= 1 {
+            return bytes;
+        }
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ParticleTextureStamp {
+    #[default]
+    Missing,
+    Present(SourceStamp),
+    Unreadable,
+}
+
+fn particle_texture_stamp(
+    provider: &AssetSourceProvider,
+    id: &AssetId,
+    limit: usize,
+) -> ParticleTextureStamp {
+    match provider.source_stamp(id, limit) {
+        Ok(Some(stamp)) => ParticleTextureStamp::Present(stamp),
+        Ok(None) => ParticleTextureStamp::Missing,
+        Err(_) => ParticleTextureStamp::Unreadable,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CachedParticleTexture {
+    source: String,
+    #[cfg_attr(not(test), allow(dead_code))]
+    fingerprint: Option<[u8; 32]>,
+    stamp: ParticleTextureStamp,
+    bytes: u64,
+    texture: Option<Arc<SceneTexture>>,
+}
+
+/// Per-viewport particle billboard texture cache. Keys come from
+/// [`particle_texture_keys`] (active emitters, retired emitters with live
+/// particles and not-yet-spawned preloads) and are resolved through the project
+/// asset manifest, or directly as a project-relative path without a manifest.
+///
+/// The cache mirrors the editor decal texture cache: entries are evicted when
+/// unreferenced, reload when their cheap source stamp changes, and missing,
+/// undecodable or over-limit images stay cached as `None` so the viewport uses
+/// its white fallback without retrying them every frame. Count and uploaded
+/// RGBA8 mip-chain byte budgets are enforced per refresh.
+#[derive(Debug, Default)]
+pub(crate) struct ParticleTextures {
+    manifest_checked: bool,
+    direct: bool,
+    manifest_id: Option<AssetId>,
+    manifest_stamp: ParticleTextureStamp,
+    locations: Option<AssetLocations>,
+    /// Test override; production uses `MAX_DECAL_TEXTURE_PIXEL_BYTES`.
+    byte_budget: Option<u64>,
+    entries: BTreeMap<String, CachedParticleTexture>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    fingerprint_calls: u64,
+    #[cfg_attr(not(test), allow(dead_code))]
+    read_calls: u64,
+}
+
+impl ParticleTextures {
+    pub(crate) fn texture<'a>(
+        &'a self,
+        key: Option<&str>,
+        fallback: &'a SceneTexture,
+    ) -> &'a SceneTexture {
+        self.uploaded(key).unwrap_or(fallback)
+    }
+
+    fn uploaded(&self, key: Option<&str>) -> Option<&SceneTexture> {
+        key.and_then(|key| self.entries.get(key))
+            .and_then(|entry| entry.texture.as_deref())
+    }
+
+    fn refresh_manifest(&mut self, project: &AuthoringProject) {
+        let direct = project.manifest.is_none();
+        if direct {
+            if self.manifest_checked && self.direct {
+                return;
+            }
+            self.manifest_checked = true;
+            self.direct = true;
+            self.manifest_id = None;
+            self.manifest_stamp = ParticleTextureStamp::Missing;
+            self.locations = None;
+            return;
+        }
+        let manifest = project.manifest.as_ref().expect("manifest checked present");
+        let stamp = particle_texture_stamp(&project.provider, manifest, 65_536);
+        if self.manifest_checked
+            && !self.direct
+            && self.manifest_id.as_ref() == Some(manifest)
+            && self.manifest_stamp == stamp
+        {
+            return;
+        }
+        self.manifest_checked = true;
+        self.direct = false;
+        self.manifest_id = Some(manifest.clone());
+        self.manifest_stamp = stamp;
+        self.locations = if matches!(stamp, ParticleTextureStamp::Present(_)) {
+            self.fingerprint_calls += 1;
+            let verified = project.provider.fingerprint(manifest, 65_536).is_ok();
+            if verified {
+                self.read_calls += 1;
+                project
+                    .provider
+                    .read(manifest, 65_536)
+                    .ok()
+                    .and_then(|bytes| std::str::from_utf8(&bytes).ok().map(str::to_owned))
+                    .and_then(|text| AssetLocations::from_json(&text, 128, 65_536, 65_536).ok())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+    }
+
+    fn resolve_source(&self, key: &str) -> Option<SourcePath> {
+        if self.direct {
+            return SourcePath::new(key).ok();
+        }
+        self.locations
+            .as_ref()
+            .and_then(|locations| locations.source(&AssetId(key.to_owned())).cloned())
+    }
+
+    pub(crate) fn refresh(
+        &mut self,
+        renderer: &SceneRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        project: &AuthoringProject,
+        keys: &BTreeSet<String>,
+    ) -> Result<(), EditorError> {
+        if keys.len() > MAX_DECAL_TEXTURES {
+            return Err("particle texture count budget exceeded".into());
+        }
+        if keys.is_empty() {
+            self.entries.clear();
+            return Ok(());
+        }
+        self.refresh_manifest(project);
+        let budget = self.byte_budget.unwrap_or(MAX_DECAL_TEXTURE_PIXEL_BYTES);
+        let mut next = BTreeMap::new();
+        let mut decoded_bytes = 0_u64;
+        for key in keys {
+            let Some(source) = self.resolve_source(key) else {
+                continue;
+            };
+            let source_id = source.observation_id();
+            let stamp = particle_texture_stamp(
+                &project.provider,
+                &source_id,
+                MAX_DECAL_TEXTURE_SOURCE_BYTES,
+            );
+            if let Some(previous) = self.entries.get(key)
+                && previous.source == source.as_str()
+                && previous.stamp == stamp
+            {
+                decoded_bytes = decoded_bytes.saturating_add(previous.bytes);
+                if decoded_bytes > budget {
+                    return Err("particle texture byte budget exceeded".into());
+                }
+                next.insert(key.clone(), previous.clone());
+                continue;
+            }
+            let fingerprint = if matches!(stamp, ParticleTextureStamp::Present(_)) {
+                self.fingerprint_calls += 1;
+                project
+                    .provider
+                    .fingerprint(&source_id, MAX_DECAL_TEXTURE_SOURCE_BYTES)
+                    .ok()
+            } else {
+                None
+            };
+            let mut texture = None;
+            let mut bytes = 0_u64;
+            if matches!(stamp, ParticleTextureStamp::Present(_))
+                && fingerprint.is_some()
+                && let Ok(raw) = {
+                    self.read_calls += 1;
+                    project
+                        .provider
+                        .read(&source_id, MAX_DECAL_TEXTURE_SOURCE_BYTES)
+                }
+                && let Ok(image) = ImageAsset::decode(&raw, particle_image_limits())
+            {
+                bytes = particle_texture_mip_bytes(image.width(), image.height());
+                decoded_bytes = decoded_bytes.saturating_add(bytes);
+                if decoded_bytes > budget {
+                    return Err("particle texture byte budget exceeded".into());
+                }
+                let uploaded = renderer
+                    .upload_image_mips(
+                        device,
+                        queue,
+                        &image.mip_chain(),
+                        particle_texture_sampling(),
+                    )
+                    .map_err(|error| EditorError::from(error.to_string()))?;
+                texture = Some(Arc::new(uploaded));
+            }
+            next.insert(
+                key.clone(),
+                CachedParticleTexture {
+                    source: source.as_str().to_owned(),
+                    fingerprint,
+                    stamp,
+                    bytes,
+                    texture,
+                },
+            );
+        }
+        self.entries = next;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -654,5 +950,333 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["fx/preload".to_owned()]
         );
+    }
+
+    fn trail_strip() -> ParticleTrailStrip3D {
+        ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![
+                vertex([-0.5, 0.0, 0.5], [1.0, 0.0, 0.0, 0.0], 0.0),
+                vertex([0.5, 0.0, 0.5], [0.0, 0.0, 1.0, 1.0], 4.0),
+            ],
+        }
+    }
+
+    /// Exact float bits plus indices, so legacy parity is bit-for-bit, not
+    /// approximate equality.
+    fn mesh_bits(mesh: &SceneMesh) -> (Vec<[u32; 9]>, Vec<u32>) {
+        let vertices = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| {
+                [
+                    vertex.position[0].to_bits(),
+                    vertex.position[1].to_bits(),
+                    vertex.position[2].to_bits(),
+                    vertex.uv[0].to_bits(),
+                    vertex.uv[1].to_bits(),
+                    vertex.color[0].to_bits(),
+                    vertex.color[1].to_bits(),
+                    vertex.color[2].to_bits(),
+                    vertex.color[3].to_bits(),
+                ]
+            })
+            .collect();
+        (vertices, mesh.indices().to_vec())
+    }
+
+    #[test]
+    fn editor_overlay_batches_keep_untextured_legacy_geometry_bit_identical() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = textured_system(&[(0.5, EDITOR_DUST)]);
+        let trails = vec![trail_strip()];
+        let legacy = build_mesh(system.particles(), &trails, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .unwrap();
+        let batches = build_overlay_batches(&system, &trails, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(mesh_bits(&batches[0].mesh), mesh_bits(&legacy));
+
+        // A textured emitter that has only preloaded keys (nothing spawned
+        // yet) must not switch the untextured path to textured batches.
+        let preload = textured_system(&[
+            (0.5, EDITOR_DUST),
+            (
+                0.2,
+                r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"texture":"fx/preload"}"#,
+            ),
+        ]);
+        assert!(!preload.has_textured_particles());
+        assert_eq!(
+            particle_texture_keys(&preload)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["fx/preload".to_owned()]
+        );
+        let batches = build_overlay_batches(&preload, &trails, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(mesh_bits(&batches[0].mesh), mesh_bits(&legacy));
+
+        // No particles and no trails produce no overlay batch, as before.
+        let empty = textured_system(&[]);
+        assert!(
+            build_overlay_batches(&empty, &[], Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn editor_overlay_batches_paint_trails_before_mixed_textured_billboards() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = textured_system(&[(0.2, EDITOR_SPARK), (0.8, EDITOR_DUST)]);
+        let trails = vec![trail_strip()];
+        let trail_mesh = build_mesh(&[], &trails, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .unwrap();
+        let batches = build_overlay_batches(&system, &trails, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 3, "trail, far untextured, near textured");
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(mesh_bits(&batches[0].mesh), mesh_bits(&trail_mesh));
+        assert_eq!(batches[1].texture, None);
+        assert_eq!(batches[1].mesh.vertices().len(), 4);
+        assert_eq!(batches[2].texture.as_deref(), Some("fx/spark"));
+        assert_eq!(batches[2].mesh.vertices().len(), 4);
+
+        // Without trails the same depth order is emitted with no empty trail
+        // batch, so textured systems do not gain a blank draw.
+        let batches = build_overlay_batches(&system, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(batches[1].texture.as_deref(), Some("fx/spark"));
+    }
+
+    #[test]
+    fn editor_particle_texture_keys_cover_retired_emitters_until_their_particles_die() {
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":0.4,"speed":0.0,"gravity":0.0,"size":10.0,
+                "initial_burst":1,"texture":"fx/retired"}"#,
+        )
+        .unwrap();
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+        let mut system = ParticleSystem::build(&scene, 8).unwrap();
+        let keys = |system: &ParticleSystem| {
+            particle_texture_keys(system)
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&system), vec!["fx/retired".to_owned()]);
+        assert!(system.remove(&mut scene, owner).unwrap());
+        assert_eq!(system.len(), 1, "retired emitter keeps its live particle");
+        assert_eq!(keys(&system), vec!["fx/retired".to_owned()]);
+        let batches =
+            build_overlay_batches(&system, &[], Mat4::IDENTITY, Vec2::new(100.0, 100.0)).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/retired"));
+
+        for _ in 0..8 {
+            system.step(&scene, 0.1).unwrap();
+        }
+        assert!(system.is_empty());
+        system.sync(&scene).unwrap();
+        assert!(
+            keys(&system).is_empty(),
+            "texture key is released after the last retired particle dies"
+        );
+    }
+
+    #[test]
+    fn editor_particle_textures_keep_missing_and_failed_entries_on_the_fallback() {
+        let mut textures = ParticleTextures::default();
+        assert!(textures.uploaded(None).is_none());
+        assert!(textures.uploaded(Some("fx/missing")).is_none());
+        textures.entries.insert(
+            "fx/broken".to_owned(),
+            CachedParticleTexture {
+                source: "fx/broken".to_owned(),
+                fingerprint: None,
+                stamp: ParticleTextureStamp::Missing,
+                bytes: 0,
+                texture: None,
+            },
+        );
+        assert!(textures.uploaded(Some("fx/broken")).is_none());
+        assert!(textures.uploaded(Some("fx/missing")).is_none());
+    }
+
+    #[test]
+    fn editor_particle_texture_mip_bytes_cover_base_and_mip_levels() {
+        assert_eq!(particle_texture_mip_bytes(1, 1), 4);
+        assert_eq!(particle_texture_mip_bytes(2, 1), 12);
+        assert_eq!(particle_texture_mip_bytes(8, 8), 340);
+        assert_eq!(particle_texture_mip_bytes(4096, 4096), 89_478_484);
+    }
+
+    #[test]
+    #[ignore = "requires a physical GPU adapter"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers load, reload, fallback, eviction and count/byte budgets"
+    )]
+    fn editor_particle_texture_cache_loads_reloads_falls_back_and_bounds() {
+        let root = std::env::temp_dir().join(format!(
+            "voxy-editor-particles-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("textures")).unwrap();
+        std::fs::write(
+            root.join("textures/burn.png"),
+            include_bytes!(
+                "../../../../docs/engine-status-2026-12-12/vmodel/decals/project/textures/burn.png"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("textures/soot.png"),
+            include_bytes!(
+                "../../../../docs/engine-status-2026-12-12/vmodel/decals/project/textures/soot.png"
+            ),
+        )
+        .unwrap();
+        std::fs::write(root.join("textures/broken.png"), b"not a png").unwrap();
+        let project = AuthoringProject::new(&root, &crate::InputRecipe::Direct).unwrap();
+        let instance = voxy_render::GraphicsOptions::default().create_instance();
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let renderer = voxy_render::SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let white = renderer
+            .upload_texture(&device, &queue, 1, 1, &[255; 4])
+            .unwrap();
+
+        let system = textured_system(&[(
+            0.5,
+            r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"gravity":0.0,"size":10.0,
+                "initial_burst":1,"texture":"textures/burn.png"}"#,
+        )]);
+        let keys = particle_texture_keys(&system);
+        assert_eq!(
+            keys.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["textures/burn.png"]
+        );
+        let mut cache = ParticleTextures::default();
+        cache
+            .refresh(&renderer, &device, &queue, &project, &keys)
+            .unwrap();
+        assert!(cache.entries["textures/burn.png"].texture.is_some());
+        assert_eq!(cache.entries["textures/burn.png"].bytes, 340);
+        assert!(cache.entries["textures/burn.png"].fingerprint.is_some());
+        let first = Arc::clone(cache.entries["textures/burn.png"].texture.as_ref().unwrap());
+        assert!(std::ptr::eq(
+            cache.texture(Some("textures/burn.png"), &white),
+            first.as_ref()
+        ));
+
+        // Unchanged frames reuse the cached handle without hashing or reading.
+        let unchanged = (cache.fingerprint_calls, cache.read_calls);
+        cache
+            .refresh(&renderer, &device, &queue, &project, &keys)
+            .unwrap();
+        assert_eq!((cache.fingerprint_calls, cache.read_calls), unchanged);
+        assert!(Arc::ptr_eq(
+            &first,
+            cache.entries["textures/burn.png"].texture.as_ref().unwrap()
+        ));
+
+        // Missing and broken images remain cached as `None`, draw with the
+        // white fallback and are not retried every frame.
+        let mut fallback_keys = keys.clone();
+        fallback_keys.insert("textures/broken.png".to_owned());
+        fallback_keys.insert("textures/missing.png".to_owned());
+        cache
+            .refresh(&renderer, &device, &queue, &project, &fallback_keys)
+            .unwrap();
+        assert!(cache.entries["textures/broken.png"].texture.is_none());
+        assert!(cache.entries["textures/missing.png"].texture.is_none());
+        assert!(std::ptr::eq(
+            cache.texture(Some("textures/broken.png"), &white),
+            std::ptr::from_ref(&white)
+        ));
+        assert!(std::ptr::eq(
+            cache.texture(Some("textures/missing.png"), &white),
+            std::ptr::from_ref(&white)
+        ));
+        assert!(std::ptr::eq(
+            cache.texture(None, &white),
+            std::ptr::from_ref(&white)
+        ));
+        let fallback_loaded = (cache.fingerprint_calls, cache.read_calls);
+        cache
+            .refresh(&renderer, &device, &queue, &project, &fallback_keys)
+            .unwrap();
+        assert_eq!((cache.fingerprint_calls, cache.read_calls), fallback_loaded);
+
+        // Replacing a texture asset file reloads it on the next refresh.
+        std::fs::write(
+            root.join("textures/burn.png"),
+            include_bytes!(
+                "../../../../docs/engine-status-2026-12-12/vmodel/decals/project/textures/soot.png"
+            ),
+        )
+        .unwrap();
+        let before_reload = (cache.fingerprint_calls, cache.read_calls);
+        cache
+            .refresh(&renderer, &device, &queue, &project, &fallback_keys)
+            .unwrap();
+        assert_eq!(
+            (cache.fingerprint_calls, cache.read_calls),
+            (before_reload.0 + 1, before_reload.1 + 1)
+        );
+        assert!(!Arc::ptr_eq(
+            &first,
+            cache.entries["textures/burn.png"].texture.as_ref().unwrap()
+        ));
+
+        // Changing the referenced key set evicts unreferenced entries.
+        let only_soot = BTreeSet::from(["textures/soot.png".to_owned()]);
+        cache
+            .refresh(&renderer, &device, &queue, &project, &only_soot)
+            .unwrap();
+        assert_eq!(cache.entries.len(), 1);
+        assert!(cache.entries["textures/soot.png"].texture.is_some());
+
+        // The count budget is checked before any read/upload work.
+        let too_many: BTreeSet<String> = (0..=MAX_DECAL_TEXTURES)
+            .map(|index| format!("texture-{index}"))
+            .collect();
+        assert_eq!(
+            cache
+                .refresh(&renderer, &device, &queue, &project, &too_many)
+                .unwrap_err()
+                .to_string(),
+            "particle texture count budget exceeded"
+        );
+        // Two 8x8 textures are 340 mip-chain bytes each; a reduced budget
+        // rejects the cross-texture total before replacing entries.
+        cache.byte_budget = Some(600);
+        let both = BTreeSet::from([
+            "textures/soot.png".to_owned(),
+            "textures/burn.png".to_owned(),
+        ]);
+        assert_eq!(
+            cache
+                .refresh(&renderer, &device, &queue, &project, &both)
+                .unwrap_err()
+                .to_string(),
+            "particle texture byte budget exceeded"
+        );
+        assert_eq!(cache.entries.len(), 1);
+        assert!(cache.entries["textures/soot.png"].texture.is_some());
+        std::fs::remove_dir_all(root).ok();
     }
 }

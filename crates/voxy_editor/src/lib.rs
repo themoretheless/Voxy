@@ -20,7 +20,7 @@ mod app {
     pub(crate) mod model_relink;
     pub(crate) mod model_reload;
     mod navmesh_overlay;
-    mod particles;
+    pub(crate) mod particles;
     mod picking_drag;
     mod play_debug;
     mod play_mode;
@@ -304,7 +304,8 @@ struct Graphics {
     rebind_geometry: Option<SceneGeometry>,
     ui_focus_deferred: Option<(ui_draw::FocusRing, (u64, u64, u64, u64))>,
     ui_presented: bool,
-    particle_geometries: Vec<SceneGeometry>,
+    particle_batches: Vec<app::particles::UploadedParticleBatch>,
+    particle_textures: app::particles::ParticleTextures,
     decal_geometries: BTreeMap<u8, Vec<(Option<String>, SceneGeometry)>>,
     decal_transforms: BTreeMap<u8, SceneTransform>,
     decal_textures: app::decals::DecalTextures,
@@ -370,7 +371,8 @@ impl Graphics {
             rebind_geometry: None,
             ui_focus_deferred: None,
             ui_presented: false,
-            particle_geometries: Vec::new(),
+            particle_batches: Vec::new(),
+            particle_textures: Default::default(),
             decal_geometries: BTreeMap::new(),
             decal_transforms: BTreeMap::new(),
             decal_textures: Default::default(),

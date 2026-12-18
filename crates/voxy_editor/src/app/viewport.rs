@@ -247,23 +247,25 @@ impl App {
         if views.is_empty() {
             return Ok(());
         }
-        let mut particle_meshes = Vec::new();
-        if let Some(system) = self
+        // Particle texture keys are collected before the first spawn and kept
+        // while retired emitters still own particles, so their materials are
+        // already resident when the textured path takes over.
+        let particle_texture_keys = self
             .play
             .particles
             .as_ref()
-            .filter(|particles| !particles.is_empty())
-        {
+            .map(super::particles::particle_texture_keys)
+            .unwrap_or_default();
+        let mut particle_batches = Vec::new();
+        if let Some(system) = self.play.particles.as_ref() {
             let trails = system.trail_strips();
             for (_, region, view_projection, _) in &views {
-                if let Some(mesh) = super::particles::build_mesh(
-                    system.particles(),
+                particle_batches.extend(super::particles::build_overlay_batches(
+                    system,
                     &trails,
                     *view_projection,
                     Vec2::new(region[2] as f32, region[3] as f32),
-                )? {
-                    particle_meshes.push(mesh);
-                }
+                )?);
             }
         }
         let animation_requests = self.collect_animation_requests(styles);
@@ -309,11 +311,27 @@ impl App {
             graphics
                 .grids
                 .retain(|&id, _| grid_visible && views.iter().any(|v| v.0 == id && v.3.is_some()));
-            graphics.particle_geometries.clear();
-            for mesh in &particle_meshes {
+            {
+                let textures = &mut graphics.particle_textures;
+                textures.refresh(
+                    &graphics.renderer,
+                    &graphics.device,
+                    &graphics.queue,
+                    &self.authoring.authoring_project,
+                    &particle_texture_keys,
+                )?;
+            }
+            graphics.particle_batches.clear();
+            for batch in &particle_batches {
+                let geometry = graphics
+                    .renderer
+                    .upload_mesh(&graphics.device, &batch.mesh)?;
                 graphics
-                    .particle_geometries
-                    .push(graphics.renderer.upload_mesh(&graphics.device, mesh)?);
+                    .particle_batches
+                    .push(super::particles::UploadedParticleBatch {
+                        texture: batch.texture.clone(),
+                        geometry,
+                    });
             }
             if selected_trigger.is_none()
                 || (graphics.trigger_outline.is_some()
@@ -965,10 +983,12 @@ impl App {
                     });
                 }
             }
-            for geometry in &graphics.particle_geometries {
+            for batch in &graphics.particle_batches {
                 overlays.push(SceneDraw {
-                    geometry,
-                    texture: &graphics.texture,
+                    geometry: &batch.geometry,
+                    texture: graphics
+                        .particle_textures
+                        .texture(batch.texture.as_deref(), &graphics.texture),
                     transform: &graphics.panel_transform,
                     overlay: true,
                 });

@@ -892,7 +892,7 @@ fn navmesh_route_matches_destination(
     })
 }
 
-fn remaining_waypoint_index(waypoints: &[[f64; 3]], position: DVec3) -> usize {
+pub(super) fn remaining_waypoint_index(waypoints: &[[f64; 3]], position: DVec3) -> usize {
     if waypoints.is_empty() {
         return 0;
     }

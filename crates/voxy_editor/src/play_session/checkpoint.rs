@@ -3603,17 +3603,44 @@ pub(crate) mod tests {
         }
     }
 
-    fn navigation_fixture(registry: &ComponentRegistry) -> Result<PreparedPlaySession, Error> {
+    fn navigation_fixture(
+        registry: &ComponentRegistry,
+        agent: bool,
+    ) -> Result<PreparedPlaySession, Error> {
+        let mut components = serde_json::json!({
+            "game.character.v1": {
+                "half_extents": [0.1, 0.1, 0.1], "speed": 2.0,
+                "gravity": -9.8, "jump_speed": 3.0
+            },
+            "game.npc-destination.v1": {
+                "origin": [0, 0], "cells": [5, 1], "cell_size": 1.0,
+                "floor_y": [-0.1, 0.2], "max_step_height": 0.02,
+                "max_slope_tan": 0.6, "min_clearance": 0.4, "goal": [4.5, 0.5]
+            }
+        });
+        if agent {
+            components["game.nav-agent.v1"] = serde_json::json!({
+                "speed": 3.0, "acceleration": 0.0, "angular_speed": 0.0
+            });
+        }
         let document = voxy_scene::SceneDocument::from_json(
-            r#"{"version":1,"objects":[
-              {"id":"floor","parent":null,"name":"floor","active":true,"translation":[2.5,-0.25,0.5],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{
-                "game.box.v1":{"half_extents":[2.5,0.25,0.5]}
-              }},
-              {"id":"body","parent":null,"name":"body","active":true,"translation":[0.5,0.1,0.5],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{
-                "game.character.v1":{"half_extents":[0.1,0.1,0.1],"speed":2.0,"gravity":-9.8,"jump_speed":3.0},
-                "game.npc-destination.v1":{"origin":[0,0],"cells":[5,1],"cell_size":1.0,"floor_y":[-0.1,0.2],"max_step_height":0.02,"max_slope_tan":0.6,"min_clearance":0.4,"goal":[4.5,0.5]}
-              }}
-            ]}"#,
+            &serde_json::json!({
+                "version": 1,
+                "objects": [
+                    {
+                        "id": "floor", "parent": null, "name": "floor", "active": true,
+                        "translation": [2.5, -0.25, 0.5], "rotation": [0, 0, 0, 1],
+                        "scale": [1, 1, 1],
+                        "components": { "game.box.v1": { "half_extents": [2.5, 0.25, 0.5] } }
+                    },
+                    {
+                        "id": "body", "parent": null, "name": "body", "active": true,
+                        "translation": [0.5, 0.1, 0.5], "rotation": [0, 0, 0, 1],
+                        "scale": [1, 1, 1], "components": components
+                    }
+                ]
+            })
+            .to_string(),
         )?;
         let mut scene = document.load(registry, 16)?;
         let routes = voxy_gameplay::prepare_npc_routes_with_resolver(
@@ -3683,7 +3710,14 @@ pub(crate) mod tests {
                 .find_map(|(candidate, node)| (candidate == id).then_some(*node))
         };
         if let Some(physics) = &mut play.physics {
-            physics.fixed_step(&mut scene.graph, &mut play.player_input, dt)?;
+            if play.navigation.has_agent_followers() {
+                play.navigation
+                    .begin_follower_tick(physics, &scene.graph, dt)?;
+                physics.fixed_step(&mut scene.graph, &mut play.player_input, dt)?;
+                play.navigation.commit_follower_tick(physics, dt)?;
+            } else {
+                physics.fixed_step(&mut scene.graph, &mut play.player_input, dt)?;
+            }
         }
         play.navigation
             .refresh(&mut scene.graph, resolve, play.physics.as_mut())?;
@@ -3700,7 +3734,7 @@ pub(crate) mod tests {
     fn play_checkpoint_restores_navigation_runtime_and_continues_route_progress()
     -> Result<(), Error> {
         let (registry, behaviors, ui) = codecs();
-        let mut original = navigation_fixture(&registry)?;
+        let mut original = navigation_fixture(&registry, false)?;
         for _ in 0..20 {
             advance_navigation(&mut original, 1. / 60.)?;
         }
@@ -3821,6 +3855,68 @@ pub(crate) mod tests {
         let restored_end = restored.scene.graph.local(restored_owner)?.translation;
         assert!((original_end - restored_end).length() < 1e-4);
         assert!(restored_end.x > progressed.x + 0.2);
+        Ok(())
+    }
+
+    #[test]
+    fn play_checkpoint_restores_nav_agent_follower_and_continues_route_progress()
+    -> Result<(), Error> {
+        let (registry, behaviors, ui) = codecs();
+        let mut original = navigation_fixture(&registry, true)?;
+        assert!(original.play.navigation.has_agent_followers());
+        for _ in 0..20 {
+            advance_navigation(&mut original, 1. / 60.)?;
+        }
+        let original_owner = original.scene.resolve(&ObjectId("body".into())).unwrap();
+        let progressed = original.scene.graph.local(original_owner)?.translation;
+        assert!(
+            progressed.x > 1.4,
+            "NavAgent follower speed must drive the fixture: {progressed:?}"
+        );
+
+        let view = original.scene.checkpoint_view();
+        let saved = original.play.checkpoint(
+            &view,
+            &registry,
+            "navigation-agent-play-test",
+            &original.camera,
+            |_: &Arc<ModelAsset>| None,
+            |_: &Arc<AnimationClip>, _: Option<&Arc<PropertyClip>>| None,
+            limits(),
+        )?;
+        let json = saved.to_json(limits().core.max_bytes)?;
+        let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes)?;
+        let mut restored = decoded.prepare(
+            "navigation-agent-play-test",
+            &registry,
+            &behaviors,
+            &ui,
+            |_: &str| None,
+            |_: &str| None,
+            limits(),
+        )?;
+        let restored_owner = restored.scene.resolve(&ObjectId("body".into())).unwrap();
+        assert!(restored.play.navigation.has_agent_followers());
+        assert_eq!(
+            restored.scene.graph.local(restored_owner)?.translation,
+            progressed
+        );
+
+        for _ in 0..80 {
+            advance_navigation(&mut original, 1. / 60.)?;
+            advance_navigation(&mut restored, 1. / 60.)?;
+            let original_position = original.scene.graph.local(original_owner)?.translation;
+            let restored_position = restored.scene.graph.local(restored_owner)?.translation;
+            assert!(
+                (original_position - restored_position).length() < 1e-4,
+                "restored follower diverged: {original_position:?} vs {restored_position:?}"
+            );
+        }
+        let restored_end = restored.scene.graph.local(restored_owner)?.translation;
+        assert!(
+            (restored_end.x - 4.5).abs() < 0.05 && (restored_end.z - 0.5).abs() < 0.05,
+            "restored NavAgent follower did not finish its route: {restored_end:?}"
+        );
         Ok(())
     }
 }

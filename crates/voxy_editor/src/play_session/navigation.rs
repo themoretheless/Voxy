@@ -1,7 +1,8 @@
 //! Dynamic navigation state owned by the editor Play session.
 use serde::{Deserialize, Serialize};
 use voxy_gameplay::{
-    CharacterPhysics, NavigationRefreshState, NavigationRuntime, SupportQueryBudget,
+    CharacterPhysics, NavAgentElement, NavigationFollower, NavigationRefreshState,
+    NavigationRuntime, NpcRoute, SupportQueryBudget,
 };
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
 
@@ -93,6 +94,11 @@ fn truncate_error(error: &str, max_chars: usize) -> String {
 pub(crate) struct PlayNavigation {
     runtime: Option<NavigationRuntime>,
     last_state: Option<NavigationRefreshState>,
+    /// Followers for active `NavAgentElement` owners (ordered by owner node id).
+    ///
+    /// Legacy `NpcRoute` owners are never added here: they keep stepping through
+    /// `CharacterPhysics`' built-in route steering exactly as before.
+    followers: Vec<NavigationFollower>,
 }
 
 impl PlayNavigation {
@@ -106,7 +112,9 @@ impl PlayNavigation {
         resolve: impl Fn(&ObjectId) -> Option<NodeId>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut budget = SupportQueryBudget::new(NAVIGATION_QUERY_BUDGET)?;
-        self.runtime = Some(NavigationRuntime::from_scene(scene, resolve, &mut budget)?);
+        let runtime = NavigationRuntime::from_scene(scene, resolve, &mut budget)?;
+        self.followers = Self::agent_followers(scene, runtime.routes())?;
+        self.runtime = Some(runtime);
         self.last_state = None;
         Ok(())
     }
@@ -114,6 +122,121 @@ impl PlayNavigation {
     pub(crate) fn reset(&mut self) {
         self.runtime = None;
         self.last_state = None;
+        self.followers.clear();
+    }
+
+    /// Builds followers for the active `NavAgentElement` owners that already own
+    /// a route in the adopted runtime. Legacy owners are skipped.
+    fn agent_followers(
+        scene: &SceneGraph,
+        routes: &std::collections::BTreeMap<NodeId, NpcRoute>,
+    ) -> Result<Vec<NavigationFollower>, Box<dyn std::error::Error>> {
+        let mut owners = Vec::new();
+        for (owner, _) in scene.components::<NavAgentElement>() {
+            if scene.active_in_hierarchy(owner)? && routes.contains_key(&owner) {
+                owners.push(owner);
+            }
+        }
+        owners.sort_unstable();
+        let mut followers = Vec::with_capacity(owners.len());
+        for owner in owners {
+            let route = routes.get(&owner).expect("filtered on tracked route");
+            followers.push(NavigationFollower::from_route(scene, owner, route)?);
+        }
+        Ok(followers)
+    }
+
+    /// Reconciles followers with the runtime's current routes and the scene's
+    /// active `NavAgentElement` components after a refresh (including unchanged
+    /// refreshes, because movement fields are not part of the route fingerprint).
+    fn sync_followers(&mut self, scene: &SceneGraph) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(runtime) = self.runtime.as_ref() else {
+            self.followers.clear();
+            return Ok(());
+        };
+        let routes = runtime.routes();
+        let mut owners = Vec::new();
+        for (owner, _) in scene.components::<NavAgentElement>() {
+            if scene.active_in_hierarchy(owner)? && routes.contains_key(&owner) {
+                owners.push(owner);
+            }
+        }
+        owners.sort_unstable();
+        self.followers
+            .retain(|follower| owners.binary_search(&follower.owner()).is_ok());
+        for owner in owners {
+            let route = routes.get(&owner).expect("filtered on tracked route");
+            if let Some(follower) = self
+                .followers
+                .iter_mut()
+                .find(|follower| follower.owner() == owner)
+            {
+                // Unchanged routes keep cursor and acceleration state; replanned
+                // routes re-infer the cursor from the owner's current position.
+                follower.rebind_route(scene, route)?;
+            } else {
+                self.followers
+                    .push(NavigationFollower::from_route(scene, owner, route)?);
+            }
+        }
+        self.followers.sort_by_key(NavigationFollower::owner);
+        Ok(())
+    }
+
+    /// Whether this Play tick has active `NavAgentElement` followers.
+    pub(crate) fn has_agent_followers(&self) -> bool {
+        !self.followers.is_empty()
+    }
+
+    /// Plans this fixed tick for the active followers and stages their explicit
+    /// motions on `physics` for the animation-aware character transaction.
+    ///
+    /// # Errors
+    /// Rejects invalid follower state, duplicate/foreign followers and physics
+    /// admission failures without changing follower cursors.
+    pub(crate) fn begin_follower_tick(
+        &mut self,
+        physics: &mut CharacterPhysics,
+        scene: &SceneGraph,
+        dt: f64,
+    ) -> Result<(), voxy_gameplay::PhysicsError> {
+        // A behavior or trigger may deactivate or strip an agent mid-frame,
+        // before the end-of-frame refresh reconciles the list. Drop such
+        // followers for this tick instead of rejecting the entire Play step;
+        // the refresh re-adds them if they become eligible again.
+        self.followers.retain(|follower| {
+            let owner = follower.owner();
+            scene.active_in_hierarchy(owner).unwrap_or(false)
+                && scene
+                    .component::<NavAgentElement>(owner)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                && scene
+                    .component::<voxy_gameplay::CharacterBody>(owner)
+                    .ok()
+                    .flatten()
+                    .is_some()
+        });
+        physics.begin_navigation_followers(scene, dt, &mut self.followers)
+    }
+
+    /// Commits follower cursors and accepted speed state after a successful
+    /// fixed step consumed the staged motions.
+    ///
+    /// # Errors
+    /// Rejects a missing or not-yet-consumed staged tick.
+    pub(crate) fn commit_follower_tick(
+        &mut self,
+        physics: &mut CharacterPhysics,
+        dt: f64,
+    ) -> Result<(), voxy_gameplay::PhysicsError> {
+        physics.commit_navigation_followers(dt, &mut self.followers)
+    }
+
+    /// Discards the staged follower tick after a rejected character step.
+    pub(crate) fn abort_follower_tick(&mut self, physics: &mut CharacterPhysics) {
+        physics.abort_navigation_followers();
     }
 
     /// Returns diagnostics for the active Play navigation runtime.
@@ -151,20 +274,22 @@ impl PlayNavigation {
             return Ok(false);
         };
         let mut budget = SupportQueryBudget::new(NAVIGATION_QUERY_BUDGET)?;
-        match runtime.refresh(scene, resolve, &mut budget) {
-            Ok(refresh) => {
-                self.last_state = Some(refresh.state);
-                if refresh.route_updates.is_empty() {
-                    return Ok(false);
-                }
-                refresh.apply_to_scene(scene)?;
-                if let Some(physics) = physics {
-                    physics.synchronize(scene)?;
-                }
-                Ok(true)
+        let Ok(refresh) = runtime.refresh(scene, resolve, &mut budget) else {
+            return Ok(false);
+        };
+        self.last_state = Some(refresh.state);
+        let mut changed = false;
+        if !refresh.route_updates.is_empty() {
+            refresh.apply_to_scene(scene)?;
+            if let Some(physics) = physics {
+                physics.synchronize(scene)?;
             }
-            Err(_) => Ok(false),
+            changed = true;
         }
+        // Route updates (and NavAgentElement presence/removal) must be visible
+        // to followers before the next fixed tick plans its motions.
+        self.sync_followers(scene)?;
+        Ok(changed)
     }
 }
 

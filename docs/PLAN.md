@@ -1723,6 +1723,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   wiring, checkpoint); аудио — `AudioSource.spread` (stereo power-spread).
   MCP каталог 109 схем; подробности —
   [unity-parity-round-11-2026-12-18.md](unity-parity-round-11-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 12: editor Play —
+  NavAgentElement/NpcDestination followers через `NavigationFollower` с
+  staged CharacterPhysics transaction, dynamic refresh и checkpoint restore;
+  editor viewport — textured particle batches + `ParticleTextures` cache.
+  MCP каталог 109 схем (без изменений); подробности —
+  [unity-parity-round-12-2026-12-18.md](unity-parity-round-12-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

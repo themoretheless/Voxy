@@ -219,6 +219,17 @@ impl App {
                                 let scene = access.write().map_err(|error| {
                                     voxy_gameplay::GameplayFixedError::Motion(error.to_string())
                                 })?;
+                                // NavAgent followers are planned from tick-start state
+                                // and staged for this same animation-aware character
+                                // step; legacy `NpcRoute` owners and the player keep
+                                // their existing branch inside that transaction.
+                                let follower_tick = self.play.navigation.has_agent_followers();
+                                if follower_tick {
+                                    self.play
+                                        .navigation
+                                        .begin_follower_tick(physics, scene, dt)
+                                        .map_err(voxy_gameplay::GameplayFixedError::Physics)?;
+                                }
                                 let result =
                                     physics.with_platform_motion(&mut platform_motion, |physics| {
                                         locomotion::fixed_step(
@@ -230,6 +241,16 @@ impl App {
                                             dt,
                                         )
                                     });
+                                if follower_tick {
+                                    if result.is_ok() {
+                                        self.play
+                                            .navigation
+                                            .commit_follower_tick(physics, dt)
+                                            .map_err(voxy_gameplay::GameplayFixedError::Physics)?;
+                                    } else {
+                                        self.play.navigation.abort_follower_tick(physics);
+                                    }
+                                }
                                 if result.is_err() {
                                     platform_motion.rollback(scene).map_err(|error| {
                                         voxy_gameplay::GameplayFixedError::Motion(error.to_string())
@@ -910,6 +931,74 @@ mod navigation_tests {
         Ok((app, npc))
     }
 
+    fn start_scene(project: &Path) -> Result<App, Box<dyn std::error::Error>> {
+        let mut app =
+            App::from_project(project).map_err(|error| format!("open {project:?}: {error}"))?;
+        app.toggle_play()
+            .map_err(|error| format!("start Play for {project:?}: {error}"))?;
+        Ok(app)
+    }
+
+    fn node(app: &App, id: &str) -> Result<NodeId, Box<dyn std::error::Error>> {
+        app.resolve_object(&ObjectId(id.into()))
+            .ok_or_else(|| format!("missing {id} node").into())
+    }
+
+    /// Builds an authored scene with a floor and one `NpcDestination` owner per
+    /// entry. A `Value::Null` agent descriptor leaves the owner legacy.
+    fn agent_scene(
+        cells: [u32; 2],
+        origin: [f64; 2],
+        floor_position: [f32; 3],
+        floor_half: [f32; 3],
+        owners: &[(&str, [f32; 3], [f64; 2], Value)],
+    ) -> Value {
+        let mut objects = vec![json!({
+            "id": "floor",
+            "parent": null,
+            "name": "Floor",
+            "active": true,
+            "translation": floor_position,
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": { "game.box.v1": { "half_extents": floor_half } }
+        })];
+        for (id, translation, goal, agent) in owners {
+            let mut components = json!({
+                "game.character.v1": {
+                    "half_extents": [0.1, 0.1, 0.1],
+                    "speed": 3.0,
+                    "gravity": -9.8,
+                    "jump_speed": 3.0
+                },
+                "game.npc-destination.v1": {
+                    "origin": origin,
+                    "cells": cells,
+                    "cell_size": 1.0,
+                    "floor_y": [-0.1, 0.2],
+                    "max_step_height": 0.02,
+                    "max_slope_tan": 0.6,
+                    "min_clearance": 0.4,
+                    "goal": goal
+                }
+            });
+            if !agent.is_null() {
+                components["game.nav-agent.v1"] = agent.clone();
+            }
+            objects.push(json!({
+                "id": id,
+                "parent": null,
+                "name": id,
+                "active": true,
+                "translation": translation,
+                "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0],
+                "components": components
+            }));
+        }
+        json!({ "version": 1, "objects": objects })
+    }
+
     fn route(app: &App, npc: NodeId) -> Result<Vec<[f64; 3]>, Box<dyn std::error::Error>> {
         Ok(app
             .scene
@@ -1281,6 +1370,362 @@ mod navigation_tests {
         assert_eq!(recovered.rejected_refreshes, 1);
         assert!(recovered.last_error.is_none());
         assert_eq!(recovered.route_count, 2);
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_nav_agent_acceleration_speed_and_stopping_apply()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "agent-stopping",
+            &agent_scene(
+                [5, 1],
+                [0.0, 0.0],
+                [2.5, -0.25, 0.5],
+                [2.5, 0.25, 0.5],
+                &[(
+                    "npc",
+                    [0.5, 0.1, 0.5],
+                    [4.5, 0.5],
+                    json!({
+                        "speed": 6.0,
+                        "acceleration": 12.0,
+                        "angular_speed": 0.0,
+                        "stopping_distance": 1.0
+                    }),
+                )],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        assert!(app.play.navigation.has_agent_followers());
+        let initial = position(&app, npc)?;
+        assert_eq!(initial, glam::Vec3::new(0.5, 0.1, 0.5));
+
+        advance(&mut app, 1)?;
+        let first_step = position(&app, npc)? - initial;
+        assert!(
+            first_step.x > 0.002 && first_step.x < 0.01,
+            "acceleration must ramp speed: {first_step:?}"
+        );
+        let mut previous = position(&app, npc)?;
+        let mut max_step = first_step.x;
+        let mut stopped = false;
+        for _ in 0..900 {
+            advance(&mut app, 1)?;
+            let current = position(&app, npc)?;
+            max_step = max_step.max((current - previous).length());
+            previous = current;
+            if (current.x - 3.5).abs() < 1e-3 && (current.z - 0.5).abs() < 1e-3 {
+                stopped = true;
+                break;
+            }
+        }
+        assert!(
+            stopped,
+            "agent did not stop at stopping_distance: {previous:?}"
+        );
+        assert!(
+            max_step > 0.07,
+            "NavAgent speed must exceed CharacterBody.speed: {max_step}"
+        );
+        assert!(
+            max_step <= 6.0 / 60.0 + 1e-4,
+            "agent step exceeded speed*dt: {max_step}"
+        );
+        advance(&mut app, 30)?;
+        let stopped_at = position(&app, npc)?;
+        assert!(
+            (stopped_at.x - 3.5).abs() < 1e-3 && (stopped_at.z - 0.5).abs() < 1e-3,
+            "finished agent must not creep or overshoot: {stopped_at:?}"
+        );
+        assert!(
+            (4.5 - stopped_at.x - 1.0).abs() < 0.01,
+            "stopping_distance must hold the final goal radius: {stopped_at:?}"
+        );
+        app.toggle_play()?;
+        assert!(app.play_navigation_diagnostics().is_none());
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_nav_agent_auto_braking_caps_the_final_approach()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "agent-auto-braking",
+            &agent_scene(
+                [2, 1],
+                [0.0, 0.0],
+                [1.0, -0.25, 0.5],
+                [1.0, 0.25, 0.5],
+                &[(
+                    "npc",
+                    [0.5, 0.1, 0.5],
+                    [1.5, 0.5],
+                    json!({
+                        "speed": 6.0,
+                        "acceleration": 12.0,
+                        "angular_speed": 0.0,
+                        "stopping_distance": 0.2
+                    }),
+                )],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        let mut previous = position(&app, npc)?;
+        let mut max_step = 0.0_f32;
+        let mut stopped = false;
+        for _ in 0..300 {
+            advance(&mut app, 1)?;
+            let current = position(&app, npc)?;
+            max_step = max_step.max((current - previous).length());
+            previous = current;
+            if (current.x - 1.3).abs() < 1e-3 && (current.z - 0.5).abs() < 1e-3 {
+                stopped = true;
+                break;
+            }
+        }
+        assert!(
+            stopped,
+            "agent did not stop at stopping_distance: {previous:?}"
+        );
+        let braked = (2.0 * 12.0 * 0.8_f64).sqrt() as f32 / 60.0;
+        assert!(
+            max_step <= braked + 1e-3,
+            "auto_braking must cap the final approach: {max_step} > {braked}"
+        );
+        assert!(
+            max_step > 0.05,
+            "agent must still approach the goal: {max_step}"
+        );
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_nav_agent_facing_turns_toward_movement() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "agent-facing",
+            &agent_scene(
+                [4, 1],
+                [0.0, 0.0],
+                [2.0, -0.25, 0.5],
+                [2.0, 0.25, 0.5],
+                &[(
+                    "npc",
+                    [0.5, 0.1, 0.5],
+                    [3.5, 0.5],
+                    json!({
+                        "speed": 3.0,
+                        "acceleration": 0.0,
+                        "angular_speed": 180.0
+                    }),
+                )],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        advance(&mut app, 10)?;
+        let rotated = app.scene.local(npc)?.rotation;
+        let forward = rotated * glam::Vec3::NEG_Z;
+        assert!(
+            forward.x > 0.3,
+            "angular_speed must turn local -Z toward movement: {forward:?}"
+        );
+        advance(&mut app, 25)?;
+        let forward = app.scene.local(npc)?.rotation * glam::Vec3::NEG_Z;
+        assert!(
+            forward.x > 0.9,
+            "facing must finish turning toward +X: {forward:?}"
+        );
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_nav_agent_leaves_legacy_npc_steering_unchanged()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "agent-legacy-coexist",
+            &agent_scene(
+                [5, 2],
+                [0.0, 0.0],
+                [2.5, -0.25, 1.0],
+                [2.5, 0.25, 1.0],
+                &[
+                    ("npc", [0.5, 0.1, 0.5], [4.5, 0.5], Value::Null),
+                    (
+                        "agent",
+                        [0.5, 0.1, 1.5],
+                        [4.5, 1.5],
+                        json!({
+                            "speed": 6.0,
+                            "acceleration": 12.0,
+                            "angular_speed": 0.0
+                        }),
+                    ),
+                ],
+            ),
+        )?;
+        let mut app = start_scene(&project)?;
+        let legacy = node(&app, "npc")?;
+        let agent = node(&app, "agent")?;
+        assert!(app.play.navigation.has_agent_followers());
+        advance(&mut app, 10)?;
+        let legacy_after = position(&app, legacy)?;
+        let agent_after = position(&app, agent)?;
+        assert!(
+            (legacy_after.x - 1.0).abs() < 1e-4 && (legacy_after.z - 0.5).abs() < 1e-4,
+            "legacy NpcRoute owner must keep CharacterBody.speed steering: {legacy_after:?}"
+        );
+        assert!(
+            agent_after.x > 0.55 && agent_after.x < 0.8,
+            "NavAgent owner must use acceleration-limited follower motion: {agent_after:?}"
+        );
+        let legacy_end = advance_until(&mut app, legacy, |point| point.x > 4.45, 200)?;
+        assert!(
+            (legacy_end.x - 4.5).abs() < 1e-3 && (legacy_end.z - 0.5).abs() < 1e-3,
+            "{legacy_end:?}"
+        );
+        let agent_end = advance_until(&mut app, agent, |point| point.x > 4.45, 200)?;
+        assert!(
+            (agent_end.x - 4.5).abs() < 0.05 && (agent_end.z - 1.5).abs() < 0.05,
+            "{agent_end:?}"
+        );
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_nav_agent_velocity_obstacle_avoidance_applies() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let temp = Temp::new();
+        let agent = json!({
+            "speed": 3.0,
+            "acceleration": 0.0,
+            "angular_speed": 0.0,
+            "avoidance_mode": "velocity_obstacle",
+            "avoidance_radius": 0.5,
+            "avoidance_priority": 50,
+            "neighbor_distance": 8.0,
+            "avoidance_time_horizon": 2.0,
+            "avoidance_strength": 1.0
+        });
+        let project = project_with_scene(
+            &temp,
+            "agent-avoidance",
+            &agent_scene(
+                [8, 1],
+                [0.0, 0.0],
+                [4.0, -0.25, 0.5],
+                [4.0, 0.25, 2.0],
+                &[
+                    ("first", [0.5, 0.1, 0.5], [7.5, 0.5], agent.clone()),
+                    ("second", [7.5, 0.1, 0.5], [0.5, 0.5], agent),
+                ],
+            ),
+        )?;
+        let mut app = start_scene(&project)?;
+        let first = node(&app, "first")?;
+        let second = node(&app, "second")?;
+        let mut min_distance = f64::INFINITY;
+        let mut deviations = [0.0_f64; 2];
+        let mut reached = false;
+        for _ in 0..4000 {
+            advance(&mut app, 1)?;
+            let a = position(&app, first)?;
+            let b = position(&app, second)?;
+            deviations[0] = deviations[0].max(f64::from((a.z - 0.5).abs()));
+            deviations[1] = deviations[1].max(f64::from((b.z - 0.5).abs()));
+            min_distance =
+                min_distance.min(((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt() as f64);
+            if (a.x - 7.5).abs() < 0.05
+                && (a.z - 0.5).abs() < 0.05
+                && (b.x - 0.5).abs() < 0.05
+                && (b.z - 0.5).abs() < 0.05
+            {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "both velocity-obstacle agents must finish");
+        assert!(
+            min_distance > 1.0,
+            "velocity-obstacle avoidance must keep the radii apart: {min_distance}"
+        );
+        assert!(
+            deviations[0] < 1e-6,
+            "earlier equal-priority follower must hold its course: {deviations:?}"
+        );
+        assert!(
+            deviations[1] > 0.05,
+            "later equal-priority follower must yield: {deviations:?}"
+        );
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_nav_agent_replans_around_added_obstacle() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "agent-replan",
+            &agent_scene(
+                [5, 2],
+                [0.0, 0.0],
+                [2.5, -0.25, 1.0],
+                [2.5, 0.25, 1.0],
+                &[(
+                    "npc",
+                    [0.5, 0.1, 0.5],
+                    [4.5, 0.5],
+                    json!({
+                        "speed": 3.5,
+                        "acceleration": 8.0,
+                        "angular_speed": 0.0
+                    }),
+                )],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        assert!(app.play.navigation.has_agent_followers());
+        let before = advance_until(&mut app, npc, |point| point.x > 1.1, 60)?;
+        let _obstacle = spawn_obstacle(&mut app, 2.5, 0.5)?;
+        advance(&mut app, 1)?;
+        let refreshed = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(refreshed.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(refreshed.recomputed_routes, 1);
+        let detour = route(&app, npc)?;
+        assert!(
+            detour.iter().any(|point| point[2] > 1.0),
+            "expected a detour around the blocked cell: {detour:?}"
+        );
+        let end = advance_until(
+            &mut app,
+            npc,
+            |point| (point.x - 4.5).abs() < 0.05 && (point.z - 0.5).abs() < 0.05,
+            400,
+        )?;
+        assert!(
+            end.x > before.x && (end.x - 4.5).abs() < 0.05 && (end.z - 0.5).abs() < 0.05,
+            "replanned agent did not reach the goal: {end:?}"
+        );
         app.toggle_play()?;
         app.stop_workers()?;
         Ok(())

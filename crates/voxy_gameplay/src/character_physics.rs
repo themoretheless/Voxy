@@ -212,6 +212,8 @@ pub struct CharacterPhysics {
     pub(crate) cached_static_world: Option<(SceneChangeToken, StaticWorld)>,
     cached_actions: Option<CachedPlayerActions>,
     platform_motion: crate::PlatformMotion,
+    /// Navigation follower motions staged by the host for the next character tick.
+    pub(crate) navigation_tick: Option<crate::navigation::follower_step::NavigationFollowerTick>,
 }
 
 impl CharacterPhysics {
@@ -231,6 +233,7 @@ impl CharacterPhysics {
             cached_static_world: None,
             cached_actions: None,
             platform_motion: Default::default(),
+            navigation_tick: None,
         }
     }
 
@@ -903,6 +906,13 @@ impl CharacterPhysics {
         ),
         PhysicsError,
     > {
+        // Navigation follower staging is consumed by this fixed-step attempt
+        // whether it succeeds or fails, so a rejected tick never leaks explicit
+        // follower motion into a later step.
+        let navigation_staging = self
+            .navigation_tick
+            .as_mut()
+            .and_then(|tick| tick.staging.take());
         self.validate_cached(scene)?;
         if self
             .platform_motion
@@ -915,15 +925,39 @@ impl CharacterPhysics {
             Self::validate_trajectory_requests(paths, rigid_paths, certified, dt)?;
         let mut trajectory_queries = self.trajectory_queries;
         let mut applied_paths = Vec::with_capacity(paths.len() + rigid_paths.len());
-        if motions.len() > self.max_bodies {
+        let mut navigation_motions = Vec::new();
+        let mut navigation_owners = HashSet::new();
+        let mut effective_motions = motions;
+        if let Some(staging) = &navigation_staging {
+            navigation_owners.extend(staging.owners.iter().copied());
+            navigation_motions.extend_from_slice(motions);
+            for &motion in &staging.motions {
+                if let Some(existing) = navigation_motions
+                    .iter_mut()
+                    .find(|existing| existing.owner == motion.owner)
+                {
+                    existing.displacement += motion.displacement;
+                    if motion.angular_displacement != Vec3::ZERO {
+                        if existing.angular_displacement != Vec3::ZERO {
+                            return Err(PhysicsError::InvalidMotion);
+                        }
+                        existing.angular_displacement = motion.angular_displacement;
+                    }
+                } else {
+                    navigation_motions.push(motion);
+                }
+            }
+            effective_motions = &navigation_motions;
+        }
+        if effective_motions.len() > self.max_bodies {
             return Err(PhysicsError::InvalidMotion);
         }
         let active: HashSet<_> = scene
             .active_components::<CharacterBody>()
             .map(|(owner, _)| owner)
             .collect();
-        let mut requested = HashMap::with_capacity(motions.len().min(active.len()));
-        for &motion in motions {
+        let mut requested = HashMap::with_capacity(effective_motions.len().min(active.len()));
+        for &motion in effective_motions {
             let owner = motion.owner;
             let displacement = motion.displacement;
             if !active.contains(&owner)
@@ -937,7 +971,7 @@ impl CharacterPhysics {
                 return Err(PhysicsError::InvalidMotion);
             }
         }
-        let mut applied = Vec::with_capacity(motions.len());
+        let mut applied = Vec::with_capacity(effective_motions.len());
         if !dt.is_finite() || dt <= 0.0 || dt > 0.1 {
             return Err(PhysicsError::InvalidStep);
         }
@@ -1055,7 +1089,13 @@ impl CharacterPhysics {
                     relocate(runtime, recovered, *descriptor);
                 }
                 let route = scene.component::<crate::NpcRoute>(owner)?;
-                let (planar_velocity, jump_pressed) = if let Some(route) = route {
+                let (planar_velocity, jump_pressed) = if navigation_owners.contains(&owner) {
+                    // A staged navigation follower supplies this body's motion
+                    // explicitly; skip both the legacy route steerer and the
+                    // shared player input so the owner is moved exactly once.
+                    runtime.navigation = None;
+                    ([0.0, 0.0], false)
+                } else if let Some(route) = route {
                     let (cursor, velocity) = route.steering(
                         runtime.navigation,
                         precise_center(runtime.state.body),
@@ -1451,6 +1491,11 @@ impl CharacterPhysics {
         traces.sort_unstable_by_key(|trace| trace.owner);
         self.translation_traces = traces;
         input.finish_frame();
+        if navigation_staging.is_some()
+            && let Some(tick) = &mut self.navigation_tick
+        {
+            tick.applied = true;
+        }
         Ok((applied, applied_paths))
     }
 }
