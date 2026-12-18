@@ -181,15 +181,17 @@ pub use navigation::{
     prepare_npc_routes_with_resolver, step_navigation_followers, validate_navigation_metadata,
 };
 pub use particles_3d::{
-    MAX_COLLISION_EVENTS, MAX_EXTERNAL_FORCE_VOLUMES, MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND,
-    MAX_PARTICLE_TEXTURE_KEY_BYTES, MAX_PARTICLE_TEXTURE_TILES, MAX_TRIGGER_EVENTS,
+    MAX_COLLISION_EVENTS, MAX_EXTERNAL_FORCE_VOLUMES, MAX_PARTICLE_RENDERERS,
+    MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
+    MAX_PARTICLE_TEXTURE_TILES, MAX_STRETCHED_BILLBOARD_LENGTH, MAX_TRIGGER_EVENTS,
     MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND, Particle3D, ParticleBurst3D, ParticleCollisionEvent3D,
     ParticleCurve3D, ParticleCurveKey3D, ParticleEmitter3D, ParticleExternalForceElement,
     ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D,
-    ParticleModuleSpace3D, ParticleShape3D, ParticleSimulationSpace3D, ParticleSubEmitter3D,
-    ParticleSystem, ParticleTextureSheet3D, ParticleTrail3D, ParticleTrailStrip3D,
-    ParticleTrailVertex3D, ParticleTriggerEvent3D, ParticleTriggerKind3D,
-    WORLD_COLLISION_QUERY_BUDGET, validate_particle_external_forces,
+    ParticleModuleSpace3D, ParticleRenderMode3D, ParticleRenderQuad, ParticleRenderer3D,
+    ParticleShape3D, ParticleSimulationSpace3D, ParticleSubEmitter3D, ParticleSystem,
+    ParticleTextureSheet3D, ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D,
+    ParticleTriggerEvent3D, ParticleTriggerKind3D, WORLD_COLLISION_QUERY_BUDGET,
+    particle_render_quad, validate_particle_external_forces, validate_particle_renderers,
 };
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
@@ -236,12 +238,13 @@ pub use localization::{
     MAX_LOCALIZATION_DROPDOWN_OPTIONS, MAX_LOCALIZATION_ENTRIES, MAX_LOCALIZATION_FALLBACK_LOCALES,
     MAX_LOCALIZATION_FORMAT_DEPTH, MAX_LOCALIZATION_FORMATTED_BYTES, MAX_LOCALIZATION_KEY_BYTES,
     MAX_LOCALIZATION_LOCALE_BYTES, MAX_LOCALIZATION_LOCALE_CHAIN, MAX_LOCALIZATION_LOCALES,
-    MAX_LOCALIZATION_TABLE_TEXT_BYTES, MAX_LOCALIZATION_TEXT_BYTES, MAX_LOCALIZATION_TRANSLATIONS,
-    PluralCategory, UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA, UI_LOCALIZED_FONT_SCHEMA,
-    UI_LOCALIZED_IMAGE_SCHEMA, UI_LOCALIZED_INPUT_HINTS_SCHEMA, UI_LOCALIZED_TEXT_SCHEMA,
-    UI_LOCALIZED_TOOLTIP_SCHEMA, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
-    UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, cardinal_plural_category,
-    format_localized_text, format_localized_text_for_locale, match_scene_locale,
+    MAX_LOCALIZATION_TABLE_NAME_BYTES, MAX_LOCALIZATION_TABLE_TEXT_BYTES,
+    MAX_LOCALIZATION_TEXT_BYTES, MAX_LOCALIZATION_TRANSLATIONS, PluralCategory,
+    UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA, UI_LOCALIZED_FONT_SCHEMA, UI_LOCALIZED_IMAGE_SCHEMA,
+    UI_LOCALIZED_INPUT_HINTS_SCHEMA, UI_LOCALIZED_TEXT_SCHEMA, UI_LOCALIZED_TOOLTIP_SCHEMA,
+    UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints,
+    UiLocalizedText, UiLocalizedTooltip, cardinal_plural_category, format_localized_text,
+    format_localized_text_for_locale, match_scene_locale, pseudo_localize_text,
     resolve_scene_localized_asset, scene_locale_chain, switch_loaded_scene_locale_for_tag,
     switch_scene_locale, switch_scene_locale_for_tag, validate_localization_metadata,
 };
@@ -613,6 +616,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Docum
     registry.register::<UiLayoutGroup>("game.ui-layout-group.v1")?;
     registry.register::<UiLayoutChild>("game.ui-layout-child.v1")?;
     registry.register::<ParticleEmitter3D>("game.particle-emitter-3d.v1")?;
+    registry.register::<ParticleRenderer3D>("game.particle-renderer-3d.v1")?;
     registry.register::<ParticleExternalForceElement>("game.particle-external-force.v1")?;
     registry.register::<Decal3D>("game.decal-3d.v1")?;
     registry.register::<TriggerDecal3D>("game.trigger-decal-3d.v1")?;
@@ -845,6 +849,7 @@ fn validate_common_game_descriptors(
         return Err("invalid game.particle-emitter-3d.v1 descriptor".into());
     }
     validate_particle_external_forces(scene)?;
+    validate_particle_renderers(scene)?;
     if scene
         .components::<Decal3D>()
         .any(|(_, decal)| !decal.valid())

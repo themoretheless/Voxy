@@ -170,7 +170,7 @@ fn plural_category_from_text(locale: &str, raw: &str) -> Option<PluralCategory> 
     Some(plural_category(locale, value, visible))
 }
 
-enum Directive<'a> {
+pub(super) enum Directive<'a> {
     Plural {
         name: &'a str,
         choices: Vec<(&'a str, &'a str)>,
@@ -185,7 +185,7 @@ enum Directive<'a> {
     },
 }
 
-fn parse_directive(body: &str) -> Option<Directive<'_>> {
+pub(super) fn parse_directive(body: &str) -> Option<Directive<'_>> {
     let (name, rest) = body.split_once(':')?;
     let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_whitespace) {
@@ -265,7 +265,7 @@ fn split_top_level_once(text: &str, separator: u8) -> Option<(&str, &str)> {
 }
 
 /// Finds the `}` matching the `{` at `open`, ignoring escaped or malformed braces.
-fn matching_brace(bytes: &[u8], open: usize) -> Option<usize> {
+pub(super) fn matching_brace(bytes: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0_usize;
     let mut index = open;
     while index < bytes.len() {

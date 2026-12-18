@@ -438,8 +438,8 @@ fn overlay_rects(
         // particle sprites; drawing them first keeps them behind the heads.
         rects.extend(particle_trail_quads(&trails, vp, viewport));
         if !skip_particle_sprites {
-            rects.extend(particle_sprites(
-                runtime.particles.particles(),
+            rects.extend(particle_sprites_for_system(
+                &runtime.particles,
                 vp,
                 viewport,
             ));
@@ -492,7 +492,10 @@ fn particle_quad_batches(
     }
     let mut keyed = Vec::with_capacity(particles.len());
     for (index, particle) in particles.particles().iter().enumerate() {
-        let Some((depth, quad)) = particle_billboard(particle, view_projection, viewport) else {
+        let renderer = particles.particle_renderer(index).unwrap_or_default();
+        let Some((depth, quad)) =
+            particle_billboard_for(particle, renderer, view_projection, viewport)
+        else {
             continue;
         };
         let (texture, uv) = match particles.sprite_frame(index) {
@@ -1068,5 +1071,35 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["fx/preload".to_owned()]
         );
+    }
+
+    #[test]
+    fn textured_particle_batches_use_render_mode_geometry() {
+        let mut scene = voxy_scene::SceneGraph::new(2);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":10.0,"speed":1.0,"direction":[1.0,0.0,0.0],
+                "gravity":0.0,"size":10.0,"initial_burst":1,"texture":"fx/spark"}"#,
+        )
+        .unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+        let renderer: voxy_gameplay::ParticleRenderer3D =
+            serde_json::from_str(r#"{"render_mode":"stretched_billboard"}"#).unwrap();
+        scene.insert_component(owner, renderer).unwrap();
+        let system = voxy_gameplay::ParticleSystem::build(&scene, 8).unwrap();
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+            .unwrap()
+            .expect("textured render-mode system has batches");
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/spark"));
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for vertex in batches[0].mesh.vertices() {
+            let x = (vertex.position[0] * 0.5 + 0.5) * 100.0;
+            min = min.min(x);
+            max = max.max(x);
+        }
+        // identity projection: 10 px wide * length_scale 2 * speed 1 = 20 px.
+        assert!((max - min - 20.0).abs() < 1e-3, "{min}..{max}");
     }
 }

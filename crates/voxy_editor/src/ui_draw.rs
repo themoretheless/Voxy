@@ -918,6 +918,7 @@ mod tests {
                         key: "menu.play".into(),
                         translations: BTreeMap::from([("en-US".into(), "PLAY".into())]),
                     }],
+                    ..Default::default()
                 },
             )
             .unwrap();

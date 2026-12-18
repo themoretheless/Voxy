@@ -501,12 +501,7 @@ fn project_registry() -> Result<ComponentRegistry, JsValue> {
     registry
         .register::<voxy_gameplay::TriggerDecal3D>("game.trigger-decal-3d.v1")
         .map_err(document_error)?;
-    registry
-        .register::<voxy_gameplay::ParticleEmitter3D>("game.particle-emitter-3d.v1")
-        .map_err(document_error)?;
-    registry
-        .register::<voxy_gameplay::ParticleExternalForceElement>("game.particle-external-force.v1")
-        .map_err(document_error)?;
+    crate::particle_cpu::register_project_particles(&mut registry).map_err(document_error)?;
     registry
         .register::<ModelAnimation>("editor.model-animation.v1")
         .map_err(document_error)?;

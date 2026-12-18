@@ -15,6 +15,8 @@ mod module_step;
 mod modules;
 mod prewarm;
 mod random;
+mod render_geometry;
+mod renderer;
 mod shapes;
 mod simulation_space;
 mod sub_emitter;
@@ -30,6 +32,12 @@ use helpers::*;
 pub use lifecycle::ParticleBurst3D;
 use module_step::ParticleBase3D;
 pub use modules::{ParticleModule3D, ParticleModuleSpace3D};
+pub use render_geometry::{
+    MAX_STRETCHED_BILLBOARD_LENGTH, ParticleRenderQuad, particle_render_quad,
+};
+pub use renderer::{
+    MAX_PARTICLE_RENDERERS, ParticleRenderMode3D, ParticleRenderer3D, validate_particle_renderers,
+};
 pub use shapes::{ParticleFieldShape3D, ParticleShape3D};
 pub use simulation_space::ParticleSimulationSpace3D;
 pub use sub_emitter::ParticleSubEmitter3D;
@@ -436,6 +444,8 @@ struct EmitterState {
     /// delta. Seeded at activation and advanced by every processed step.
     local_world: Mat4,
     emitter: ParticleEmitter3D,
+    /// Same-owner `game.particle-renderer-3d.v1`, or the legacy billboard.
+    renderer: ParticleRenderer3D,
     accumulator: f32,
     /// Seconds since this emitter became active (including start delays).
     clock: f64,
@@ -457,6 +467,7 @@ impl EmitterState {
             world,
             local_world: world,
             emitter,
+            renderer: ParticleRenderer3D::default(),
             accumulator: 0.0,
             clock: 0.0,
             last_origin: world.w_axis.truncate(),
@@ -538,6 +549,7 @@ impl ParticleSystem {
             return Err("invalid particle capacity".into());
         }
         validate_particle_external_forces(scene)?;
+        validate_particle_renderers(scene)?;
         validate_particle_emitter_links(
             scene
                 .active_components::<ParticleEmitter3D>()
@@ -556,12 +568,9 @@ impl ParticleSystem {
             if !world.is_finite() {
                 return Err("invalid particle emitter transform".into());
             }
-            emitters.push(EmitterState::new(
-                owner,
-                next_emitter_id,
-                world,
-                emitter.clone(),
-            ));
+            let mut state = EmitterState::new(owner, next_emitter_id, world, emitter.clone());
+            state.renderer = renderer::renderer_for(scene, owner)?;
+            emitters.push(state);
             next_emitter_id = next_emitter_id
                 .checked_add(1)
                 .ok_or("particle emitter identity exhausted")?;
@@ -609,6 +618,7 @@ impl ParticleSystem {
     /// or an invalid/over-budget `game.particle-external-force.v1` volume set.
     pub fn sync(&mut self, scene: &SceneGraph) -> Result<(), GameplayError> {
         validate_particle_external_forces(scene)?;
+        validate_particle_renderers(scene)?;
         validate_particle_emitter_links(
             scene
                 .active_components::<ParticleEmitter3D>()
@@ -627,6 +637,7 @@ impl ParticleSystem {
             if !world.is_finite() {
                 return Err("invalid particle emitter transform".into());
             }
+            let renderer = renderer::renderer_for(scene, owner)?;
             seen.insert(owner);
             if let Some(state) = self.emitters.iter_mut().find(|state| state.owner == owner) {
                 let was_active = state.active;
@@ -635,6 +646,7 @@ impl ParticleSystem {
                 let trigger_changed = state.emitter.modules != emitter.modules;
                 let space_changed = state.emitter.simulation_space != emitter.simulation_space;
                 state.emitter = emitter.clone();
+                state.renderer = renderer;
                 if space_changed {
                     // Rebasing the local frame at the current transform avoids
                     // a retroactive follow jump when the space mode changes.
@@ -667,8 +679,9 @@ impl ParticleSystem {
                     .next_emitter_id
                     .checked_add(1)
                     .ok_or("particle emitter identity exhausted")?;
-                self.emitters
-                    .push(EmitterState::new(owner, id, world, emitter.clone()));
+                let mut state = EmitterState::new(owner, id, world, emitter.clone());
+                state.renderer = renderer;
+                self.emitters.push(state);
                 active_count += 1;
                 if emitter.prewarm {
                     prewarm_ids.push(id);

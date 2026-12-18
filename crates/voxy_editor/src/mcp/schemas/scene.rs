@@ -343,6 +343,17 @@ fn effects() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.particle-renderer-3d.v1",
+            "effects",
+            "Optional ParticleSystemRenderer mode on a same-owner ParticleEmitter3D: billboard (legacy default), stretched_billboard (length_scale 0.1..20, velocity_scale 0..10, world-speed stretched screen quad), horizontal_billboard or vertical_billboard (camera_scale 0..10; logical-pixel size mapped to a world-space quad).",
+            &voxy_gameplay::ParticleRenderer3D {
+                render_mode: voxy_gameplay::ParticleRenderMode3D::StretchedBillboard,
+                length_scale: 2.0,
+                velocity_scale: 1.0,
+                camera_scale: 1.0,
+            },
+        ),
+        entry(
             "game.particle-external-force.v1",
             "effects",
             "World-space constant force volume for ParticleModule3D::ExternalForces: ParticleFieldShape3D volume at node world translation + world-axis offset (rotation/scale ignored), force acceleration ±10000, enabled.",

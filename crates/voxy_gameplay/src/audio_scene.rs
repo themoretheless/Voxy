@@ -739,7 +739,9 @@ fn select_reverb_zone(
 /// resolved clip asset replaces only the snapshot copy of
 /// [`AudioSourceSnapshot::descriptor`]. Missing keys, translations or an
 /// inactive asset table keep the authored asset, and the authored scene is
-/// never mutated.
+/// never mutated. The asset table is scene-wide: [`crate::LocalizationLocale::table`]
+/// selects only text tables and `pseudo` never rewrites clip asset keys (the
+/// selector's `locale` and `fallback_locales` still drive asset lookup).
 ///
 /// `max_sources` caps the number of authored [`AudioSource`] owners in the
 /// snapshot (an error when exceeded); it is not the runtime voice capacity.
@@ -5004,6 +5006,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "de".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -5019,7 +5022,24 @@ mod tests {
             assert_eq!(snapshot_asset(&german, owner), expected, "de");
         }
 
+        // Pseudo-localization is a display-text transform only: audio clip
+        // asset keys stay exact, and switch_scene_locale preserves the flag.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .pseudo = true;
+        assert_eq!(extract_scene_audio(&scene, 8).unwrap(), german);
+
         switch_scene_locale(&mut scene, "ja").unwrap();
+        assert!(
+            scene
+                .active_components::<LocalizationLocale>()
+                .next()
+                .unwrap()
+                .1
+                .pseudo
+        );
         let japanese = extract_scene_audio(&scene, 8).unwrap();
         for (owner, expected) in [
             (hero, "audio/hero-fr.wav"),
@@ -5108,6 +5128,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "de".into(),
                     fallback_locales: vec!["ru".into()],
+                    ..Default::default()
                 },
             )
             .unwrap();

@@ -4,9 +4,9 @@ use super::{UiAccessibility, UiDropdown, UiElement, UiTooltip};
 use crate::GameplayError;
 use crate::UiInputHints;
 use crate::localization::{
-    LocalizationAssetTable, LocalizationLocale, LocalizationTable, UiLocalizedDropdownOptions,
-    UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
-    format_localized_text_for_locale, validate_localization_metadata,
+    LocalizationAssetTable, LocalizationLocale, UiLocalizedDropdownOptions, UiLocalizedFont,
+    UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
+    selected_localization_table, validate_localization_metadata,
 };
 use std::collections::{BTreeSet, HashMap};
 use voxy_scene::{NodeId, SceneGraph};
@@ -24,11 +24,16 @@ pub(super) struct ResolvedSceneUiLocalization {
 }
 
 /// Resolves localized text for every same-owner `UiElement` whose key exists in
-/// the active table and localized textures for every same-owner `UiImage` (or
-/// `UiSpriteImage`-materialized snapshot image) whose key exists in the active
-/// asset table. `UiLocalizedFont` resolves a font name from the same active
-/// asset table for owners whose `UiText` exists. Missing keys stay absent so
-/// the authored text, font or sprite texture remains visible.
+/// the selected text table and localized textures for every same-owner
+/// `UiImage` (or `UiSpriteImage`-materialized snapshot image) whose key exists
+/// in the active asset table. `UiLocalizedFont` resolves a font name from the
+/// same active asset table for owners whose `UiText` exists. Missing keys stay
+/// absent so the authored text, font or sprite texture remains visible.
+///
+/// The selected text table is the one chosen by the active selector's `table`
+/// (the lone active table when `table` is omitted). A selector with `pseudo`
+/// set produces pseudo-localized display text only; asset texture and font
+/// keys are never transformed.
 pub(super) fn resolve_scene_ui_localization(
     scene: &SceneGraph,
 ) -> Result<ResolvedSceneUiLocalization, GameplayError> {
@@ -38,7 +43,7 @@ pub(super) fn resolve_scene_ui_localization(
         .next()
         .map(|(_, locale)| locale);
     let mut text = HashMap::new();
-    if let Some((_, table)) = scene.active_components::<LocalizationTable>().next() {
+    if let Some(table) = selected_localization_table(scene)? {
         for (owner, localized) in scene.components::<UiLocalizedText>() {
             let Some(element) = scene.component::<UiElement>(owner)? else {
                 return Err(
@@ -48,7 +53,8 @@ pub(super) fn resolve_scene_ui_localization(
             let Some(authored) = element.text.as_ref() else {
                 continue;
             };
-            let Some((template, locale)) = table.resolve_in_locale_for(&localized.key, selection)
+            let Some(content) =
+                table.format_localized_for(&localized.key, selection, &localized.arguments)
             else {
                 continue;
             };
@@ -56,11 +62,7 @@ pub(super) fn resolve_scene_ui_localization(
                 owner,
                 ResolvedUiText {
                     authored: authored.content.clone(),
-                    content: format_localized_text_for_locale(
-                        template,
-                        &localized.arguments,
-                        Some(locale),
-                    ),
+                    content,
                 },
             );
         }
@@ -209,7 +211,8 @@ pub struct SceneUiLocalizedExtras {
 }
 
 /// Resolves the optional localized tooltip, dropdown-option and input-hint
-/// companions for the active table and locale.
+/// companions for the selected text table and locale. A selector with `pseudo`
+/// set pseudo-localizes those display strings too.
 ///
 /// Invalid metadata is rejected like in snapshot extraction. Owners without a
 /// localized companion are absent from the maps; an unresolved key keeps the
@@ -222,7 +225,7 @@ pub fn resolve_scene_ui_localized_extras(
 ) -> Result<SceneUiLocalizedExtras, GameplayError> {
     validate_localization_metadata(scene)?;
     let mut extras = SceneUiLocalizedExtras::default();
-    let Some((_, table)) = scene.active_components::<LocalizationTable>().next() else {
+    let Some(table) = selected_localization_table(scene)? else {
         return Ok(extras);
     };
     let selection = scene
@@ -236,13 +239,8 @@ pub fn resolve_scene_ui_localized_extras(
             );
         };
         let text = table
-            .resolve_in_locale_for(&localized.key, selection)
-            .map_or_else(
-                || tooltip.text.clone(),
-                |(template, locale)| {
-                    format_localized_text_for_locale(template, &localized.arguments, Some(locale))
-                },
-            );
+            .format_localized_for(&localized.key, selection, &localized.arguments)
+            .unwrap_or_else(|| tooltip.text.clone());
         extras.tooltips.insert(owner, text);
     }
     for (owner, localized) in scene.components::<UiLocalizedDropdownOptions>() {
@@ -261,15 +259,7 @@ pub fn resolve_scene_ui_localized_extras(
                     .options
                     .get(index)
                     .and_then(|option| {
-                        table.resolve_in_locale_for(&option.key, selection).map(
-                            |(template, locale)| {
-                                format_localized_text_for_locale(
-                                    template,
-                                    &option.arguments,
-                                    Some(locale),
-                                )
-                            },
-                        )
+                        table.format_localized_for(&option.key, selection, &option.arguments)
                     })
                     .unwrap_or_else(|| authored.clone())
             })
@@ -285,17 +275,8 @@ pub fn resolve_scene_ui_localized_extras(
         };
         let resolve = |fallback: &str, localized: &UiLocalizedText| {
             table
-                .resolve_in_locale_for(&localized.key, selection)
-                .map_or_else(
-                    || fallback.to_owned(),
-                    |(template, locale)| {
-                        format_localized_text_for_locale(
-                            template,
-                            &localized.arguments,
-                            Some(locale),
-                        )
-                    },
-                )
+                .format_localized_for(&localized.key, selection, &localized.arguments)
+                .unwrap_or_else(|| fallback.to_owned())
         };
         extras.input_hints.insert(
             owner,
@@ -311,7 +292,10 @@ pub fn resolve_scene_ui_localized_extras(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::localization::{LocalizationAssetEntry, LocalizationEntry};
+    use crate::localization::{
+        LocalizationAssetEntry, LocalizationEntry, LocalizationTable,
+        format_localized_text_for_locale, pseudo_localize_text,
+    };
     use crate::ui_scene::tests::element;
     use crate::ui_scene::{UiImage, UiSpriteElement, UiSpriteImage};
     use crate::{
@@ -370,6 +354,7 @@ mod tests {
                 entry("de_only", &[("de", "Nur Deutsch")]),
                 entry("escaped", &[("en", "{{name}} {name} }}")]),
             ],
+            ..Default::default()
         }
     }
 
@@ -558,6 +543,14 @@ mod tests {
         owner
     }
 
+    fn pseudo_expected(template: &str, arguments: &[(&str, &str)], locale: &str) -> String {
+        let arguments: BTreeMap<String, String> = arguments
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()))
+            .collect();
+        format_localized_text_for_locale(&pseudo_localize_text(template), &arguments, Some(locale))
+    }
+
     #[test]
     fn snapshot_localizes_ui_text_without_mutating_authored_scene() {
         let mut scene = voxy_scene::SceneGraph::new(4);
@@ -607,6 +600,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "fr".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -627,6 +621,7 @@ mod tests {
                     LocalizationLocale {
                         locale: locale.into(),
                         fallback_locales: Vec::new(),
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -648,6 +643,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "de".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -678,6 +674,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "fr".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -700,6 +697,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "de".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -917,6 +915,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "ru".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1214,6 +1213,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "fr".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1468,6 +1468,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "de".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1563,6 +1564,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "ja".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1725,6 +1727,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "de".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2003,6 +2006,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "de".into(),
                     fallback_locales: vec!["ru".into()],
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2170,5 +2174,414 @@ mod tests {
                 .content,
             "greeting"
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers pseudo UI text, accessibility, extras, locale switching and asset-key exclusions"
+    )]
+    fn pseudo_localization_transforms_display_text_accessibility_and_extras_only() {
+        let mut scene = voxy_scene::SceneGraph::new(24);
+        let mut pseudo_table = table();
+        pseudo_table.entries.extend([
+            entry(
+                "tip",
+                &[("en", "Tip for {name}"), ("fr", "Aide pour {name}")],
+            ),
+            entry(
+                "choice.first",
+                &[("en", "First option"), ("fr", "Première option")],
+            ),
+            entry(
+                "hint.gestures",
+                &[("en", "Drag to move"), ("fr", "Glisser pour bouger")],
+            ),
+            entry(
+                "hint.buttons",
+                &[("en", "Use arrows"), ("fr", "Utiliser les flèches")],
+            ),
+            entry("default_only", &[("en", "Default only")]),
+        ]);
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(table_owner, pseudo_table).unwrap();
+        add_font_asset_table(&mut scene);
+        let image = add_localized_image(&mut scene, "ui/authored-hero", "hero");
+        let font = localized_font_label(&mut scene, "Font label", "font.hero");
+        let owner = add_localized_label(
+            &mut scene,
+            "Authored fallback",
+            "greeting",
+            &[("name", "Ада")],
+        );
+        scene
+            .insert_component(
+                owner,
+                UiAccessibility {
+                    role: UiRole::Button,
+                    label: "Authored fallback".into(),
+                    description: "Authored fallback".into(),
+                    hidden: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTooltip {
+                    text: "Authored tip".into(),
+                    font: "body".into(),
+                    delay: 0.5,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedTooltip {
+                    key: "tip".into(),
+                    arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+                },
+            )
+            .unwrap();
+        let default_owner =
+            add_localized_label(&mut scene, "Authored default", "default_only", &[]);
+        let dropdown_owner =
+            add_localized_label(&mut scene, "Dropdown", "greeting", &[("name", "Ada")]);
+        scene
+            .insert_component(
+                dropdown_owner,
+                UiDropdown {
+                    options: vec!["one".into(), "two".into()],
+                    open: true,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                dropdown_owner,
+                UiLocalizedDropdownOptions {
+                    options: vec![
+                        UiLocalizedText {
+                            key: "choice.first".into(),
+                            arguments: BTreeMap::new(),
+                        },
+                        UiLocalizedText {
+                            key: "missing.key".into(),
+                            arguments: BTreeMap::new(),
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        let hint_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(hint_owner, label("WASD")).unwrap();
+        scene
+            .insert_component(
+                hint_owner,
+                UiInputHints {
+                    gestures: "Authored gestures".into(),
+                    touch_buttons: "Authored buttons".into(),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                hint_owner,
+                UiLocalizedInputHints {
+                    gestures: UiLocalizedText {
+                        key: "hint.gestures".into(),
+                        arguments: BTreeMap::new(),
+                    },
+                    touch_buttons: UiLocalizedText {
+                        key: "hint.buttons".into(),
+                        arguments: BTreeMap::new(),
+                    },
+                },
+            )
+            .unwrap();
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "en".into(),
+                    pseudo: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let (snapshot, extras) =
+            extract_scene_ui_with_localization(&scene, [800.0, 600.0], 24).unwrap();
+        let greeting = pseudo_expected("Hello, {name}!", &[("name", "Ада")], "en");
+        assert_eq!(text_of(&snapshot, owner), greeting);
+        let element = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap();
+        let accessibility = element.accessibility.as_ref().unwrap();
+        assert_eq!(accessibility.label, greeting);
+        assert_eq!(accessibility.description, greeting);
+        assert!(
+            snapshot
+                .accessibility_tree()
+                .iter()
+                .any(|node| node.label == greeting)
+        );
+        assert_eq!(
+            extras.tooltips.get(&owner).map(String::as_str),
+            Some(pseudo_expected("Tip for {name}", &[("name", "Ada")], "en").as_str())
+        );
+        assert_eq!(
+            text_of(&snapshot, default_owner),
+            pseudo_expected("Default only", &[], "en")
+        );
+        assert_eq!(
+            extras.dropdown_options.get(&dropdown_owner),
+            Some(&vec![
+                pseudo_expected("First option", &[], "en"),
+                "two".to_owned()
+            ])
+        );
+        let hints = extras.input_hints.get(&hint_owner).unwrap();
+        assert_eq!(hints.gestures, pseudo_expected("Drag to move", &[], "en"));
+        assert_eq!(
+            hints.touch_buttons,
+            pseudo_expected("Use arrows", &[], "en")
+        );
+        // Asset keys are never pseudo-localized.
+        assert_eq!(texture_of(&snapshot, image), "ui/hero-en");
+        assert_eq!(font_of(&snapshot, font), "fonts/hero-en.ttf");
+        assert_eq!(
+            scene
+                .component::<UiElement>(owner)
+                .unwrap()
+                .unwrap()
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Authored fallback"
+        );
+
+        // With the flag off the same scene resolves exactly like legacy.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .pseudo = false;
+        let (plain, plain_extras) =
+            extract_scene_ui_with_localization(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(text_of(&plain, owner), "Hello, Ада!");
+        assert_eq!(
+            plain_extras.tooltips.get(&owner).map(String::as_str),
+            Some("Tip for Ada")
+        );
+        assert_eq!(
+            plain_extras.dropdown_options.get(&dropdown_owner),
+            Some(&vec!["First option".to_owned(), "two".to_owned()])
+        );
+        let hints = plain_extras.input_hints.get(&hint_owner).unwrap();
+        assert_eq!(hints.gestures, "Drag to move");
+        assert_eq!(hints.touch_buttons, "Use arrows");
+        assert_eq!(text_of(&plain, default_owner), "Default only");
+        assert_eq!(
+            plain
+                .elements
+                .iter()
+                .find(|element| element.owner == owner)
+                .unwrap()
+                .accessibility
+                .as_ref()
+                .unwrap()
+                .label,
+            "Hello, Ада!"
+        );
+
+        // Locale switching preserves pseudo; display strings follow the new
+        // locale while asset keys follow it without pseudo transformation.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .pseudo = true;
+        crate::localization::switch_scene_locale(&mut scene, "fr").unwrap();
+        let selector = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap()
+            .1;
+        assert!(selector.pseudo);
+        assert_eq!(selector.table, None);
+        let (french, french_extras) =
+            extract_scene_ui_with_localization(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(
+            text_of(&french, owner),
+            pseudo_expected("Bonjour, {name} !", &[("name", "Ада")], "fr")
+        );
+        assert_eq!(
+            french_extras.tooltips.get(&owner).map(String::as_str),
+            Some(pseudo_expected("Aide pour {name}", &[("name", "Ada")], "fr").as_str())
+        );
+        assert_eq!(texture_of(&french, image), "ui/hero-fr");
+        assert_eq!(font_of(&french, font), "fonts/hero-fr.ttf");
+
+        // A missing requested locale falls through to the supplied fallback or
+        // default translation, and the matched text is still pseudo-localized.
+        scene
+            .component_mut::<LocalizationLocale>(locale_owner)
+            .unwrap()
+            .unwrap()
+            .locale = "ja".into();
+        let (missing, _) = extract_scene_ui_with_localization(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(
+            text_of(&missing, owner),
+            pseudo_expected("Bonjour, {name} !", &[("name", "Ада")], "fr")
+        );
+        assert_eq!(
+            text_of(&missing, default_owner),
+            pseudo_expected("Default only", &[], "en")
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers named table text/extras, asset coexistence and selection validation"
+    )]
+    fn named_text_tables_drive_snapshot_text_and_extras_by_selector_table() {
+        let mut hud = table();
+        hud.name = Some("hud".into());
+        hud.entries = vec![
+            entry("greeting", &[("en", "HUD, {name}!")]),
+            entry("tip", &[("en", "HUD tip for {name}")]),
+        ];
+        let mut dialog = table();
+        dialog.name = Some("dialog".into());
+        dialog.entries = vec![
+            entry("greeting", &[("en", "Dialog, {name}!")]),
+            entry("tip", &[("en", "Dialog tip for {name}")]),
+        ];
+        let mut scene = voxy_scene::SceneGraph::new(16);
+        let _hud_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(_hud_owner, hud).unwrap();
+        let dialog_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(dialog_owner, dialog).unwrap();
+        add_font_asset_table(&mut scene);
+        let image = add_localized_image(&mut scene, "ui/authored-hero", "hero");
+        let font = localized_font_label(&mut scene, "Font", "font.hero");
+        let owner = add_localized_label(
+            &mut scene,
+            "Authored fallback",
+            "greeting",
+            &[("name", "Ada")],
+        );
+        scene
+            .insert_component(
+                owner,
+                UiTooltip {
+                    text: "Authored tip".into(),
+                    font: "body".into(),
+                    delay: 0.5,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedTooltip {
+                    key: "tip".into(),
+                    arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+                },
+            )
+            .unwrap();
+        let selector_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                selector_owner,
+                LocalizationLocale {
+                    locale: "en".into(),
+                    table: Some("hud".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let (snapshot, extras) =
+            extract_scene_ui_with_localization(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&snapshot, owner), "HUD, Ada!");
+        assert_eq!(
+            extras.tooltips.get(&owner).map(String::as_str),
+            Some("HUD tip for Ada")
+        );
+        assert_eq!(texture_of(&snapshot, image), "ui/hero-en");
+        assert_eq!(font_of(&snapshot, font), "fonts/hero-en.ttf");
+
+        // Selecting the other named table changes text and extras; the shared
+        // asset table is unaffected by the text table selector.
+        scene
+            .component_mut::<LocalizationLocale>(selector_owner)
+            .unwrap()
+            .unwrap()
+            .table = Some("dialog".into());
+        let (snapshot, extras) =
+            extract_scene_ui_with_localization(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&snapshot, owner), "Dialog, Ada!");
+        assert_eq!(
+            extras.tooltips.get(&owner).map(String::as_str),
+            Some("Dialog tip for Ada")
+        );
+        assert_eq!(texture_of(&snapshot, image), "ui/hero-en");
+        assert_eq!(font_of(&snapshot, font), "fonts/hero-en.ttf");
+
+        // switch_scene_locale preserves the selector's table field.
+        crate::localization::switch_scene_locale(&mut scene, "fr").unwrap();
+        let selector = scene
+            .active_components::<LocalizationLocale>()
+            .next()
+            .unwrap()
+            .1;
+        assert_eq!(selector.locale, "fr");
+        assert_eq!(selector.table.as_deref(), Some("dialog"));
+        let (snapshot, _) = extract_scene_ui_with_localization(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&snapshot, owner), "Dialog, Ada!");
+
+        // Invalid selection, duplicate active names and an ambiguous omitted
+        // table all reject through the shared localization validation.
+        scene
+            .component_mut::<LocalizationLocale>(selector_owner)
+            .unwrap()
+            .unwrap()
+            .table = Some("missing".into());
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 16).is_err());
+        scene
+            .component_mut::<LocalizationLocale>(selector_owner)
+            .unwrap()
+            .unwrap()
+            .table = Some("dialog".into());
+        scene
+            .component_mut::<LocalizationTable>(dialog_owner)
+            .unwrap()
+            .unwrap()
+            .name = Some("hud".into());
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 16).is_err());
+        scene
+            .component_mut::<LocalizationTable>(dialog_owner)
+            .unwrap()
+            .unwrap()
+            .name = Some("dialog".into());
+        scene
+            .component_mut::<LocalizationLocale>(selector_owner)
+            .unwrap()
+            .unwrap()
+            .table = None;
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 16).is_err());
+
+        // A lone remaining active table returns to legacy default selection.
+        scene.set_active(dialog_owner, false).unwrap();
+        let (snapshot, _) = extract_scene_ui_with_localization(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&snapshot, owner), "HUD, Ada!");
     }
 }

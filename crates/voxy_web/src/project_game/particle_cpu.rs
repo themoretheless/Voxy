@@ -31,9 +31,22 @@
 use std::collections::BTreeSet;
 
 use glam::{Mat4, Vec2, Vec4};
-use voxy_gameplay::{Particle3D, ParticleSystem, ParticleTrailStrip3D};
+use voxy_gameplay::{Particle3D, ParticleRenderer3D, ParticleSystem, ParticleTrailStrip3D};
 use voxy_render::{SceneMesh, Sprite, SpriteBatch, UiQuad};
 use voxy_scene::SceneGraph;
+
+/// Registers the particle components owned by the browser project runtime:
+/// emitter, optional renderer and external-force volume.
+pub(crate) fn register_project_particles(
+    registry: &mut voxy_scene::ComponentRegistry,
+) -> Result<(), voxy_scene::DocumentError> {
+    registry.register::<voxy_gameplay::ParticleEmitter3D>("game.particle-emitter-3d.v1")?;
+    registry.register::<ParticleRenderer3D>("game.particle-renderer-3d.v1")?;
+    registry.register::<voxy_gameplay::ParticleExternalForceElement>(
+        "game.particle-external-force.v1",
+    )?;
+    Ok(())
+}
 
 /// Projects a world-space point to logical screen pixels (top-left origin) and
 /// its clip depth `ndc.z` (farther is larger). `None` means the point is behind
@@ -83,26 +96,37 @@ pub(crate) struct ParticleBatch {
 ///
 /// The returned depth key is `ndc.z` (farther is larger). `None` means the
 /// particle is behind the camera, non-finite, or outside the clip volume.
+#[cfg(test)]
 pub(crate) fn billboard(
     particle: &Particle3D,
     view_projection: Mat4,
     viewport: Vec2,
 ) -> Option<(f32, UiQuad)> {
-    let (screen, depth) = project_point(particle.position, view_projection, viewport)?;
-    let progress = (particle.age / particle.lifetime).clamp(0.0, 1.0);
-    let size = (particle.size + (particle.end_size - particle.size) * progress).max(0.5);
-    let mut color = particle.color;
-    for channel in 0..3 {
-        color[channel] += (particle.end_color[channel] - particle.color[channel]) * progress;
-    }
-    color[3] = (particle.color[3] + (particle.end_color[3] - particle.color[3]) * progress)
-        * (1.0 - progress);
+    billboard_for(
+        particle,
+        ParticleRenderer3D::default(),
+        view_projection,
+        viewport,
+    )
+}
+
+/// Projects one particle with its emitter's `game.particle-renderer-3d.v1`
+/// settings through the shared [`voxy_gameplay::particle_render_quad`]
+/// geometry, keeping the editor, native and browser quads identical. The
+/// default billboard mode is the legacy arithmetic.
+pub(crate) fn billboard_for(
+    particle: &Particle3D,
+    renderer: ParticleRenderer3D,
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Option<(f32, UiQuad)> {
+    let quad = voxy_gameplay::particle_render_quad(particle, renderer, view_projection, viewport)?;
     Some((
-        depth,
+        quad.depth,
         UiQuad {
-            rect: [screen.x - size * 0.5, screen.y - size * 0.5, size, size],
-            color,
-            rotation: particle.rotation,
+            rect: quad.rect,
+            color: quad.color,
+            rotation: quad.rotation,
         },
     ))
 }
@@ -113,6 +137,7 @@ pub(crate) fn billboard(
 /// The quads use the same logical-pixel space as the browser HUD and
 /// [`voxy_render::upload_ui_quads`]. An empty slice returns an empty vector so
 /// the caller can skip uploading an overlay batch entirely.
+#[cfg(test)]
 pub(crate) fn billboards(
     particles: &[Particle3D],
     view_projection: Mat4,
@@ -121,6 +146,25 @@ pub(crate) fn billboards(
     let mut keyed = Vec::with_capacity(particles.len());
     for particle in particles {
         if let Some(billboard) = billboard(particle, view_projection, viewport) {
+            keyed.push(billboard);
+        }
+    }
+    keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
+    keyed.into_iter().map(|(_, quad)| quad).collect()
+}
+
+/// Mode-aware sprite list for the live system: every live particle resolves
+/// its emitter's renderer (same-owner `game.particle-renderer-3d.v1`). With no
+/// renderers authored this is exactly [`billboards`] over the same particles.
+fn billboards_for_system(
+    system: &ParticleSystem,
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Vec<UiQuad> {
+    let mut keyed = Vec::with_capacity(system.len());
+    for (index, particle) in system.particles().iter().enumerate() {
+        let renderer = system.particle_renderer(index).unwrap_or_default();
+        if let Some(billboard) = billboard_for(particle, renderer, view_projection, viewport) {
             keyed.push(billboard);
         }
     }
@@ -212,19 +256,18 @@ fn push_quads(batch: &mut SpriteBatch, quads: &[UiQuad], viewport: Vec2) -> Resu
 /// batch order, same default `[0, 1]` UVs), so untextured frames stay
 /// bit-for-bit unchanged.
 fn untextured_mesh(
-    particles: &[Particle3D],
+    sprites: &[UiQuad],
     trails: &[ParticleTrailStrip3D],
     view_projection: Mat4,
     viewport: Vec2,
 ) -> Result<Option<SceneMesh>, String> {
     let ribbons = trail_quads(trails, view_projection, viewport);
-    let sprites = billboards(particles, view_projection, viewport);
     if ribbons.is_empty() && sprites.is_empty() {
         return Ok(None);
     }
     let mut batch = SpriteBatch::new(ribbons.len() + sprites.len());
     push_quads(&mut batch, &ribbons, viewport)?;
-    push_quads(&mut batch, &sprites, viewport)?;
+    push_quads(&mut batch, sprites, viewport)?;
     batch.mesh().map(Some).map_err(|error| error.to_string())
 }
 
@@ -256,7 +299,9 @@ fn textured_batches(
     }
     let mut keyed = Vec::with_capacity(system.len());
     for (index, particle) in system.particles().iter().enumerate() {
-        let Some((depth, quad)) = billboard(particle, view_projection, viewport) else {
+        let renderer = system.particle_renderer(index).unwrap_or_default();
+        let Some((depth, quad)) = billboard_for(particle, renderer, view_projection, viewport)
+        else {
             continue;
         };
         let (texture, uv) = match system.sprite_frame(index) {
@@ -319,8 +364,9 @@ pub(crate) fn overlay_batches(
     viewport: Vec2,
 ) -> Result<Vec<ParticleBatch>, String> {
     if !system.has_textured_particles() {
+        let sprites = billboards_for_system(system, view_projection, viewport);
         return Ok(
-            untextured_mesh(system.particles(), trails, view_projection, viewport)?
+            untextured_mesh(&sprites, trails, view_projection, viewport)?
                 .map(|mesh| ParticleBatch {
                     texture: None,
                     mesh,
@@ -1040,5 +1086,203 @@ mod tests {
         assert!(system.is_empty());
         system.sync(&scene).unwrap();
         assert!(preload_texture_keys(&scene, &system).is_empty());
+    }
+
+    fn mode_front_vp() -> Mat4 {
+        use glam::camera::rh::{proj::directx, view::look_at_mat4};
+        directx::perspective(55_f32.to_radians(), 1.0, 0.1, 100.0)
+            * look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
+    }
+
+    fn mode_top_down_vp() -> Mat4 {
+        use glam::camera::rh::{proj::directx, view::look_at_mat4};
+        directx::perspective(55_f32.to_radians(), 1.0, 0.1, 100.0)
+            * look_at_mat4(
+                Vec3::new(0.0, 5.0, 0.0),
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.0, -1.0),
+            )
+    }
+
+    fn mode_emitter() -> ParticleEmitter3D {
+        serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":10.0,"speed":1.0,"direction":[1.0,0.0,0.0],
+                "gravity":0.0,"size":10.0,"initial_burst":1}"#,
+        )
+        .unwrap()
+    }
+
+    fn mode_system(renderers: &[Option<&str>]) -> ParticleSystem {
+        let mut scene = SceneGraph::new(8);
+        for (index, renderer) in renderers.iter().enumerate() {
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new((index as f32 - 1.0) * 1.5, 0.0, 0.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, mode_emitter()).unwrap();
+            if let Some(json) = renderer {
+                let renderer: ParticleRenderer3D = serde_json::from_str(json).unwrap();
+                scene.insert_component(owner, renderer).unwrap();
+            }
+        }
+        ParticleSystem::build(&scene, 64).unwrap()
+    }
+
+    fn centered_mode_system(renderer: &str) -> ParticleSystem {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, mode_emitter()).unwrap();
+        let renderer: ParticleRenderer3D = serde_json::from_str(renderer).unwrap();
+        scene.insert_component(owner, renderer).unwrap();
+        ParticleSystem::build(&scene, 8).unwrap()
+    }
+
+    #[test]
+    fn render_mode_billboards_follow_per_particle_renderers() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = mode_system(&[
+            None,
+            Some(r#"{"render_mode":"vertical_billboard"}"#),
+            Some(r#"{"render_mode":"stretched_billboard"}"#),
+        ]);
+        let quads = billboards_for_system(&system, mode_front_vp(), viewport);
+        assert_eq!(quads.len(), 3);
+        // Same depth: painter order is particle order. The upright vertical
+        // quad is centered; the stretched +X quad is 20 px wide.
+        assert!(
+            (quads[0].rect[2] - 10.0).abs() < 0.05,
+            "{:?}",
+            quads[0].rect
+        );
+        assert!(
+            (quads[1].rect[2] - 10.0).abs() < 0.05,
+            "{:?}",
+            quads[1].rect
+        );
+        assert!(quads[1].rotation.abs() < 1e-4);
+        assert!(
+            (quads[2].rect[2] - 20.0).abs() < 0.05,
+            "{:?}",
+            quads[2].rect
+        );
+        assert!(
+            (quads[2].rect[3] - 10.0).abs() < 0.05,
+            "{:?}",
+            quads[2].rect
+        );
+        assert_eq!(quads[2].rotation, 0.0);
+        assert!((quads[0].rect[0] + quads[0].rect[2] * 0.5 - 21.19).abs() < 0.05);
+        assert!((quads[1].rect[0] + quads[1].rect[2] * 0.5 - 50.0).abs() < 0.05);
+        assert!((quads[2].rect[0] + quads[2].rect[2] * 0.5 - 78.81).abs() < 0.05);
+    }
+
+    #[test]
+    fn render_mode_horizontal_billboards_project_and_cull_clipped_quads() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = centered_mode_system(r#"{"render_mode":"horizontal_billboard"}"#);
+        let quads = billboards_for_system(&system, mode_top_down_vp(), viewport);
+        assert_eq!(quads.len(), 1);
+        assert!(
+            (quads[0].rect[2] - 10.0).abs() < 0.05,
+            "{:?}",
+            quads[0].rect
+        );
+        assert!(
+            (quads[0].rect[3] - 10.0).abs() < 0.05,
+            "{:?}",
+            quads[0].rect
+        );
+        assert!(quads[0].rotation.abs() < 1e-4);
+        // Front view: the XZ plane is edge-on and the quad is culled.
+        assert!(billboards_for_system(&system, mode_front_vp(), viewport).is_empty());
+
+        let horizontal: ParticleRenderer3D =
+            serde_json::from_str(r#"{"render_mode":"horizontal_billboard"}"#).unwrap();
+        // A particle behind the camera is culled; a corner leaving the clip
+        // volume culls the whole world-aligned quad.
+        assert!(
+            billboard_for(
+                &particle([0.0, 0.0, 6.0], 0.0),
+                horizontal,
+                mode_front_vp(),
+                viewport,
+            )
+            .is_none()
+        );
+        let mut edge = particle([2.3, 0.0, 0.0], 0.0);
+        edge.size = 20.0;
+        edge.end_size = 20.0;
+        assert!(billboard_for(&edge, horizontal, mode_top_down_vp(), viewport).is_none());
+    }
+
+    #[test]
+    fn render_mode_billboards_keep_legacy_parity_and_zero_velocity_fallback() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let stretched: ParticleRenderer3D =
+            serde_json::from_str(r#"{"render_mode":"stretched_billboard"}"#).unwrap();
+        let zero = particle([0.0, 0.0, 0.0], 0.0);
+        let billboard = billboard(&zero, mode_front_vp(), viewport).unwrap();
+        assert_eq!(
+            billboard_for(&zero, stretched, mode_front_vp(), viewport).unwrap(),
+            billboard
+        );
+
+        let plain = mode_system(&[None, None]);
+        let explicit = mode_system(&[Some("{}"), Some("{}")]);
+        assert_eq!(
+            billboards_for_system(&plain, mode_front_vp(), viewport),
+            billboards(plain.particles(), mode_front_vp(), viewport)
+        );
+        assert_eq!(
+            billboards_for_system(&plain, mode_front_vp(), viewport),
+            billboards_for_system(&explicit, mode_front_vp(), viewport)
+        );
+    }
+
+    #[test]
+    fn render_mode_textured_batches_use_geometry() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let emitter: ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":10.0,"speed":1.0,"direction":[1.0,0.0,0.0],
+                "gravity":0.0,"size":10.0,"initial_burst":1,"texture":"fx/spark"}"#,
+        )
+        .unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+        let renderer: ParticleRenderer3D =
+            serde_json::from_str(r#"{"render_mode":"stretched_billboard"}"#).unwrap();
+        scene.insert_component(owner, renderer).unwrap();
+        let system = ParticleSystem::build(&scene, 8).unwrap();
+        let batches = textured_batches(&system, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/spark"));
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for vertex in batches[0].mesh.vertices() {
+            let x = (vertex.position[0] * 0.5 + 0.5) * viewport.x;
+            min = min.min(x);
+            max = max.max(x);
+        }
+        // identity projection: 10 px wide * length_scale 2 * speed 1 = 20 px.
+        assert!((max - min - 20.0).abs() < 1e-3, "{min}..{max}");
+    }
+
+    #[test]
+    fn project_registry_registers_particle_renderer_codec() {
+        let mut registry = voxy_scene::ComponentRegistry::default();
+        register_project_particles(&mut registry).unwrap();
+        let names: Vec<&str> = registry.schemas().collect();
+        assert!(names.contains(&"game.particle-emitter-3d.v1"), "{names:?}");
+        assert!(names.contains(&"game.particle-renderer-3d.v1"), "{names:?}");
+        assert!(
+            names.contains(&"game.particle-external-force.v1"),
+            "{names:?}"
+        );
     }
 }

@@ -1755,6 +1755,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   wiring и startup locale (`navigator.language`, native `LANG`),
   `switch_loaded_scene_locale_for_tag`. MCP каталог 111 схем (без изменений);
   подробности — [unity-parity-round-16-2026-12-18.md](unity-parity-round-16-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 17: частицы —
+  `ParticleRenderer3D` (stretched/horizontal/vertical billboard modes, shared
+  render geometry во всех хостах); локализация — pseudo-localization и
+  named `LocalizationTable` collections (selector `table`/`pseudo`). MCP
+  каталог 112 схем; подробности —
+  [unity-parity-round-17-2026-12-18.md](unity-parity-round-17-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

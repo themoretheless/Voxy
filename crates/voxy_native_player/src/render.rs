@@ -919,58 +919,79 @@ fn append_control_rects(
     rects.extend(control_overlay_rects(*control, state, clip, enabled));
 }
 
-/// Project one particle billboard to a logical-pixel quad plus its clip depth.
-/// Particles behind the camera or outside the clip volume are culled.
-fn particle_billboard(
+/// Project one particle with its emitter's render mode. The shared
+/// `particle_render_quad` keeps editor, native and browser quad geometry
+/// identical; `Billboard` stays the legacy arithmetic.
+fn particle_billboard_for(
     particle: &voxy_gameplay::Particle3D,
+    renderer: voxy_gameplay::ParticleRenderer3D,
     view_projection: Mat4,
     viewport: Vec2,
 ) -> Option<(f32, voxy_render::UiQuad)> {
-    let clip = view_projection
-        * Vec4::new(
-            particle.position[0],
-            particle.position[1],
-            particle.position[2],
-            1.0,
-        );
-    if clip.w <= 0.0 {
-        return None;
-    }
-    let ndc = clip.truncate() / clip.w;
-    if ndc.x < -1.0 || ndc.x > 1.0 || ndc.y < -1.0 || ndc.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
-        return None;
-    }
-    let progress = (particle.age / particle.lifetime).clamp(0.0, 1.0);
-    let size = (particle.size + (particle.end_size - particle.size) * progress).max(0.5);
-    let fade = 1.0 - progress;
-    let mut color = particle.color;
-    for channel in 0..3 {
-        color[channel] += (particle.end_color[channel] - particle.color[channel]) * progress;
-    }
-    color[3] = (particle.color[3] + (particle.end_color[3] - particle.color[3]) * progress) * fade;
+    let quad = voxy_gameplay::particle_render_quad(particle, renderer, view_projection, viewport)?;
     Some((
-        ndc.z,
+        quad.depth,
         voxy_render::UiQuad {
-            rect: [
-                (ndc.x * 0.5 + 0.5) * viewport.x - size * 0.5,
-                (0.5 - ndc.y * 0.5) * viewport.y - size * 0.5,
-                size,
-                size,
-            ],
-            color,
-            rotation: particle.rotation,
+            rect: quad.rect,
+            color: quad.color,
+            rotation: quad.rotation,
         },
     ))
 }
 
+#[cfg(test)]
 fn particle_sprites(
     particles: &[voxy_gameplay::Particle3D],
     view_projection: Mat4,
     viewport: Vec2,
 ) -> Vec<voxy_render::UiQuad> {
-    let mut keyed = Vec::with_capacity(particles.len());
-    for particle in particles {
-        if let Some(billboard) = particle_billboard(particle, view_projection, viewport) {
+    keyed_particle_sprites(
+        particles
+            .iter()
+            .map(|particle| (particle, voxy_gameplay::ParticleRenderer3D::default())),
+        view_projection,
+        viewport,
+    )
+}
+
+/// Mode-aware sprite list for the live system. All-billboard particles stay in
+/// exactly the legacy far-to-near order and geometry.
+fn particle_sprites_for_system(
+    system: &voxy_gameplay::ParticleSystem,
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Vec<voxy_render::UiQuad> {
+    keyed_particle_sprites(
+        system
+            .particles()
+            .iter()
+            .enumerate()
+            .map(|(index, particle)| {
+                (
+                    particle,
+                    system.particle_renderer(index).unwrap_or_default(),
+                )
+            }),
+        view_projection,
+        viewport,
+    )
+}
+
+fn keyed_particle_sprites<'a>(
+    particles: impl Iterator<
+        Item = (
+            &'a voxy_gameplay::Particle3D,
+            voxy_gameplay::ParticleRenderer3D,
+        ),
+    >,
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Vec<voxy_render::UiQuad> {
+    let mut keyed = Vec::with_capacity(particles.size_hint().0);
+    for (particle, renderer) in particles {
+        if let Some(billboard) =
+            particle_billboard_for(particle, renderer, view_projection, viewport)
+        {
             keyed.push(billboard);
         }
     }
@@ -3024,6 +3045,202 @@ mod text_effect_tests {
         assert_eq!(
             layouts[0].1,
             element.descriptor.text.as_ref().unwrap().color
+        );
+    }
+}
+
+#[cfg(test)]
+mod particle_render_mode_tests {
+    use super::*;
+    use glam::camera::rh::{proj::directx, view::look_at_mat4};
+    use voxy_gameplay::{ParticleRenderMode3D, ParticleRenderer3D};
+    use voxy_scene::{SceneGraph, Transform};
+
+    fn perspective() -> Mat4 {
+        directx::perspective(55_f32.to_radians(), 1.0, 0.1, 100.0)
+    }
+
+    fn front_vp() -> Mat4 {
+        perspective() * look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
+    }
+
+    fn top_down_vp() -> Mat4 {
+        perspective()
+            * look_at_mat4(
+                Vec3::new(0.0, 5.0, 0.0),
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.0, -1.0),
+            )
+    }
+
+    fn mode_system(renderers: &[Option<ParticleRenderer3D>]) -> voxy_gameplay::ParticleSystem {
+        let mut scene = SceneGraph::new(8);
+        for (index, renderer) in renderers.iter().enumerate() {
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new((index as f32 - 1.0) * 1.5, 0.0, 0.0),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
+                r#"{"rate":0.0,"lifetime":10.0,"speed":1.0,"direction":[1.0,0.0,0.0],
+                    "gravity":0.0,"size":10.0,"initial_burst":1}"#,
+            )
+            .unwrap();
+            scene.insert_component(owner, emitter).unwrap();
+            if let Some(renderer) = renderer {
+                scene.insert_component(owner, *renderer).unwrap();
+            }
+        }
+        voxy_gameplay::ParticleSystem::build(&scene, 64).unwrap()
+    }
+
+    fn centered_system(renderer: ParticleRenderer3D) -> voxy_gameplay::ParticleSystem {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":10.0,"speed":1.0,"direction":[1.0,0.0,0.0],
+                "gravity":0.0,"size":10.0,"initial_burst":1}"#,
+        )
+        .unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+        scene.insert_component(owner, renderer).unwrap();
+        voxy_gameplay::ParticleSystem::build(&scene, 8).unwrap()
+    }
+
+    fn particle_at(position: [f32; 3], velocity: [f32; 3]) -> voxy_gameplay::Particle3D {
+        voxy_gameplay::Particle3D {
+            position,
+            velocity,
+            age: 0.0,
+            lifetime: 1.0,
+            color: [1.0; 4],
+            end_color: [1.0; 4],
+            size: 10.0,
+            end_size: 10.0,
+            damping: 0.0,
+            rotation: 0.5,
+            angular_velocity: 0.0,
+        }
+    }
+
+    fn renderer(mode: ParticleRenderMode3D) -> ParticleRenderer3D {
+        ParticleRenderer3D {
+            render_mode: mode,
+            ..ParticleRenderer3D::default()
+        }
+    }
+
+    #[test]
+    fn native_particle_sprites_follow_per_particle_render_modes() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = mode_system(&[
+            None,
+            Some(renderer(ParticleRenderMode3D::VerticalBillboard)),
+            Some(renderer(ParticleRenderMode3D::StretchedBillboard)),
+        ]);
+        let sprites = particle_sprites_for_system(&system, front_vp(), viewport);
+        assert_eq!(sprites.len(), 3);
+        // Same depth: painter order is particle order. The upright vertical
+        // quad is centered; the stretched +X quad is 20 px wide.
+        assert!(
+            (sprites[0].rect[2] - 10.0).abs() < 0.05,
+            "{:?}",
+            sprites[0].rect
+        );
+        assert!(
+            (sprites[1].rect[2] - 10.0).abs() < 0.05,
+            "{:?}",
+            sprites[1].rect
+        );
+        assert!(sprites[1].rotation.abs() < 1e-4);
+        assert!(
+            (sprites[2].rect[2] - 20.0).abs() < 0.05,
+            "{:?}",
+            sprites[2].rect
+        );
+        assert!(
+            (sprites[2].rect[3] - 10.0).abs() < 0.05,
+            "{:?}",
+            sprites[2].rect
+        );
+        assert_eq!(sprites[2].rotation, 0.0);
+        // Screen centers follow the emitter translations.
+        assert!((sprites[0].rect[0] + sprites[0].rect[2] * 0.5 - 21.19).abs() < 0.05);
+        assert!((sprites[1].rect[0] + sprites[1].rect[2] * 0.5 - 50.0).abs() < 0.05);
+        assert!((sprites[2].rect[0] + sprites[2].rect[2] * 0.5 - 78.81).abs() < 0.05);
+    }
+
+    #[test]
+    fn native_particle_sprites_project_horizontal_billboards_and_cull_clipped_quads() {
+        let viewport = Vec2::new(100.0, 100.0);
+        // Top-down: the XZ quad is a 10 px screen square with camera_scale 1.
+        let system = centered_system(renderer(ParticleRenderMode3D::HorizontalBillboard));
+        let sprites = particle_sprites_for_system(&system, top_down_vp(), viewport);
+        assert_eq!(sprites.len(), 1);
+        assert!(
+            (sprites[0].rect[2] - 10.0).abs() < 0.05,
+            "{:?}",
+            sprites[0].rect
+        );
+        assert!(
+            (sprites[0].rect[3] - 10.0).abs() < 0.05,
+            "{:?}",
+            sprites[0].rect
+        );
+        // Front view: the XZ plane is edge-on and the quad is culled.
+        assert!(particle_sprites_for_system(&system, front_vp(), viewport).is_empty());
+
+        let horizontal = renderer(ParticleRenderMode3D::HorizontalBillboard);
+        // A particle behind the camera is culled; a corner leaving the clip
+        // volume also culls the whole world-aligned quad.
+        assert!(
+            particle_billboard_for(
+                &particle_at([0.0, 0.0, 6.0], [0.0; 3]),
+                horizontal,
+                front_vp(),
+                Vec2::new(100.0, 100.0),
+            )
+            .is_none()
+        );
+        let mut edge = particle_at([2.3, 0.0, 0.0], [0.0; 3]);
+        edge.size = 20.0;
+        edge.end_size = 20.0;
+        assert!(
+            particle_billboard_for(&edge, horizontal, top_down_vp(), Vec2::new(100.0, 100.0))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn native_stretched_billboards_fall_back_without_velocity_and_keep_legacy_parity() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let stretched = renderer(ParticleRenderMode3D::StretchedBillboard);
+        let zero = particle_at([0.0, 0.0, 0.0], [0.0; 3]);
+        let billboard =
+            particle_billboard_for(&zero, ParticleRenderer3D::default(), front_vp(), viewport)
+                .unwrap();
+        assert_eq!(
+            particle_billboard_for(&zero, stretched, front_vp(), viewport).unwrap(),
+            billboard
+        );
+
+        // All-billboard systems keep the untextured legacy sprite list exactly.
+        let plain = mode_system(&[None, None]);
+        let explicit = mode_system(&[
+            Some(ParticleRenderer3D::default()),
+            Some(ParticleRenderer3D::default()),
+        ]);
+        assert_eq!(
+            particle_sprites_for_system(&plain, front_vp(), viewport),
+            particle_sprites(plain.particles(), front_vp(), viewport)
+        );
+        assert_eq!(
+            particle_sprites_for_system(&plain, front_vp(), viewport),
+            particle_sprites_for_system(&explicit, front_vp(), viewport)
         );
     }
 }

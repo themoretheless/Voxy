@@ -60,8 +60,9 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.localization-table.v1",
             "ui",
-            "Scene-wide localization table: declared locales, default/fallback locale and keyed translations; one active table is allowed.",
+            "Scene-wide text localization table: optional unique `name` (omitted = legacy unnamed table), declared locales, default/fallback locale and keyed translations. A lone active table is selected by default; multiple active text tables require unique names and a `game.localization-locale.v1` `table` selection.",
             &LocalizationTable {
+                name: Some("hud".into()),
                 default_locale: "en-US".into(),
                 fallback_locale: Some("fr-FR".into()),
                 locales: vec!["en-US".into(), "fr-FR".into(), "de-DE".into()],
@@ -78,7 +79,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.localization-asset-table.v1",
             "ui",
-            "Scene-wide localization table mapping keys to UI image texture keys; declared locales, default/fallback locale, one active table allowed. Asset keys are nonempty <=1024 bytes without control characters; same bounds as the text table.",
+            "Scene-wide localization table mapping keys to UI image texture keys; declared locales, default/fallback locale, one active table allowed. Always single and scene-wide: the locale selector's `table` selects only text tables and `pseudo` never rewrites asset keys. Asset keys are nonempty <=1024 bytes without control characters; same bounds as the text table.",
             &LocalizationAssetTable {
                 default_locale: "en-US".into(),
                 fallback_locale: Some("fr-FR".into()),
@@ -96,10 +97,12 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.localization-locale.v1",
             "ui",
-            "Active locale selection: selected locale, ordered fallback_locales, then legacy fallback_locale and default_locale; match host tags case-insensitively from exact to shorter BCP 47 prefixes via match_scene_locale / switch_scene_locale_for_tag.",
+            "Active text-table selector and locale: selected locale, ordered fallback_locales, then legacy fallback_locale and default_locale. Optional `table` names the active `game.localization-table.v1` when several are active (omitted selects a lone table); `pseudo: true` pseudo-localizes display text, tooltip/dropdown/input-hint extras and accessibility copies for QA without changing placeholders, numbers or asset keys. Match host tags case-insensitively from exact to shorter BCP 47 prefixes via match_scene_locale / switch_scene_locale_for_tag.",
             &LocalizationLocale {
                 locale: "fr-FR".into(),
                 fallback_locales: vec!["en-US".into()],
+                pseudo: true,
+                table: Some("hud".into()),
             },
         ),
         entry(

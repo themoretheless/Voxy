@@ -242,6 +242,7 @@ mod tests {
                             .collect(),
                         },
                     ],
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -336,6 +337,7 @@ mod tests {
                 crate::LocalizationLocale {
                     locale: "ru".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();

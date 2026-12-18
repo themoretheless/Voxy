@@ -11,7 +11,9 @@ pub type SceneClips = BTreeMap<String, voxy_audio::Clip>;
 
 /// Includes inactive elements, tooltip-only fonts and resolved
 /// `UiLocalizedFont` names for the active locale so editor, package and player
-/// observe the same complete dependency set before a hover occurs.
+/// observe the same complete dependency set before a hover occurs. The
+/// scene-wide asset table supplies font keys (never pseudo-localized); the
+/// selected text table only affects shared localization validation.
 ///
 /// # Errors
 /// Rejects the UI font count budget and malformed localization metadata.
@@ -257,6 +259,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "de".into(),
                     fallback_locales: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -312,6 +315,7 @@ mod tests {
                 LocalizationLocale {
                     locale: "es".into(),
                     fallback_locales: vec!["ru".into()],
+                    ..Default::default()
                 },
             )
             .unwrap();

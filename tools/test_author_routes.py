@@ -925,7 +925,7 @@ def route_component_authoring(mcp_binary, root):
     with mcp_client(mcp_binary) as (call, _transport):
         call("project_open", {"path": str(project / "project.voxy")})
         schemas = {entry["schema"]: entry for entry in call("component_schemas")["schemas"]}
-        assert len(schemas) == 111, len(schemas)
+        assert len(schemas) == 112, len(schemas)
         for schema in ("game.character.v1", "game.decal-3d.v1", "game.ui-text-input.v1"):
             assert schema in schemas, schema
         evidence["schema_count"] = len(schemas)

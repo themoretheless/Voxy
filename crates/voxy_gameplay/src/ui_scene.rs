@@ -1442,9 +1442,12 @@ pub fn extract_scene_ui(
 ///
 /// [`SceneUiSnapshot`] holds element descriptors only; tooltip text, dropdown
 /// option labels and input-hint variants live on their own components. This
-/// entry point resolves those companions for the active table and locale in
-/// the same call. The returned snapshot is identical to [`extract_scene_ui`],
-/// so layout, clipping and hit testing are unchanged.
+/// entry point resolves those companions for the selected text table and
+/// locale in the same call. A [`LocalizationLocale`](crate::LocalizationLocale)
+/// with `pseudo` set pseudo-localizes display strings (text content, tooltips,
+/// options and hints, including accessibility copies) but never asset keys.
+/// The returned snapshot is identical to [`extract_scene_ui`], so layout,
+/// clipping and hit testing are unchanged.
 ///
 /// # Errors
 /// Returns the same errors as [`extract_scene_ui`] plus malformed localization
