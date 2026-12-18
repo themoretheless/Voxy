@@ -1120,26 +1120,31 @@ impl SceneAudioCheckpoint {
                 }
                 None => None,
             };
-            // Legacy clips resolve for every restored source (not only a live
-            // voice's mixer wire clip) so a stopped/completed source retains the
-            // clip that `play_source` needs without another snapshot resolver.
+            // Resolve legacy clips for restored sources when the host can
+            // provide them so a stopped/completed source can call `play_source`
+            // without another snapshot resolver. Legacy checkpoint restores of
+            // voice-less sources remain accepted when the caller did not retain
+            // every clip; such a source can play after the next sync supplies it.
             let legacy_clip = if saved.container.is_none() {
-                let clip = resolve_clip(&saved.descriptor.asset)
-                    .ok_or("missing audio clip for restored source")?;
-                if clip.sample_rate() != wire.rate {
-                    return Err("scene audio clip sample rate mismatch".into());
+                match resolve_clip(&saved.descriptor.asset) {
+                    Some(clip) => {
+                        if clip.sample_rate() != wire.rate {
+                            return Err("scene audio clip sample rate mismatch".into());
+                        }
+                        Some(clip)
+                    }
+                    None => None,
                 }
-                Some(clip)
             } else {
                 None
             };
             let playback_clip = match &restored_container {
-                Some(state) => state.clips[state.selected].clone(),
-                None => legacy_clip
-                    .clone()
-                    .ok_or("missing audio clip for restored source")?,
+                Some(state) => Some(state.clips[state.selected].clone()),
+                None => legacy_clip,
             };
-            let playback_clip_frames = playback_clip.frame_count();
+            let playback_clip_frames = playback_clip
+                .as_ref()
+                .map_or(0, voxy_audio::Clip::frame_count);
             // A pending seek exists only while the source has no live voice.
             // Validate it against the clip that the next start would use: the
             // container's currently selected variant or the authored asset.
@@ -1148,7 +1153,7 @@ impl SceneAudioCheckpoint {
                     if saved.voice.is_some() {
                         return Err("audio pending seek with live voice".into());
                     }
-                    if frame >= playback_clip_frames as u64 {
+                    if playback_clip.is_none() || frame >= playback_clip_frames as u64 {
                         return Err("invalid audio pending seek".into());
                     }
                     Some((frame, playback_clip_frames))
@@ -1379,7 +1384,7 @@ impl SceneAudioCheckpoint {
                     },
                     started,
                     active: true,
-                    clip: Some(playback_clip),
+                    clip: playback_clip,
                     filters: restored_filters,
                     occlusion_gain: 1.0,
                     forward: None,

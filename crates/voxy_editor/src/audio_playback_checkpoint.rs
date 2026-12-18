@@ -334,8 +334,11 @@ impl AudioPlaybackCheckpoint {
             scene,
             resolve,
             |key| {
-                used.insert(key.to_string());
-                clips.get(key).cloned()
+                let clip = clips.get(key).cloned();
+                if clip.is_some() {
+                    used.insert(key.to_string());
+                }
+                clip
             },
             SceneAudioCheckpointLimits {
                 sample_rate: self.clock.sample_rate(),
