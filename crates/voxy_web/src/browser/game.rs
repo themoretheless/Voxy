@@ -71,6 +71,20 @@ impl WebEngine {
         })
     }
 
+    /// Current canvas CSS rectangle and backing-store size used by every DOM
+    /// pointer/wheel mapping.
+    fn project_canvas_mapping(&self) -> crate::pointer_input::CanvasMapping {
+        let rect = self.canvas.get_bounding_client_rect();
+        crate::pointer_input::CanvasMapping {
+            left: rect.left(),
+            top: rect.top(),
+            css_width: rect.width(),
+            css_height: rect.height(),
+            canvas_width: f64::from(self.canvas.width()),
+            canvas_height: f64::from(self.canvas.height()),
+        }
+    }
+
     /// Viewport-local backing-store point for a DOM client position over the
     /// canvas. Mirrors the click path's CSS-to-canvas scaling and returns
     /// `None` when the point is outside the visible box or the canvas has no
@@ -83,18 +97,10 @@ impl WebEngine {
         if !client_x.is_finite() || !client_y.is_finite() {
             return Err(error("invalid pointer position"));
         }
-        let rect = self.canvas.get_bounding_client_rect();
         Ok(crate::pointer_input::canvas_client_point(
             client_x,
             client_y,
-            crate::pointer_input::CanvasMapping {
-                left: rect.left(),
-                top: rect.top(),
-                css_width: rect.width(),
-                css_height: rect.height(),
-                canvas_width: f64::from(self.canvas.width()),
-                canvas_height: f64::from(self.canvas.height()),
-            },
+            self.project_canvas_mapping(),
         ))
     }
 }
@@ -213,10 +219,13 @@ impl WebEngine {
             .click([x, y])
     }
 
-    /// Moves scene-UI hover to a DOM client point. The CSS-to-canvas scaling
-    /// matches [`Self::project_game_click`]'s backing-store viewport space;
-    /// points outside the canvas are ignored. Returns whether the runtime
-    /// pointer moved or hit a target.
+    /// Moves scene-UI hover (and an active scroll/slider drag) to a DOM client
+    /// point. The CSS-to-canvas scaling matches [`Self::project_game_click`]'s
+    /// backing-store viewport space; points outside the canvas are ignored.
+    /// While a primary press is held this also advances `UiScroll` drag
+    /// scrolling and scrollbar dragging, mirroring the native player's
+    /// `ui_drag_at` path. Returns whether the runtime pointer/scroll state
+    /// changed.
     ///
     /// # Errors
     /// Rejects non-finite client coordinates.
@@ -231,7 +240,7 @@ impl WebEngine {
         let Some(game) = self.project_game.as_mut() else {
             return Ok(false);
         };
-        Ok(game.pointer_move(point))
+        game.pointer_move(point)
     }
 
     /// Clears scene-UI hover after the pointer leaves the canvas.
@@ -241,7 +250,52 @@ impl WebEngine {
         }
     }
 
-    /// Presses scene UI at a DOM client point without activating it yet.
+    /// Maps a DOM `wheel` event to scene-UI scrolling. The client point is
+    /// mapped with the same CSS-to-backing-store scaling as the pointer exports;
+    /// `delta_mode` is `WheelEvent.deltaMode` (`0` pixel, `1` line, `2` page)
+    /// and the delta is normalized to backing-store pixels before
+    /// `SceneUiRuntime::scroll_at` (positive reveals content right/down, so the
+    /// DOM sign is kept). Returns whether a scroll container consumed the wheel
+    /// event; callers only `preventDefault` when this is true.
+    ///
+    /// # Errors
+    /// Rejects non-finite client coordinates and missing games.
+    pub fn project_game_pointer_wheel(
+        &mut self,
+        client_x: f64,
+        client_y: f64,
+        delta_x: f64,
+        delta_y: f64,
+        delta_mode: u32,
+    ) -> Result<bool, JsValue> {
+        if !client_x.is_finite() || !client_y.is_finite() {
+            return Err(error("invalid pointer position"));
+        }
+        let mapping = self.project_canvas_mapping();
+        let Some(point) = crate::pointer_input::canvas_client_point(client_x, client_y, mapping)
+        else {
+            return Ok(false);
+        };
+        let Some(delta) = crate::pointer_input::wheel_scroll_delta(
+            delta_x,
+            delta_y,
+            delta_mode,
+            mapping.css_width,
+            mapping.css_height,
+            mapping.canvas_width / mapping.css_width,
+            mapping.canvas_height / mapping.css_height,
+        ) else {
+            return Ok(false);
+        };
+        let Some(game) = self.project_game.as_mut() else {
+            return Ok(false);
+        };
+        game.pointer_wheel(point, delta)
+    }
+
+    /// Presses scene UI at a DOM client point without activating it yet. A
+    /// scrollbar thumb starts a scrollbar drag and a scrollbar track click pages
+    /// toward the cursor (both consume the press like the native player).
     /// A following [`Self::project_game_pointer_up`] releases and activates
     /// once; pointer leave, cancel, blur or a release outside the canvas use
     /// [`Self::project_game_pointer_cancel`] instead.

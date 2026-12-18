@@ -174,7 +174,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.video-player.v1",
             "ui",
-            "Image-sequence video player on a game.ui-element.v1 + game.ui-image.v1 owner: ordered frame texture keys, fps 0.1..120, loop/autoplay/start_frame, optional aspect_ratio fit modes (no_scaling default) and source_size. Non-no_scaling modes write the matching UiImage.aspect_fit and source_size on runtime sync; no_scaling leaves authored image aspects untouched. No codec or audio decoding.",
+            "Image-sequence video player on a game.ui-element.v1 + game.ui-image.v1 owner: ordered frame texture keys, fps 0.1..120, loop/autoplay/start_frame, optional aspect_ratio fit modes (no_scaling default) and source_size. Non-no_scaling modes write the matching UiImage.aspect_fit and source_size on runtime sync; no_scaling leaves authored image aspects untouched. time_update_mode game_time (default) or unscaled_game_time is authored metadata only (fixed-step runtime has no timescale; both advance identically); runtime adds manual step_frames(owner, frames), seek_relative(owner, seconds), and clock_time/is_looping/time_update_mode getters. No codec or audio decoding.",
             &VideoPlayerElement {
                 frames: vec!["ui/frame0".into(), "ui/frame1".into(), "ui/frame2".into()],
                 frames_per_second: 12.0,
@@ -182,6 +182,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 autoplay: false,
                 start_frame: 0,
                 playback_speed: 1.0,
+                time_update_mode: voxy_gameplay::VideoTimeUpdateMode::GameTime,
                 aspect_ratio: VideoAspectRatio::FitInside,
                 source_size: Some([1280.0, 720.0]),
                 name: Some("Intro".into()),

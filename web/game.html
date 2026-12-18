@@ -456,6 +456,20 @@
       engine.project_game_pointer_cancel();
       suppressNextClick();
     });
+    // Wheel scrolling for scene UI. `deltaMode` (pixel/line/page) is normalized
+    // in Rust with the same CSS-to-backing-store scale as pointer coordinates.
+    // Only a wheel over the live canvas that a scroll container consumed is
+    // claimed, so browser zoom shortcuts and wheel input elsewhere keep their
+    // default behavior. The listener stays on the document because the canvas
+    // is replaced during graphics recovery.
+    document.addEventListener("wheel", event => {
+      if (event.target !== canvas || event.ctrlKey || event.metaKey
+          || gameName === null || recovering) return;
+      if (engine.project_game_pointer_wheel(event.clientX, event.clientY,
+            event.deltaX, event.deltaY, event.deltaMode)) {
+        event.preventDefault();
+      }
+    }, {passive: false});
     document.addEventListener("click", event => {
       if (event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents) return;
       if (suppressClick) {

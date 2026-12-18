@@ -271,7 +271,7 @@ pub use ui_runtime::video::{
     MIN_VIDEO_FPS, MIN_VIDEO_PLAYBACK_SPEED, MIN_VIDEO_SOURCE_DIMENSION, SceneVideoRuntime,
     SceneVideoRuntimeCheckpoint, VIDEO_CHECKPOINT_VERSION, VIDEO_PLAYER_SCHEMA, VideoAspectRatio,
     VideoEventKind, VideoPlaybackStatus, VideoPlayerElement, VideoPlayerEvent, VideoPlayerState,
-    validate_video_player_descriptors,
+    VideoTimeUpdateMode, validate_video_player_descriptors,
 };
 pub use ui_runtime::{
     FocusDirection, SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, TextCaretLayout,

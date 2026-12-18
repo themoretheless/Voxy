@@ -7,7 +7,7 @@ use voxy_assets::{AssetId, AssetLocations, ResourcePackage};
 use voxy_gameplay::{
     MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES,
     MAX_DECAL_TEXTURES, SceneFonts, SceneUiRuntime, SceneUiSnapshot, TextCaretLayout,
-    UiActionEvent, UiActionHandlers, append_focus_ring, load_scene_fonts,
+    UiActionEvent, UiActionHandlers, UiTooltipView, append_focus_ring, load_scene_fonts,
     prepare_ui_text_at_cursor, resolve_all_scene_ui_localized_image_keys,
 };
 use voxy_player::{
@@ -317,11 +317,29 @@ impl Interface {
         Ok(consumed)
     }
 
-    /// Updates pointer hover (or an active slider drag) from a viewport-local
-    /// position without activating a control. The accepted layout is refreshed
-    /// each presented frame; this resolves button hover targets against it.
-    pub(super) fn pointer_move(&mut self, position: [f32; 2]) -> bool {
-        self.ui.pointer_move(Some(position))
+    /// Updates pointer hover (or an active slider/scrollbar drag) from a
+    /// viewport-local position without activating a control.
+    ///
+    /// While a primary press is outstanding this also applies the pointer delta
+    /// to an active `UiScroll` drag (and a dragged scrollbar thumb), mirroring
+    /// the native player's `ui_drag_at` path. Plain hover moves keep the cheap
+    /// router-only path; the accepted layout is refreshed each presented frame
+    /// and button hover targets resolve against it.
+    pub(super) fn pointer_move(
+        &mut self,
+        graph: &mut SceneGraph,
+        position: [f32; 2],
+    ) -> Result<bool, JsValue> {
+        if self.ui.scrollbar_dragging() {
+            self.ui.refresh(graph, self.viewport).map_err(error)?;
+            return self.ui.drag_scrollbar(graph, position).map_err(error);
+        }
+        if !self.ui.pointer_held() {
+            return Ok(self.ui.pointer_move(Some(position)));
+        }
+        self.ui.refresh(graph, self.viewport).map_err(error)?;
+        self.ui.pointer_move(Some(position));
+        self.ui.drag_scroll(graph).map_err(error)
     }
 
     /// Drops pointer hover after the pointer leaves the canvas. An outstanding
@@ -344,6 +362,16 @@ impl Interface {
         shift: bool,
     ) -> Result<bool, JsValue> {
         self.ui.refresh(graph, self.viewport).map_err(error)?;
+        if self.ui.begin_scrollbar_drag(graph, position) {
+            return Ok(true);
+        }
+        if self
+            .ui
+            .scrollbar_track_click(graph, position)
+            .map_err(error)?
+        {
+            return Ok(true);
+        }
         if let Some((owner, layout)) = click_caret_layout(&self.ui, &self.fonts, position) {
             self.ui.set_text_caret_layout(owner, layout);
         }
@@ -365,6 +393,10 @@ impl Interface {
         position: [f32; 2],
     ) -> Result<bool, JsValue> {
         self.ui.refresh(graph, self.viewport).map_err(error)?;
+        // End a scrollbar thumb drag before releasing; the native player's
+        // release path does the same, and the press was consumed by the
+        // scrollbar (not by a clickable control).
+        self.ui.end_scrollbar_drag();
         self.ui.pointer_move(Some(position));
         if !self.ui.pointer_held() {
             return Ok(false);
@@ -388,6 +420,20 @@ impl Interface {
         }
         self.action(graph, action)?;
         Ok(consumed)
+    }
+
+    /// Scrolls the topmost `UiScroll` container under `position` by `delta`
+    /// viewport (backing-store) pixels, positive revealing content right/down,
+    /// and cancels scroll inertia. Mirrors the native player's `scroll_ui_at`:
+    /// refresh the accepted hit-test layout first, then `scroll_at`.
+    pub(super) fn wheel(
+        &mut self,
+        graph: &mut SceneGraph,
+        position: [f32; 2],
+        delta: [f32; 2],
+    ) -> Result<bool, JsValue> {
+        self.ui.refresh(graph, self.viewport).map_err(error)?;
+        self.ui.scroll_at(graph, position, delta).map_err(error)
     }
 
     /// Cancels an outstanding press without activating or changing a control
@@ -469,6 +515,17 @@ enum UiTextLayer {
     Quads(SceneGeometry),
 }
 
+/// Everything that determines the last uploaded HUD draw: the accepted
+/// snapshot, focused caret state, touch legend mode and the resolved hover
+/// tooltip (a separate overlay, not part of the snapshot).
+type UploadKey = (
+    SceneUiSnapshot,
+    Option<NodeId>,
+    Option<(NodeId, usize)>,
+    bool,
+    Option<UiTooltipView>,
+);
+
 #[derive(Debug)]
 pub(super) struct Display {
     transform: SceneTransform,
@@ -476,13 +533,9 @@ pub(super) struct Display {
     images: Vec<UiImageDraw>,
     image_textures: BTreeMap<String, Rc<SceneTexture>>,
     labels: Vec<UiTextLayer>,
+    tooltip: Vec<UiTextLayer>,
     last_transition_time: Option<f64>,
-    last: Option<(
-        SceneUiSnapshot,
-        Option<NodeId>,
-        Option<(NodeId, usize)>,
-        bool,
-    )>,
+    last: Option<UploadKey>,
 }
 
 impl Display {
@@ -496,24 +549,23 @@ impl Display {
             images: Vec::new(),
             image_textures: BTreeMap::new(),
             labels: Vec::new(),
+            tooltip: Vec::new(),
             last_transition_time: None,
             last: None,
         })
     }
 
-    /// Advance runtime button-transition fades and scroll inertia from the
-    /// browser clock. Browser hosts have no pointer-hover/tooltip tick, so this
-    /// runs per presented frame (clamped like the editor's hover step) and
-    /// returns its elapsed seconds for the scroll-inertia step.
-    fn advance_button_transitions(&mut self, interface: &mut Interface) -> f32 {
+    /// Clamped elapsed browser-clock seconds since the previous presented
+    /// frame (0 on the first frame, at most 0.25 s after a stalled tab). The
+    /// same delta feeds scroll inertia, hover/tooltip timers and button
+    /// transition fades.
+    fn frame_dt(&mut self) -> f32 {
         let now = js_sys::Date::now();
         let dt = self
             .last_transition_time
             .map_or(0.0, |last| ((now - last) / 1000.0).clamp(0.0, 0.25));
         self.last_transition_time = Some(now);
-        let dt = dt as f32;
-        interface.ui.advance_transitions(dt);
-        dt
+        dt as f32
     }
 
     /// Uploads one decoded UI/particle image asset the first time its logical
@@ -554,7 +606,7 @@ impl Display {
         particles: &voxy_gameplay::ParticleSystem,
     ) -> Result<(), JsValue> {
         interface.viewport = viewport.to_array();
-        let dt = self.advance_button_transitions(interface);
+        let dt = self.frame_dt();
         interface
             .ui
             .advance_scroll_inertia(graph, dt)
@@ -563,6 +615,11 @@ impl Display {
             .ui
             .refresh(graph, interface.viewport)
             .map_err(error)?;
+        // Advance hover time and button-transition fades against the freshly
+        // accepted layout, then resolve a delayed tooltip. `update_hover`
+        // calls `advance_transitions` internally, so transitions are advanced
+        // exactly once per presented frame.
+        interface.ui.update_hover(graph, dt).map_err(error)?;
         // Particle billboard textures share the UI image asset table and lazily
         // populate the same GPU texture cache as visible UI images. Upload them
         // before the no-snapshot early return: particle-only scenes have no HUD
@@ -575,6 +632,7 @@ impl Display {
             self.panels = None;
             self.images.clear();
             self.labels.clear();
+            self.tooltip.clear();
             return Ok(());
         };
         let focus = interface.ui.focused_owner();
@@ -583,11 +641,13 @@ impl Display {
         // caret inside an already-focused field must re-prepare and re-upload
         // the label just like click layout preparation does.
         let cursor = interface.ui.focused_text_cursor();
-        if let Some((previous, owner, previous_cursor, touch)) = &self.last
+        let tooltip = interface.ui.tooltip().cloned();
+        if let Some((previous, owner, previous_cursor, touch, previous_tooltip)) = &self.last
             && *touch == interface.touch_buttons
             && previous == &snapshot
             && *owner == focus
             && *previous_cursor == cursor
+            && *previous_tooltip == tooltip
         {
             return Ok(());
         }
@@ -605,6 +665,11 @@ impl Display {
         {
             append_focus_ring(&mut rects, clip);
         }
+        // Overflowing scroll containers expose the runtime's scrollbar tracks
+        // (and thumb positions) in the same top-of-HUD painter order as native.
+        for (_, rect, color) in voxy_gameplay::scrollbar_rects(&snapshot, graph) {
+            rects.push((rect, color));
+        }
         let panels = upload_ui_rects(gpu.renderer, gpu.device, viewport, &rects).map_err(error)?;
         for element in &snapshot.elements {
             let Some(image) = element.image.as_ref() else {
@@ -618,10 +683,12 @@ impl Display {
             images.push(UiImageDraw { texture, geometry });
         }
         let labels = upload_ui_text_labels(gpu, graph, interface, &snapshot, cursor, viewport)?;
-        self.last = Some((snapshot, focus, cursor, interface.touch_buttons));
+        let tooltip_layers = upload_ui_tooltip(gpu, interface, tooltip.as_ref(), viewport)?;
+        self.last = Some((snapshot, focus, cursor, interface.touch_buttons, tooltip));
         self.panels = panels;
         self.images = images;
         self.labels = labels;
+        self.tooltip = tooltip_layers;
         Ok(())
     }
 
@@ -671,7 +738,9 @@ impl Display {
                 overlay: true,
             });
         }
-        for layer in &self.labels {
+        // The hover tooltip is a separate overlay painted above the HUD text,
+        // matching the native player's tooltip ordering.
+        for layer in self.labels.iter().chain(&self.tooltip) {
             match layer {
                 UiTextLayer::Text(label) => draws.push(SceneDraw {
                     geometry: &label.geometry,
@@ -759,6 +828,66 @@ fn upload_ui_text_labels(
         }
     }
     Ok(labels)
+}
+
+/// Shapes and uploads the hover tooltip as a painter-top overlay: its
+/// high-contrast plate first, then the text passes prepared by
+/// [`UiTooltipView::prepare`]. The tooltip view comes from
+/// `SceneUiRuntime::update_hover` and is not part of the accepted snapshot, so
+/// it is uploaded and cached separately; the display cache key includes it so
+/// it appears, changes and disappears with the hover timer.
+fn upload_ui_tooltip(
+    gpu: Gpu<'_>,
+    interface: &Interface,
+    tooltip: Option<&UiTooltipView>,
+    viewport: Vec2,
+) -> Result<Vec<UiTextLayer>, JsValue> {
+    let Some(tooltip) = tooltip else {
+        return Ok(Vec::new());
+    };
+    let Some(font) = interface.fonts.get(&tooltip.font) else {
+        return Ok(Vec::new());
+    };
+    let Some((snapshot, label)) = tooltip.prepare(viewport.to_array(), font).map_err(error)? else {
+        return Ok(Vec::new());
+    };
+    let Some(element) = snapshot.elements.first() else {
+        return Ok(Vec::new());
+    };
+    let mut layers = Vec::new();
+    if let Some(plate) = upload_ui_rects(
+        gpu.renderer,
+        gpu.device,
+        viewport,
+        &[(element.rect, element.descriptor.color)],
+    )
+    .map_err(error)?
+    {
+        layers.push(UiTextLayer::Quads(plate));
+    }
+    let atlas = label.run.atlas();
+    let passes = element.text_effect_passes();
+    let pass_count = passes.len();
+    for (pass_index, pass) in passes.into_iter().enumerate() {
+        let layout = LabelAtlas {
+            dimensions: atlas.dimensions(),
+            alpha: atlas.alpha(),
+            origin: [
+                label.origin[0] + pass.offset[0],
+                label.origin[1] + pass.offset[1],
+            ],
+            color: pass.color,
+            clip: label.clip,
+            viewport,
+        };
+        let glyphs = ui_text_pass_glyphs(&label, element, pass_index, pass_count);
+        if let Some(draw) =
+            upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs).map_err(error)?
+        {
+            layers.push(UiTextLayer::Text(draw));
+        }
+    }
+    Ok(layers)
 }
 
 /// Web glyphs for one `text_effect_passes()` pass: the final main pass reads

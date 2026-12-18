@@ -26,6 +26,7 @@ mod frame;
 mod game_ui;
 mod model_upload;
 mod navigation;
+mod pointer_host;
 mod retarget;
 mod root_motion;
 mod shadows;
@@ -492,6 +493,7 @@ fn project_registry() -> Result<ComponentRegistry, JsValue> {
     voxy_gameplay::register_liquid_and_voxels(&mut registry).map_err(document_error)?;
     voxy_gameplay::register_routes_and_triggers(&mut registry).map_err(document_error)?;
     voxy_gameplay::register_scene_presentation(&mut registry).map_err(document_error)?;
+    crate::ui_codecs::register_input_codecs(&mut registry).map_err(document_error)?;
     voxy_gameplay::register_follow_camera(&mut registry).map_err(document_error)?;
     voxy_gameplay::register_physics_joint(&mut registry).map_err(document_error)?;
     voxy_gameplay::register_rigid_bodies(&mut registry).map_err(document_error)?;
@@ -652,24 +654,6 @@ impl ProjectGame {
 
     pub(crate) fn click(&mut self, pos: [f32; 2]) -> Result<bool, JsValue> {
         self.interface.click(&mut self.loaded.graph, pos)
-    }
-
-    pub(crate) fn pointer_move(&mut self, pos: [f32; 2]) -> bool {
-        self.interface.pointer_move(pos)
-    }
-    pub(crate) fn pointer_leave(&mut self) {
-        self.interface.pointer_leave();
-    }
-    pub(crate) fn pointer_down(&mut self, pos: [f32; 2], shift: bool) -> Result<bool, JsValue> {
-        self.interface
-            .pointer_down(&mut self.loaded.graph, pos, shift)
-    }
-
-    pub(crate) fn pointer_up(&mut self, pos: [f32; 2]) -> Result<bool, JsValue> {
-        self.interface.pointer_up(&mut self.loaded.graph, pos)
-    }
-    pub(crate) fn pointer_cancel(&mut self) {
-        self.interface.pointer_cancel();
     }
 
     pub(crate) fn take_audio(&mut self) -> Option<js_sys::Float32Array> {

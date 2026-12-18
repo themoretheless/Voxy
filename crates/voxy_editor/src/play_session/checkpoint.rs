@@ -3079,6 +3079,7 @@ pub(crate) mod tests {
                     frames: vec!["v/f0".into(), "v/f1".into(), "v/f2".into(), "v/f3".into()],
                     frames_per_second: 4.0,
                     playback_speed: 2.0,
+                    time_update_mode: voxy_gameplay::VideoTimeUpdateMode::GameTime,
                     looping: true,
                     autoplay: true,
                     start_frame: 0,

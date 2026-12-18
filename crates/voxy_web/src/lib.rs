@@ -20,6 +20,10 @@ mod project_game;
 #[path = "project_game/startup_locale.rs"]
 mod startup_locale;
 
+#[cfg(any(target_arch = "wasm32", test))]
+#[path = "project_game/ui_codecs.rs"]
+mod ui_codecs;
+
 #[cfg(target_arch = "wasm32")]
 mod gravity_validation;
 

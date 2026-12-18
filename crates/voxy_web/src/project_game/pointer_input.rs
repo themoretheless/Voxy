@@ -1,4 +1,17 @@
-//! Host-testable browser pointer geometry shared by the wasm project host.
+//! Host-testable browser pointer and wheel geometry shared by the wasm project
+//! host.
+
+/// CSS pixels per `WheelEvent` line (`DOM_DELTA_LINE`). Matches the native
+/// player's 40-pixel wheel line so line-scrolling feels the same in both hosts.
+pub(crate) const WHEEL_LINE_PIXELS: f64 = 40.0;
+
+/// Fraction of the canvas CSS extent scrolled by one `DOM_DELTA_PAGE` event.
+pub(crate) const WHEEL_PAGE_FRACTION: f64 = 0.9;
+
+/// Largest per-axis wheel scroll delta admitted from one event, in viewport
+/// (backing-store) pixels. A malformed or absurd DOM delta must not jump a
+/// scroll container across its whole content range in a single event.
+pub(crate) const MAX_WHEEL_DELTA: f64 = 4096.0;
 
 /// CSS rectangle and backing-store size of the scene canvas.
 #[derive(Clone, Copy, Debug)]
@@ -52,9 +65,117 @@ pub(crate) fn canvas_client_point(
     (point[0].is_finite() && point[1].is_finite()).then_some(point)
 }
 
+/// Converts a DOM `WheelEvent` delta into viewport-local backing-store pixels
+/// for `SceneUiRuntime::scroll_at`.
+///
+/// `delta_x` / `delta_y` are the browser's content-motion deltas, where a
+/// positive `deltaY` scrolls down (reveals content below). `scroll_at` uses the
+/// same convention (positive deltas reveal content right/down), so the sign is
+/// preserved -- unlike winit, whose positive Y means scroll up and is negated
+/// by the native player. `delta_mode` is `WheelEvent.deltaMode`: `0` pixel,
+/// `1` line, `2` page. Pixel deltas are CSS pixels, line deltas are
+/// [`WHEEL_LINE_PIXELS`] CSS pixels each and a page is
+/// [`WHEEL_PAGE_FRACTION`] of the canvas CSS extent; the result is then scaled
+/// into backing-store pixels exactly like pointer coordinates (the canvas is
+/// `scale_x` / `scale_y` backing pixels per CSS pixel). Each axis is clamped
+/// to ±[`MAX_WHEEL_DELTA`] viewport pixels.
+///
+/// Returns `None` for non-finite deltas or geometry, non-positive geometry or
+/// scale, or an unknown `delta_mode`.
+#[must_use]
+pub(crate) fn wheel_scroll_delta(
+    delta_x: f64,
+    delta_y: f64,
+    delta_mode: u32,
+    css_width: f64,
+    css_height: f64,
+    scale_x: f64,
+    scale_y: f64,
+) -> Option<[f32; 2]> {
+    if !delta_x.is_finite()
+        || !delta_y.is_finite()
+        || !css_width.is_finite()
+        || !css_height.is_finite()
+        || !scale_x.is_finite()
+        || !scale_y.is_finite()
+        || css_width <= 0.0
+        || css_height <= 0.0
+        || scale_x <= 0.0
+        || scale_y <= 0.0
+    {
+        return None;
+    }
+    let (unit_x, unit_y) = match delta_mode {
+        0 => (1.0, 1.0),
+        1 => (WHEEL_LINE_PIXELS, WHEEL_LINE_PIXELS),
+        2 => (
+            css_width * WHEEL_PAGE_FRACTION,
+            css_height * WHEEL_PAGE_FRACTION,
+        ),
+        _ => return None,
+    };
+    let x = (delta_x * unit_x * scale_x).clamp(-MAX_WHEEL_DELTA, MAX_WHEEL_DELTA) as f32;
+    let y = (delta_y * unit_y * scale_y).clamp(-MAX_WHEEL_DELTA, MAX_WHEEL_DELTA) as f32;
+    (x.is_finite() && y.is_finite()).then_some([x, y])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wheel_scroll_delta_scales_dom_pixels_to_backing_store_pixels() {
+        // DOM deltaY > 0 scrolls down; scroll_at positive deltas reveal content
+        // below. A 640x360 CSS canvas with a 1280x720 backing store scales by 2.
+        assert_eq!(
+            wheel_scroll_delta(10.0, -20.0, 0, 640.0, 360.0, 2.0, 2.0),
+            Some([20.0, -40.0])
+        );
+        // At device pixel ratio 1 a pixel delta passes through unchanged.
+        assert_eq!(
+            wheel_scroll_delta(0.0, 100.0, 0, 640.0, 360.0, 1.0, 1.0),
+            Some([0.0, 100.0])
+        );
+    }
+
+    #[test]
+    fn wheel_scroll_delta_normalizes_line_and_page_dom_modes() {
+        // One line is 40 CSS pixels before the CSS-to-backing scaling: this is
+        // the same 40-pixel step the native player uses for a wheel line.
+        assert_eq!(
+            wheel_scroll_delta(0.0, 3.0, 1, 640.0, 360.0, 2.0, 2.0),
+            Some([0.0, 240.0])
+        );
+        // A page scrolls 90% of the canvas extent (in backing pixels).
+        assert_eq!(
+            wheel_scroll_delta(0.0, 1.0, 2, 640.0, 360.0, 2.0, 2.0),
+            Some([0.0, 648.0])
+        );
+        let page = wheel_scroll_delta(-1.0, 0.0, 2, 640.0, 360.0, 1.0, 1.0).unwrap();
+        assert!((page[0] + 576.0).abs() < 1e-3, "{page:?}");
+    }
+
+    #[test]
+    fn wheel_scroll_delta_clamps_large_deltas_and_rejects_invalid_input() {
+        assert_eq!(
+            wheel_scroll_delta(1e12, -1e12, 0, 640.0, 360.0, 2.0, 2.0),
+            Some([4096.0, -4096.0])
+        );
+        assert_eq!(
+            wheel_scroll_delta(0.0, 0.0, 0, 640.0, 360.0, 2.0, 2.0),
+            Some([0.0, 0.0])
+        );
+        for invalid in [
+            wheel_scroll_delta(f64::NAN, 1.0, 0, 640.0, 360.0, 2.0, 2.0),
+            wheel_scroll_delta(0.0, f64::INFINITY, 0, 640.0, 360.0, 2.0, 2.0),
+            wheel_scroll_delta(0.0, 1.0, 3, 640.0, 360.0, 2.0, 2.0),
+            wheel_scroll_delta(0.0, 1.0, 0, 0.0, 360.0, 2.0, 2.0),
+            wheel_scroll_delta(0.0, 1.0, 0, 640.0, 360.0, f64::NAN, 2.0),
+            wheel_scroll_delta(0.0, 1.0, 0, 640.0, 360.0, 2.0, 0.0),
+        ] {
+            assert_eq!(invalid, None);
+        }
+    }
 
     fn mapping() -> CanvasMapping {
         CanvasMapping {
