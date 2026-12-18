@@ -18,6 +18,8 @@ use crate::{
     convex, staged_tick, validate_behavior_descriptors,
 };
 
+mod navigation_staging;
+
 /// One world displacement followed by a body-local angular arc in radians.
 /// Angular magnitude preserves winding; up to four full turns per tick are admitted.
 #[derive(Clone, Copy, Debug)]
@@ -909,10 +911,8 @@ impl CharacterPhysics {
         // Navigation follower staging is consumed by this fixed-step attempt
         // whether it succeeds or fails, so a rejected tick never leaks explicit
         // follower motion into a later step.
-        let navigation_staging = self
-            .navigation_tick
-            .as_mut()
-            .and_then(|tick| tick.staging.take());
+        let navigation =
+            navigation_staging::take_navigation_staging(&mut self.navigation_tick, motions)?;
         self.validate_cached(scene)?;
         if self
             .platform_motion
@@ -925,30 +925,8 @@ impl CharacterPhysics {
             Self::validate_trajectory_requests(paths, rigid_paths, certified, dt)?;
         let mut trajectory_queries = self.trajectory_queries;
         let mut applied_paths = Vec::with_capacity(paths.len() + rigid_paths.len());
-        let mut navigation_motions = Vec::new();
-        let mut navigation_owners = HashSet::new();
-        let mut effective_motions = motions;
-        if let Some(staging) = &navigation_staging {
-            navigation_owners.extend(staging.owners.iter().copied());
-            navigation_motions.extend_from_slice(motions);
-            for &motion in &staging.motions {
-                if let Some(existing) = navigation_motions
-                    .iter_mut()
-                    .find(|existing| existing.owner == motion.owner)
-                {
-                    existing.displacement += motion.displacement;
-                    if motion.angular_displacement != Vec3::ZERO {
-                        if existing.angular_displacement != Vec3::ZERO {
-                            return Err(PhysicsError::InvalidMotion);
-                        }
-                        existing.angular_displacement = motion.angular_displacement;
-                    }
-                } else {
-                    navigation_motions.push(motion);
-                }
-            }
-            effective_motions = &navigation_motions;
-        }
+        let navigation_owners = navigation.owners;
+        let effective_motions = navigation.motions.as_deref().unwrap_or(motions);
         if effective_motions.len() > self.max_bodies {
             return Err(PhysicsError::InvalidMotion);
         }
@@ -1491,7 +1469,7 @@ impl CharacterPhysics {
         traces.sort_unstable_by_key(|trace| trace.owner);
         self.translation_traces = traces;
         input.finish_frame();
-        if navigation_staging.is_some()
+        if navigation.staged
             && let Some(tick) = &mut self.navigation_tick
         {
             tick.applied = true;
