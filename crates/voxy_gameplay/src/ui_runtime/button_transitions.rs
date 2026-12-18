@@ -3,6 +3,46 @@
 use super::*;
 use crate::ui_scene::{UiButtonTransition, UiButtonVisualState};
 
+/// Pointer/focus snapshot shared by button-colour and sprite transitions so
+/// both derive exactly the same visual state.
+struct VisualTargetContext {
+    pointer_captured: Option<WidgetId>,
+    pointer_hovered: Option<WidgetId>,
+    focus_pressed: Option<WidgetId>,
+    focus_hovered: Option<WidgetId>,
+}
+
+impl VisualTargetContext {
+    fn capture(runtime: &SceneUiRuntime) -> Self {
+        let focus = runtime.focus.checkpoint();
+        Self {
+            pointer_captured: runtime
+                .pointer
+                .captured()
+                .filter(|_| runtime.pointer.held()),
+            pointer_hovered: runtime.pointer.hovered(),
+            focus_pressed: focus.pressed,
+            focus_hovered: if runtime.keyboard_navigation {
+                focus.focus
+            } else {
+                None
+            },
+        }
+    }
+
+    fn target(&self, element: &crate::UiElementSnapshot, id: WidgetId) -> UiButtonVisualState {
+        if !element.interactive() {
+            UiButtonVisualState::Disabled
+        } else if self.pointer_captured == Some(id) || self.focus_pressed == Some(id) {
+            UiButtonVisualState::Pressed
+        } else if self.pointer_hovered == Some(id) || self.focus_hovered == Some(id) {
+            UiButtonVisualState::Hovered
+        } else {
+            UiButtonVisualState::Normal
+        }
+    }
+}
+
 /// Runtime-only state for one [`UiButtonTransition`] owner. `current` is the
 /// colour blended into the accepted snapshot (before CanvasGroup alpha);
 /// `from`/`to`/`elapsed` describe the active linear fade.
@@ -142,9 +182,10 @@ impl SceneUiRuntime {
     }
     /// Whether the accepted snapshot still matches an authored-layout snapshot
     /// such as one from `extract_scene_ui`, ignoring runtime-mutated control
-    /// state and the fill colours driven by `UiButtonTransition`. Hosts that
-    /// compare a runtime snapshot with an eagerly extracted layout should use
-    /// this so hover/pressed colours do not invalidate input admission.
+    /// state, the fill colours driven by `UiButtonTransition` and the sprite
+    /// fields driven by `UiSpriteTransition`. Hosts that compare a runtime
+    /// snapshot with an eagerly extracted layout should use this so
+    /// hover/pressed colours and sprite swaps do not invalidate input admission.
     #[must_use]
     pub fn snapshot_matches_layout(&self, admitted: &SceneUiSnapshot) -> bool {
         let Some(live) = self.snapshot.as_ref() else {
@@ -158,22 +199,48 @@ impl SceneUiRuntime {
             element.control_state = element
                 .control
                 .map(|control| (control.value, control.checked));
-            if self.button_transitions.contains_key(&element.owner)
-                && let Some(authored) = admitted
-                    .elements
-                    .iter()
-                    .find(|authored| authored.owner == element.owner)
-            {
+            let Some(authored) = admitted
+                .elements
+                .iter()
+                .find(|authored| authored.owner == element.owner)
+            else {
+                continue;
+            };
+            if self.button_transitions.contains_key(&element.owner) {
                 element.descriptor.color = authored.descriptor.color;
+            }
+            if self.sprite_transitions.contains_key(&element.owner) {
+                element.image.clone_from(&authored.image);
             }
         }
         &normalized == admitted
     }
-    /// Rebuilds runtime-only transition state after a snapshot extraction.
-    /// Existing owners keep their blended colour and fade progress; newly
-    /// visible owners snap to their resolved target (never fading in from
-    /// normal); removed owners drop their state.
-    pub(super) fn reconcile_button_transitions(&mut self, scene: &SceneGraph) {
+    /// Rebuilds runtime-only colour and sprite transition state after a
+    /// snapshot extraction. Existing button owners keep their blended colour
+    /// and fade progress; newly visible owners snap to their resolved target
+    /// (never fading in from normal); removed owners drop their state. Sprite
+    /// state is re-resolved from the fresh base snapshot and applied at once.
+    pub(super) fn reconcile_transitions(
+        &mut self,
+        scene: &SceneGraph,
+    ) -> Result<(), GameplayError> {
+        let fresh = self.reconcile_button_styles(scene);
+        self.reconcile_sprite_styles(scene)?;
+        self.resolve_transition_targets();
+        for owner in fresh {
+            if let Some(state) = self.button_transitions.get_mut(&owner) {
+                let target = state.target;
+                state.snap_to(target);
+            }
+        }
+        self.apply_button_colors();
+        self.apply_sprite_images();
+        Ok(())
+    }
+
+    /// Rebuilds button-transition state and returns the newly admitted owners
+    /// that must snap to their target instead of fading in from normal.
+    fn reconcile_button_styles(&mut self, scene: &SceneGraph) -> Vec<NodeId> {
         let owners: Vec<NodeId> = self
             .snapshot
             .as_ref()
@@ -205,64 +272,54 @@ impl SceneUiRuntime {
             }
         }
         self.button_transitions = next;
-        self.resolve_button_targets();
-        for owner in fresh {
-            if let Some(state) = self.button_transitions.get_mut(&owner) {
-                let target = state.target;
-                state.snap_to(target);
-            }
-        }
-        self.apply_button_colors();
+        fresh
     }
 
-    /// Resolves the target state of every transition owner from the accepted
-    /// snapshot and the current pointer/focus routers; starts fades when a
-    /// target changes. Returns whether a rendered snapshot colour changed.
-    pub(super) fn resolve_button_targets(&mut self) -> bool {
-        if self.button_transitions.is_empty() {
+    /// Resolves the target state of every colour and sprite transition owner
+    /// from the accepted snapshot and the current pointer/focus routers;
+    /// starts fades when a colour target changes and swaps sprite images
+    /// immediately. Returns whether any rendered snapshot transition field
+    /// changed.
+    pub(super) fn resolve_transition_targets(&mut self) -> bool {
+        if self.button_transitions.is_empty() && self.sprite_transitions.is_empty() {
             return false;
         }
         let Some(snapshot) = self.snapshot.as_ref() else {
             return false;
         };
-        let pointer_captured = self.pointer.captured().filter(|_| self.pointer.held());
-        let pointer_hovered = self.pointer.hovered();
-        let focus = self.focus.checkpoint();
-        let focus_pressed = focus.pressed;
-        let focus_hovered = if self.keyboard_navigation {
-            focus.focus
-        } else {
-            None
-        };
+        let context = VisualTargetContext::capture(self);
         let mut targets = Vec::new();
         for element in &snapshot.elements {
-            if !self.button_transitions.contains_key(&element.owner) {
+            if !self.button_transitions.contains_key(&element.owner)
+                && !self.sprite_transitions.contains_key(&element.owner)
+            {
                 continue;
             }
             let Some(id) = self.identities.get(&element.owner).copied() else {
                 continue;
             };
-            let target = if !element.interactive() {
-                UiButtonVisualState::Disabled
-            } else if pointer_captured == Some(id) || focus_pressed == Some(id) {
-                UiButtonVisualState::Pressed
-            } else if pointer_hovered == Some(id) || focus_hovered == Some(id) {
-                UiButtonVisualState::Hovered
-            } else {
-                UiButtonVisualState::Normal
-            };
-            targets.push((element.owner, target));
+            targets.push((element.owner, context.target(element, id)));
         }
-        let mut changed = false;
+        let mut colors_changed = false;
+        let mut sprites_changed = false;
         for (owner, target) in targets {
             if let Some(state) = self.button_transitions.get_mut(&owner) {
-                changed |= state.retarget(target);
+                colors_changed |= state.retarget(target);
+            }
+            if let Some(state) = self.sprite_transitions.get_mut(&owner)
+                && state.target != target
+            {
+                state.target = target;
+                sprites_changed = true;
             }
         }
-        if changed {
+        if colors_changed {
             self.apply_button_colors();
         }
-        changed
+        if sprites_changed {
+            self.apply_sprite_images();
+        }
+        colors_changed || sprites_changed
     }
 
     /// Writes each transition owner's blended colour into its snapshot copy.
@@ -284,7 +341,9 @@ impl SceneUiRuntime {
 
     /// Advances every active button transition fade by `dt` seconds, resolving
     /// the current pointer/focus target first and reapplying the blend to the
-    /// accepted snapshot. Returns whether any snapshot colour changed.
+    /// accepted snapshot. Sprite transitions are immediate: the same target
+    /// resolution swaps their snapshot image without any fade. Returns whether
+    /// any snapshot transition field changed.
     ///
     /// [`Self::update_hover`] calls this automatically. Hosts that do not use
     /// hover/tooltip updates (for example a browser host that only calls
@@ -294,7 +353,7 @@ impl SceneUiRuntime {
         if !dt.is_finite() || dt < 0.0 {
             return false;
         }
-        let mut changed = self.resolve_button_targets();
+        let mut changed = self.resolve_transition_targets();
         for state in self.button_transitions.values_mut() {
             changed |= state.advance(dt);
         }

@@ -161,7 +161,13 @@ impl SceneUiRuntime {
                 id: id.0,
                 owner,
                 descriptor: element.descriptor.clone(),
-                image: element.image.clone(),
+                // Sprite transitions mutate the accepted snapshot image at
+                // runtime. Persist the base snapshot image so restore can
+                // re-derive the state image from the restored routers.
+                image: self
+                    .sprite_transitions
+                    .get(&element.owner)
+                    .map_or_else(|| element.image.clone(), |state| Some(state.base.clone())),
                 control: control.map(|binding| binding.descriptor),
                 value: value.map_or(0, |state| state.value.to_bits()),
                 checked: value.is_some_and(|state| state.checked),
@@ -513,8 +519,10 @@ impl SceneUiCheckpoint {
         runtime.next = self.next;
         runtime.snapshot = viewport.map(|viewport| SceneUiSnapshot { viewport, elements });
         runtime.keyboard_navigation = self.keyboard_navigation;
-        runtime.resolve_button_targets();
+        runtime.reconcile_sprite_styles(scene)?;
+        runtime.resolve_transition_targets();
         runtime.apply_button_colors();
+        runtime.apply_sprite_images();
         Ok(runtime)
     }
 }
@@ -1361,5 +1369,127 @@ mod tests {
             .to_json(65536)
             .unwrap();
         assert!(!plain_json.contains("\"button\""));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one checkpoint round trip covers base image, restore and pointer leave"
+    )]
+    fn sprite_transition_checkpoint_stores_base_image_and_restores_state() {
+        let mut graph = SceneGraph::new(5);
+        for (name, uv_min, uv_max) in [
+            ("normal", [0.0, 0.0], [0.5, 1.0]),
+            ("hover", [0.5, 0.0], [1.0, 1.0]),
+            ("pressed", [0.0, 0.0], [0.25, 1.0]),
+        ] {
+            let node = graph.spawn(None, Transform::default()).unwrap();
+            graph
+                .insert_component(
+                    node,
+                    crate::UiSpriteElement {
+                        name: name.into(),
+                        texture: "ui/atlas".into(),
+                        uv_min,
+                        uv_max,
+                        borders: [0.0; 4],
+                        source_size: None,
+                        pixels_per_unit: None,
+                    },
+                )
+                .unwrap();
+        }
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        graph
+            .insert_component(owner, element(Some("play")))
+            .unwrap();
+        graph
+            .insert_component(
+                owner,
+                crate::UiImage {
+                    texture: "ui/authored".into(),
+                    tint: [0.5, 0.4, 0.3, 0.8],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        graph
+            .insert_component(
+                owner,
+                crate::UiSpriteImage {
+                    sprite: "normal".into(),
+                },
+            )
+            .unwrap();
+        graph
+            .insert_component(
+                owner,
+                crate::UiSpriteTransition {
+                    normal: "normal".into(),
+                    hover: Some("hover".into()),
+                    pressed: Some("pressed".into()),
+                    disabled: None,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(5);
+        ui.refresh(&graph, [100.; 2]).unwrap();
+        ui.pointer_move(Some([50.; 2]));
+        let hovered = ui.snapshot().unwrap().clone();
+        assert_eq!(
+            hovered.elements[0].image.as_ref().unwrap().uv_max,
+            [1.0, 1.0]
+        );
+        assert_eq!(
+            ui.sprite_transition_state(owner),
+            Some(crate::UiButtonVisualState::Hovered)
+        );
+
+        let id = ObjectId("play".into());
+        let identify = |node: NodeId| (node == owner).then(|| id.clone());
+        let resolve = |key: &ObjectId| (key == &id).then_some(owner);
+        let saved = ui.checkpoint(identify, 65536).unwrap();
+        assert_eq!(
+            saved.elements[0].image.as_ref().unwrap().uv_max,
+            [0.5, 1.0],
+            "checkpoint persists the base image, not the swapped state"
+        );
+        let json = saved.to_json(65536).unwrap();
+        let mut restored = SceneUiCheckpoint::from_json(&json, 65536)
+            .unwrap()
+            .prepare(&graph, resolve, 5, 65536)
+            .unwrap();
+        assert_eq!(restored.snapshot(), Some(&hovered));
+        assert_eq!(
+            restored.sprite_transition_state(owner),
+            Some(crate::UiButtonVisualState::Hovered)
+        );
+        assert_eq!(restored.sprite_transition_sprite(owner), Some("hover"));
+        assert_eq!(
+            restored.sprite_transition_image(owner),
+            hovered.elements[0].image.as_ref()
+        );
+        assert_eq!(
+            restored
+                .checkpoint(identify, 65536)
+                .unwrap()
+                .to_json(65536)
+                .unwrap(),
+            json
+        );
+        // Restored state is live: pointer leave selects normal again.
+        restored.pointer_move(None);
+        assert_eq!(
+            restored.sprite_transition_state(owner),
+            Some(crate::UiButtonVisualState::Normal)
+        );
+        assert_eq!(
+            restored.snapshot().unwrap().elements[0]
+                .image
+                .as_ref()
+                .unwrap()
+                .uv_max,
+            [0.5, 1.0]
+        );
     }
 }

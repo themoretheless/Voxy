@@ -96,6 +96,17 @@ fn resolve_scene_ui_image_textures(
     resolved
 }
 
+/// Image texture overrides for the active asset table and selected locale.
+/// The UI runtime consults this when it reapplies a state sprite so a
+/// localized texture keeps winning over the sprite's texture for every state.
+pub(crate) fn runtime_ui_image_textures(scene: &SceneGraph) -> HashMap<NodeId, String> {
+    let selection = scene
+        .active_components::<LocalizationLocale>()
+        .next()
+        .map(|(_, locale)| locale);
+    resolve_scene_ui_image_textures(scene, selection)
+}
+
 /// Resolves localized font names for every same-owner `UiElement` that has
 /// `UiText` and whose key exists in the active asset table. Missing keys,
 /// translations or an inactive asset table stay absent, so the authored font

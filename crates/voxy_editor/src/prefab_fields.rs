@@ -1282,6 +1282,7 @@ mod mixer_prefab_tests {
         assert_eq!(
             reverb(&app),
             voxy_gameplay::AudioReverb {
+                preset: None,
                 room_size: [4.0, 3.0, 10.0],
                 absorption: 0.8,
                 wet: 0.75,

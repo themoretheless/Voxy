@@ -3043,6 +3043,7 @@ mod tests {
     fn scene_reverb_adds_tail_for_spatial_and_non_spatial_sources() {
         let impulse = Clip::new(48_000, vec![[0.5; 2]]).unwrap();
         let descriptor = AudioReverb {
+            preset: None,
             room_size: [6.0, 3.0, 5.0],
             absorption: 0.4,
             wet: 0.6,
@@ -3118,6 +3119,7 @@ mod tests {
             .unwrap();
         let reverb_node = scene.spawn(None, Transform::default()).unwrap();
         let initial = AudioReverb {
+            preset: None,
             room_size: [4.0, 3.0, 5.0],
             absorption: 0.4,
             wet: 0.3,
@@ -3139,6 +3141,7 @@ mod tests {
         let time_after_first = runtime.source_time(owner).unwrap();
         assert!(time_after_first > 0.0);
         let updated = AudioReverb {
+            preset: None,
             room_size: [8.0, 4.0, 10.0],
             absorption: 0.6,
             wet: 0.8,
@@ -3304,6 +3307,7 @@ mod tests {
             )
             .unwrap();
         let a = AudioReverb {
+            preset: None,
             room_size: [8.0, 3.0, 10.0],
             absorption: 0.3,
             wet: 0.25,
@@ -3312,6 +3316,7 @@ mod tests {
             falloff: 0.0,
         };
         let b = AudioReverb {
+            preset: None,
             room_size: [4.0, 3.0, 5.0],
             absorption: 0.5,
             wet: 0.7,
@@ -3415,6 +3420,7 @@ mod tests {
             .unwrap();
         let zone = scene.spawn(None, Transform::default()).unwrap();
         let descriptor = AudioReverb {
+            preset: None,
             room_size: [8.0, 3.0, 10.0],
             absorption: 0.3,
             wet: 0.8,
@@ -3516,6 +3522,7 @@ mod tests {
                     .insert_component(
                         zone,
                         AudioReverb {
+                            preset: None,
                             room_size: [8.0, 3.0, 10.0],
                             absorption: 0.3,
                             wet: 0.8,
@@ -4543,6 +4550,7 @@ mod tests {
             false,
         );
         let reverb = AudioReverb {
+            preset: None,
             room_size: [6.0, 3.0, 5.0],
             absorption: 0.4,
             wet: 0.5,

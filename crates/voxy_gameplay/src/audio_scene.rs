@@ -8,7 +8,9 @@
 //! camera/glTF convention) plus optional directional cone configuration. Reverb
 //! extraction selects the smallest-volume active axis-aligned zone whose bounds
 //! contain the active listener; when none contains it, zones with `falloff > 0`
-//! contribute an outside-distance smoothstep wet blend.
+//! contribute an outside-distance smoothstep wet blend. An optional Unity
+//! `AudioReverbPreset` overrides every raw zone field (validation, bounds,
+//! volume, falloff and settings) through [`AudioReverb::effective`].
 //! Listener atmosphere (temperature/humidity/pressure) travels in the snapshot
 //! and parameterizes ISO 9613 air absorption and the Doppler speed of sound.
 //! Spatial sources with an active listener also derive a signed Woodworth
@@ -117,8 +119,8 @@ mod pinna;
 mod random_container;
 mod range;
 pub use components::{
-    AudioBus, AudioCone, AudioListener, AudioReverb, AudioRolloffMode, AudioSource,
-    AudioVelocityUpdateMode,
+    AudioBus, AudioCone, AudioListener, AudioReverb, AudioReverbPreset, AudioRolloffMode,
+    AudioSource, AudioVelocityUpdateMode,
 };
 pub use external_cache::{
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache,
@@ -575,12 +577,15 @@ fn active_reverb_zones(scene: &SceneGraph) -> Result<Vec<ReverbZone>, GameplayEr
         if !world.is_finite() || !center.is_finite() {
             return Err("invalid audio reverb zone geometry".into());
         }
+        // `preset` overrides every raw field: zone bounds, volume and selected
+        // settings all come from the effective descriptor.
+        let descriptor = descriptor.effective();
         let volume = f64::from(descriptor.room_size[0])
             * f64::from(descriptor.room_size[1])
             * f64::from(descriptor.room_size[2]);
         zones.push(ReverbZone {
             owner,
-            descriptor: *descriptor,
+            descriptor,
             center: center.to_array(),
             volume,
         });
@@ -749,7 +754,9 @@ fn select_reverb_zone(
 /// `1 - smoothstep(d / falloff)`, and beyond falloff (or without an active
 /// listener) the snapshot has no reverb. Inactive zones are ignored, invalid zone
 /// descriptors fail extraction consistently, and active zone owners must have
-/// finite world geometry.
+/// finite world geometry. A zone's optional `preset` overrides all raw fields
+/// (including validation) before bounds, volume, falloff and settings are
+/// resolved through [`AudioReverb::effective`].
 /// [`AudioCone`] descriptors are validated for every owner, but only cones on an
 /// [`AudioSource`] owner are copied into that source's snapshot. A source whose
 /// world-space forward is degenerate or nonfinite keeps `forward == None`, which
@@ -3356,6 +3363,7 @@ mod tests {
                 .any(|source| source.descriptor.spatial)
         );
         let custom = AudioReverb {
+            preset: None,
             room_size: [4.0, 3.0, 5.0],
             absorption: 0.5,
             wet: 0.8,
@@ -3454,6 +3462,7 @@ mod tests {
         for room in [[1.0, 1.0, 1.0], [20.0, 20.0, 20.0]] {
             for absorption in [0.1, 0.9] {
                 let descriptor = AudioReverb {
+                    preset: None,
                     room_size: room,
                     absorption,
                     wet: 0.5,
@@ -3538,6 +3547,7 @@ mod tests {
             .unwrap();
         let zone_a = scene.spawn(None, Transform::default()).unwrap();
         let a = AudioReverb {
+            preset: None,
             room_size: [8.0, 3.0, 10.0],
             absorption: 0.3,
             wet: 0.25,
@@ -3548,6 +3558,7 @@ mod tests {
         scene.insert_component(zone_a, a).unwrap();
         let zone_b = scene.spawn(None, Transform::default()).unwrap();
         let b = AudioReverb {
+            preset: None,
             room_size: [4.0, 3.0, 5.0],
             absorption: 0.5,
             wet: 0.75,
@@ -3558,6 +3569,7 @@ mod tests {
         scene.insert_component(zone_b, b).unwrap();
         let zone_c = scene.spawn(None, Transform::default()).unwrap();
         let c = AudioReverb {
+            preset: None,
             room_size: [5.0, 4.0, 3.0],
             absorption: 0.4,
             wet: 0.35,
@@ -3628,6 +3640,7 @@ mod tests {
             .unwrap();
         let zone = scene.spawn(None, Transform::default()).unwrap();
         let base = AudioReverb {
+            preset: None,
             room_size: [8.0, 3.0, 10.0],
             absorption: 0.4,
             wet: 0.8,
@@ -3718,6 +3731,7 @@ mod tests {
         move_node(&mut scene, listener, Vec3::new(5.0, 0.0, 0.0));
         let zone_a = scene.spawn(None, Transform::default()).unwrap();
         let a = AudioReverb {
+            preset: None,
             room_size: [2.0, 2.0, 2.0],
             absorption: 0.3,
             wet: 0.8,
@@ -3728,6 +3742,7 @@ mod tests {
         scene.insert_component(zone_a, a).unwrap();
         let zone_b = scene.spawn(None, Transform::default()).unwrap();
         let b = AudioReverb {
+            preset: None,
             room_size: [6.0, 6.0, 6.0],
             absorption: 0.3,
             wet: 0.4,
@@ -3751,6 +3766,7 @@ mod tests {
         move_node(&mut scene, listener, Vec3::new(3.0, 0.0, 0.0));
         let zone_c = scene.spawn(None, Transform::default()).unwrap();
         let c = AudioReverb {
+            preset: None,
             room_size: [2.0, 2.0, 2.0],
             absorption: 0.3,
             wet: 0.8,
@@ -3761,6 +3777,7 @@ mod tests {
         scene.insert_component(zone_c, c).unwrap();
         let zone_d = scene.spawn(None, Transform::default()).unwrap();
         let d = AudioReverb {
+            preset: None,
             room_size: [4.0, 4.0, 4.0],
             absorption: 0.3,
             wet: 0.4,
@@ -3781,6 +3798,7 @@ mod tests {
         move_node(&mut scene, listener, Vec3::new(3.0, 0.0, 0.0));
         let zone_e = scene.spawn(None, Transform::default()).unwrap();
         let e = AudioReverb {
+            preset: None,
             room_size: [4.0, 4.0, 4.0],
             absorption: 0.3,
             wet: 0.8,
@@ -3799,6 +3817,7 @@ mod tests {
             )
             .unwrap();
         let f = AudioReverb {
+            preset: None,
             room_size: [4.0, 4.0, 4.0],
             absorption: 0.3,
             wet: 0.4,
@@ -3820,6 +3839,7 @@ mod tests {
             .unwrap();
         let containing = scene.spawn(None, Transform::default()).unwrap();
         let a = AudioReverb {
+            preset: None,
             room_size: [8.0, 3.0, 10.0],
             absorption: 0.3,
             wet: 0.25,
@@ -3838,6 +3858,7 @@ mod tests {
             )
             .unwrap();
         let b = AudioReverb {
+            preset: None,
             room_size: [4.0, 4.0, 4.0],
             absorption: 0.3,
             wet: 0.9,
@@ -3897,6 +3918,7 @@ mod tests {
             )
             .unwrap();
         let descriptor = AudioReverb {
+            preset: None,
             room_size: [4.0, 3.0, 5.0],
             absorption: 0.5,
             wet: 0.75,
@@ -3954,6 +3976,256 @@ mod tests {
             error.contains("WorldOverflow") || error.contains("reverb zone geometry"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn audio_reverb_presets_map_deterministically_and_validate() {
+        let names = [
+            "default",
+            "generic",
+            "padded_cell",
+            "room",
+            "bathroom",
+            "livingroom",
+            "stoneroom",
+            "auditorium",
+            "concerthall",
+            "cave",
+            "arena",
+            "hangar",
+            "carpeted_hallway",
+            "hallway",
+            "stone_corridor",
+            "alley",
+            "forest",
+            "city",
+            "mountains",
+            "quarry",
+            "plain",
+            "parking_lot",
+            "sewer_pipe",
+            "underwater",
+        ];
+        assert_eq!(AudioReverbPreset::ALL.len(), names.len());
+        assert_eq!(AudioReverbPreset::default(), AudioReverbPreset::Default);
+        let mut seen = std::collections::BTreeSet::new();
+        for (preset, name) in AudioReverbPreset::ALL.into_iter().zip(names) {
+            assert_eq!(
+                serde_json::to_string(&preset).unwrap(),
+                format!("\"{name}\"")
+            );
+            assert_eq!(
+                serde_json::from_str::<AudioReverbPreset>(&format!("\"{name}\"")).unwrap(),
+                preset
+            );
+            assert!(seen.insert(name), "duplicate preset name {name}");
+            let descriptor = AudioReverb::from_preset(preset);
+            assert_eq!(descriptor.preset, Some(preset));
+            assert!(descriptor.valid(), "{name}");
+            let effective = descriptor.effective();
+            assert_eq!(effective.preset, None);
+            assert_eq!(descriptor.resolved(), effective);
+            assert_eq!(
+                descriptor.settings().unwrap(),
+                effective.settings().unwrap()
+            );
+            assert!(
+                descriptor
+                    .room_size
+                    .iter()
+                    .all(|size| size.is_finite() && (1.0..=20.0).contains(size)),
+                "{name}"
+            );
+            assert!((0.1..=0.9).contains(&descriptor.absorption), "{name}");
+            assert!((0.0..=1.0).contains(&descriptor.wet), "{name}");
+            assert!((0.0..=1.0).contains(&descriptor.damping), "{name}");
+            assert!((0.0..=0.25).contains(&descriptor.pre_delay), "{name}");
+            assert!((0.0..=100.0).contains(&descriptor.falloff), "{name}");
+            let rt60 = descriptor.rt60_seconds().unwrap();
+            assert_eq!(rt60, effective.rt60_seconds().unwrap());
+            assert!(rt60.is_finite());
+            assert!(
+                (REVERB_MIN_RT60_SECONDS..=REVERB_MAX_RT60_SECONDS).contains(&rt60),
+                "{name}: {rt60}"
+            );
+            let json = serde_json::to_value(descriptor).unwrap();
+            assert_eq!(json["preset"], serde_json::json!(name));
+            let roundtrip: AudioReverb = serde_json::from_value(json).unwrap();
+            assert_eq!(roundtrip, descriptor);
+            let preset_only: AudioReverb =
+                serde_json::from_str(&format!(r#"{{"preset":"{name}"}}"#)).unwrap();
+            assert_eq!(preset_only, descriptor);
+            assert_eq!(preset_only.effective(), effective);
+        }
+        assert_eq!(
+            AudioReverb::from_preset(AudioReverbPreset::Default).effective(),
+            AudioReverb::default()
+        );
+        let cave = AudioReverb::from_preset(AudioReverbPreset::Cave);
+        assert_eq!(cave.room_size, [11.4; 3]);
+        assert_eq!(cave.absorption, 0.1);
+        assert_eq!(cave.wet, 0.141);
+        assert_eq!(cave.damping, 0.0);
+        assert_eq!(cave.pre_delay, 0.037);
+        assert_eq!(cave.falloff, 5.0);
+        assert!((cave.rt60_seconds().unwrap() - 2.91).abs() < 0.02);
+        let padded = AudioReverb::from_preset(AudioReverbPreset::PaddedCell);
+        assert_eq!(padded.damping, 0.9);
+        assert!((padded.rt60_seconds().unwrap() - 0.17).abs() < 0.01);
+        for preset in [AudioReverbPreset::Arena, AudioReverbPreset::Hangar] {
+            let saturated = AudioReverb::from_preset(preset).rt60_seconds().unwrap();
+            assert!((saturated - 5.09).abs() < 0.02, "{preset:?}: {saturated}");
+        }
+    }
+
+    #[test]
+    fn audio_reverb_preset_precedence_overrides_raw_fields_and_rejects_invalid_names() {
+        let expected = AudioReverb::from_preset(AudioReverbPreset::Cave).effective();
+        let expected_settings = expected.settings().unwrap();
+        let overridden = AudioReverb {
+            preset: Some(AudioReverbPreset::Cave),
+            room_size: [1.0; 3],
+            absorption: 0.9,
+            wet: 0.99,
+            damping: 0.99,
+            pre_delay: 0.2,
+            falloff: 0.0,
+        };
+        assert!(overridden.valid());
+        assert_eq!(overridden.effective(), expected);
+        assert_eq!(overridden.resolved(), expected);
+        assert_eq!(overridden.settings().unwrap(), expected_settings);
+        assert_eq!(
+            overridden.rt60_seconds().unwrap(),
+            expected.rt60_seconds().unwrap()
+        );
+        let parsed: AudioReverb = serde_json::from_str(
+            r#"{"preset":"cave","room_size":[1.0,1.0,1.0],"absorption":0.9,"wet":0.99,"damping":0.99,"pre_delay":0.2,"falloff":0.0}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed, overridden);
+        assert_eq!(parsed.settings().unwrap(), expected_settings);
+        // Out-of-range raw fields are ignored while a preset is active.
+        let ignored: AudioReverb = serde_json::from_str(
+            r#"{"preset":"cave","room_size":[0.0,0.0,0.0],"absorption":5.0,"wet":5.0,"damping":5.0,"pre_delay":5.0,"falloff":-1.0}"#,
+        )
+        .unwrap();
+        assert!(ignored.valid());
+        assert_eq!(ignored.effective(), expected);
+        assert_eq!(ignored.settings().unwrap(), expected_settings);
+        // Legacy (preset-less) documents keep the exact required fields, zero
+        // legacy defaults and raw-field validation.
+        let legacy: AudioReverb =
+            serde_json::from_str(r#"{"room_size":[8.0,3.0,10.0],"absorption":0.3,"wet":0.25}"#)
+                .unwrap();
+        assert_eq!(legacy.preset, None);
+        assert_eq!(legacy.damping, 0.0);
+        assert_eq!(legacy.pre_delay, 0.0);
+        assert_eq!(legacy.falloff, 0.0);
+        assert_eq!(legacy.effective(), legacy);
+        assert_eq!(legacy.resolved(), legacy);
+        assert!(
+            serde_json::to_value(legacy)
+                .unwrap()
+                .get("preset")
+                .is_none()
+        );
+        assert!(serde_json::from_str::<AudioReverb>(r#"{"absorption":0.3,"wet":0.25}"#).is_err());
+        assert!(
+            serde_json::from_str::<AudioReverb>(r#"{"room_size":[8,3,10],"wet":0.25}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<AudioReverb>(r#"{"room_size":[8,3,10],"absorption":0.3}"#)
+                .is_err()
+        );
+        assert!(serde_json::from_str::<AudioReverb>(r#"{"preset":"cathedral"}"#).is_err());
+        assert!(serde_json::from_str::<AudioReverbPreset>(r#""Cave""#).is_err());
+        assert!(
+            serde_json::from_str::<AudioReverb>(r#"{"preset":"cave","unexpected":1}"#).is_err()
+        );
+        let invalid = AudioReverb {
+            preset: None,
+            wet: 1.5,
+            ..AudioReverb::default()
+        };
+        assert!(!invalid.valid());
+        assert!(invalid.settings().is_err());
+    }
+
+    #[test]
+    fn reverb_preset_zone_selection_uses_effective_room_volume_and_bounds() {
+        let mut scene = SceneGraph::new(8);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        // PaddedCell is a 3.9 m cube; its raw 20 m box / 0.01 wet / zero
+        // falloff are deliberately misleading authored leftovers.
+        let padded_zone = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                padded_zone,
+                AudioReverb {
+                    preset: Some(AudioReverbPreset::PaddedCell),
+                    room_size: [20.0; 3],
+                    absorption: 0.3,
+                    wet: 0.01,
+                    damping: 0.0,
+                    pre_delay: 0.0,
+                    falloff: 0.0,
+                },
+            )
+            .unwrap();
+        // Bathroom is an 18.6 m cube; its raw 1 m box would win by raw volume.
+        let bathroom_zone = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                bathroom_zone,
+                AudioReverb {
+                    preset: Some(AudioReverbPreset::Bathroom),
+                    room_size: [1.0; 3],
+                    ..AudioReverb::default()
+                },
+            )
+            .unwrap();
+        let padded = AudioReverb::from_preset(AudioReverbPreset::PaddedCell)
+            .settings()
+            .unwrap();
+        let bathroom = AudioReverb::from_preset(AudioReverbPreset::Bathroom)
+            .settings()
+            .unwrap();
+        let selected = |scene: &SceneGraph| extract_scene_audio(scene, 4).unwrap().reverb;
+        // Both effective rooms contain the listener: the smaller effective
+        // volume (PaddedCell) wins over the inverted raw volumes.
+        assert_eq!(selected(&scene), Some(padded));
+        let move_listener = |scene: &mut SceneGraph, x: f32| {
+            scene
+                .set_local(
+                    listener,
+                    Transform {
+                        translation: Vec3::new(x, 0.0, 0.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+        };
+        // x=3 is outside PaddedCell's effective 3.9 m bounds (half 1.95) but
+        // inside its raw 20 m box and inside Bathroom's 18.6 m bounds.
+        move_listener(&mut scene, 3.0);
+        assert_eq!(selected(&scene), Some(bathroom));
+        // x=9.5 is just outside Bathroom's half extent 9.3 and inside its
+        // 5 m preset falloff (raw falloff is 0.0): blended wet, preset damping.
+        move_listener(&mut scene, 9.5);
+        let blended = selected(&scene).expect("Bathroom falloff blend");
+        let t = 0.2_f64 / 5.0;
+        let expected = (f64::from(bathroom.wet) * (1.0 - (3.0 * t * t - 2.0 * t * t * t))) as f32;
+        assert!((blended.wet - expected).abs() < 1e-6, "{blended:?}");
+        assert_eq!(blended.damping, bathroom.damping);
+        assert_eq!(blended.pre_delay, bathroom.pre_delay);
+        assert!((blended.rt60_seconds - bathroom.rt60_seconds).abs() < 1e-6);
+        // x=15 is beyond both preset rooms plus their 5 m falloff.
+        move_listener(&mut scene, 15.0);
+        assert_eq!(selected(&scene), None);
     }
 
     #[test]

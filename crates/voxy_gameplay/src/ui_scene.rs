@@ -258,12 +258,14 @@ pub use image::{
     MIN_UI_IMAGE_ASPECT_RATIO, MIN_UI_IMAGE_TILE, UI_IMAGE_SCHEMA, UiImage, UiImageAspectFit,
     UiImageFillMethod, UiImageMode, UiImagePatch, ui_image_patches,
 };
-mod sprite;
+pub(crate) mod sprite;
 #[allow(unused_imports)]
 pub use sprite::{
     MAX_UI_SPRITE_NAME_BYTES, MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES,
     UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA, UiSpriteElement, UiSpriteImage,
 };
+pub(crate) mod sprite_transition;
+pub use sprite_transition::{UI_SPRITE_TRANSITION_SCHEMA, UiSpriteTransition};
 mod rich_text;
 mod text_effects;
 pub use rich_text::{
@@ -628,7 +630,7 @@ pub struct SceneUiSnapshot {
     pub elements: Vec<UiElementSnapshot>,
 }
 
-mod localization;
+pub(crate) mod localization;
 pub use localization::{
     SceneUiLocalizedExtras, resolve_all_scene_ui_localized_font_keys,
     resolve_all_scene_ui_localized_image_keys, resolve_scene_ui_localized_extras,
@@ -763,6 +765,7 @@ fn collect_ui_descriptors(
             .images
             .insert(owner, sprite.resolve_image(authored.as_ref()));
     }
+    sprite_transition::validate_scene(scene, &sprites)?;
     // Localized textures apply after sprite resolution, so the localized key
     // wins for `texture` while the sprite UV rectangle/borders stay in effect.
     for (owner, texture) in &resolved_localization.image_textures {

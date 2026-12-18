@@ -69,6 +69,7 @@ fn add_reverb(scene: &mut SceneGraph) -> NodeId {
         .insert_component(
             zone,
             AudioReverb {
+                preset: None,
                 room_size: [8.0, 3.0, 10.0],
                 absorption: 0.3,
                 wet: 0.8,

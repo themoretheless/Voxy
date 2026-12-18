@@ -1480,7 +1480,7 @@ impl SceneAudioCheckpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AudioListener, AudioReverb};
+    use crate::{AudioListener, AudioReverb, AudioReverbPreset};
     use glam::Vec3;
     use voxy_audio::OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ;
     use voxy_scene::Transform;
@@ -1837,6 +1837,7 @@ mod tests {
             ..Default::default()
         };
         let reverb = crate::AudioReverb {
+            preset: None,
             room_size: [6.0, 3.0, 5.0],
             absorption: 0.4,
             wet: 0.6,
@@ -1871,6 +1872,7 @@ mod tests {
                     .insert_component(
                         node,
                         crate::AudioReverb {
+                            preset: None,
                             room_size: [8.0, 3.0, 10.0],
                             absorption: 0.3,
                             wet: 0.25,
@@ -2037,6 +2039,104 @@ mod tests {
     }
 
     #[test]
+    fn reverb_preset_checkpoint_roundtrips_effective_settings_and_continues() {
+        let source = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 10.0,
+            reverb_send: 1.0,
+            ..Default::default()
+        };
+        let preset = crate::AudioReverb::from_preset(AudioReverbPreset::Cave);
+        // Misleading raw fields: the preset row must win in snapshot and wire.
+        let zone_descriptor = crate::AudioReverb {
+            wet: 0.99,
+            damping: 0.99,
+            room_size: [1.0; 3],
+            ..preset
+        };
+        let expected = preset.settings().unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let build = || -> (SceneGraph, NodeId) {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(owner, source.clone()).unwrap();
+            let zone = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(zone, zone_descriptor).unwrap();
+            (scene, owner)
+        };
+        let (scene, owner) = build();
+        let snapshot = crate::extract_scene_audio(&scene, 2).unwrap();
+        assert_eq!(snapshot.reverb, Some(expected));
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(original.reverb(), Some(expected));
+        original.render(&mut [[0.0; 2]; 53]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let json = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 262_144)
+            .unwrap()
+            .to_json(262_144)
+            .unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for (field, bits) in [
+            ("rt60_seconds", expected.rt60_seconds.to_bits()),
+            ("wet", expected.wet.to_bits()),
+            ("damping", expected.damping.to_bits()),
+            ("pre_delay", expected.pre_delay.to_bits()),
+        ] {
+            assert_eq!(
+                wire["mixer"]["reverb"][field],
+                serde_json::json!(bits),
+                "{field}"
+            );
+        }
+        let (target, fresh_owner) = build();
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 262_144,
+        };
+        let resolve = |id: &ObjectId| (id.0 == "source").then_some(fresh_owner);
+        let mut restored = SceneAudioCheckpoint::from_json(&json, 262_144)
+            .unwrap()
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.reverb(), Some(expected));
+        for block in 0..8 {
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     #[expect(
         clippy::too_many_lines,
         reason = "covers legacy missing-damping wire restore, continuation and tamper rejection"
@@ -2055,6 +2155,7 @@ mod tests {
             ..Default::default()
         };
         let zone = crate::AudioReverb {
+            preset: None,
             room_size: [6.0, 3.0, 5.0],
             absorption: 0.4,
             wet: 0.6,
@@ -2802,6 +2903,7 @@ mod tests {
             .insert_component(owner, descriptor.clone())
             .unwrap();
         let zone_descriptor = crate::AudioReverb {
+            preset: None,
             room_size: [8.0, 3.0, 10.0],
             absorption: 0.4,
             wet: 0.6,
@@ -3080,6 +3182,7 @@ mod tests {
                 .insert_component(
                     zone,
                     AudioReverb {
+                        preset: None,
                         room_size: [8.0, 3.0, 10.0],
                         absorption: 0.3,
                         wet: 0.8,
@@ -3894,6 +3997,7 @@ mod tests {
                 .insert_component(
                     zone,
                     AudioReverb {
+                        preset: None,
                         room_size: [8.0, 3.0, 10.0],
                         absorption: 0.3,
                         wet: 0.6,
@@ -4951,6 +5055,7 @@ mod tests {
                 .insert_component(
                     zone,
                     AudioReverb {
+                        preset: None,
                         room_size: [8.0, 3.0, 10.0],
                         absorption: 0.3,
                         wet: 0.8,

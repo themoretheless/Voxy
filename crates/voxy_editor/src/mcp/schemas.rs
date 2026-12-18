@@ -411,7 +411,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-reverb.v1",
             "audio",
-            "Scene reverb zone: room size (m), absorption, wet mix, HF damping, wet pre-delay (0..0.25 s) and outside falloff (0..100 m); RT60 is derived with Sabine/Eyring; the listener selects the innermost containing zone or nearest normalized falloff candidate.",
+            "Scene reverb zone: room size (m), absorption, wet mix, HF damping, wet pre-delay (0..0.25 s) and outside falloff (0..100 m); RT60 is derived with Sabine/Eyring; the listener selects the innermost containing zone or nearest normalized falloff candidate. Optional Unity AudioReverbZone preset (default|generic|padded_cell|room|bathroom|livingroom|stoneroom|auditorium|concerthall|cave|arena|hangar|carpeted_hallway|hallway|stone_corridor|alley|forest|city|mountains|quarry|plain|parking_lot|sewer_pipe|underwater) overrides every raw field and its validation; values are a documented Voxy approximation (default = legacy Voxy descriptor, other presets solve room/absorption from I3DL2-style decay anchors and use 5 m falloff; Arena/Hangar RT60 saturates at 5.09 s). Omit or null preset for legacy raw-field authoring; a preset-only object such as {\"preset\":\"cave\"} is valid.",
             &AudioReverb::default(),
         ),
         entry(
@@ -551,7 +551,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 114);
+        assert_eq!(schemas.len(), 115);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -712,6 +712,94 @@ mod tests {
         let snapshot = voxy_gameplay::extract_scene_ui(&loaded.graph, [100.0; 2], 8).unwrap();
         assert_eq!(snapshot.elements[0].text_spacing, Some(spacing));
         assert_eq!(snapshot.elements[0].text_line_height(), 20.0 * 1.2 * 1.25);
+        assert_eq!(loaded.capture(&registry).unwrap(), doc);
+    }
+
+    #[test]
+    fn sprite_transition_schema_lists_state_sprites_and_applies_on_same_owner_image() {
+        let registry = crate::editor_component_registry().unwrap();
+        let entry = find_schema("game.ui-sprite-transition.v1").unwrap();
+        assert_eq!(entry.category, "ui");
+        assert_eq!(entry.sample["normal"], json!("button"));
+        assert_eq!(entry.sample["hover"], json!("button_hover"));
+        assert_eq!(entry.sample["pressed"], json!("button_pressed"));
+        assert_eq!(entry.sample["disabled"], json!("button_disabled"));
+        assert!(entry.summary.contains("sprite"));
+        let transition: voxy_gameplay::UiSpriteTransition =
+            serde_json::from_value(entry.sample.clone()).unwrap();
+        assert!(transition.valid());
+
+        let sprite_sample = find_schema("game.ui-sprite.v1").unwrap().sample;
+        let mut element = find_schema("game.ui-element.v1").unwrap().sample;
+        element["origin"] = json!([0.0, 0.0]);
+        element["size"] = json!([1.0, 1.0]);
+        element["action"] = json!("play");
+        let mut objects = Vec::new();
+        for (index, name) in [
+            "button",
+            "button_hover",
+            "button_pressed",
+            "button_disabled",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut sprite = sprite_sample.clone();
+            sprite["name"] = json!(name);
+            sprite["uv_min"] = json!([index as f32 * 0.25, 0.0]);
+            sprite["uv_max"] = json!([(index as f32 + 1.0) * 0.25, 1.0]);
+            objects.push(SceneObject {
+                id: ObjectId(format!("sprite_{index}")),
+                parent: None,
+                name: name.into(),
+                active: true,
+                translation: [0.0; 3],
+                precise_translation_bits: None,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                components: BTreeMap::from([("game.ui-sprite.v1".into(), sprite)]),
+            });
+        }
+        objects.push(SceneObject {
+            id: ObjectId("menu".into()),
+            parent: None,
+            name: "Menu".into(),
+            active: true,
+            translation: [0.0; 3],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            components: BTreeMap::from([
+                ("game.ui-element.v1".into(), element),
+                (
+                    "game.ui-image.v1".into(),
+                    find_schema("game.ui-image.v1").unwrap().sample,
+                ),
+                (entry.schema.into(), entry.sample.clone()),
+            ]),
+        });
+        objects.sort_by(|left, right| left.id.0.cmp(&right.id.0));
+        let doc = SceneDocument {
+            version: 1,
+            objects,
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let mut ui = voxy_gameplay::SceneUiRuntime::new(8);
+        ui.refresh(&loaded.graph, [100.0; 2]).unwrap();
+        let authored_texture = ui.snapshot().unwrap().elements[0]
+            .image
+            .as_ref()
+            .unwrap()
+            .texture
+            .clone();
+        ui.pointer_move(Some([50.0; 2]));
+        let image = ui.snapshot().unwrap().elements[0].image.as_ref().unwrap();
+        assert_eq!(image.uv_max, [0.5, 1.0]);
+        assert_eq!(image.borders, [8.0; 4]);
+        assert_eq!(image.source_size, Some([64.0, 64.0]));
+        assert_eq!(image.texture, authored_texture);
+        let owner = ui.snapshot().unwrap().elements[0].owner;
+        assert_eq!(ui.sprite_transition_sprite(owner), Some("button_hover"));
         assert_eq!(loaded.capture(&registry).unwrap(), doc);
     }
 
@@ -1063,6 +1151,83 @@ mod tests {
         assert_eq!(settings.damping, 0.0);
         assert_eq!(settings.pre_delay, 0.0);
         assert_eq!(settings.wet, descriptor.wet);
+    }
+
+    #[test]
+    fn audio_reverb_preset_schema_accepts_preset_only_overrides_and_roundtrips() {
+        let registry = crate::editor_component_registry().unwrap();
+        let schema = find_schema("game.audio-reverb.v1").expect("reverb schema");
+        assert!(schema.summary.contains("AudioReverbZone preset"));
+        assert!(schema.summary.contains("overrides every raw field"));
+        assert!(schema.summary.contains("padded_cell"));
+        assert!(schema.summary.contains("{\"preset\":\"cave\"}"));
+        assert!(schema.sample.get("preset").is_none());
+        let object = |components: BTreeMap<String, Value>| SceneObject {
+            id: ObjectId("owner".into()),
+            parent: None,
+            name: "owner".into(),
+            active: true,
+            translation: [0.0, 0.0, 0.0],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            components,
+        };
+        let expected = AudioReverb::from_preset(voxy_gameplay::AudioReverbPreset::Cave)
+            .settings()
+            .unwrap();
+        // Preset-only object: omitted raw fields are filled from the preset row.
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), json!({"preset": "cave"}));
+        components.insert("game.audio-listener.v1".into(), json!({}));
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(snapshot.reverb, Some(expected));
+        assert_eq!(snapshot.reverb.unwrap().wet, 0.141);
+        let saved = loaded.capture(&registry).unwrap();
+        assert_eq!(
+            saved.objects[0].components[schema.schema]["preset"],
+            json!("cave")
+        );
+        assert_eq!(
+            saved.objects[0].components[schema.schema]["room_size"],
+            serde_json::to_value([11.4_f32; 3]).unwrap()
+        );
+        let reloaded = saved.load(&registry, 8).unwrap();
+        let restored = voxy_gameplay::extract_scene_audio(&reloaded.graph, 8).unwrap();
+        assert_eq!(restored.reverb, Some(expected));
+        // A preset overrides even out-of-range raw fields, including validation.
+        let mut components = BTreeMap::new();
+        components.insert(
+            schema.schema.into(),
+            json!({"preset": "cave", "wet": 1.5, "room_size": [0.5, 0.5, 0.5]}),
+        );
+        components.insert("game.audio-listener.v1".into(), json!({}));
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(snapshot.reverb, Some(expected));
+        // Unknown preset names are rejected at decode time.
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), json!({"preset": "cathedral"}));
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let error = doc.load(&registry, 8).unwrap_err().to_string();
+        assert!(
+            error.contains("unknown variant") || error.contains("preset"),
+            "{error}"
+        );
     }
 
     #[test]

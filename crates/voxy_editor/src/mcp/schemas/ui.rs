@@ -8,7 +8,7 @@ use voxy_gameplay::{
     UiDropdownOption, UiImage, UiImageAspectFit, UiImageFillMethod, UiImageMode, UiInputHints,
     UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
     UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRichText, UiRole, UiScroll,
-    UiSpriteElement, UiSpriteImage, UiTabPage, UiTextAlignment, UiTextInput,
+    UiSpriteElement, UiSpriteImage, UiSpriteTransition, UiTabPage, UiTextAlignment, UiTextInput,
     UiTextInputContentType, UiTextOutline, UiTextScale, UiTextShadow, UiTextSpacing, UiTooltip,
     VideoAspectRatio, VideoPlayerElement,
 };
@@ -195,6 +195,10 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
     out
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one widget catalog function lists button, transition, accessibility and image entries"
+)]
 fn widget_entries() -> Vec<SchemaEntry> {
     vec![
         entry(
@@ -202,6 +206,17 @@ fn widget_entries() -> Vec<SchemaEntry> {
             "ui",
             "Unity Selectable ColorTint-like button state colours on a same-owner game.ui-element.v1: replaces the snapshot fill colour for normal/hover/pressed/disabled and linearly fades over fade_duration seconds; CanvasGroup alpha still multiplies alpha.",
             &UiButtonTransition::default(),
+        ),
+        entry(
+            "game.ui-sprite-transition.v1",
+            "ui",
+            "Unity Selectable SpriteSwap-like sprite states on a same-owner game.ui-element.v1 with a game.ui-image.v1 or game.ui-sprite-image.v1: normal/hover/pressed/disabled name active game.ui-sprite.v1 definitions (optional states fall back to normal). Runtime swaps the snapshot image's texture/UV/borders/source size/pixels-per-unit instantly for pointer, keyboard and CanvasGroup state, keeping authored UiImage tint/mode/fill and multiplying CanvasGroup alpha; localized image textures still win for texture. No fade.",
+            &UiSpriteTransition {
+                normal: "button".into(),
+                hover: Some("button_hover".into()),
+                pressed: Some("button_pressed".into()),
+                disabled: Some("button_disabled".into()),
+            },
         ),
         entry(
             "game.ui-accessibility.v1",

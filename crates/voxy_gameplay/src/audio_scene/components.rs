@@ -684,6 +684,158 @@ impl AudioSource {
         }
     }
 }
+/// Unity `AudioReverbZone` preset names with a documented Voxy approximation.
+///
+/// Unity's reverb is a proprietary licensed circuit, so this enum is an
+/// original, deterministic Voxy approximation rather than a bit-exact port.
+/// The anchor numbers are the public I3DL2/EAX environment-preset table
+/// (`dsound.h` `I3DL2_ENVIRONMENT_PRESET_*`, which the Unity preset names and
+/// documented ranges track: room/roomHF levels in mB, `decayTime`
+/// 0.17..=10.05 s, `decayHFRatio` 0.10..=1.50, reflection/reverb delays
+/// 1..=300 ms, room level -1000 mB and late-reverb level -2514..=+1700 mB
+/// relative to room). Each row is scaled into Voxy's bounded model:
+///
+/// * `damping = clamp01(1 - decayHFRatio)` (ratios above one become `0.0`);
+/// * `absorption = clamp(0.1 + 0.4 * (1 - clamp01(decayHFRatio)), 0.1, 0.5)`
+///   so HF-damped presets get an absorptive room;
+/// * `room_size` is the cube whose Sabine/Eyring RT60 at that absorption
+///   equals `decayTime` (side `6 * -ln(1 - absorption) * decayTime / 0.161`,
+///   rounded to 0.1 m and capped at 20 m). When the cap binds, absorption is
+///   re-solved for the capped cube down to Voxy's 0.1 floor: `Arena` and
+///   `Hangar` therefore saturate at RT60 5.09 s instead of 7.24/10.05 s;
+/// * `wet = clamp01(0.63 * 10^((room + reverb) / 2000))`, i.e. the I3DL2
+///   mid-room and late-reverb levels converted from mB to linear amplitude
+///   and calibrated so `Generic` lands on the legacy Voxy wet `0.25`;
+/// * `pre_delay = min(0.25, reflectionsDelay + reverbDelay)`;
+/// * `falloff = 5.0 m`, Unity's default reverb-zone band (`maxDistance 15` -
+///   `minDistance 10`).
+///
+/// `Default` is Voxy's legacy descriptor ([`AudioReverb::default`]: 8x3x10 m,
+/// absorption 0.3, wet 0.25, damping 0.25, pre-delay 0.02 s, falloff 2 m), not
+/// a Unity preset. Unity's `Off`/`User` and the legacy `Drugged`/`Dizzy`/
+/// `Psychotic` entries are not modelled (`wet: 0` keeps a dry zone). Names
+/// serialize in snake_case; unknown names are rejected.
+///
+/// | preset | room side (m) | absorption | wet | damping | pre-delay (s) | falloff (m) | Unity decay (s) |
+/// |---|---|---|---|---|---|---|---|
+/// | `default` | 8x3x10 | 0.3 | 0.25 | 0.25 | 0.02 | 2.0 | legacy |
+/// | `generic` | 10.2 | 0.168 | 0.251 | 0.17 | 0.018 | 5.0 | 1.49 |
+/// | `padded_cell` | 3.9 | 0.46 | 0.253 | 0.9 | 0.003 | 5.0 | 0.17 |
+/// | `room` | 2.7 | 0.166 | 0.212 | 0.17 | 0.005 | 5.0 | 0.40 |
+/// | `bathroom` | 18.6 | 0.285 | 0.652 | 0.46 | 0.018 | 5.0 | 1.49 |
+/// | `livingroom` | 11.5 | 0.461 | 0.056 | 0.9 | 0.007 | 5.0 | 0.50 |
+/// | `stoneroom` | 20.0 | 0.207 | 0.219 | 0.36 | 0.029 | 5.0 | 2.31 |
+/// | `auditorium` | 20.0 | 0.117 | 0.143 | 0.41 | 0.05 | 5.0 | 4.32 |
+/// | `concerthall` | 20.0 | 0.128 | 0.199 | 0.3 | 0.049 | 5.0 | 3.92 |
+/// | `cave` | 11.4 | 0.1 | 0.141 | 0.0 | 0.037 | 5.0 | 2.91 |
+/// | `arena` | 20.0 | 0.1 | 0.203 | 0.67 | 0.05 | 5.0 | 7.24 |
+/// | `hangar` | 20.0 | 0.1 | 0.25 | 0.77 | 0.05 | 5.0 | 10.05 |
+/// | `carpeted_hallway` | 6.9 | 0.461 | 0.031 | 0.9 | 0.032 | 5.0 | 0.30 |
+/// | `hallway` | 17.0 | 0.264 | 0.331 | 0.41 | 0.018 | 5.0 | 1.49 |
+/// | `stone_corridor` | 20.0 | 0.18 | 0.314 | 0.21 | 0.033 | 5.0 | 2.70 |
+/// | `alley` | 9.4 | 0.156 | 0.198 | 0.14 | 0.018 | 5.0 | 1.49 |
+/// | `forest` | 18.6 | 0.285 | 0.098 | 0.46 | 0.25 | 5.0 | 1.49 |
+/// | `city` | 14.7 | 0.233 | 0.016 | 0.33 | 0.018 | 5.0 | 1.49 |
+/// | `mountains` | 20.0 | 0.302 | 0.02 | 0.79 | 0.25 | 5.0 | 1.49 |
+/// | `quarry` | 10.2 | 0.168 | 0.354 | 0.17 | 0.086 | 5.0 | 1.49 |
+/// | `plain` | 19.8 | 0.3 | 0.011 | 0.5 | 0.25 | 5.0 | 1.49 |
+/// | `parking_lot` | 6.5 | 0.1 | 0.053 | 0.0 | 0.02 | 5.0 | 1.65 |
+/// | `sewer_pipe` | 20.0 | 0.174 | 0.42 | 0.86 | 0.035 | 5.0 | 2.81 |
+/// | `underwater` | 20.0 | 0.302 | 1.0 | 0.9 | 0.018 | 5.0 | 1.49 |
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioReverbPreset {
+    /// Voxy's legacy [`AudioReverb::default`] descriptor (not a Unity preset).
+    #[default]
+    Default,
+    Generic,
+    PaddedCell,
+    Room,
+    Bathroom,
+    Livingroom,
+    Stoneroom,
+    Auditorium,
+    Concerthall,
+    Cave,
+    Arena,
+    Hangar,
+    CarpetedHallway,
+    Hallway,
+    StoneCorridor,
+    Alley,
+    Forest,
+    City,
+    Mountains,
+    Quarry,
+    Plain,
+    ParkingLot,
+    SewerPipe,
+    Underwater,
+}
+
+impl AudioReverbPreset {
+    /// Every preset in Unity `AudioReverbPreset` order (`Default` first).
+    pub const ALL: [Self; 24] = [
+        Self::Default,
+        Self::Generic,
+        Self::PaddedCell,
+        Self::Room,
+        Self::Bathroom,
+        Self::Livingroom,
+        Self::Stoneroom,
+        Self::Auditorium,
+        Self::Concerthall,
+        Self::Cave,
+        Self::Arena,
+        Self::Hangar,
+        Self::CarpetedHallway,
+        Self::Hallway,
+        Self::StoneCorridor,
+        Self::Alley,
+        Self::Forest,
+        Self::City,
+        Self::Mountains,
+        Self::Quarry,
+        Self::Plain,
+        Self::ParkingLot,
+        Self::SewerPipe,
+        Self::Underwater,
+    ];
+}
+
+/// Effective `(room_size, absorption, wet, damping, pre_delay, falloff)` for a
+/// preset, matching the documented table on [`AudioReverbPreset`].
+const fn audio_reverb_preset_fields(
+    preset: AudioReverbPreset,
+) -> ([f32; 3], f32, f32, f32, f32, f32) {
+    match preset {
+        AudioReverbPreset::Default => ([8.0, 3.0, 10.0], 0.3, 0.25, 0.25, 0.02, 2.0),
+        AudioReverbPreset::Generic => ([10.2; 3], 0.168, 0.251, 0.17, 0.018, 5.0),
+        AudioReverbPreset::PaddedCell => ([3.9; 3], 0.46, 0.253, 0.9, 0.003, 5.0),
+        AudioReverbPreset::Room => ([2.7; 3], 0.166, 0.212, 0.17, 0.005, 5.0),
+        AudioReverbPreset::Bathroom => ([18.6; 3], 0.285, 0.652, 0.46, 0.018, 5.0),
+        AudioReverbPreset::Livingroom => ([11.5; 3], 0.461, 0.056, 0.9, 0.007, 5.0),
+        AudioReverbPreset::Stoneroom => ([20.0; 3], 0.207, 0.219, 0.36, 0.029, 5.0),
+        AudioReverbPreset::Auditorium => ([20.0; 3], 0.117, 0.143, 0.41, 0.05, 5.0),
+        AudioReverbPreset::Concerthall => ([20.0; 3], 0.128, 0.199, 0.3, 0.049, 5.0),
+        AudioReverbPreset::Cave => ([11.4; 3], 0.1, 0.141, 0.0, 0.037, 5.0),
+        AudioReverbPreset::Arena => ([20.0; 3], 0.1, 0.203, 0.67, 0.05, 5.0),
+        AudioReverbPreset::Hangar => ([20.0; 3], 0.1, 0.25, 0.77, 0.05, 5.0),
+        AudioReverbPreset::CarpetedHallway => ([6.9; 3], 0.461, 0.031, 0.9, 0.032, 5.0),
+        AudioReverbPreset::Hallway => ([17.0; 3], 0.264, 0.331, 0.41, 0.018, 5.0),
+        AudioReverbPreset::StoneCorridor => ([20.0; 3], 0.18, 0.314, 0.21, 0.033, 5.0),
+        AudioReverbPreset::Alley => ([9.4; 3], 0.156, 0.198, 0.14, 0.018, 5.0),
+        AudioReverbPreset::Forest => ([18.6; 3], 0.285, 0.098, 0.46, 0.25, 5.0),
+        AudioReverbPreset::City => ([14.7; 3], 0.233, 0.016, 0.33, 0.018, 5.0),
+        AudioReverbPreset::Mountains => ([20.0; 3], 0.302, 0.02, 0.79, 0.25, 5.0),
+        AudioReverbPreset::Quarry => ([10.2; 3], 0.168, 0.354, 0.17, 0.086, 5.0),
+        AudioReverbPreset::Plain => ([19.8; 3], 0.3, 0.011, 0.5, 0.25, 5.0),
+        AudioReverbPreset::ParkingLot => ([6.5; 3], 0.1, 0.053, 0.0, 0.02, 5.0),
+        AudioReverbPreset::SewerPipe => ([20.0; 3], 0.174, 0.42, 0.86, 0.035, 5.0),
+        AudioReverbPreset::Underwater => ([20.0; 3], 0.302, 1.0, 0.9, 0.018, 5.0),
+    }
+}
+
 /// Scene-owned reverb zone.
 ///
 /// RT60 is derived from the room volume and surface area through
@@ -700,6 +852,21 @@ impl AudioSource {
 /// exact legacy wet onset; default `0.02 s`, legacy JSON `0.0`). `falloff`
 /// extends outside-zone wet blending beyond the room AABB (`0.0` disables it;
 /// default `2.0 m`, legacy JSON `0.0`).
+///
+/// Optional `preset` selects a Unity `AudioReverbZone` preset name
+/// ([`AudioReverbPreset`]). When it is `Some`, the preset row is the only
+/// source of truth: every raw field above (including its range validation and
+/// derived RT60) is ignored, so an invalid authored raw value cannot fail
+/// validation while a preset is active. [`Self::effective`] resolves that
+/// precedence deterministically and returns the resolved descriptor with
+/// `preset: None`; extraction, zone selection, RT60, settings and snapshots
+/// all use the effective descriptor. When `preset` is `None`, raw fields
+/// behave exactly as before. `preset` is omitted from JSON when `None`, so
+/// legacy serialization is unchanged; a preset-only document such as
+/// `{"preset":"cave"}` is valid (omitted raw fields are filled from the
+/// preset row on deserialization), while legacy documents missing
+/// `room_size`/`absorption`/`wet` still fail. Unknown fields and unknown
+/// preset names are rejected.
 ///
 /// Any number of active owners may define zones. Each active zone is centered
 /// at its owner's world translation with axis-aligned bounds
@@ -724,22 +891,21 @@ impl AudioSource {
 /// pre-delay and damping are unchanged. Room-boundary points are inside their
 /// zone (inclusive) and therefore keep full wet; `falloff == 0` preserves the
 /// historical inside-only selection.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct AudioReverb {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<AudioReverbPreset>,
     pub room_size: [f32; 3],
     pub absorption: f32,
     pub wet: f32,
-    #[serde(default)]
     pub damping: f32,
-    #[serde(default)]
     pub pre_delay: f32,
-    #[serde(default)]
     pub falloff: f32,
 }
 impl Default for AudioReverb {
     fn default() -> Self {
         Self {
+            preset: None,
             room_size: [8.0, 3.0, 10.0],
             absorption: 0.3,
             wet: 0.25,
@@ -750,6 +916,53 @@ impl Default for AudioReverb {
     }
 }
 impl AudioReverb {
+    /// Builds a descriptor from a Unity `AudioReverbZone` preset. Raw fields
+    /// are filled from the documented preset row and `preset` is set; see
+    /// [`Self::effective`] for the precedence rule.
+    #[must_use]
+    pub fn from_preset(preset: AudioReverbPreset) -> Self {
+        let (room_size, absorption, wet, damping, pre_delay, falloff) =
+            audio_reverb_preset_fields(preset);
+        Self {
+            preset: Some(preset),
+            room_size,
+            absorption,
+            wet,
+            damping,
+            pre_delay,
+            falloff,
+        }
+    }
+    /// Effective descriptor: with `preset: Some(_)`, every raw field is
+    /// ignored and the documented preset row is returned with `preset: None`;
+    /// without a preset the raw fields are returned unchanged (`preset: None`).
+    #[must_use]
+    pub fn effective(&self) -> Self {
+        match self.preset {
+            Some(preset) => {
+                let (room_size, absorption, wet, damping, pre_delay, falloff) =
+                    audio_reverb_preset_fields(preset);
+                Self {
+                    preset: None,
+                    room_size,
+                    absorption,
+                    wet,
+                    damping,
+                    pre_delay,
+                    falloff,
+                }
+            }
+            None => Self {
+                preset: None,
+                ..*self
+            },
+        }
+    }
+    /// Alias for [`Self::effective`].
+    #[must_use]
+    pub fn resolved(&self) -> Self {
+        self.effective()
+    }
     fn geometry_valid(&self) -> bool {
         self.room_size.iter().all(|size| {
             size.is_finite() && (AUDIO_REVERB_MIN_ROOM_M..=AUDIO_REVERB_MAX_ROOM_M).contains(size)
@@ -758,10 +971,14 @@ impl AudioReverb {
                 .contains(&self.absorption)
     }
     /// Sabine/Eyring RT60 for this room, checked against the mixer bounds.
+    /// A set `preset` ignores the raw fields and uses the effective row.
     /// # Errors
     /// Rejects invalid room/absorption values or a derived RT60 outside
     /// `REVERB_MIN_RT60_SECONDS..=REVERB_MAX_RT60_SECONDS`.
     pub fn rt60_seconds(&self) -> Result<f32, voxy_audio::AudioError> {
+        self.effective().rt60_seconds_raw()
+    }
+    fn rt60_seconds_raw(&self) -> Result<f32, voxy_audio::AudioError> {
         if !self.geometry_valid() {
             return Err(voxy_audio::AudioError::InvalidSpatial);
         }
@@ -775,10 +992,13 @@ impl AudioReverb {
         }
         Ok(rt60)
     }
-    /// Whether room/absorption/wet/damping/pre-delay/falloff ranges and the
-    /// derived RT60 are valid.
+    /// Whether effective room/absorption/wet/damping/pre-delay/falloff ranges
+    /// and the derived RT60 are valid. A set `preset` ignores the raw fields.
     #[must_use]
     pub fn valid(&self) -> bool {
+        self.effective().valid_raw()
+    }
+    fn valid_raw(&self) -> bool {
         self.geometry_valid()
             && self.wet.is_finite()
             && (0.0..=1.0).contains(&self.wet)
@@ -788,30 +1008,103 @@ impl AudioReverb {
             && (0.0..=REVERB_MAX_PRE_DELAY_SECONDS).contains(&self.pre_delay)
             && self.falloff.is_finite()
             && (0.0..=AUDIO_REVERB_MAX_FALLOFF_M).contains(&self.falloff)
-            && self.rt60_seconds().is_ok()
+            && self.rt60_seconds_raw().is_ok()
     }
     pub(super) fn settings_with_wet(
         &self,
         wet: f32,
     ) -> Result<ReverbSettings, voxy_audio::AudioError> {
-        if !self.valid() || !wet.is_finite() || !(0.0..=1.0).contains(&wet) {
+        let effective = self.effective();
+        if !effective.valid_raw() || !wet.is_finite() || !(0.0..=1.0).contains(&wet) {
             return Err(voxy_audio::AudioError::InvalidSpatial);
         }
         Ok(ReverbSettings {
-            rt60_seconds: self.rt60_seconds()?,
+            rt60_seconds: effective.rt60_seconds_raw()?,
             wet,
-            damping: self.damping,
-            pre_delay: self.pre_delay,
+            damping: effective.damping,
+            pre_delay: effective.pre_delay,
         })
     }
-    /// Snapshot reverb settings derived from this descriptor.
+    /// Snapshot reverb settings derived from this descriptor; a set `preset`
+    /// overrides the raw fields.
     /// # Errors
     /// Rejects invalid room/absorption/wet/damping/pre-delay/falloff values or an
     /// out-of-range RT60.
     pub fn settings(&self) -> Result<ReverbSettings, voxy_audio::AudioError> {
-        self.settings_with_wet(self.wet)
+        let effective = self.effective();
+        effective.settings_with_wet(effective.wet)
     }
 }
+
+/// Deserialization view that keeps omitted raw fields distinct from authored
+/// values: preset-only documents fill omitted raw fields from the preset row,
+/// while preset-less legacy documents still require room/absorption/wet and
+/// default damping/pre-delay/falloff to `0.0`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AudioReverbWire {
+    #[serde(default)]
+    preset: Option<AudioReverbPreset>,
+    #[serde(default)]
+    room_size: Option<[f32; 3]>,
+    #[serde(default)]
+    absorption: Option<f32>,
+    #[serde(default)]
+    wet: Option<f32>,
+    #[serde(default)]
+    damping: Option<f32>,
+    #[serde(default)]
+    pre_delay: Option<f32>,
+    #[serde(default)]
+    falloff: Option<f32>,
+}
+
+impl AudioReverbWire {
+    fn into_reverb(self) -> Result<AudioReverb, String> {
+        if let Some(preset) = self.preset {
+            let mut reverb = AudioReverb::from_preset(preset);
+            if let Some(room_size) = self.room_size {
+                reverb.room_size = room_size;
+            }
+            if let Some(absorption) = self.absorption {
+                reverb.absorption = absorption;
+            }
+            if let Some(wet) = self.wet {
+                reverb.wet = wet;
+            }
+            if let Some(damping) = self.damping {
+                reverb.damping = damping;
+            }
+            if let Some(pre_delay) = self.pre_delay {
+                reverb.pre_delay = pre_delay;
+            }
+            if let Some(falloff) = self.falloff {
+                reverb.falloff = falloff;
+            }
+            return Ok(reverb);
+        }
+        Ok(AudioReverb {
+            preset: None,
+            room_size: self.room_size.ok_or("missing field `room_size`")?,
+            absorption: self.absorption.ok_or("missing field `absorption`")?,
+            wet: self.wet.ok_or("missing field `wet`")?,
+            damping: self.damping.unwrap_or(0.0),
+            pre_delay: self.pre_delay.unwrap_or(0.0),
+            falloff: self.falloff.unwrap_or(0.0),
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for AudioReverb {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = AudioReverbWire::deserialize(deserializer)?;
+        wire.into_reverb().map_err(serde::de::Error::custom)
+    }
+}
+
 /// Directional cone attached to an [`AudioSource`] owner.
 ///
 /// Forward follows the source node's world-space local `-Z` axis (the same

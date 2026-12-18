@@ -1810,6 +1810,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   CLDR cardinal expansion и ordinal/selectordinal directive. MCP каталог 114
   схем (без изменений); подробности —
   [unity-parity-round-26-2026-12-18.md](unity-parity-round-26-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 27: аудио —
+  `AudioReverbPreset`/`AudioReverb.preset` (24 Unity-like пресета, effective
+  resolution/checkpoint); UI — `UiSpriteTransition` (Selectable SpriteSwap:
+  normal/hover/pressed/disabled sprite swap, localization/checkpoint).
+  MCP каталог 115 схем; подробности —
+  [unity-parity-round-27-2026-12-18.md](unity-parity-round-27-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

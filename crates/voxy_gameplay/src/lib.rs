@@ -78,12 +78,12 @@ pub use audio_scene::{
     AudioListener, AudioListenerSnapshot, AudioLowPassFilter, AudioMixerGroupElement,
     AudioMixerGroupSnapshot, AudioMixerSnapshotDefinition, AudioMixerSnapshotElement,
     AudioMixerSnapshotSelection, AudioMixerSnapshotSelector, AudioRandomContainerElement,
-    AudioRandomPlaybackMode, AudioRange, AudioReverb, AudioReverbFilter, AudioRolloffMode,
-    AudioSource, AudioSourceSnapshot, AudioVelocityUpdateMode, EXTERNAL_VOXEL_CACHE_ENTRIES,
-    ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, PinnaCue, SceneAudioSnapshot,
-    VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS, VOXEL_SNAPSHOT_CACHE_ENTRIES,
-    VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s, compute_doppler_pitch_shift,
-    extract_scene_audio, extract_scene_audio_with_voxel_world,
+    AudioRandomPlaybackMode, AudioRange, AudioReverb, AudioReverbFilter, AudioReverbPreset,
+    AudioRolloffMode, AudioSource, AudioSourceSnapshot, AudioVelocityUpdateMode,
+    EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, PinnaCue,
+    SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
+    VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s,
+    compute_doppler_pitch_shift, extract_scene_audio, extract_scene_audio_with_voxel_world,
     extract_scene_audio_with_voxel_world_cached, head_shadow_strength_for_azimuth,
     inverse_distance_windowed_attenuation, source_azimuth_radians, source_head_shadow_strength,
     source_itd_seconds, source_pinna_cue, source_pinna_cutoff_hz, valid_container_asset_key,
@@ -292,19 +292,19 @@ pub use ui_scene::{
     UI_RICH_TEXT_MIN_THICKNESS, UI_RICH_TEXT_MIN_UNDERLINE_OFFSET, UI_RICH_TEXT_SCHEMA,
     UI_RICH_TEXT_THICKNESS_RATIO, UI_RICH_TEXT_UNDERLINE_RATIO,
     UI_SCROLL_DEFAULT_DECELERATION_RATE, UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA,
-    UI_TEXT_INPUT_PASSWORD_MASK, UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA,
-    UI_TEXT_SHADOW_SCHEMA, UI_TEXT_SPACING_SCHEMA, UiAccessibility, UiAccessibilityNode,
-    UiButtonTransition, UiButtonVisualState, UiCanvasGroup, UiControl, UiControlKind, UiDropdown,
-    UiDropdownOption, UiElement, UiElementSnapshot, UiImage, UiImageAspectFit, UiImageFillMethod,
-    UiImageMode, UiImagePatch, UiRichText, UiRichTextDecoration, UiRichTextDecorationKind,
-    UiRichTextSpan, UiRichTextStyle, UiRole, UiScroll, UiSpriteElement, UiSpriteImage, UiTabPage,
-    UiText, UiTextAlign, UiTextAlignment, UiTextEffectPass, UiTextInput, UiTextInputContentType,
-    UiTextOutline, UiTextScale, UiTextShadow, UiTextSpacing, UiTextVAlign, UiTooltip,
-    UiTooltipView, append_focus_ring, control_overlay_rects, extract_scene_ui,
-    extract_scene_ui_with_localization, parse_ui_rich_text,
-    resolve_all_scene_ui_localized_font_keys, resolve_all_scene_ui_localized_image_keys,
-    rich_text_spans_valid, rich_text_tag_len, rich_text_valid, ui_image_patches,
-    ui_rich_text_thickness, ui_rich_text_underline_offset,
+    UI_SPRITE_TRANSITION_SCHEMA, UI_TEXT_INPUT_PASSWORD_MASK, UI_TEXT_OUTLINE_DIRECTIONS,
+    UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UI_TEXT_SPACING_SCHEMA, UiAccessibility,
+    UiAccessibilityNode, UiButtonTransition, UiButtonVisualState, UiCanvasGroup, UiControl,
+    UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot, UiImage,
+    UiImageAspectFit, UiImageFillMethod, UiImageMode, UiImagePatch, UiRichText,
+    UiRichTextDecoration, UiRichTextDecorationKind, UiRichTextSpan, UiRichTextStyle, UiRole,
+    UiScroll, UiSpriteElement, UiSpriteImage, UiSpriteTransition, UiTabPage, UiText, UiTextAlign,
+    UiTextAlignment, UiTextEffectPass, UiTextInput, UiTextInputContentType, UiTextOutline,
+    UiTextScale, UiTextShadow, UiTextSpacing, UiTextVAlign, UiTooltip, UiTooltipView,
+    append_focus_ring, control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
+    parse_ui_rich_text, resolve_all_scene_ui_localized_font_keys,
+    resolve_all_scene_ui_localized_image_keys, rich_text_spans_valid, rich_text_tag_len,
+    rich_text_valid, ui_image_patches, ui_rich_text_thickness, ui_rich_text_underline_offset,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -589,6 +589,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<LocalizationLocale>("game.localization-locale.v1")?;
     registry.register::<UiLocalizedText>("game.ui-localized-text.v1")?;
     registry.register::<UiButtonTransition>(UI_BUTTON_TRANSITION_SCHEMA)?;
+    registry.register::<UiSpriteTransition>(UI_SPRITE_TRANSITION_SCHEMA)?;
     registry.register::<UiLocalizedImage>("game.ui-localized-image.v1")?;
     registry.register::<UiLocalizedFont>("game.ui-localized-font.v1")?;
     registry.register::<UiLocalizedTooltip>("game.ui-localized-tooltip.v1")?;

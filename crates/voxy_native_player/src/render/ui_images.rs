@@ -453,4 +453,86 @@ mod tests {
         );
         assert!(textures.uploaded("fx/trail").is_none());
     }
+
+    #[test]
+    fn native_ui_image_keys_and_meshes_follow_a_runtime_sprite_swap() -> Result<(), String> {
+        let mut scene = voxy_scene::SceneGraph::new(4);
+        for (name, texture) in [("normal", "ui/atlas"), ("hover", "ui/other")] {
+            let node = scene
+                .spawn(None, voxy_scene::Transform::default())
+                .map_err(|error| error.to_string())?;
+            scene
+                .insert_component(
+                    node,
+                    voxy_gameplay::UiSpriteElement {
+                        name: name.into(),
+                        texture: texture.into(),
+                        uv_min: [0.0; 2],
+                        uv_max: [1.0; 2],
+                        borders: [0.0; 4],
+                        source_size: None,
+                        pixels_per_unit: None,
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        let owner = scene
+            .spawn(None, voxy_scene::Transform::default())
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: Some("play".into()),
+                    text: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiImage {
+                    texture: "ui/authored".into(),
+                    ..Default::default()
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiSpriteTransition {
+                    normal: "normal".into(),
+                    hover: Some("hover".into()),
+                    pressed: None,
+                    disabled: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let mut ui = voxy_gameplay::SceneUiRuntime::new(4);
+        ui.refresh(&scene, [100.0; 2])
+            .map_err(|error| error.to_string())?;
+        assert_eq!(
+            ui_image_texture_keys(ui.snapshot().unwrap())
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["ui/atlas".to_owned()]
+        );
+        ui.pointer_move(Some([50.0; 2]));
+        let snapshot = ui.snapshot().unwrap();
+        assert_eq!(
+            ui_image_texture_keys(snapshot)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["ui/other".to_owned()]
+        );
+        let batches = build_ui_image_meshes(snapshot, Vec2::new(100.0, 100.0))?;
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].texture.as_deref(), Some("ui/other"));
+        Ok(())
+    }
 }

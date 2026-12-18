@@ -51,9 +51,10 @@ impl GameUiInput {
         )?;
         let mut admitted = runtime.snapshot().cloned();
         // Checkpoints store the blended button-transition colour in the
-        // accepted descriptor. Re-derive the authored layout for the admitted
-        // base so the first presented extract can be admitted; `runtime_frame`
-        // merges runtime colours back through `button_color`.
+        // accepted descriptor (and the base image for sprite transitions).
+        // Re-derive the authored layout for the admitted base so the first
+        // presented extract can be admitted; `runtime_frame` merges runtime
+        // colours and sprite images back from the runtime getters.
         if let Some(authored) = admitted.as_ref().and_then(|snapshot| {
             voxy_gameplay::extract_scene_ui(&scene.graph, snapshot.viewport, 128).ok()
         }) {
@@ -225,13 +226,15 @@ impl GameUiInput {
 
     /// Keep the painter order of the whole admitted layout. Painting fresh text
     /// or controls above their old, translucent pixels would expose both values.
-    /// Runtime `UiButtonTransition` colours are merged from `button_color` so
-    /// hover/pressed/disabled fades are drawn without a host-side draw path.
+    /// Runtime `UiButtonTransition` colours are merged from `button_color` and
+    /// `UiSpriteTransition` images from `sprite_transition_image` so
+    /// hover/pressed/disabled states are drawn without a host-side draw path.
     pub(super) fn runtime_frame(
         &self,
         presented: &voxy_gameplay::SceneUiSnapshot,
     ) -> Option<voxy_gameplay::SceneUiSnapshot> {
         if !(self.runtime.has_button_transitions()
+            || self.runtime.has_sprite_transitions()
             || presented
                 .elements
                 .iter()
@@ -249,6 +252,12 @@ impl GameUiInput {
                 && element.descriptor.color != color
             {
                 element.descriptor.color = color;
+                changed = true;
+            }
+            if let Some(image) = self.runtime.sprite_transition_image(element.owner)
+                && element.image.as_ref() != Some(image)
+            {
+                element.image = Some(image.clone());
                 changed = true;
             }
             if let Some(value) = self.runtime.control_value(element.owner)
@@ -1002,6 +1011,43 @@ mod tests {
         )
     }
 
+    fn sprite_transition_button() -> (UiElement, voxy_gameplay::UiSpriteTransition) {
+        let mut value = button();
+        value.color = [0.1, 0.2, 0.3, 1.0];
+        (
+            value,
+            voxy_gameplay::UiSpriteTransition {
+                normal: "normal".into(),
+                hover: Some("hover".into()),
+                pressed: None,
+                disabled: None,
+            },
+        )
+    }
+
+    fn add_transition_sprites(scene: &mut SceneGraph) {
+        for (name, uv_min, uv_max) in [
+            ("normal", [0.0, 0.0], [0.5, 1.0]),
+            ("hover", [0.5, 0.0], [1.0, 1.0]),
+        ] {
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    voxy_gameplay::UiSpriteElement {
+                        name: name.into(),
+                        texture: "ui/atlas".into(),
+                        uv_min,
+                        uv_max,
+                        borders: [0.0; 4],
+                        source_size: None,
+                        pixels_per_unit: None,
+                    },
+                )
+                .unwrap();
+        }
+    }
+
     #[test]
     fn runtime_frame_merges_button_transition_colours_and_keeps_layout_admission() {
         let mut scene = SceneGraph::new(1);
@@ -1067,6 +1113,92 @@ mod tests {
     }
 
     #[test]
+    fn runtime_frame_merges_sprite_transition_image_and_keeps_layout_admission() {
+        let mut scene = SceneGraph::new(3);
+        add_transition_sprites(&mut scene);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let (value, style) = sprite_transition_button();
+        scene.insert_component(owner, value).unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiImage {
+                    texture: "ui/authored".into(),
+                    tint: [0.5; 4],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, style).unwrap();
+        let viewport = [100.0; 2];
+        let presented = voxy_gameplay::extract_scene_ui(&scene, viewport, 128).unwrap();
+        let mut input = GameUiInput::new();
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&presented))
+                .unwrap()
+        );
+        assert!(input.runtime_frame(&presented).is_none());
+
+        input.move_pointer(Some([50.0; 2]));
+        input.update_hover(&mut scene, viewport).unwrap();
+        assert!(input.matches_admitted_layout(&presented));
+        let frame = input
+            .runtime_frame(&presented)
+            .expect("hover sprite overlay frame");
+        let hover = frame.elements[0].image.as_ref().unwrap();
+        assert_eq!(hover.uv_min, [0.5, 0.0]);
+        assert_eq!(hover.uv_max, [1.0, 1.0]);
+        assert_eq!(hover.tint, [0.5; 4]);
+        assert_eq!(frame.elements[0].owner, owner);
+        assert_eq!(
+            presented.elements[0].image.as_ref().unwrap().uv_min,
+            [0.0, 0.0],
+            "authored presentation stays untouched"
+        );
+        // Admission compares fresh authored extracts and stays true while the
+        // runtime sprite is displayed.
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&presented))
+                .unwrap()
+        );
+        assert!(input.matches_admitted_layout(&presented));
+
+        assert_eq!(
+            input.pointer(&scene, viewport, [50.0; 2], true).unwrap(),
+            None
+        );
+        let pressed = input
+            .runtime_frame(&presented)
+            .expect("pressed sprite overlay frame");
+        assert_eq!(
+            pressed.elements[0].image.as_ref().unwrap().uv_min,
+            [0.0, 0.0],
+            "missing pressed sprite falls back to normal"
+        );
+        let event = input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+        assert_eq!(event.unwrap().action, "start");
+        assert_eq!(
+            input.runtime_frame(&presented).unwrap().elements[0]
+                .image
+                .as_ref()
+                .unwrap()
+                .uv_min,
+            [0.5, 0.0]
+        );
+        input.move_pointer(None);
+        input.update_hover(&mut scene, viewport).unwrap();
+        let normal = input
+            .runtime_frame(&presented)
+            .expect("normal sprite overlay frame");
+        assert_eq!(
+            normal.elements[0].image.as_ref().unwrap().uv_min,
+            [0.0, 0.0]
+        );
+    }
+
+    #[test]
     fn portable_restore_keeps_transition_hover_and_admits_the_authored_layout() {
         let mut loaded = voxy_scene::SceneDocument {
             version: voxy_scene::SceneDocument::CURRENT_VERSION,
@@ -1110,6 +1242,70 @@ mod tests {
             .runtime_frame(&visible)
             .expect("restored hover overlay");
         assert_eq!(frame.elements[0].descriptor.color, [0.9, 0.1, 0.1, 1.0]);
+        assert!(restored.matches_admitted_layout(&visible));
+    }
+
+    #[test]
+    fn portable_restore_keeps_sprite_transition_hover_and_admits_the_authored_layout() {
+        let mut loaded = voxy_scene::SceneDocument {
+            version: voxy_scene::SceneDocument::CURRENT_VERSION,
+            objects: Vec::new(),
+        }
+        .load(&voxy_scene::ComponentRegistry::default(), 8)
+        .unwrap();
+        add_transition_sprites(&mut loaded.graph);
+        let node = loaded.graph.spawn(None, Transform::default()).unwrap();
+        loaded
+            .identify(node, voxy_scene::ObjectId("play".into()))
+            .unwrap();
+        let (value, style) = sprite_transition_button();
+        loaded.graph.insert_component(node, value).unwrap();
+        loaded
+            .graph
+            .insert_component(
+                node,
+                voxy_gameplay::UiImage {
+                    texture: "ui/authored".into(),
+                    tint: [0.5; 4],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        loaded.graph.insert_component(node, style).unwrap();
+        let size = [100.0, 100.0];
+        let visible = voxy_gameplay::extract_scene_ui(&loaded.graph, size, 128).unwrap();
+        let mut live = GameUiInput::portable_start(&loaded.graph).unwrap();
+        assert!(
+            live.admit_presented(&loaded.graph, size, Some(&visible))
+                .unwrap()
+        );
+        live.move_pointer(Some([50.0, 50.0]));
+        live.update_hover(&mut loaded.graph, size).unwrap();
+        assert_eq!(
+            live.runtime_frame(&visible).unwrap().elements[0]
+                .image
+                .as_ref()
+                .unwrap()
+                .uv_min,
+            [0.5, 0.0]
+        );
+
+        let (ui, keys) = live.portable_checkpoint(&loaded.checkpoint_view()).unwrap();
+        let mut restored = GameUiInput::restore_portable(&loaded, &ui, keys).unwrap();
+        // Sprite state is re-derived from the restored routers; the authored
+        // extract is still admitted after restore.
+        assert!(
+            restored
+                .admit_presented(&loaded.graph, size, Some(&visible))
+                .unwrap()
+        );
+        let frame = restored
+            .runtime_frame(&visible)
+            .expect("restored hover sprite overlay");
+        let image = frame.elements[0].image.as_ref().unwrap();
+        assert_eq!(image.uv_min, [0.5, 0.0]);
+        assert_eq!(image.uv_max, [1.0, 1.0]);
+        assert_eq!(image.tint, [0.5; 4]);
         assert!(restored.matches_admitted_layout(&visible));
     }
 

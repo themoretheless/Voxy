@@ -11,6 +11,8 @@ use voxy_ui::{FocusRouter, HitRegion, KeyAction, PointerAction, PointerRouter, W
 
 mod button_transitions;
 use button_transitions::ButtonTransitionState;
+mod sprite_transitions;
+use sprite_transitions::SpriteTransitionState;
 mod caret;
 mod scroll_inertia;
 pub use caret::TextCaretLayout;
@@ -109,6 +111,7 @@ pub struct SceneUiRuntime {
     hover_owner: Option<NodeId>,
     hover_elapsed: f32,
     button_transitions: BTreeMap<NodeId, ButtonTransitionState>,
+    sprite_transitions: BTreeMap<NodeId, SpriteTransitionState>,
     tooltip: Option<crate::UiTooltipView>,
     localized: SceneUiLocalizedExtras,
     next: u64,
@@ -139,6 +142,7 @@ impl SceneUiRuntime {
             hover_owner: None,
             hover_elapsed: 0.0,
             button_transitions: BTreeMap::new(),
+            sprite_transitions: BTreeMap::new(),
             tooltip: None,
             localized: SceneUiLocalizedExtras::default(),
             next: 1,
@@ -922,7 +926,7 @@ impl SceneUiRuntime {
         self.next = next;
         self.snapshot = Some(snapshot);
         self.localized = localized;
-        self.reconcile_button_transitions(scene);
+        self.reconcile_transitions(scene)?;
         Ok(())
     }
 
@@ -1093,7 +1097,7 @@ impl SceneUiRuntime {
 
     pub fn pointer_move(&mut self, position: Option<[f32; 2]>) -> bool {
         let moved = self.pointer.move_to(position);
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
         if let Some(id) = self.dragging
             && let Some(position) = position
         {
@@ -1155,7 +1159,7 @@ impl SceneUiRuntime {
         {
             self.begin_scroll_drag(owner, self.pointer.position().unwrap_or([0.0; 2]));
         }
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
         Ok(result.consumed)
     }
 
@@ -1215,7 +1219,7 @@ impl SceneUiRuntime {
             return false;
         }
         self.focus_text_from_focus();
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
         true
     }
 
@@ -1268,7 +1272,7 @@ impl SceneUiRuntime {
             }
             _ => {}
         }
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
         (result.consumed, event)
     }
     fn control_event(&self, binding: ControlBinding) -> UiControlEvent {
@@ -1373,7 +1377,7 @@ impl SceneUiRuntime {
     pub fn traverse(&mut self, reverse: bool) {
         self.keyboard_navigation = true;
         self.focus.traverse(reverse);
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
     }
 
     /// Whether Tab entered keyboard/gamepad UI navigation mode. Spatial arrows
@@ -1397,12 +1401,12 @@ impl SceneUiRuntime {
     /// Native adapters supply one combined activation edge for Enter/Space.
     pub fn key_press(&mut self) {
         self.focus.press();
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
     }
     /// Cancel a pending press without firing a button or changing a control's value.
     pub fn cancel_key_press(&mut self) {
         self.focus.release();
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
     }
     pub fn key_release(&mut self) -> Option<UiActionEvent> {
         let event = match self.focus.release() {
@@ -1436,7 +1440,7 @@ impl SceneUiRuntime {
             }
             _ => None,
         };
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
         event
     }
     pub fn cancel(&mut self) {
@@ -1450,7 +1454,7 @@ impl SceneUiRuntime {
         self.dragging = None;
         self.pending_control = None;
         self.pending_text = None;
-        self.resolve_button_targets();
+        self.resolve_transition_targets();
     }
 }
 
