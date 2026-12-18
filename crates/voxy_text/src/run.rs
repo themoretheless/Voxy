@@ -1,8 +1,10 @@
+mod checkpoint;
 mod editable;
 use crate::{
     FontLimits, GlyphAtlas, GlyphRegion, RasterFont, RunDirection, ShapeFont, ShapedGlyph,
     TextError,
 };
+pub use checkpoint::{PlacedGlyphCheckpoint, TextFontCheckpoint, TextRunCheckpoint};
 pub use editable::EditableLine;
 use std::collections::{BTreeMap, btree_map::Entry};
 use unicode_bidi::BidiInfo;
@@ -20,6 +22,12 @@ pub struct TextSpacing {
     /// values tighten the pen; an effective glyph advance is clamped at zero
     /// so the pen never runs backwards.
     pub character_spacing: f32,
+    /// Extra logical pixels added after each inter-word Unicode whitespace
+    /// cluster (a maximal run of Unicode whitespace that has a non-whitespace
+    /// character before and after it in the shaped line). Leading or trailing
+    /// whitespace gets no extra advance; an effective advance is clamped at
+    /// zero together with `character_spacing`, so the pen never runs backwards.
+    pub word_spacing: f32,
     /// Multiplier applied to [`paragraph_line_height`] for paragraph lines.
     pub line_spacing: f32,
 }
@@ -27,6 +35,7 @@ impl TextSpacing {
     /// Legacy layout: no extra character advance and a `1.0` line multiplier.
     pub const NONE: Self = Self {
         character_spacing: 0.0,
+        word_spacing: 0.0,
         line_spacing: 1.0,
     };
     /// Effective paragraph line height for a font `size`.
@@ -36,6 +45,7 @@ impl TextSpacing {
     }
     fn validated(self) -> Result<Self, TextError> {
         if !self.character_spacing.is_finite()
+            || !self.word_spacing.is_finite()
             || !self.line_spacing.is_finite()
             || self.line_spacing <= 0.0
         {
@@ -50,14 +60,61 @@ impl Default for TextSpacing {
     }
 }
 /// Effective horizontal advance for one shaped glyph after optional character
-/// spacing. Identity spacing returns the exact legacy `f64` value; non-zero
-/// spacing is added and clamped at zero so the pen stays monotonic.
-fn spaced_advance_x(advance: f32, character_spacing: f32) -> f64 {
-    if character_spacing == 0.0 {
+/// and word spacing. Identity spacing (including `0.0` word spacing for every
+/// glyph) returns the exact legacy `f64` value; non-zero spacing is added and
+/// clamped at zero so the pen stays monotonic. `word_gap` is true for the
+/// glyph that ends an inter-word whitespace cluster, where `word_spacing` is
+/// added once on top of any `character_spacing`.
+fn spaced_advance_x(
+    advance: f32,
+    character_spacing: f32,
+    word_spacing: f32,
+    word_gap: bool,
+) -> f64 {
+    let extra = if word_gap { word_spacing } else { 0.0 };
+    if character_spacing == 0.0 && extra == 0.0 {
         f64::from(advance)
     } else {
-        (f64::from(advance) + f64::from(character_spacing)).max(0.0)
+        (f64::from(advance) + f64::from(character_spacing) + f64::from(extra)).max(0.0)
     }
+}
+/// Source byte offsets of the glyph clusters that end an inter-word Unicode
+/// whitespace run in `text`: the last character of each maximal whitespace
+/// run that is preceded and followed by a non-whitespace character in the same
+/// shaped line. `word_spacing` is added once after each such cluster, so a
+/// run like two spaces gets one extra gap (not two), while leading and trailing
+/// whitespace get none. Newlines are paragraph separators and never form a gap.
+fn word_gap_clusters(text: &str) -> Vec<usize> {
+    let mut gaps = Vec::new();
+    let mut characters = text.char_indices().peekable();
+    let mut seen_non_whitespace = false;
+    while let Some((index, character)) = characters.next() {
+        if character == '\n' || character == '\r' {
+            seen_non_whitespace = false;
+            continue;
+        }
+        if !character.is_whitespace() {
+            seen_non_whitespace = true;
+            continue;
+        }
+        let mut last = index;
+        while let Some(&(next_index, next)) = characters.peek() {
+            if !next.is_whitespace() || next == '\n' || next == '\r' {
+                break;
+            }
+            characters.next();
+            last = next_index;
+        }
+        // The whitespace run is inter-word only when a word precedes it and a
+        // non-whitespace character follows it on the same shaped line.
+        let followed = characters
+            .peek()
+            .is_some_and(|&(_, next)| !next.is_whitespace());
+        if seen_non_whitespace && followed {
+            gaps.push(last);
+        }
+    }
+    gaps
 }
 #[derive(Clone, Copy, Debug)]
 pub struct RunOptions {
@@ -181,6 +238,14 @@ fn remap_line_clusters(shaped: &mut [ShapedGlyph], map: &[usize]) -> Result<(), 
         glyph.cluster = u32::try_from(source).map_err(|_| TextError::Capacity)?;
     }
     Ok(())
+}
+/// Remaps line-local whitespace-gap byte offsets through the same source map
+/// used by [`remap_line_clusters`], so paragraph word spacing still matches
+/// the full-source glyph clusters after remapping.
+fn remap_word_gaps(gaps: Vec<usize>, map: &[usize]) -> Vec<usize> {
+    gaps.into_iter()
+        .map(|byte| map.get(byte).copied().unwrap_or(byte))
+        .collect()
 }
 /// Choose canonical visual x per UTF-8 boundary and interpolate any boundary
 /// that has no direct glyph/run edge (for example inside multiple spaces).
@@ -771,7 +836,13 @@ impl TextFont {
             options.max_text_bytes,
             options.max_glyphs,
         )?;
-        self.prepare_font_runs(vec![(0, shaped, baseline)], &[self], options, spacing)
+        let word_gaps = word_gap_clusters(text);
+        self.prepare_font_runs(
+            vec![(0, shaped, baseline, word_gaps)],
+            &[self],
+            options,
+            spacing,
+        )
     }
 
     /// Shapes a single-line paragraph with the Unicode bidi algorithm. Visual
@@ -803,7 +874,13 @@ impl TextFont {
     ) -> Result<TextRun, TextError> {
         spacing.validated()?;
         let shaped = self.shape_bidi(text, options, max_runs)?;
-        self.prepare_font_runs(vec![(0, shaped, baseline)], &[self], options, spacing)
+        let word_gaps = word_gap_clusters(text);
+        self.prepare_font_runs(
+            vec![(0, shaped, baseline, word_gaps)],
+            &[self],
+            options,
+            spacing,
+        )
     }
 
     /// Lays out explicit paragraphs and greedy word wrapping into one atlas.
@@ -888,10 +965,11 @@ impl TextFont {
         let source_maps = line_source_offsets(text, &lines);
         let mut runs = Vec::with_capacity(lines.len());
         for (index, line) in lines.into_iter().enumerate() {
+            let word_gaps = remap_word_gaps(word_gap_clusters(&line), &source_maps[index]);
             let mut shaped = self.shape_bidi(&line, options, 16)?;
             remap_line_clusters(&mut shaped, &source_maps[index])?;
             let y = baseline[1] + index as f32 * line_height;
-            runs.push((0, shaped, [baseline[0], y]));
+            runs.push((0, shaped, [baseline[0], y], word_gaps));
         }
         self.prepare_font_runs(runs, &[self], options, spacing)
     }
@@ -959,9 +1037,18 @@ impl TextFont {
         spacing: TextSpacing,
     ) -> Result<f32, TextError> {
         let shaped = self.shape_bidi(text, options, 16)?;
+        let word_gaps = word_gap_clusters(text);
         let width: f64 = shaped
             .iter()
-            .map(|glyph| spaced_advance_x(glyph.advance[0], spacing.character_spacing))
+            .map(|glyph| {
+                let word_gap = word_gaps.binary_search(&(glyph.cluster as usize)).is_ok();
+                spaced_advance_x(
+                    glyph.advance[0],
+                    spacing.character_spacing,
+                    spacing.word_spacing,
+                    word_gap,
+                )
+            })
             .sum();
         if !width.is_finite() || width < 0.0 {
             return Err(TextError::InvalidSize);
@@ -1036,9 +1123,10 @@ impl TextFont {
         fonts.push(self);
         fonts.extend_from_slice(fallbacks);
         let groups = shape_fallback_groups(text, &fonts, options, max_runs)?;
+        let word_gaps = word_gap_clusters(text);
         let runs = groups
             .into_iter()
-            .map(|(font_index, shaped)| (font_index, shaped, baseline))
+            .map(|(font_index, shaped)| (font_index, shaped, baseline, word_gaps.clone()))
             .collect();
         self.prepare_font_runs(runs, &fonts, options, spacing)
     }
@@ -1133,10 +1221,11 @@ impl TextFont {
         let source_maps = line_source_offsets(text, &lines);
         let mut runs = Vec::new();
         for (index, line) in lines.into_iter().enumerate() {
+            let word_gaps = remap_word_gaps(word_gap_clusters(&line), &source_maps[index]);
             let y = baseline[1] + index as f32 * line_height;
             for (font_index, mut shaped) in shape_fallback_groups(&line, &fonts, options, 64)? {
                 remap_line_clusters(&mut shaped, &source_maps[index])?;
-                runs.push((font_index, shaped, [baseline[0], y]));
+                runs.push((font_index, shaped, [baseline[0], y], word_gaps.clone()));
             }
         }
         self.prepare_font_runs(runs, &fonts, options, spacing)
@@ -1144,7 +1233,7 @@ impl TextFont {
 
     fn prepare_font_runs(
         &self,
-        runs: Vec<(usize, Vec<ShapedGlyph>, [f32; 2])>,
+        runs: Vec<(usize, Vec<ShapedGlyph>, [f32; 2], Vec<usize>)>,
         fonts: &[&TextFont],
         options: RunOptions,
         spacing: TextSpacing,
@@ -1162,7 +1251,7 @@ impl TextFont {
         let mut max_advance = [0.0_f64; 2];
         let mut previous_baseline = None;
         let mut pen = [0.0_f64; 2];
-        for (font_index, shaped, baseline) in runs {
+        for (font_index, shaped, baseline, word_gaps) in runs {
             if baseline.iter().any(|value| !value.is_finite()) {
                 return Err(TextError::InvalidSize);
             }
@@ -1194,7 +1283,13 @@ impl TextFont {
                 let pen_start = pen[0];
                 let origin = placement(baseline, pen, item.offset, cached.bearing, cached.height)?;
                 let span_start = pen_start as f32;
-                let x_advance = spaced_advance_x(item.advance[0], spacing.character_spacing);
+                let word_gap = word_gaps.binary_search(&(item.cluster as usize)).is_ok();
+                let x_advance = spaced_advance_x(
+                    item.advance[0],
+                    spacing.character_spacing,
+                    spacing.word_spacing,
+                    word_gap,
+                );
                 let span_end = (pen_start + x_advance) as f32;
                 if span_start.is_finite() && span_end.is_finite() {
                     spans.push(ShapedSpan {
@@ -1282,10 +1377,19 @@ fn measure_fallback(
     spacing: TextSpacing,
 ) -> Result<f32, TextError> {
     let runs = shape_fallback_groups(text, fonts, options, 64)?;
+    let word_gaps = word_gap_clusters(text);
     let width: f64 = runs
         .iter()
         .flat_map(|(_, glyphs)| glyphs)
-        .map(|glyph| spaced_advance_x(glyph.advance[0], spacing.character_spacing))
+        .map(|glyph| {
+            let word_gap = word_gaps.binary_search(&(glyph.cluster as usize)).is_ok();
+            spaced_advance_x(
+                glyph.advance[0],
+                spacing.character_spacing,
+                spacing.word_spacing,
+                word_gap,
+            )
+        })
         .sum();
     if !width.is_finite() || width < 0.0 {
         return Err(TextError::InvalidSize);
@@ -2603,6 +2707,7 @@ mod tests {
                 8,
                 TextSpacing {
                     character_spacing: 0.0,
+                    word_spacing: 0.0,
                     line_spacing: 2.0,
                 },
             )
@@ -2640,6 +2745,7 @@ mod tests {
                 4,
                 TextSpacing {
                     character_spacing: 0.0,
+                    word_spacing: 0.0,
                     line_spacing: 2.5,
                 },
             )
@@ -2671,6 +2777,7 @@ mod tests {
                 8,
                 TextSpacing {
                     character_spacing: 0.0,
+                    word_spacing: 0.0,
                     line_spacing: 2.0,
                 },
             )
@@ -2708,6 +2815,7 @@ mod tests {
         let baseline = [0.0, 22.0];
         let spacing = TextSpacing {
             character_spacing: 3.0,
+            word_spacing: 0.0,
             line_spacing: 1.0,
         };
         let text = "Pilot";
@@ -2804,6 +2912,7 @@ mod tests {
                 8,
                 TextSpacing {
                     character_spacing: -10.0,
+                    word_spacing: 0.0,
                     line_spacing: 1.0,
                 },
             )
@@ -2820,6 +2929,7 @@ mod tests {
                 8,
                 TextSpacing {
                     character_spacing: -10_000.0,
+                    word_spacing: 0.0,
                     line_spacing: 1.0,
                 },
             )
@@ -2847,6 +2957,7 @@ mod tests {
                 8,
                 TextSpacing {
                     character_spacing: 4.0,
+                    word_spacing: 0.0,
                     line_spacing: 1.0,
                 },
             )
@@ -2881,6 +2992,7 @@ mod tests {
                 options,
                 TextSpacing {
                     character_spacing: 4.0,
+                    word_spacing: 0.0,
                     line_spacing: 1.0,
                 },
             )
@@ -2895,22 +3007,37 @@ mod tests {
         for spacing in [
             TextSpacing {
                 character_spacing: f32::NAN,
+                word_spacing: 0.0,
                 line_spacing: 1.0,
             },
             TextSpacing {
                 character_spacing: f32::INFINITY,
+                word_spacing: 0.0,
                 line_spacing: 1.0,
             },
             TextSpacing {
                 character_spacing: 0.0,
+                word_spacing: 0.0,
                 line_spacing: f32::NAN,
             },
             TextSpacing {
                 character_spacing: 0.0,
+                word_spacing: f32::NAN,
+                line_spacing: 1.0,
+            },
+            TextSpacing {
+                character_spacing: 0.0,
+                word_spacing: f32::INFINITY,
+                line_spacing: 1.0,
+            },
+            TextSpacing {
+                character_spacing: 0.0,
+                word_spacing: 0.0,
                 line_spacing: 0.0,
             },
             TextSpacing {
                 character_spacing: 0.0,
+                word_spacing: 0.0,
                 line_spacing: -1.0,
             },
         ] {
@@ -2922,9 +3049,24 @@ mod tests {
                 axis.prepare_paragraph_with_spacing("A", baseline, options, 100.0, 4, spacing),
                 Err(TextError::InvalidSize)
             ));
+            assert!(matches!(
+                axis.prepare_editable_with_spacing(
+                    EditableLine {
+                        text: "A",
+                        cursor: 1,
+                        width: 100.0,
+                    },
+                    baseline,
+                    options,
+                    &[],
+                    spacing,
+                ),
+                Err(TextError::InvalidSize)
+            ));
         }
         let huge = TextSpacing {
             character_spacing: f32::MAX,
+            word_spacing: 0.0,
             line_spacing: 1.0,
         };
         assert!(
@@ -2933,6 +3075,7 @@ mod tests {
         );
         let tall = TextSpacing {
             character_spacing: 0.0,
+            word_spacing: 0.0,
             line_spacing: f32::MAX,
         };
         assert!(
@@ -2958,6 +3101,7 @@ mod tests {
                 8,
                 TextSpacing {
                     character_spacing: 2.5,
+                    word_spacing: 0.0,
                     line_spacing: 1.0,
                 },
             )
@@ -3006,166 +3150,439 @@ mod tests {
         };
         assert!(last(&spaced_click) > last(&legacy_click));
     }
-}
 
-/// Immutable run data, including exact stored pixel positions and atlas bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextRunCheckpoint {
-    pub version: u32,
-    pub atlas: crate::GlyphAtlasCheckpoint,
-    pub glyphs: Vec<PlacedGlyphCheckpoint>,
-    pub advance: [u32; 2],
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlacedGlyphCheckpoint {
-    pub origin: [u32; 2],
-    pub region_origin: [usize; 2],
-    pub region_size: [usize; 2],
-    pub cluster: u32,
-}
-impl TextRun {
-    pub fn checkpoint(&self) -> TextRunCheckpoint {
-        let Self {
-            atlas,
-            glyphs,
-            advance,
-            spans: _,
-        } = self;
-        TextRunCheckpoint {
-            version: 1,
-            atlas: atlas.checkpoint(),
-            advance: advance.map(f32::to_bits),
-            glyphs: glyphs
-                .iter()
-                .map(|glyph| {
-                    let PlacedGlyph {
-                        region: GlyphRegion { origin, size },
-                        origin: position,
-                        cluster,
-                    } = glyph;
-                    PlacedGlyphCheckpoint {
-                        origin: position.map(f32::to_bits),
-                        region_origin: *origin,
-                        region_size: *size,
-                        cluster: *cluster,
-                    }
-                })
-                .collect(),
+    #[test]
+    fn word_spacing_zero_is_bit_identical_across_prepare_paths() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping word-spacing bit-identity test: no Unicode system font");
+            return;
+        };
+        let (axis, hack, options) = editable_fonts();
+        let baseline = [0.0, 20.0];
+        let zero = TextSpacing {
+            character_spacing: 0.0,
+            word_spacing: 0.0,
+            line_spacing: 1.0,
+        };
+        assert_eq!(zero, TextSpacing::NONE);
+        let text = "abc אבג one two three four";
+        let paired = [
+            (
+                font.prepare_paragraph(text, baseline, options, 80.0, 16)
+                    .unwrap(),
+                font.prepare_paragraph_with_spacing(text, baseline, options, 80.0, 16, zero)
+                    .unwrap(),
+            ),
+            (
+                font.prepare_bidi(text, baseline, options, 16).unwrap(),
+                font.prepare_bidi_with_spacing(text, baseline, options, 16, zero)
+                    .unwrap(),
+            ),
+            (
+                font.prepare("one two three", baseline, options).unwrap(),
+                font.prepare_with_spacing("one two three", baseline, options, zero)
+                    .unwrap(),
+            ),
+        ];
+        for (legacy, defaulted) in paired {
+            assert_eq!(legacy.checkpoint(), defaulted.checkpoint());
+            assert_eq!(
+                legacy.advance()[0].to_bits(),
+                defaulted.advance()[0].to_bits()
+            );
         }
+        let fallback = axis
+            .prepare_fallback("AЖB CЖD", [0., 22.], options, &[&hack], 8)
+            .unwrap();
+        let fallback_zero = axis
+            .prepare_fallback_with_spacing("AЖB CЖD", [0., 22.], options, &[&hack], 8, zero)
+            .unwrap();
+        assert_eq!(fallback.checkpoint(), fallback_zero.checkpoint());
+        let paragraph_fallback = axis
+            .prepare_paragraph_fallback("AЖB CЖD", [0., 22.], options, &[&hack], 40.0, 8)
+            .unwrap();
+        let paragraph_fallback_zero = axis
+            .prepare_paragraph_fallback_with_spacing(
+                "AЖB CЖD",
+                [0., 22.],
+                options,
+                &[&hack],
+                40.0,
+                8,
+                zero,
+            )
+            .unwrap();
+        assert_eq!(
+            paragraph_fallback.checkpoint(),
+            paragraph_fallback_zero.checkpoint()
+        );
+        let edible = EditableLine {
+            text: "one two",
+            cursor: 7,
+            width: 500.0,
+        };
+        let editable = axis
+            .prepare_editable(edible, [0., 22.], options, &[])
+            .unwrap();
+        let editable_zero = axis
+            .prepare_editable_with_spacing(edible, [0., 22.], options, &[], zero)
+            .unwrap();
+        assert_eq!(editable.checkpoint(), editable_zero.checkpoint());
     }
-}
-impl TextRunCheckpoint {
-    pub fn prepare(&self, max_pixels: usize, max_glyphs: usize) -> Result<TextRun, TextError> {
-        if self.glyphs.len() > max_glyphs {
-            return Err(TextError::Capacity);
-        }
-        if self.version != 1
-            || self
-                .advance
-                .map(f32::from_bits)
+
+    #[test]
+    fn word_gap_clusters_cover_unicode_whitespace_but_not_edges_or_newlines() {
+        assert_eq!(word_gap_clusters("one two three"), vec![3, 7]);
+        // A multi-space run is one inter-word cluster: the gap goes after the
+        // last whitespace character only.
+        assert_eq!(word_gap_clusters("one  two"), vec![4]);
+        assert_eq!(word_gap_clusters("one\t\t two"), vec![5]);
+        // Leading and trailing whitespace are not inter-word.
+        assert_eq!(word_gap_clusters("  one two "), vec![5]);
+        assert_eq!(word_gap_clusters("one two "), vec![3]);
+        assert_eq!(word_gap_clusters("  one"), Vec::<usize>::new());
+        assert_eq!(word_gap_clusters("one  "), Vec::<usize>::new());
+        assert_eq!(word_gap_clusters(""), Vec::<usize>::new());
+        // Non-breaking and typographic spaces are Unicode whitespace.
+        assert_eq!(word_gap_clusters("one\u{00a0}two"), vec![3]);
+        assert_eq!(word_gap_clusters("one\u{2003}two"), vec![3]);
+        // A newline is a paragraph boundary, not an inter-word gap.
+        assert_eq!(word_gap_clusters("one two\nthree four"), vec![3, 13]);
+    }
+
+    #[test]
+    fn word_spacing_extends_advances_only_after_interword_whitespace() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping word-spacing advance test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let word = TextSpacing {
+            character_spacing: 0.0,
+            word_spacing: 5.0,
+            line_spacing: 1.0,
+        };
+        let text = "one two three";
+        let legacy = font.prepare_bidi(text, baseline, options, 8).unwrap();
+        let spaced = font
+            .prepare_bidi_with_spacing(text, baseline, options, 8, word)
+            .unwrap();
+        assert_eq!(legacy.glyphs().len(), spaced.glyphs().len());
+        assert!(
+            (spaced.advance()[0] - legacy.advance()[0] - 10.0).abs() < 0.01,
+            "two inter-word gaps must add two word spaces"
+        );
+        for (old, new) in legacy.glyphs().iter().zip(spaced.glyphs()) {
+            assert_eq!(old.cluster, new.cluster);
+            let gaps = [3_usize, 7]
                 .iter()
-                .any(|v| !v.is_finite())
-        {
-            return Err(TextError::InvalidSize);
+                .filter(|gap| **gap < old.cluster as usize)
+                .count();
+            assert!(
+                (new.origin[0] - old.origin[0] - 5.0 * gaps as f32).abs() < 0.01,
+                "cluster {} moved to {} from {}",
+                old.cluster,
+                new.origin[0],
+                old.origin[0]
+            );
         }
-        let atlas = self.atlas.prepare(max_pixels, max_glyphs)?;
-        let dimensions = atlas.dimensions();
-        let mut regions = std::collections::BTreeSet::new();
-        let glyphs = self
-            .glyphs
+
+        // One extra gap per whitespace cluster, never for edges.
+        for (sample, gaps) in [("one  two", 1.0), ("  one two ", 1.0), ("one two ", 1.0)] {
+            let old = font.prepare_bidi(sample, baseline, options, 8).unwrap();
+            let new = font
+                .prepare_bidi_with_spacing(sample, baseline, options, 8, word)
+                .unwrap();
+            assert!(
+                (new.advance()[0] - old.advance()[0] - 5.0 * gaps).abs() < 0.01,
+                "{sample:?}"
+            );
+        }
+        // The single-direction `prepare_with_spacing` entry point uses the
+        // same word-gap advance.
+        let plain_once = font.prepare("one two", baseline, options).unwrap();
+        let word_once = font
+            .prepare_with_spacing("one two", baseline, options, word)
+            .unwrap();
+        assert!((word_once.advance()[0] - plain_once.advance()[0] - 5.0).abs() < 0.01);
+        // Non-breaking space is Unicode whitespace and receives the gap.
+        let old = font
+            .prepare_bidi("one\u{00a0}two", baseline, options, 8)
+            .unwrap();
+        let new = font
+            .prepare_bidi_with_spacing("one\u{00a0}two", baseline, options, 8, word)
+            .unwrap();
+        assert!((new.advance()[0] - old.advance()[0] - 5.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn word_spacing_drives_wrap_measurement_and_caret_click_boundaries() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping word-spacing wrap test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let spacing = TextSpacing {
+            character_spacing: 0.0,
+            word_spacing: 5.0,
+            line_spacing: 1.0,
+        };
+        let text = "one two three";
+        let legacy = font.prepare_bidi(text, baseline, options, 8).unwrap();
+        let spaced = font
+            .prepare_bidi_with_spacing(text, baseline, options, 8, spacing)
+            .unwrap();
+        let old_boundaries = legacy.caret_boundaries(text).unwrap();
+        let new_boundaries = spaced.caret_boundaries(text).unwrap();
+        assert_eq!(old_boundaries.len(), new_boundaries.len());
+        for ((old_byte, old_x), (new_byte, new_x)) in old_boundaries.iter().zip(&new_boundaries) {
+            assert_eq!(old_byte, new_byte);
+            let gaps = [3_usize, 7].iter().filter(|gap| **gap < *old_byte).count();
+            assert!(
+                (new_x - old_x - 5.0 * gaps as f32).abs() < 0.01,
+                "boundary {old_byte}"
+            );
+        }
+        assert_eq!(
+            spaced.caret_click_boundaries(text),
+            Some(new_boundaries.clone())
+        );
+        for byte in 0..=text.len() {
+            let old_x = legacy.caret_x(text, byte).unwrap();
+            let new_x = spaced.caret_x(text, byte).unwrap();
+            let gaps = [3_usize, 7].iter().filter(|gap| **gap <= byte).count();
+            assert!(
+                (new_x - old_x - 5.0 * gaps as f32).abs() < 0.01,
+                "caret byte {byte}: {old_x} -> {new_x}"
+            );
+        }
+        let positions = spaced.caret_positions(text).unwrap();
+        assert_eq!(positions.len(), text.chars().count() + 1);
+        assert!(positions.iter().all(|(_, x)| x.is_finite()));
+
+        // The single unspaced line exactly fits max_width; two extra word
+        // spaces push the same text into the wrapped paragraph path.
+        let max_width = legacy.advance()[0] + 0.25;
+        let single = font
+            .prepare_paragraph(text, baseline, options, max_width, 8)
+            .unwrap();
+        let wrapped = font
+            .prepare_paragraph_with_spacing(text, baseline, options, max_width, 8, spacing)
+            .unwrap();
+        let bottom = |run: &TextRun| {
+            run.glyphs()
+                .iter()
+                .map(|glyph| glyph.origin[1])
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        assert_eq!(single.glyphs().len(), wrapped.glyphs().len());
+        assert!(
+            bottom(&wrapped) > bottom(&single) + 1.0,
+            "word spacing must participate in wrap measurement"
+        );
+    }
+
+    #[test]
+    fn word_spacing_composes_with_character_and_line_spacing_and_clamps_negative() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping word-spacing composition test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let text = "one two three four";
+        let space_only = TextSpacing {
+            character_spacing: 0.0,
+            word_spacing: 4.0,
+            line_spacing: 1.0,
+        };
+        let char_only = TextSpacing {
+            character_spacing: 2.0,
+            word_spacing: 0.0,
+            line_spacing: 1.0,
+        };
+        let both = TextSpacing {
+            character_spacing: 2.0,
+            word_spacing: 4.0,
+            line_spacing: 1.0,
+        };
+        let legacy = font
+            .prepare_paragraph(text, baseline, options, 1000.0, 16)
+            .unwrap();
+        let words = font
+            .prepare_paragraph_with_spacing(text, baseline, options, 1000.0, 16, space_only)
+            .unwrap();
+        let chars = font
+            .prepare_paragraph_with_spacing(text, baseline, options, 1000.0, 16, char_only)
+            .unwrap();
+        let composed = font
+            .prepare_paragraph_with_spacing(text, baseline, options, 1000.0, 16, both)
+            .unwrap();
+        let word_delta = words.advance()[0] - legacy.advance()[0];
+        let char_delta = chars.advance()[0] - legacy.advance()[0];
+        assert!((word_delta - 12.0).abs() < 0.01, "three gaps: {word_delta}");
+        assert!(
+            (composed.advance()[0] - legacy.advance()[0] - (word_delta + char_delta)).abs() < 0.01,
+            "character and word spacing must add independently"
+        );
+
+        // line_spacing still scales paragraph rows after both extra advances.
+        let tall = TextSpacing {
+            character_spacing: 2.0,
+            word_spacing: 4.0,
+            line_spacing: 1.5,
+        };
+        let wrapped = font
+            .prepare_paragraph_with_spacing(text, baseline, options, 60.0, 16, both)
+            .unwrap();
+        let wrapped_tall = font
+            .prepare_paragraph_with_spacing(text, baseline, options, 60.0, 16, tall)
+            .unwrap();
+        let base = paragraph_line_height(20.0);
+        let mut rows = false;
+        for (plain, scaled) in wrapped.glyphs().iter().zip(wrapped_tall.glyphs()) {
+            assert_eq!(plain.cluster, scaled.cluster);
+            let delta = scaled.origin[1] - plain.origin[1];
+            let row = (delta / (base * 0.5)).round();
+            assert!((delta - row * base * 0.5).abs() < 0.01, "row delta {delta}");
+            rows |= row >= 1.0;
+        }
+        assert!(rows, "line_spacing must still move later rows");
+
+        // Negative word spacing tightens; a space advance clamps at zero.
+        let line = "one two";
+        let legacy = font.prepare_bidi(line, baseline, options, 8).unwrap();
+        let space = legacy
+            .spans
             .iter()
-            .map(|glyph| {
-                let origin = glyph.origin.map(f32::from_bits);
-                if origin.iter().any(|v| !v.is_finite())
-                    || (0..2).any(|k| {
-                        glyph.region_origin[k] == 0
-                            || glyph.region_size[k] == 0
-                            || glyph.region_origin[k]
-                                .checked_add(glyph.region_size[k])
-                                .is_none_or(|end| end >= dimensions[k])
-                    })
-                {
-                    return Err(TextError::InvalidBitmap);
-                }
-                regions.insert((glyph.region_origin, glyph.region_size));
-                Ok(PlacedGlyph {
-                    origin,
-                    region: GlyphRegion {
-                        origin: glyph.region_origin,
-                        size: glyph.region_size,
+            .find(|span| span.cluster == 3)
+            .expect("space span");
+        let space_width = space.end - space.start;
+        assert!(space_width > 0.0);
+        for word_spacing in [-10.0, -10_000.0] {
+            let tight = font
+                .prepare_bidi_with_spacing(
+                    line,
+                    baseline,
+                    options,
+                    8,
+                    TextSpacing {
+                        character_spacing: 0.0,
+                        word_spacing,
+                        line_spacing: 1.0,
                     },
-                    cluster: glyph.cluster,
-                })
-            })
-            .collect::<Result<Vec<_>, TextError>>()?;
-        if regions.len() != self.atlas.entries {
-            return Err(TextError::InvalidBitmap);
-        }
-        Ok(TextRun {
-            atlas,
-            glyphs,
-            advance: self.advance.map(f32::from_bits),
-            // Accepted-run checkpoints restore glyph/atlas geometry only;
-            // shaped pen spans (including omitted spaces) fall back to the
-            // documented neighbouring-edge approximation.
-            spans: Vec::new(),
-        })
-    }
-}
-/// Original face-zero source plus its raster admission policy. Accepted TextRuns
-/// have independent records and are restored without re-shaping this font.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextFontCheckpoint {
-    pub version: u32,
-    pub bytes: Vec<u8>,
-    pub max_font_bytes: usize,
-    pub max_glyph_pixels: usize,
-    pub max_size: u32,
-}
-impl TextFont {
-    pub fn checkpoint(&self) -> TextFontCheckpoint {
-        let Self { shaper, raster } = self;
-        // Parsed font tables are derived from the same immutable source bytes.
-        // Every other raster owner field must receive an explicit save decision.
-        let crate::RasterFont { font: _, limits } = raster;
-        let FontLimits {
-            max_font_bytes,
-            max_glyph_pixels,
-            max_size,
-        } = *limits;
-        TextFontCheckpoint {
-            version: 1,
-            bytes: shaper.checkpoint_bytes(),
-            max_font_bytes,
-            max_glyph_pixels,
-            max_size: max_size.to_bits(),
+                )
+                .unwrap();
+            let expected = legacy.advance()[0] - space_width.min(-word_spacing);
+            assert!(
+                (tight.advance()[0] - expected).abs() < 0.01,
+                "word_spacing {word_spacing}: {} against {expected}",
+                tight.advance()[0]
+            );
+            assert!(tight.advance()[0] >= 0.0);
+            assert_eq!(tight.glyphs().len(), legacy.glyphs().len());
+            assert!(tight.caret_positions(line).is_some());
         }
     }
-}
-impl TextFontCheckpoint {
-    pub fn prepare(&self, limits: FontLimits) -> Result<TextFont, TextError> {
-        let max_size = f32::from_bits(self.max_size);
-        if !limits.max_size.is_finite() || limits.max_size <= 0. {
-            return Err(TextError::InvalidSize);
+
+    #[test]
+    fn word_spacing_applies_to_fallback_and_editable_windows() {
+        let (axis, hack, options) = editable_fonts();
+        let baseline = [0.0, 22.0];
+        let spacing = TextSpacing {
+            character_spacing: 0.0,
+            word_spacing: 4.0,
+            line_spacing: 1.0,
+        };
+        let text = "AЖB CЖD";
+        let legacy = axis
+            .prepare_fallback(text, baseline, options, &[&hack], 8)
+            .unwrap();
+        let spaced = axis
+            .prepare_fallback_with_spacing(text, baseline, options, &[&hack], 8, spacing)
+            .unwrap();
+        assert_eq!(word_gap_clusters(text), vec![4]);
+        assert!(
+            (spaced.advance()[0] - legacy.advance()[0] - 4.0).abs() < 0.01,
+            "fallback word gap"
+        );
+        for (old, new) in legacy.glyphs().iter().zip(spaced.glyphs()) {
+            assert_eq!(old.cluster, new.cluster);
+            let shift = if old.cluster > 4 { 4.0 } else { 0.0 };
+            assert!((new.origin[0] - old.origin[0] - shift).abs() < 0.01);
         }
-        if self.bytes.len() > limits.max_font_bytes
-            || self.max_font_bytes > limits.max_font_bytes
-            || self.max_glyph_pixels > limits.max_glyph_pixels
-            || max_size > limits.max_size
-        {
-            return Err(TextError::Capacity);
-        }
-        if self.version != 1 {
-            return Err(TextError::InvalidFont);
-        }
-        TextFont::parse(
-            &self.bytes,
-            FontLimits {
-                max_font_bytes: self.max_font_bytes,
-                max_glyph_pixels: self.max_glyph_pixels,
-                max_size,
-            },
-        )
+
+        // Fallback paragraph wrapping observes word spacing too.
+        let max_width = legacy.advance()[0] + 0.25;
+        let single = axis
+            .prepare_paragraph_fallback(text, baseline, options, &[&hack], max_width, 8)
+            .unwrap();
+        let wrapped = axis
+            .prepare_paragraph_fallback_with_spacing(
+                text,
+                baseline,
+                options,
+                &[&hack],
+                max_width,
+                8,
+                spacing,
+            )
+            .unwrap();
+        let bottom = |run: &TextRun| {
+            run.glyphs()
+                .iter()
+                .map(|glyph| glyph.origin[1])
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        assert!(
+            bottom(&wrapped) > bottom(&single) + 1.0,
+            "fallback paragraph word spacing must affect wrapping"
+        );
+
+        // Editable window: advances, caret mapping and scroll shift.
+        let line = EditableLine {
+            text: "one two",
+            cursor: 7,
+            width: 500.0,
+        };
+        let editable_legacy = axis.prepare_editable(line, baseline, options, &[]).unwrap();
+        let editable = axis
+            .prepare_editable_with_spacing(line, baseline, options, &[], spacing)
+            .unwrap();
+        assert!(
+            (editable.advance()[0] - editable_legacy.advance()[0] - 4.0).abs() < 0.01,
+            "editable advance"
+        );
+        let old_x = editable_legacy.caret_x("one two", 4).unwrap();
+        let new_x = editable.caret_x("one two", 4).unwrap();
+        assert!((new_x - old_x - 4.0).abs() < 0.01, "editable caret mapping");
+
+        let text = "one two three";
+        let narrow = EditableLine {
+            text,
+            cursor: text.len(),
+            width: 40.0,
+        };
+        let narrow_legacy = axis
+            .prepare_editable(narrow, baseline, options, &[])
+            .unwrap();
+        let narrow_spaced = axis
+            .prepare_editable_with_spacing(narrow, baseline, options, &[], spacing)
+            .unwrap();
+        let leftmost = |run: &TextRun| {
+            run.glyphs()
+                .iter()
+                .map(|glyph| glyph.origin[0])
+                .fold(f32::INFINITY, f32::min)
+        };
+        assert!(
+            leftmost(&narrow_spaced) < leftmost(&narrow_legacy) - 1.0,
+            "word spacing must participate in editable window scrolling"
+        );
+        assert!(narrow_spaced.advance()[0].is_finite());
+        assert!(narrow_spaced.caret_x(text, text.len()).is_some());
     }
 }
 

@@ -21,6 +21,10 @@ pub const MAX_UI_TEXT_LINE_SPACING: f32 = 3.0;
 pub const MIN_UI_TEXT_CHARACTER_SPACING: f32 = -10.0;
 /// Maximum extra advance per shaped glyph in logical pixels.
 pub const MAX_UI_TEXT_CHARACTER_SPACING: f32 = 50.0;
+/// Minimum extra advance after each inter-word whitespace cluster in logical pixels.
+pub const MIN_UI_TEXT_WORD_SPACING: f32 = -10.0;
+/// Maximum extra advance after each inter-word whitespace cluster in logical pixels.
+pub const MAX_UI_TEXT_WORD_SPACING: f32 = 50.0;
 
 fn default_line_spacing() -> f32 {
     1.0
@@ -30,6 +34,15 @@ fn default_character_spacing() -> f32 {
     0.0
 }
 
+fn default_word_spacing() -> f32 {
+    0.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_f32(value: &f32) -> bool {
+    *value == 0.0
+}
+
 /// Unity-style spacing applied to one element's text layout.
 ///
 /// `line_spacing` multiplies the paragraph line height (`0.5..=3.0`, default
@@ -37,13 +50,22 @@ fn default_character_spacing() -> f32 {
 /// shaped glyph (`-10.0..=50.0`, default `0.0`). Negative character spacing
 /// tightens the pen and clamps an effective glyph advance at zero, so the pen
 /// never runs backwards. Wrapping, alignment and caret/click metrics use the
-/// same effective advances. Attach to a same-owner `game.ui-element.v1`;
-/// textless elements are valid no-ops.
+/// same effective advances. `word_spacing` (`-10.0..=50.0`, default `0.0`)
+/// adds that many logical pixels once after each inter-word Unicode
+/// whitespace cluster (a maximal whitespace run strictly between two
+/// non-whitespace characters in the shaped line; leading/trailing whitespace
+/// gets none), composing additively with `character_spacing` before the
+/// zero clamp, and drives the same wrapping, alignment and caret/click
+/// metrics. Zero word spacing is skipped on the wire, so snapshots and
+/// checkpoints written before the field existed stay byte-identical. Attach
+/// to a same-owner `game.ui-element.v1`; textless elements are valid no-ops.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct UiTextSpacing {
     pub line_spacing: f32,
     pub character_spacing: f32,
+    #[serde(skip_serializing_if = "is_zero_f32")]
+    pub word_spacing: f32,
 }
 
 impl Default for UiTextSpacing {
@@ -51,6 +73,7 @@ impl Default for UiTextSpacing {
         Self {
             line_spacing: default_line_spacing(),
             character_spacing: default_character_spacing(),
+            word_spacing: default_word_spacing(),
         }
     }
 }
@@ -64,6 +87,8 @@ impl UiTextSpacing {
             && self.character_spacing.is_finite()
             && (MIN_UI_TEXT_CHARACTER_SPACING..=MAX_UI_TEXT_CHARACTER_SPACING)
                 .contains(&self.character_spacing)
+            && self.word_spacing.is_finite()
+            && (MIN_UI_TEXT_WORD_SPACING..=MAX_UI_TEXT_WORD_SPACING).contains(&self.word_spacing)
     }
 
     /// Converts to the shaping spacing consumed by `voxy_text`.
@@ -71,6 +96,7 @@ impl UiTextSpacing {
     pub fn shaping(self) -> voxy_text::TextSpacing {
         voxy_text::TextSpacing {
             character_spacing: self.character_spacing,
+            word_spacing: self.word_spacing,
             line_spacing: self.line_spacing,
         }
     }
@@ -147,18 +173,23 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "strict serde, bounds, unknown-field and word-spacing checks stay together"
+    )]
     fn serde_defaults_bounds_and_roundtrip_are_strict() {
         let parsed: UiTextSpacing = serde_json::from_str("{}").unwrap();
         assert_eq!(parsed, UiTextSpacing::default());
         assert_eq!(parsed.line_spacing, 1.0);
         assert_eq!(parsed.character_spacing, 0.0);
+        assert_eq!(parsed.word_spacing, 0.0);
         assert!(parsed.valid());
         assert_eq!(
             serde_json::to_value(parsed).unwrap(),
             serde_json::json!({"line_spacing": 1.0, "character_spacing": 0.0})
         );
         let mut unknown = serde_json::to_value(parsed).unwrap();
-        unknown["word_spacing"] = 1.0.into();
+        unknown["enabled"] = true.into();
         assert!(serde_json::from_value::<UiTextSpacing>(unknown).is_err());
         let partial: UiTextSpacing = serde_json::from_str(r#"{"line_spacing":2.0}"#).unwrap();
         assert_eq!(partial.line_spacing, 2.0);
@@ -166,13 +197,41 @@ mod tests {
         let partial: UiTextSpacing = serde_json::from_str(r#"{"character_spacing":-2.5}"#).unwrap();
         assert_eq!(partial.line_spacing, 1.0);
         assert_eq!(partial.character_spacing, -2.5);
-        for (line, character) in [
-            (MIN_UI_TEXT_LINE_SPACING, MIN_UI_TEXT_CHARACTER_SPACING),
-            (MAX_UI_TEXT_LINE_SPACING, MAX_UI_TEXT_CHARACTER_SPACING),
+        let partial: UiTextSpacing = serde_json::from_str(r#"{"word_spacing":3.5}"#).unwrap();
+        assert_eq!(partial.line_spacing, 1.0);
+        assert_eq!(partial.character_spacing, 0.0);
+        assert_eq!(partial.word_spacing, 3.5);
+        // A non-zero word spacing is serialized; the zero default is omitted
+        // so existing snapshot/checkpoint JSON stays byte-identical.
+        assert_eq!(
+            serde_json::to_value(partial).unwrap(),
+            serde_json::json!({
+                "line_spacing": 1.0,
+                "character_spacing": 0.0,
+                "word_spacing": 3.5
+            })
+        );
+        for (line, character, word) in [
+            (
+                MIN_UI_TEXT_LINE_SPACING,
+                MIN_UI_TEXT_CHARACTER_SPACING,
+                MIN_UI_TEXT_WORD_SPACING,
+            ),
+            (
+                MAX_UI_TEXT_LINE_SPACING,
+                MAX_UI_TEXT_CHARACTER_SPACING,
+                MAX_UI_TEXT_WORD_SPACING,
+            ),
         ] {
             let spacing = UiTextSpacing {
+                word_spacing: 0.0,
                 line_spacing: line,
                 character_spacing: character,
+            };
+            assert!(spacing.valid(), "{spacing:?}");
+            let spacing = UiTextSpacing {
+                word_spacing: word,
+                ..spacing
             };
             assert!(spacing.valid(), "{spacing:?}");
             let roundtrip: UiTextSpacing =
@@ -204,6 +263,22 @@ mod tests {
                 character_spacing: f32::INFINITY,
                 ..Default::default()
             },
+            UiTextSpacing {
+                word_spacing: -10.01,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                word_spacing: 50.01,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                word_spacing: f32::NAN,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                word_spacing: f32::NEG_INFINITY,
+                ..Default::default()
+            },
         ] {
             assert!(!bad.valid(), "{bad:?}");
         }
@@ -212,12 +287,29 @@ mod tests {
     #[test]
     fn extraction_copies_spacing_and_keeps_legacy_none_exact() {
         let spacing = UiTextSpacing {
+            word_spacing: 0.0,
             line_spacing: 1.5,
             character_spacing: 2.0,
         };
         let snapshot = extract_scene_ui(&label_scene(Some(spacing)).0, [200.0, 100.0], 4).unwrap();
         let element = &snapshot.elements[0];
         assert_eq!(element.text_spacing, Some(spacing));
+        assert_eq!(element.text_spacing.unwrap().word_spacing, 0.0);
+        let worded = UiTextSpacing {
+            word_spacing: 4.0,
+            ..spacing
+        };
+        let worded_snapshot =
+            extract_scene_ui(&label_scene(Some(worded)).0, [200.0, 100.0], 4).unwrap();
+        assert_eq!(worded_snapshot.elements[0].text_spacing, Some(worded));
+        assert_eq!(
+            worded_snapshot.elements[0].text_line_height().to_bits(),
+            element.text_line_height().to_bits(),
+            "word spacing does not change paragraph line height"
+        );
+        assert_eq!(worded.shaping().word_spacing, 4.0);
+        assert_eq!(worded.shaping().character_spacing, 2.0);
+        assert_eq!(worded.shaping().line_spacing, 1.5);
         assert_eq!(element.text_line_height(), 20.0 * 1.2 * 1.5);
         assert_eq!(
             element.text_line_height_at(10.0).to_bits(),
@@ -262,6 +354,7 @@ mod tests {
         assert!(extract_scene_ui(&missing, [100.0; 2], 4).is_err());
 
         let (mut invalid, owner) = label_scene(Some(UiTextSpacing {
+            word_spacing: 0.0,
             line_spacing: 9.0,
             character_spacing: 0.0,
         }));
@@ -276,6 +369,7 @@ mod tests {
             .insert_component(
                 node,
                 UiTextSpacing {
+                    word_spacing: 0.0,
                     line_spacing: 2.0,
                     character_spacing: 1.0,
                 },

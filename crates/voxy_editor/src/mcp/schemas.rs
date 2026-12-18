@@ -560,7 +560,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 117);
+        assert_eq!(schemas.len(), 118);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -681,8 +681,10 @@ mod tests {
         assert_eq!(entry.category, "ui");
         assert_eq!(entry.sample["line_spacing"], json!(1.25));
         assert_eq!(entry.sample["character_spacing"], json!(2.0));
+        assert_eq!(entry.sample["word_spacing"], json!(1.0));
         assert!(entry.summary.contains("line_spacing"));
         assert!(entry.summary.contains("character_spacing"));
+        assert!(entry.summary.contains("word_spacing"));
         assert_eq!(
             registry.default_component_json(entry.schema),
             Some(entry.sample.clone())
@@ -692,6 +694,7 @@ mod tests {
         assert!(spacing.valid());
         assert_eq!(spacing.line_spacing, 1.25);
         assert_eq!(spacing.character_spacing, 2.0);
+        assert_eq!(spacing.word_spacing, 1.0);
 
         let mut element = find_schema("game.ui-element.v1").unwrap().sample;
         element["text"] = json!({
@@ -722,6 +725,88 @@ mod tests {
         assert_eq!(snapshot.elements[0].text_spacing, Some(spacing));
         assert_eq!(snapshot.elements[0].text_line_height(), 20.0 * 1.2 * 1.25);
         assert_eq!(loaded.capture(&registry).unwrap(), doc);
+    }
+
+    #[test]
+    fn text_overflow_schema_exposes_defaults_and_roundtrips_on_same_owner_element() {
+        let registry = crate::editor_component_registry().unwrap();
+        let entry = find_schema("game.ui-text-overflow.v1").unwrap();
+        assert_eq!(entry.category, "ui");
+        assert_eq!(entry.sample["max_lines"], json!(2));
+        assert_eq!(entry.sample["ellipsis"], json!(true));
+        assert!(entry.summary.contains("max_lines"));
+        assert!(entry.summary.contains("ellipsis"));
+        assert!(entry.summary.contains("U+2026"));
+        assert_eq!(
+            registry.default_component_json(entry.schema),
+            Some(entry.sample.clone())
+        );
+        let overflow: voxy_gameplay::UiTextOverflow =
+            serde_json::from_value(entry.sample.clone()).unwrap();
+        assert_eq!(overflow.max_lines, 2);
+        assert!(overflow.ellipsis);
+        assert!(overflow.valid());
+        assert_eq!(
+            voxy_gameplay::UiTextOverflow::default(),
+            voxy_gameplay::UiTextOverflow {
+                max_lines: 1,
+                ellipsis: true
+            }
+        );
+        let default_json = serde_json::to_value(voxy_gameplay::UiTextOverflow::default()).unwrap();
+        assert_eq!(default_json, json!({"max_lines": 1, "ellipsis": true}));
+
+        let mut element = find_schema("game.ui-element.v1").unwrap().sample;
+        element["text"] = json!({
+            "font": "interface",
+            "content": "PLAY",
+            "size": 20.0,
+            "color": [1.0, 1.0, 1.0, 1.0]
+        });
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![SceneObject {
+                id: ObjectId("menu".into()),
+                parent: None,
+                name: "Menu".into(),
+                active: true,
+                translation: [0.0; 3],
+                precise_translation_bits: None,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                components: BTreeMap::from([
+                    ("game.ui-element.v1".into(), element),
+                    (entry.schema.into(), entry.sample.clone()),
+                ]),
+            }],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&loaded.graph, [100.0; 2], 8).unwrap();
+        assert_eq!(snapshot.elements[0].text_overflow, Some(overflow));
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "PLAY"
+        );
+        assert_eq!(loaded.capture(&registry).unwrap(), doc);
+
+        let mut invalid = doc.clone();
+        invalid.objects[0]
+            .components
+            .get_mut("game.ui-text-overflow.v1")
+            .unwrap()["max_lines"] = json!(17);
+        let invalid = invalid.load(&registry, 8).unwrap();
+        assert!(
+            voxy_gameplay::extract_scene_ui(&invalid.graph, [100.0; 2], 8).is_err(),
+            "max_lines 17 must reject during extraction"
+        );
+        let mut unknown = entry.sample.clone();
+        unknown["enabled"] = json!(true);
+        assert!(serde_json::from_value::<voxy_gameplay::UiTextOverflow>(unknown).is_err());
     }
 
     #[test]

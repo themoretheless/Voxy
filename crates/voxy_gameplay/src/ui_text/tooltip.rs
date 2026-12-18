@@ -35,7 +35,7 @@ impl UiTooltipView {
             color: [0.92, 0.95, 0.98, 1.],
         };
         let content_width = (width - 24. * scale).min(384. * scale);
-        let run = prepare_label(
+        let shaped = prepare_label(
             &source,
             source.size,
             font,
@@ -44,6 +44,7 @@ impl UiTooltipView {
             content_width,
             TextSpacing::NONE,
         )?;
+        let run = &shaped.run;
         let mut min = [f32::INFINITY; 2];
         let mut max = [f32::NEG_INFINITY; 2];
         for glyph in run.glyphs() {
@@ -82,7 +83,10 @@ impl UiTooltipView {
             clip: rect,
             source: source.clone(),
             font_size: source.size,
-            run: run.into(),
+            line_count: shaped.line_count,
+            truncated: shaped.truncated,
+            visible_text: shaped.visible_text.clone(),
+            run: std::sync::Arc::clone(run),
         };
         let element = self.plate(rect, source);
         Ok(Some((
@@ -116,6 +120,7 @@ impl UiTooltipView {
             text_outline: None,
             text_spacing: None,
             text_best_fit: None,
+            text_overflow: None,
             rich_text: None,
             text_align: UiTextAlign::Center,
             text_valign: UiTextVAlign::Center,

@@ -94,6 +94,7 @@ pub use rich_text::{
 mod scroll;
 pub(crate) mod text_best_fit;
 mod text_input;
+mod text_overflow;
 mod text_spacing;
 pub use scroll::{UI_SCROLL_DEFAULT_DECELERATION_RATE, UI_SCROLL_MAX_OVERSCROLL, UiScroll};
 pub use text_best_fit::{
@@ -109,9 +110,15 @@ pub use text_input::{
     DEFAULT_UI_TEXT_INPUT_PLACEHOLDER_COLOR, UI_TEXT_INPUT_PASSWORD_MASK, UiTextInput,
     UiTextInputContentType,
 };
+pub(crate) use text_overflow::label_max_lines;
+pub use text_overflow::{
+    DEFAULT_UI_TEXT_OVERFLOW_MAX_LINES, MAX_UI_TEXT_OVERFLOW_MAX_LINES,
+    MIN_UI_TEXT_OVERFLOW_MAX_LINES, UI_TEXT_ELLIPSIS, UI_TEXT_OVERFLOW_SCHEMA, UiTextOverflow,
+};
 pub use text_spacing::{
-    MAX_UI_TEXT_CHARACTER_SPACING, MAX_UI_TEXT_LINE_SPACING, MIN_UI_TEXT_CHARACTER_SPACING,
-    MIN_UI_TEXT_LINE_SPACING, UI_TEXT_SPACING_SCHEMA, UiTextSpacing,
+    MAX_UI_TEXT_CHARACTER_SPACING, MAX_UI_TEXT_LINE_SPACING, MAX_UI_TEXT_WORD_SPACING,
+    MIN_UI_TEXT_CHARACTER_SPACING, MIN_UI_TEXT_LINE_SPACING, MIN_UI_TEXT_WORD_SPACING,
+    UI_TEXT_SPACING_SCHEMA, UiTextSpacing,
 };
 
 /// Authored popup selector. Option labels live in this descriptor; option
@@ -348,6 +355,10 @@ pub struct UiElementSnapshot {
     /// The resolved size is derived by `prepare_ui_text*` and returned on
     /// `PreparedUiText::font_size`; it is not stored in the snapshot.
     pub text_best_fit: Option<UiTextBestFit>,
+    /// Optional max-line/ellipsis policy attached to this element's text;
+    /// `None` when no `game.ui-text-overflow.v1` exists. The visible text,
+    /// line count and truncation state are derived by `prepare_ui_text*`.
+    pub text_overflow: Option<UiTextOverflow>,
     /// Optional sorted non-overlapping rich-text spans over
     /// `descriptor.text.content` (optional colour override + underline/
     /// strikethrough/bold/italic flags) parsed from `game.ui-rich-text.v1`;
@@ -493,6 +504,7 @@ struct UiDescriptors {
     text_alignments: HashMap<NodeId, UiTextAlignment>,
     text_spacings: HashMap<NodeId, UiTextSpacing>,
     text_best_fits: HashMap<NodeId, UiTextBestFit>,
+    text_overflows: HashMap<NodeId, UiTextOverflow>,
     rich_text: HashMap<NodeId, Box<[UiRichTextSpan]>>,
     canvas_groups: HashMap<NodeId, UiCanvasGroup>,
 }
@@ -510,6 +522,7 @@ fn collect_ui_descriptors(
         canvas_groups: canvas_group::collect_canvas_groups(scene)?,
         text_spacings: text_spacing::collect(scene)?,
         text_best_fits: text_best_fit::collect(scene)?,
+        text_overflows: text_overflow::collect(scene)?,
         ..UiDescriptors::default()
     };
     text_effects::validate(scene)?;
@@ -1256,6 +1269,7 @@ pub fn extract_scene_ui(
             rich_text: descriptors.rich_text.get(&owner).cloned(),
             text_spacing: descriptors.text_spacings.get(&owner).copied(),
             text_best_fit: descriptors.text_best_fits.get(&owner).copied(),
+            text_overflow: descriptors.text_overflows.get(&owner).copied(),
             text_align: descriptors
                 .text_alignments
                 .get(&owner)

@@ -133,6 +133,17 @@ struct Label {
     /// `source.size`, so legacy payloads stay byte-identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     font_size: Option<u32>,
+    /// Overflow-resolved metadata for a truncated label only (visible text,
+    /// visible line count, truncation flag). Non-overflow labels omit all
+    /// three keys, so legacy payloads stay byte-identical; every value is
+    /// re-derived by `prepare_ui_text*` normally and only archived so a
+    /// restored accepted publication keeps the clipped run's visible text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    line_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visible_text: Option<String>,
     run: usize,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -180,6 +191,9 @@ pub(crate) fn encode(
                 clip,
                 source,
                 font_size,
+                line_count,
+                truncated,
+                visible_text,
                 run,
             } = label;
             let owner = identify(*owner)
@@ -204,6 +218,13 @@ pub(crate) fn encode(
                 source: source.into(),
                 font_size: (font_size.to_bits() != source.size.to_bits())
                     .then(|| font_size.to_bits()),
+                line_count: if *truncated {
+                    Some(u32::try_from(*line_count).map_err(|_| "UI text line count overflow")?)
+                } else {
+                    None
+                },
+                truncated: truncated.then_some(true),
+                visible_text: truncated.then(|| visible_text.clone()),
                 run: index,
             })
         })
@@ -471,6 +492,30 @@ fn decode_inner_with_runs(
                 let font_size = label.font_size.map_or(source.size, f32::from_bits);
                 let origin = label.origin.map(f32::from_bits);
                 let clip = label.clip.map(f32::from_bits);
+                let truncated = label.truncated.unwrap_or(false);
+                if !truncated && (label.line_count.is_some() || label.visible_text.is_some()) {
+                    return Err(invalid("unexpected accepted overflow metadata"));
+                }
+                let visible_text = match label.visible_text {
+                    Some(text) if truncated => text,
+                    Some(_) => return Err(invalid("unexpected accepted overflow text")),
+                    None if truncated => return Err(invalid("missing accepted overflow text")),
+                    None => source.content.clone(),
+                };
+                let line_count = match label.line_count {
+                    Some(count) => usize::try_from(count)
+                        .map_err(|_| invalid("invalid accepted overflow line count"))?,
+                    None if truncated => {
+                        return Err(invalid("missing accepted overflow line count"));
+                    }
+                    None => archived_line_count(&run, font_size, &visible_text),
+                };
+                if visible_text.len() > 4096
+                    || line_count > 64
+                    || (truncated && (line_count == 0 || line_count > 16))
+                {
+                    return Err(invalid("invalid accepted overflow metadata"));
+                }
                 let descriptor = UiElement {
                     origin: [0.; 2],
                     size: [1.; 2],
@@ -490,8 +535,8 @@ fn decode_inner_with_runs(
                     || !(clip[0] + clip[2]).is_finite()
                     || !(clip[1] + clip[3]).is_finite()
                     || run.glyphs().iter().any(|glyph| {
-                        glyph.cluster as usize >= source.content.len()
-                            || !source.content.is_char_boundary(glyph.cluster as usize)
+                        let cluster = glyph.cluster as usize;
+                        cluster >= visible_text.len() || !visible_text.is_char_boundary(cluster)
                     })
                 {
                     return Err(invalid("invalid accepted UI label"));
@@ -509,6 +554,9 @@ fn decode_inner_with_runs(
                     clip,
                     source,
                     font_size,
+                    line_count,
+                    truncated,
+                    visible_text,
                     run,
                 });
             }
@@ -524,6 +572,34 @@ fn decode_inner_with_runs(
         limits.imported,
     )
     .map_err(|error| format!("UI publication restore: {error:?}").into())
+}
+
+/// Best-effort line count for archive payloads written before overflow
+/// metadata existed: recovers rows from glyph baseline geometry with the
+/// default paragraph line height (the archive does not carry line spacing).
+fn archived_line_count(run: &TextRun, font_size: f32, text: &str) -> usize {
+    let line_height = voxy_text::paragraph_line_height(font_size);
+    if !line_height.is_finite() || line_height <= 0.0 {
+        return usize::from(!text.is_empty());
+    }
+    let mut max_line: Option<f32> = None;
+    for glyph in run.glyphs() {
+        let height = glyph.region.size[1] as f32;
+        if height <= 0.0 {
+            continue;
+        }
+        let line = ((glyph.origin[1] + height - font_size) / line_height)
+            .round()
+            .max(0.0);
+        if line.is_finite() {
+            max_line = Some(max_line.map_or(line, |old| old.max(line)));
+        }
+    }
+    match max_line {
+        Some(line) => line as usize + 1,
+        None if text.is_empty() => 0,
+        None => 1,
+    }
 }
 
 #[cfg(test)]
@@ -553,13 +629,15 @@ mod tests {
     struct Temp(std::path::PathBuf);
     impl Temp {
         fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "voxy-ui-text-archive-{}-{}",
+                "voxy-ui-text-archive-{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
+                    .as_nanos(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
             std::fs::create_dir(&path).unwrap();
             Self(path)
@@ -1048,5 +1126,135 @@ mod tests {
                 "font_size {bad} must reject"
             );
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one archive roundtrip covers truncated wire metadata and tamper cases"
+    )]
+    fn overflow_publication_roundtrips_visible_text_and_tamper_rejects() {
+        let (temp, mut scene, nodes, _legacy) = fixture();
+        let mut element = scene
+            .component::<voxy_gameplay::UiElement>(nodes[0])
+            .unwrap()
+            .unwrap()
+            .clone();
+        element.size[0] = 0.12;
+        scene.insert_component(nodes[0], element).unwrap();
+        let overflow = voxy_gameplay::UiTextOverflow {
+            max_lines: 1,
+            ellipsis: true,
+        };
+        scene.insert_component(nodes[0], overflow).unwrap();
+        let project = AuthoringProject::new(
+            &temp.0.join("source"),
+            &crate::InputRecipe::Manifest(AssetId("assets.json".into())),
+        )
+        .unwrap();
+        let publication = UiTextPreparation::prepare_import(&scene, &project, [512.; 2]).unwrap();
+        let original = publication
+            .value()
+            .runs
+            .iter()
+            .find(|label| label.owner == nodes[0])
+            .unwrap();
+        assert!(original.truncated);
+        assert_eq!(original.line_count, 1);
+        assert!(original.visible_text.ends_with('\u{2026}'));
+        assert_eq!(original.source.content, "office e\u{301} café");
+        assert_ne!(original.visible_text, original.source.content);
+
+        let bytes = encode(&publication, |node| identify(&nodes, node), limits()).unwrap();
+        let wire = payload(&bytes);
+        let index = wire
+            .labels
+            .iter()
+            .position(|label| label.owner == ObjectId("owner-0".into()))
+            .unwrap();
+        assert_eq!(wire.labels[index].line_count, Some(1));
+        assert_eq!(wire.labels[index].truncated, Some(true));
+        assert_eq!(
+            wire.labels[index].visible_text.as_deref(),
+            Some(original.visible_text.as_str())
+        );
+        // Non-truncated labels omit all overflow metadata keys.
+        assert!(
+            wire.labels
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| *at != index)
+                .all(|(_, label)| label.line_count.is_none()
+                    && label.truncated.is_none()
+                    && label.visible_text.is_none())
+        );
+
+        let resolve = |id: &ObjectId| {
+            nodes
+                .iter()
+                .enumerate()
+                .find(|(i, _)| id.0 == format!("owner-{i}"))
+                .map(|(_, node)| *node)
+        };
+        let restored = decode(&bytes, &scene, resolve, limits()).unwrap();
+        let restored_label = restored
+            .value()
+            .runs
+            .iter()
+            .find(|label| label.owner == nodes[0])
+            .unwrap();
+        assert!(restored_label.truncated);
+        assert_eq!(restored_label.line_count, original.line_count);
+        assert_eq!(restored_label.visible_text, original.visible_text);
+        assert_eq!(restored_label.run.checkpoint(), original.run.checkpoint());
+        assert_eq!(
+            encode(&restored, |node| identify(&nodes, node), limits()).unwrap(),
+            bytes
+        );
+
+        // Tampered overflow metadata is rejected like any accepted label.
+        for mode in 0..5 {
+            let mut bad_wire: serde_json::Value =
+                serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+            match mode {
+                0 => bad_wire["labels"][index]["line_count"] = serde_json::json!(0),
+                1 => bad_wire["labels"][index]["line_count"] = serde_json::json!(17),
+                2 => {
+                    bad_wire["labels"][index]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("line_count");
+                }
+                3 => {
+                    bad_wire["labels"][index]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("visible_text");
+                }
+                _ => bad_wire["labels"][index]["visible_text"] = serde_json::json!(""),
+            }
+            let bad_bytes = publication
+                .to_checkpoint_bytes(
+                    |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),
+                    limits().imported,
+                )
+                .unwrap();
+            assert!(
+                decode(&bad_bytes, &scene, resolve, limits()).is_err(),
+                "tampered overflow metadata mode {mode} must reject"
+            );
+        }
+        // A non-truncated label carrying overflow metadata is rejected too.
+        let mut bad_wire: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        let clean = (0..wire.labels.len()).find(|at| *at != index).unwrap();
+        bad_wire["labels"][clean]["line_count"] = serde_json::json!(1);
+        let bad_bytes = publication
+            .to_checkpoint_bytes(
+                |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),
+                limits().imported,
+            )
+            .unwrap();
+        assert!(decode(&bad_bytes, &scene, resolve, limits()).is_err());
     }
 }

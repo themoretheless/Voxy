@@ -2526,6 +2526,7 @@ mod tests {
             .insert_component(
                 owner,
                 UiTextSpacing {
+                    word_spacing: 0.0,
                     line_spacing: 2.0,
                     character_spacing: 0.0,
                 },

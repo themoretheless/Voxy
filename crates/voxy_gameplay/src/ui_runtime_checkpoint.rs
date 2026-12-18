@@ -73,6 +73,8 @@ struct Layout {
     text_spacing: Option<crate::UiTextSpacing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_best_fit: Option<crate::UiTextBestFit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_overflow: Option<crate::UiTextOverflow>,
 }
 impl Layout {
     fn capture(element: &crate::UiElementSnapshot) -> Option<Self> {
@@ -91,6 +93,7 @@ impl Layout {
             selected: element.selected,
             text_spacing: element.text_spacing,
             text_best_fit: element.text_best_fit,
+            text_overflow: element.text_overflow,
         };
         (layout != Self::default()).then_some(layout)
     }
@@ -453,6 +456,12 @@ impl SceneUiCheckpoint {
             {
                 return Err("invalid UI checkpoint text best fit".into());
             }
+            if layout
+                .text_overflow
+                .is_some_and(|overflow| !overflow.valid())
+            {
+                return Err("invalid UI checkpoint text overflow".into());
+            }
             if saved.image.as_ref().is_some_and(|image| !image.valid()) {
                 return Err("invalid UI checkpoint image".into());
             }
@@ -491,6 +500,7 @@ impl SceneUiCheckpoint {
                 text_outline: saved.text_outline,
                 text_spacing: layout.text_spacing,
                 text_best_fit: layout.text_best_fit,
+                text_overflow: layout.text_overflow,
                 rich_text: saved.rich_text.clone(),
                 text_align: layout.alignment.align,
                 text_valign: layout.alignment.vertical,
@@ -976,6 +986,7 @@ mod tests {
         });
         graph.insert_component(owner, value).unwrap();
         let spacing = crate::UiTextSpacing {
+            word_spacing: 0.0,
             line_spacing: 1.5,
             character_spacing: 2.5,
         };
@@ -986,6 +997,10 @@ mod tests {
         let saved = snapshot.checkpoint(|_| Some(id.clone()), 100000).unwrap();
         let json = saved.to_json(100000).unwrap();
         assert!(json.contains("\"text_spacing\""));
+        assert!(
+            !json.contains("word_spacing"),
+            "zero word spacing keeps legacy text_spacing wire exact"
+        );
         let loaded = SceneUiSnapshotCheckpoint::from_json(&json, 100000).unwrap();
         let restored = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
         assert_eq!(restored, snapshot);
@@ -1012,6 +1027,43 @@ mod tests {
             serde_json::json!(-11.0);
         let bad = SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).unwrap();
         assert!(bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err());
+
+        // Non-zero word spacing is serialized, validated and restored.
+        let worded = crate::UiTextSpacing {
+            word_spacing: 4.0,
+            ..spacing
+        };
+        graph.insert_component(owner, worded).unwrap();
+        let worded_snapshot = crate::extract_scene_ui(&graph, [100.0; 2], 4).unwrap();
+        assert_eq!(worded_snapshot.elements[0].text_spacing, Some(worded));
+        let worded_saved = worded_snapshot
+            .checkpoint(|_| Some(id.clone()), 100000)
+            .unwrap();
+        let worded_json = worded_saved.to_json(100000).unwrap();
+        assert!(worded_json.contains("\"word_spacing\""));
+        let restored = SceneUiSnapshotCheckpoint::from_json(&worded_json, 100000)
+            .unwrap()
+            .prepare(&graph, |_| Some(owner), 4, 100000)
+            .unwrap();
+        assert_eq!(restored, worded_snapshot);
+        assert_eq!(restored.elements[0].text_spacing, Some(worded));
+        let mut bad: serde_json::Value = serde_json::from_str(&worded_json).unwrap();
+        bad["layout"]["elements"][0]["layout"]["text_spacing"]["word_spacing"] =
+            serde_json::json!(51.0);
+        let bad = SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).unwrap();
+        assert!(bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err());
+        // A payload without word_spacing restores the zero default.
+        let mut legacy_word: serde_json::Value = serde_json::from_str(&worded_json).unwrap();
+        legacy_word["layout"]["elements"][0]["layout"]["text_spacing"]
+            .as_object_mut()
+            .unwrap()
+            .remove("word_spacing");
+        let restored = SceneUiSnapshotCheckpoint::from_json(&legacy_word.to_string(), 100000)
+            .unwrap()
+            .prepare(&graph, |_| Some(owner), 4, 100000)
+            .unwrap();
+        assert_eq!(restored.elements[0].text_spacing, Some(spacing));
+        graph.insert_component(owner, spacing).unwrap();
 
         // A checkpoint keeps captured spacing even when the live component is
         // gone, and old payloads without the key still restore as legacy None.
@@ -1109,6 +1161,110 @@ mod tests {
         let legacy = SceneUiSnapshotCheckpoint::from_json(&legacy.to_string(), 100000).unwrap();
         let restored = legacy.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
         assert_eq!(restored.elements[0].text_best_fit, None);
+    }
+
+    #[test]
+    fn checkpoints_preserve_text_overflow_descriptor_only_and_reject_invalid_values() {
+        let mut graph = SceneGraph::new(1);
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        let mut value = element(Some("next"));
+        value.text = Some(crate::UiText {
+            font: "font.logical".into(),
+            content: "Текст".into(),
+            size: 14.,
+            color: [1.; 4],
+        });
+        graph.insert_component(owner, value).unwrap();
+        let overflow = crate::UiTextOverflow {
+            max_lines: 2,
+            ellipsis: false,
+        };
+        graph.insert_component(owner, overflow).unwrap();
+        let snapshot = crate::extract_scene_ui(&graph, [100.0; 2], 4).unwrap();
+        assert_eq!(snapshot.elements[0].text_overflow, Some(overflow));
+        let id = ObjectId("text".into());
+        let saved = snapshot.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let json = saved.to_json(100000).unwrap();
+        assert!(json.contains("\"text_overflow\""));
+        assert!(json.contains("\"max_lines\":2"));
+        // Only the descriptor is checkpointed; visible text, line count and
+        // truncation are re-derived by `prepare_ui_text*`.
+        assert!(!json.contains("visible_text"));
+        assert!(!json.contains("line_count"));
+        assert!(!json.contains("truncated"));
+        let loaded = SceneUiSnapshotCheckpoint::from_json(&json, 100000).unwrap();
+        let restored = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored, snapshot);
+        assert_eq!(restored.elements[0].text_overflow, Some(overflow));
+
+        let mut runtime = SceneUiRuntime::new(4);
+        runtime.refresh(&graph, [100.0; 2]).unwrap();
+        let runtime_checkpoint = runtime.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let runtime_json = runtime_checkpoint.to_json(100000).unwrap();
+        assert!(runtime_json.contains("\"text_overflow\""));
+        let loaded_runtime = SceneUiCheckpoint::from_json(&runtime_json, 100000).unwrap();
+        let restored_runtime = loaded_runtime
+            .prepare(&graph, |_| Some(owner), 4, 100000)
+            .unwrap();
+        assert_eq!(restored_runtime.snapshot(), runtime.snapshot());
+        assert_eq!(
+            restored_runtime.snapshot().unwrap().elements[0].text_overflow,
+            Some(overflow)
+        );
+
+        for (field, value) in [
+            ("max_lines", serde_json::json!(0)),
+            ("max_lines", serde_json::json!(17)),
+            ("max_lines", serde_json::json!(255)),
+            ("max_lines", serde_json::json!("NaN")),
+            ("ellipsis", serde_json::json!(3)),
+        ] {
+            let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+            bad["layout"]["elements"][0]["layout"]["text_overflow"][field] = value;
+            let rejected = match SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000) {
+                Ok(bad) => bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err(),
+                Err(_) => true,
+            };
+            assert!(rejected, "invalid {field} must reject");
+        }
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["layout"]["elements"][0]["layout"]["text_overflow"]["enabled"] =
+            serde_json::json!(true);
+        assert!(SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).is_err());
+
+        // A checkpoint keeps the captured descriptor even when the live
+        // component is gone, and old payloads without the key stay legacy None.
+        graph
+            .remove_component::<crate::UiTextOverflow>(owner)
+            .unwrap();
+        let restored = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored.elements[0].text_overflow, Some(overflow));
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy["layout"]["elements"][0]["layout"]
+            .as_object_mut()
+            .unwrap()
+            .remove("text_overflow");
+        let legacy = SceneUiSnapshotCheckpoint::from_json(&legacy.to_string(), 100000).unwrap();
+        let restored = legacy.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored.elements[0].text_overflow, None);
+
+        // A scene without the component writes no key and roundtrips exactly.
+        let mut plain = SceneGraph::new(1);
+        let plain_owner = plain.spawn(None, Transform::default()).unwrap();
+        plain
+            .insert_component(plain_owner, element(Some("legacy")))
+            .unwrap();
+        let legacy_snapshot = crate::extract_scene_ui(&plain, [100.0; 2], 4).unwrap();
+        assert!(legacy_snapshot.elements[0].text_overflow.is_none());
+        let plain_saved = legacy_snapshot
+            .checkpoint(|_| Some(ObjectId("legacy".into())), 100000)
+            .unwrap();
+        let plain_json = plain_saved.to_json(100000).unwrap();
+        assert!(!plain_json.contains("text_overflow"));
+        let restored = plain_saved
+            .prepare(&plain, |_| Some(plain_owner), 4, 100000)
+            .unwrap();
+        assert_eq!(restored, legacy_snapshot);
     }
 
     #[test]

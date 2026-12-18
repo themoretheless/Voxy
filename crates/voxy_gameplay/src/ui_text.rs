@@ -1,7 +1,7 @@
 //! Unicode run preparation reuses the existing shaper/rasterizer and input owner.
 mod tooltip;
 use crate::GameplayError;
-use crate::{SceneUiSnapshot, UiText, UiTextAlign};
+use crate::{SceneUiSnapshot, UI_TEXT_ELLIPSIS, UiText, UiTextAlign, UiTextOverflow};
 use std::{collections::BTreeMap, sync::Arc};
 use voxy_assets::{AssetId, ImportInputs};
 use voxy_scene::NodeId;
@@ -46,6 +46,20 @@ pub struct PreparedUiText {
     /// the authored `source.size`. Hosts that derive metrics from the font size
     /// (for example rich-text decoration baselines) must use this value.
     pub font_size: f32,
+    /// Number of rendered rows in `run`: `0` for empty text, otherwise the
+    /// line count after optional `game.ui-text-overflow.v1` clipping. A
+    /// non-editable label never reports more than `UiTextOverflow::max_lines`.
+    pub line_count: usize,
+    /// True when `game.ui-text-overflow.v1` clipped the authored text: trailing
+    /// rows were omitted and/or the last visible row was shortened and given
+    /// the `…` suffix. Derived at prepare time, never checkpointed.
+    pub truncated: bool,
+    /// Text actually shaped into `run`: equal to `source.content` for every
+    /// legacy or non-truncated label. A truncated label exposes the visible
+    /// prefix plus optional `UI_TEXT_ELLIPSIS`, so caret/click/selection
+    /// mapping over this text is constrained to the visible rows. `source`
+    /// keeps the authored full content.
+    pub visible_text: String,
     /// Local baseline starts at (0,size). Equal font/content/size runs share it.
     pub run: Arc<TextRun>,
 }
@@ -129,6 +143,9 @@ fn validate_text_source(snapshot: &SceneUiSnapshot) -> Result<(), GameplayError>
             || element
                 .text_best_fit
                 .is_some_and(|best_fit| !best_fit.valid())
+            || element
+                .text_overflow
+                .is_some_and(|overflow| !overflow.valid())
             || element.rect.iter().any(|value| !value.is_finite())
             || element.clip.is_some_and(|clip| {
                 clip.iter().any(|value| !value.is_finite()) || clip[2] <= 0.0 || clip[3] <= 0.0
@@ -174,7 +191,7 @@ fn prepare<'a>(
     cursor: Option<(NodeId, usize)>,
 ) -> Result<Vec<PreparedUiText>, GameplayError> {
     validate_text_source(snapshot)?;
-    let mut cache: BTreeMap<_, Arc<TextRun>> = BTreeMap::new();
+    let mut cache: BTreeMap<_, Arc<ShapedUiRun>> = BTreeMap::new();
     let mut prepared = Vec::with_capacity(snapshot.elements.len());
     let mut total_glyphs = 0_usize;
     let mut atlas_pixels = 0_usize;
@@ -208,6 +225,9 @@ fn prepare<'a>(
             1024
         };
         let spacing = text_spacing(element.text_spacing);
+        // Editable single-line scrolling fields keep their window; overflow
+        // applies to static labels and display-only placeholders.
+        let overflow = crate::ui_scene::label_max_lines(element).and(element.text_overflow);
         let max_width = clip[2].max(1.0);
         let cache_key = |size: f32| {
             (
@@ -221,8 +241,10 @@ fn prepare<'a>(
                     (
                         spacing.line_spacing.to_bits(),
                         spacing.character_spacing.to_bits(),
+                        spacing.word_spacing.to_bits(),
                     )
                 }),
+                overflow.map(|overflow| (overflow.max_lines, overflow.ellipsis)),
             )
         };
         // Without best fit there is exactly one candidate: the authored size.
@@ -235,49 +257,49 @@ fn prepare<'a>(
         let mut chosen = None;
         for (index, size) in candidates.iter().copied().enumerate() {
             let key = cache_key(size);
-            if let Some(run) = cache.get(&key) {
+            if let Some(shaped) = cache.get(&key) {
                 if element.text_best_fit.is_none()
                     || index + 1 == candidates.len()
-                    || crate::ui_scene::text_best_fit::fits(element, run, size)
+                    || crate::ui_scene::text_best_fit::fits(element, &shaped.run, size)
                 {
-                    chosen = Some((size, Arc::clone(run), key));
+                    chosen = Some((size, Arc::clone(shaped), key));
                     break;
                 }
                 continue;
             }
-            let run = Arc::new(shape_prepared_run(
-                text, size, caret, primary, max_glyphs, fallbacks, max_width, spacing,
+            let shaped = Arc::new(shape_prepared_run(
+                text, size, caret, primary, max_glyphs, fallbacks, max_width, spacing, overflow,
             )?);
             if element.text_best_fit.is_none()
                 || index + 1 == candidates.len()
-                || crate::ui_scene::text_best_fit::fits(element, &run, size)
+                || crate::ui_scene::text_best_fit::fits(element, &shaped.run, size)
             {
-                chosen = Some((size, run, key));
+                chosen = Some((size, shaped, key));
                 break;
             }
         }
-        let Some((font_size, run, key)) = chosen else {
+        let Some((font_size, shaped, key)) = chosen else {
             return Err("UI text best-fit candidates".into());
         };
         // Only the chosen run enters the shared cache and aggregate budget;
         // rejected candidates are dropped without touching either.
         if let std::collections::btree_map::Entry::Vacant(entry) = cache.entry(key) {
             atlas_pixels = atlas_pixels
-                .checked_add(run.atlas().alpha().len())
+                .checked_add(shaped.run.atlas().alpha().len())
                 .ok_or("UI atlas budget overflow")?;
             if atlas_pixels > 16 * 1024 * 1024 {
                 return Err("UI text aggregate budget".into());
             }
-            entry.insert(Arc::clone(&run));
+            entry.insert(Arc::clone(&shaped));
         }
         total_glyphs = total_glyphs
-            .checked_add(run.glyphs().len())
+            .checked_add(shaped.run.glyphs().len())
             .ok_or("UI glyph budget overflow")?;
         if total_glyphs > 8192 {
             return Err("UI text aggregate budget".into());
         }
-        let align_offset = aligned_text_offset(element, &run);
-        let valign_offset = valigned_text_offset(element, &run);
+        let align_offset = aligned_text_offset(element, &shaped.run);
+        let valign_offset = valigned_text_offset(element, &shaped.run);
         prepared.push((
             order,
             PreparedUiText {
@@ -291,12 +313,44 @@ fn prepare<'a>(
                 clip,
                 source: text.clone(),
                 font_size,
-                run,
+                line_count: shaped.line_count,
+                truncated: shaped.truncated,
+                visible_text: shaped.visible_text.clone(),
+                run: Arc::clone(&shaped.run),
             },
         ));
     }
     prepared.sort_by_key(|(index, _)| *index);
     Ok(prepared.into_iter().map(|(_, label)| label).collect())
+}
+
+/// One candidate label/field layout plus the overflow metadata derived while
+/// shaping it. Cached together with the run so cache hits keep identical line
+/// counts and visible text.
+struct ShapedUiRun {
+    run: Arc<TextRun>,
+    line_count: usize,
+    truncated: bool,
+    visible_text: String,
+}
+
+/// Wraps a shaped run with the line count of its visible text; the geometry
+/// heuristic is the same one rich-text decorations and best fit use.
+fn shaped_from_run(
+    run: TextRun,
+    visible_text: String,
+    truncated: bool,
+    size: f32,
+    line_height: f32,
+) -> ShapedUiRun {
+    let line_count =
+        crate::ui_scene::text_best_fit::rendered_line_count(&run, size, line_height, &visible_text);
+    ShapedUiRun {
+        run: Arc::new(run),
+        line_count,
+        truncated,
+        visible_text,
+    }
 }
 
 /// Shapes one candidate label or editable field at `size` with the same
@@ -314,10 +368,12 @@ fn shape_prepared_run(
     fallbacks: &[&TextFont],
     max_width: f32,
     spacing: TextSpacing,
-) -> Result<TextRun, GameplayError> {
+    overflow: Option<UiTextOverflow>,
+) -> Result<ShapedUiRun, GameplayError> {
     let options = ui_run_options(size, max_glyphs);
+    let line_height = spacing.line_height(size);
     if let Some(cursor) = caret {
-        primary
+        let run = primary
             .prepare_editable_with_spacing(
                 voxy_text::EditableLine {
                     text: &text.content,
@@ -329,12 +385,23 @@ fn shape_prepared_run(
                 fallbacks,
                 spacing,
             )
-            .map_err(|error| format!("UI field: {error}").into())
-    } else {
-        prepare_label(text, size, primary, options, fallbacks, max_width, spacing)
+            .map_err(|error| format!("UI field: {error}"))?;
+        // Editable single-line fields keep the legacy scrolling window and
+        // never apply UiTextOverflow.
+        return Ok(shaped_from_run(
+            run,
+            text.content.clone(),
+            false,
+            size,
+            line_height,
+        ));
     }
+    prepare_label_with_overflow(
+        text, size, primary, options, fallbacks, max_width, spacing, overflow,
+    )
 }
 
+/// Legacy label entry point (tooltip plate and callers without overflow).
 fn prepare_label(
     text: &UiText,
     size: f32,
@@ -343,7 +410,28 @@ fn prepare_label(
     fallbacks: &[&TextFont],
     max_width: f32,
     spacing: TextSpacing,
-) -> Result<TextRun, GameplayError> {
+) -> Result<ShapedUiRun, GameplayError> {
+    prepare_label_with_overflow(
+        text, size, primary, options, fallbacks, max_width, spacing, None,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "label shaping shares the per-element font, width, spacing and overflow context"
+)]
+fn prepare_label_with_overflow(
+    text: &UiText,
+    size: f32,
+    primary: &TextFont,
+    options: RunOptions,
+    fallbacks: &[&TextFont],
+    max_width: f32,
+    spacing: TextSpacing,
+    overflow: Option<UiTextOverflow>,
+) -> Result<ShapedUiRun, GameplayError> {
+    let baseline = [0.0, size];
+    let line_height = spacing.line_height(size);
     let block_font = if primary.supports_text(&text.content) {
         primary
     } else {
@@ -353,36 +441,200 @@ fn prepare_label(
             .copied()
             .unwrap_or(primary)
     };
-    let single_line = if text.content.contains('\n') {
-        None
-    } else {
-        Some(
-            primary
-                .prepare_fallback_with_spacing(
-                    &text.content,
-                    [0.0, size],
-                    options,
-                    fallbacks,
-                    64,
-                    spacing,
-                )
-                .map_err(|error| format!("UI text: {error}"))?,
-        )
-    };
-    let run = match single_line {
-        Some(run) if run.advance()[0] <= max_width => run,
-        _ => block_font
+    // Legacy single-line fast path: a label without newlines whose shaped
+    // advance fits the clip width is never wrapped and never overflowed.
+    if !text.content.contains('\n') {
+        let run = primary
+            .prepare_fallback_with_spacing(&text.content, baseline, options, fallbacks, 64, spacing)
+            .map_err(|error| format!("UI text: {error}"))?;
+        if run.advance()[0] <= max_width {
+            return Ok(shaped_from_run(
+                run,
+                text.content.clone(),
+                false,
+                size,
+                line_height,
+            ));
+        }
+    }
+    let Some(overflow) = overflow else {
+        let run = block_font
             .prepare_paragraph_with_spacing(
                 &text.content,
-                [0.0, size],
+                baseline,
                 options,
                 max_width,
                 16,
                 spacing,
             )
-            .map_err(|error| format!("UI text: {error}"))?,
+            .map_err(|error| format!("UI text: {error}"))?;
+        return Ok(shaped_from_run(
+            run,
+            text.content.clone(),
+            false,
+            size,
+            line_height,
+        ));
     };
-    Ok(run)
+    let cap = overflow.max_lines as usize;
+    // Does the whole label already fit the capped layout? A `Capacity` error
+    // here means the wrapped text needs more rows than `max_lines` (or an
+    // unbreakable word whose advance exceeds the clip width when ellipsis is
+    // enabled).
+    match block_font.prepare_paragraph_with_spacing(
+        &text.content,
+        baseline,
+        options,
+        max_width,
+        cap,
+        spacing,
+    ) {
+        Ok(run) if run.advance()[0] <= max_width || !overflow.ellipsis => {
+            return Ok(shaped_from_run(
+                run,
+                text.content.clone(),
+                false,
+                size,
+                line_height,
+            ));
+        }
+        Ok(_) => {}
+        Err(voxy_text::TextError::Capacity) => {}
+        Err(error) => return Err(format!("UI text: {error}").into()),
+    }
+    if overflow.ellipsis {
+        let mut fonts: Vec<&TextFont> = vec![block_font, primary];
+        fonts.extend(fallbacks.iter().copied());
+        if let Some(ellipsis_font) = fonts
+            .into_iter()
+            .find(|font| font.supports_text(&text.content) && font.has_glyph(UI_TEXT_ELLIPSIS))
+        {
+            return clip_label_with_ellipsis(
+                text,
+                size,
+                ellipsis_font,
+                options,
+                max_width,
+                spacing,
+                cap,
+                line_height,
+            );
+        }
+        // No available face covers U+2026: fall back to plain line clipping.
+    }
+    clip_label_lines(
+        text,
+        size,
+        block_font,
+        options,
+        max_width,
+        spacing,
+        cap,
+        line_height,
+    )
+}
+
+/// All char boundaries of `text`, including `0` and `text.len()`.
+fn char_boundaries(text: &str) -> Vec<usize> {
+    text.char_indices()
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .collect()
+}
+
+/// Clips to the longest UTF-8 prefix whose wrapped layout fits `cap` rows
+/// (without adding an ellipsis).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "line clipping reuses the label font, width, spacing and line height context"
+)]
+fn clip_label_lines(
+    text: &UiText,
+    size: f32,
+    block_font: &TextFont,
+    options: RunOptions,
+    max_width: f32,
+    spacing: TextSpacing,
+    cap: usize,
+    line_height: f32,
+) -> Result<ShapedUiRun, GameplayError> {
+    let baseline = [0.0, size];
+    let boundaries = char_boundaries(&text.content);
+    let mut low = 0_usize;
+    let mut high = boundaries.len();
+    let mut best: Option<(usize, TextRun)> = None;
+    while low < high {
+        let middle = usize::midpoint(low, high);
+        let boundary = boundaries[middle];
+        let prefix = text.content[..boundary].trim_end();
+        match block_font
+            .prepare_paragraph_with_spacing(prefix, baseline, options, max_width, cap, spacing)
+        {
+            Ok(run) => {
+                best = Some((boundary, run));
+                low = middle + 1;
+            }
+            Err(voxy_text::TextError::Capacity) => high = middle,
+            Err(error) => return Err(format!("UI text: {error}").into()),
+        }
+    }
+    let (boundary, run) = best.ok_or("UI text overflow prefix")?;
+    let visible_text = text.content[..boundary].trim_end().to_string();
+    Ok(shaped_from_run(run, visible_text, true, size, line_height))
+}
+
+/// Clips to the longest UTF-8 prefix such that `prefix + '…'` wraps within
+/// `cap` rows and its widest line fits `max_width` (binary search over char
+/// boundaries). At least the ellipsis alone is emitted.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ellipsis clipping reuses the label font, width, spacing and line height context"
+)]
+fn clip_label_with_ellipsis(
+    text: &UiText,
+    size: f32,
+    ellipsis_font: &TextFont,
+    options: RunOptions,
+    max_width: f32,
+    spacing: TextSpacing,
+    cap: usize,
+    line_height: f32,
+) -> Result<ShapedUiRun, GameplayError> {
+    let baseline = [0.0, size];
+    let boundaries = char_boundaries(&text.content);
+    let mut low = 0_usize;
+    let mut high = boundaries.len();
+    let mut best: Option<(usize, TextRun)> = None;
+    while low < high {
+        let middle = usize::midpoint(low, high);
+        let boundary = boundaries[middle];
+        let prefix = text.content[..boundary].trim_end();
+        let mut candidate = String::with_capacity(prefix.len() + UI_TEXT_ELLIPSIS.len_utf8());
+        candidate.push_str(prefix);
+        candidate.push(UI_TEXT_ELLIPSIS);
+        match ellipsis_font
+            .prepare_paragraph_with_spacing(&candidate, baseline, options, max_width, cap, spacing)
+        {
+            Ok(run) if run.advance()[0] <= max_width => {
+                best = Some((boundary, run));
+                low = middle + 1;
+            }
+            Ok(_) | Err(voxy_text::TextError::Capacity) => high = middle,
+            Err(error) => return Err(format!("UI text: {error}").into()),
+        }
+    }
+    let Some((boundary, run)) = best else {
+        // Even `…` alone is wider than the clip: emit it as a best effort.
+        let mut ellipsis = String::new();
+        ellipsis.push(UI_TEXT_ELLIPSIS);
+        let run = ellipsis_font
+            .prepare_paragraph_with_spacing(&ellipsis, baseline, options, max_width, cap, spacing)
+            .map_err(|error| format!("UI text: {error}"))?;
+        return Ok(shaped_from_run(run, ellipsis, true, size, line_height));
+    };
+    let mut visible_text = text.content[..boundary].trim_end().to_string();
+    visible_text.push(UI_TEXT_ELLIPSIS);
+    Ok(shaped_from_run(run, visible_text, true, size, line_height))
 }
 
 #[cfg(test)]
@@ -780,6 +1032,7 @@ mod tests {
             return;
         };
         let spacing = UiTextSpacing {
+            word_spacing: 0.0,
             line_spacing: 2.0,
             character_spacing: 0.0,
         };
@@ -882,6 +1135,7 @@ mod tests {
         };
         let (legacy, legacy_layout) = make(None);
         let spacing = UiTextSpacing {
+            word_spacing: 0.0,
             line_spacing: 1.0,
             character_spacing: 3.0,
         };
@@ -950,6 +1204,7 @@ mod tests {
             "one two three four",
             extent,
             Some(UiTextSpacing {
+                word_spacing: 0.0,
                 line_spacing: 1.0,
                 character_spacing: 4.0,
             }),
@@ -1002,22 +1257,38 @@ mod tests {
         let mut snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
         for bad in [
             UiTextSpacing {
+                word_spacing: 0.0,
                 line_spacing: 0.25,
                 character_spacing: 0.0,
             },
             UiTextSpacing {
+                word_spacing: 0.0,
                 line_spacing: 1.0,
                 character_spacing: 60.0,
             },
             UiTextSpacing {
+                word_spacing: 0.0,
                 line_spacing: f32::NAN,
                 character_spacing: 0.0,
+            },
+            UiTextSpacing {
+                word_spacing: 60.0,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                word_spacing: -10.01,
+                ..Default::default()
+            },
+            UiTextSpacing {
+                word_spacing: f32::NAN,
+                ..Default::default()
             },
         ] {
             snapshot.elements[0].text_spacing = Some(bad);
             assert!(prepare_ui_text(&snapshot, |_| Some(&font)).is_err());
         }
         snapshot.elements[0].text_spacing = Some(UiTextSpacing {
+            word_spacing: 50.0,
             line_spacing: 0.5,
             character_spacing: -10.0,
         });
@@ -1345,6 +1616,7 @@ mod tests {
             prepare_best_fit_scene(&font, "AB", 1000.0, height, 20.0, Some(bounds), None);
         assert_eq!(plain.font_size, 20.0);
         let doubled = UiTextSpacing {
+            word_spacing: 0.0,
             line_spacing: 2.0,
             character_spacing: 0.0,
         };
@@ -1371,6 +1643,7 @@ mod tests {
         let (_, unspaced) = prepare_best_fit_scene(&font, "AB", 1000.0, 1000.0, 20.0, None, None);
         let width = unspaced.run.advance()[0];
         let tracked = UiTextSpacing {
+            word_spacing: 0.0,
             line_spacing: 1.0,
             character_spacing: 2.0,
         };
@@ -1607,5 +1880,741 @@ mod tests {
             max_size: 32.0,
         });
         assert!(prepare_ui_text(&snapshot, |_| Some(&font)).is_ok());
+    }
+
+    fn overflow_scene_px(
+        content: &str,
+        width: f32,
+        height: f32,
+        text_size: f32,
+        spacing: Option<UiTextSpacing>,
+        overflow: Option<UiTextOverflow>,
+    ) -> SceneGraph {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [width / 1000.0, height / 1000.0],
+                    color: [0.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: content.into(),
+                        size: text_size,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        if let Some(spacing) = spacing {
+            scene.insert_component(owner, spacing).unwrap();
+        }
+        if let Some(overflow) = overflow {
+            scene.insert_component(owner, overflow).unwrap();
+        }
+        scene
+    }
+
+    fn prepare_overflow_label(
+        font: &TextFont,
+        content: &str,
+        width: f32,
+        height: f32,
+        spacing: Option<UiTextSpacing>,
+        overflow: Option<UiTextOverflow>,
+    ) -> (SceneUiSnapshot, PreparedUiText) {
+        let scene = overflow_scene_px(content, width, height, 20.0, spacing, overflow);
+        let snapshot = extract_scene_ui(&scene, [1000.0, 1000.0], 8).unwrap();
+        let mut labels = prepare_ui_text(&snapshot, |_| Some(font)).unwrap();
+        assert_eq!(labels.len(), 1);
+        (snapshot, labels.pop().unwrap())
+    }
+
+    fn glyph_rows(label: &PreparedUiText, line_height: f32) -> std::collections::BTreeSet<i32> {
+        label
+            .run
+            .glyphs()
+            .iter()
+            .map(|glyph| {
+                let bottom = glyph.origin[1] + glyph.region.size[1] as f32;
+                ((bottom - label.font_size) / line_height).round() as i32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ui_text_overflow_clips_rows_and_ellipsizes_the_longest_prefix() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI overflow clip test: no Unicode system font");
+            return;
+        };
+        let content = "one two three four five six seven eight";
+        let (full_snapshot, full) =
+            prepare_overflow_label(&font, content, 90.0, 1000.0, None, None);
+        let line_height = full_snapshot.elements[0].text_line_height_at(full.font_size);
+        let full_rows = glyph_rows(&full, line_height);
+        assert!(
+            full_rows.len() >= 4,
+            "fixture must wrap to at least four rows, got {full_rows:?}"
+        );
+        assert_eq!(full.line_count, full_rows.len());
+        assert!(!full.truncated);
+        assert_eq!(full.visible_text, content);
+
+        let two = UiTextOverflow {
+            max_lines: 2,
+            ellipsis: false,
+        };
+        let (snapshot, clipped) =
+            prepare_overflow_label(&font, content, 90.0, 1000.0, None, Some(two));
+        assert!(clipped.truncated);
+        assert_eq!(clipped.line_count, 2);
+        let rows = glyph_rows(&clipped, line_height);
+        assert_eq!(rows.len(), 2, "only two rows may be rendered: {rows:?}");
+        assert!(rows.iter().all(|row| *row < 2));
+        assert_eq!(snapshot.elements[0].text_overflow, Some(two));
+        assert_eq!(clipped.source.content, content);
+        assert!(clipped.visible_text.len() < content.len());
+        assert!(!clipped.visible_text.ends_with('\u{2026}'));
+        assert!(content.starts_with(&clipped.visible_text));
+        assert!(clipped.run.advance()[0] <= 90.0);
+        // Glyphs after the second row are omitted, and every kept cluster
+        // points into the visible prefix.
+        assert!(!clipped.run.glyphs().is_empty());
+        assert!(clipped.run.glyphs().iter().all(|glyph| {
+            (glyph.cluster as usize) < clipped.visible_text.len()
+                && clipped
+                    .visible_text
+                    .is_char_boundary(glyph.cluster as usize)
+        }));
+        assert!(clipped.run.glyphs().len() < full.run.glyphs().len());
+
+        // ellipsis=true: longest prefix + U+2026 on the last visible row.
+        let ellipsized = UiTextOverflow {
+            max_lines: 2,
+            ellipsis: true,
+        };
+        let (_, ellipsis) =
+            prepare_overflow_label(&font, content, 90.0, 1000.0, None, Some(ellipsized));
+        assert!(ellipsis.truncated);
+        assert_eq!(ellipsis.line_count, 2);
+        assert!(ellipsis.visible_text.ends_with('\u{2026}'));
+        let body = ellipsis.visible_text.strip_suffix('\u{2026}').unwrap();
+        assert!(content.starts_with(body), "ellipsis body {body:?}");
+        assert_eq!(body.trim_end(), body, "no trailing whitespace before …");
+        assert!(ellipsis.run.advance()[0] <= 90.0);
+        assert!(
+            ellipsis
+                .run
+                .glyphs()
+                .iter()
+                .any(|glyph| { glyph.cluster == body.len() as u32 })
+        );
+        assert_eq!(glyph_rows(&ellipsis, line_height).len(), 2);
+        // The next character cannot be added: prefix + next char + … no
+        // longer fits two rows at the clip width.
+        if let Some(next) = content[body.len()..].chars().next() {
+            let mut longer = body.to_string();
+            longer.push(next);
+            longer.push('\u{2026}');
+            let options = ui_run_options(ellipsis.font_size, 1024);
+            let fits = match font.prepare_paragraph_with_spacing(
+                &longer,
+                [0.0, ellipsis.font_size],
+                options,
+                90.0,
+                2,
+                TextSpacing::NONE,
+            ) {
+                Ok(run) => run.advance()[0] <= 90.0,
+                Err(_) => false,
+            };
+            assert!(!fits, "longer prefix {longer:?} must not fit");
+        }
+    }
+
+    #[test]
+    fn ui_text_overflow_exact_fit_keeps_the_legacy_run_bit_for_bit() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI overflow exact-fit test: no Unicode system font");
+            return;
+        };
+        let content = "one two three four five six seven eight";
+        let mut exact_width = None;
+        for step in 10..=300 {
+            let width = step as f32 * 2.0;
+            let (snapshot, label) =
+                prepare_overflow_label(&font, content, width, 1000.0, None, None);
+            let line_height = snapshot.elements[0].text_line_height_at(label.font_size);
+            if glyph_rows(&label, line_height).len() == 2 {
+                exact_width = Some(width);
+                break;
+            }
+        }
+        let width = exact_width.expect("fixture must wrap to exactly two rows at some width");
+        let (snapshot, legacy) = prepare_overflow_label(&font, content, width, 1000.0, None, None);
+        assert_eq!(legacy.line_count, 2);
+        assert!(snapshot.elements[0].text_overflow.is_none());
+        let overflow = UiTextOverflow {
+            max_lines: 2,
+            ellipsis: true,
+        };
+        let (overflow_snapshot, fitted) =
+            prepare_overflow_label(&font, content, width, 1000.0, None, Some(overflow));
+        assert_eq!(overflow_snapshot.elements[0].text_overflow, Some(overflow));
+        assert!(!fitted.truncated, "an exact two-row fit is not truncated");
+        assert_eq!(fitted.visible_text, content);
+        assert_eq!(fitted.line_count, legacy.line_count);
+        assert_eq!(fitted.run.checkpoint(), legacy.run.checkpoint());
+        assert_eq!(
+            fitted.origin.map(f32::to_bits),
+            legacy.origin.map(f32::to_bits)
+        );
+        assert_eq!(
+            fitted.run.advance()[0].to_bits(),
+            legacy.run.advance()[0].to_bits()
+        );
+
+        // A single line that already fits keeps the legacy fast-path run.
+        let (single_snapshot, single) =
+            prepare_overflow_label(&font, "one two", 1000.0, 1000.0, None, None);
+        let (ov_snapshot, ov_single) = prepare_overflow_label(
+            &font,
+            "one two",
+            1000.0,
+            1000.0,
+            None,
+            Some(UiTextOverflow {
+                max_lines: 1,
+                ellipsis: true,
+            }),
+        );
+        assert_eq!(ov_snapshot.elements[0].text_overflow.unwrap().max_lines, 1);
+        assert!(!ov_single.truncated);
+        assert_eq!(ov_single.visible_text, "one two");
+        assert_eq!(ov_single.line_count, single.line_count);
+        assert_eq!(ov_single.run.checkpoint(), single.run.checkpoint());
+        assert!(single_snapshot.elements[0].text_overflow.is_none());
+        assert_eq!(
+            ov_snapshot.elements[0].text_overflow,
+            Some(UiTextOverflow {
+                max_lines: 1,
+                ellipsis: true
+            })
+        );
+    }
+
+    #[test]
+    fn ui_text_overflow_ellipsis_handles_utf8_trailing_whitespace_and_line_caps() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI overflow unicode test: no Unicode system font");
+            return;
+        };
+        let one_line = UiTextOverflow {
+            max_lines: 1,
+            ellipsis: true,
+        };
+        // Multi-byte Cyrillic text: the cut stays on a UTF-8 char boundary.
+        let cyrillic = "привет мир это тест";
+        let (_, label) =
+            prepare_overflow_label(&font, cyrillic, 80.0, 1000.0, None, Some(one_line));
+        assert!(label.truncated);
+        assert_eq!(label.line_count, 1);
+        assert!(label.visible_text.ends_with('\u{2026}'));
+        let body = label
+            .visible_text
+            .strip_suffix('\u{2026}')
+            .expect("ellipsis suffix");
+        assert!(cyrillic.starts_with(body));
+        assert!(cyrillic.is_char_boundary(body.len()));
+        assert!(!body.is_empty(), "the fixture must keep a visible prefix");
+        assert!(label.run.advance()[0] <= 80.0);
+        assert!(
+            label
+                .run
+                .glyphs()
+                .iter()
+                .any(|glyph| { glyph.cluster as usize == body.len() })
+        );
+
+        // Trailing whitespace never leaves a space before the ellipsis.
+        let trailing = "one two three four   ";
+        let (_, label) =
+            prepare_overflow_label(&font, trailing, 100.0, 1000.0, None, Some(one_line));
+        assert!(label.truncated);
+        let body = label
+            .visible_text
+            .strip_suffix('\u{2026}')
+            .expect("ellipsis suffix");
+        assert_eq!(body.trim_end(), body, "no whitespace before the ellipsis");
+        assert!(trailing.starts_with(body));
+        assert_eq!(label.line_count, 1);
+        assert!(label.run.advance()[0] <= 100.0);
+        // The extra trailing whitespace is dropped, not rendered as a row.
+        assert!(glyph_rows(&label, 20.0 * 1.2).len() <= 1);
+
+        // max_lines = 16 is the largest cap and still clips + ellipsizes.
+        let long = "aa ".repeat(120);
+        let sixteen = UiTextOverflow {
+            max_lines: 16,
+            ellipsis: true,
+        };
+        let (snapshot, label) =
+            prepare_overflow_label(&font, &long, 60.0, 1000.0, None, Some(sixteen));
+        let line_height = snapshot.elements[0].text_line_height_at(label.font_size);
+        assert!(label.truncated);
+        assert_eq!(label.line_count, 16);
+        assert_eq!(glyph_rows(&label, line_height).len(), 16);
+        assert!(label.visible_text.ends_with('\u{2026}'));
+        assert!(label.run.advance()[0] <= 60.0);
+        let (_, clipped) = prepare_overflow_label(
+            &font,
+            &long,
+            60.0,
+            1000.0,
+            None,
+            Some(UiTextOverflow {
+                max_lines: 16,
+                ellipsis: false,
+            }),
+        );
+        assert!(clipped.truncated);
+        assert_eq!(clipped.line_count, 16);
+        assert!(!clipped.visible_text.ends_with('\u{2026}'));
+        assert!(long.starts_with(&clipped.visible_text));
+        assert!(clipped.run.advance()[0] <= 60.0);
+    }
+
+    #[test]
+    fn ui_text_overflow_constrains_caret_click_and_selection_to_visible_text() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI overflow caret test: no Unicode system font");
+            return;
+        };
+        let content = "one two three four five six seven eight";
+        // One visible row: the legacy single-line caret/click layout applies,
+        // and it is built from the visible (ellipsized) text only.
+        let (_, label) = prepare_overflow_label(
+            &font,
+            content,
+            110.0,
+            1000.0,
+            None,
+            Some(UiTextOverflow {
+                max_lines: 1,
+                ellipsis: true,
+            }),
+        );
+        assert!(label.truncated);
+        assert_eq!(label.line_count, 1);
+        assert!(label.visible_text.ends_with('\u{2026}'));
+        assert!(label.visible_text.len() < content.len());
+        let layout = crate::TextCaretLayout::from_prepared(&label).unwrap();
+        assert_eq!(layout.text_len, label.visible_text.len());
+        assert!(layout.text_len < content.len());
+        assert!(layout.boundaries.iter().all(|(byte, x)| {
+            *byte <= label.visible_text.len()
+                && label.visible_text.is_char_boundary(*byte)
+                && x.is_finite()
+        }));
+        let boundaries = label
+            .run
+            .caret_click_boundaries(&label.visible_text)
+            .unwrap();
+        let at = |byte: usize| {
+            layout
+                .boundaries
+                .iter()
+                .filter(|(at, _)| *at == byte)
+                .map(|(_, x)| *x)
+                .fold(f32::INFINITY, f32::min)
+        };
+        for (byte, _) in &boundaries {
+            assert!(
+                at(*byte).is_finite(),
+                "visible boundary {byte} must be clickable"
+            );
+            let x = at(*byte);
+            assert_eq!(
+                layout.caret_byte(x, &label.visible_text),
+                Some(*byte),
+                "click at visible boundary {byte}"
+            );
+        }
+        // The authored (untruncated) text is not the metric text any more:
+        // stale full-length clicks reject instead of selecting hidden text.
+        assert_eq!(layout.caret_byte(at(0), content), None);
+        let positions = label.run.caret_positions(&label.visible_text).unwrap();
+        assert_eq!(positions.len(), label.visible_text.chars().count() + 1);
+        assert!(positions.iter().all(|(_, x)| x.is_finite()));
+        // Selection spans are derived from visible boundaries and stay inside
+        // the visible text length.
+        let word_start = label.visible_text.find("two").unwrap();
+        let start = at(word_start);
+        let end = layout
+            .boundaries
+            .iter()
+            .filter(|(byte, _)| *byte > word_start)
+            .map(|(_, x)| *x)
+            .fold(f32::INFINITY, f32::min);
+        assert!(start.is_finite() && end.is_finite());
+        assert!(end > start, "a visible word has a positive selection span");
+        // Clicking past the end clamps to the visible end, never to a hidden
+        // glyph cluster.
+        let end_x = layout.origin_x + layout.advance;
+        assert_eq!(
+            layout.caret_byte(end_x + 500.0, &label.visible_text),
+            Some(label.visible_text.len())
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one word-spacing test covers advance, composition, wrap and caret metrics"
+    )]
+    fn ui_text_word_spacing_drives_advance_wrap_and_caret_metrics() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI word-spacing test: no Unicode system font");
+            return;
+        };
+        let content = "one two three";
+        let word = UiTextSpacing {
+            word_spacing: 6.0,
+            ..Default::default()
+        };
+        let (legacy_scene, _) = spacing_scene(content, [1.0, 1.0], None);
+        let (spaced_scene, _) = spacing_scene(content, [1.0, 1.0], Some(word));
+        let legacy_snapshot = extract_scene_ui(&legacy_scene, [200.0, 100.0], 4).unwrap();
+        let spaced_snapshot = extract_scene_ui(&spaced_scene, [200.0, 100.0], 4).unwrap();
+        assert_eq!(spaced_snapshot.elements[0].text_spacing, Some(word));
+        let legacy = prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        let spaced = prepare_ui_text(&spaced_snapshot, |_| Some(&font)).unwrap();
+        assert!(!legacy[0].truncated && !spaced[0].truncated);
+        assert!(
+            (spaced[0].run.advance()[0] - legacy[0].run.advance()[0] - 12.0).abs() < 0.01,
+            "two inter-word gaps must each add word_spacing"
+        );
+        assert_eq!(legacy[0].line_count, spaced[0].line_count);
+        assert_eq!(legacy[0].visible_text, spaced[0].visible_text);
+        assert_eq!(
+            spaced[0].run.checkpoint().glyphs.len(),
+            legacy[0].run.checkpoint().glyphs.len()
+        );
+
+        // Composition with character and line spacing is additive.
+        let char_only = UiTextSpacing {
+            character_spacing: 2.0,
+            ..Default::default()
+        };
+        let both = UiTextSpacing {
+            character_spacing: 2.0,
+            word_spacing: 6.0,
+            ..Default::default()
+        };
+        let (chars_scene, _) = spacing_scene(content, [1.0, 1.0], Some(char_only));
+        let (both_scene, _) = spacing_scene(content, [1.0, 1.0], Some(both));
+        let chars = prepare_ui_text(
+            &extract_scene_ui(&chars_scene, [200.0, 100.0], 4).unwrap(),
+            |_| Some(&font),
+        )
+        .unwrap();
+        let composed = prepare_ui_text(
+            &extract_scene_ui(&both_scene, [200.0, 100.0], 4).unwrap(),
+            |_| Some(&font),
+        )
+        .unwrap();
+        let word_delta = spaced[0].run.advance()[0] - legacy[0].run.advance()[0];
+        let char_delta = chars[0].run.advance()[0] - legacy[0].run.advance()[0];
+        assert!(
+            (composed[0].run.advance()[0] - legacy[0].run.advance()[0] - word_delta - char_delta)
+                .abs()
+                < 0.02
+        );
+
+        // Wrap measurement: width that fits the unspaced line makes the word
+        // spaced line wrap into two rows.
+        let edge = legacy[0].run.advance()[0] + 0.25;
+        let extent = [edge / 200.0, 1.0];
+        let (single_scene, _) = spacing_scene(content, extent, None);
+        let (wrapped_scene, _) = spacing_scene(content, extent, Some(word));
+        let single = prepare_ui_text(
+            &extract_scene_ui(&single_scene, [200.0, 100.0], 4).unwrap(),
+            |_| Some(&font),
+        )
+        .unwrap();
+        let wrapped = prepare_ui_text(
+            &extract_scene_ui(&wrapped_scene, [200.0, 100.0], 4).unwrap(),
+            |_| Some(&font),
+        )
+        .unwrap();
+        let bottom = |label: &PreparedUiText| {
+            label
+                .run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.origin[1])
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        assert!(bottom(&wrapped[0]) > bottom(&single[0]) + 1.0);
+        assert!(wrapped[0].line_count > single[0].line_count);
+
+        // Editable field caret/click boundaries shift by word spacing only
+        // after the inter-word gap.
+        let make = |spacing: Option<UiTextSpacing>| {
+            let (mut scene, owner) = spacing_scene(content, [1.0, 1.0], spacing);
+            scene
+                .insert_component(
+                    owner,
+                    crate::UiTextInput {
+                        text: content.into(),
+                        max_bytes: 256,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+            let runs =
+                prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((owner, content.len())))
+                    .unwrap();
+            let label = runs.into_iter().find(|label| label.owner == owner).unwrap();
+            let layout = crate::TextCaretLayout::from_prepared(&label).unwrap();
+            (label, layout)
+        };
+        let (base, base_layout) = make(None);
+        let (spaced_field, spaced_layout) = make(Some(word));
+        assert!(spaced_field.run.advance()[0] > base.run.advance()[0]);
+        let at = |layout: &crate::TextCaretLayout, byte: usize| {
+            layout
+                .boundaries
+                .iter()
+                .filter(|(at, _)| *at == byte)
+                .map(|(_, x)| *x)
+                .fold(f32::INFINITY, f32::min)
+        };
+        // Byte 4 is the start of "two", right after the first space.
+        assert!(at(&base_layout, 4).is_finite());
+        assert!((at(&spaced_layout, 4) - at(&base_layout, 4) - 6.0).abs() < 0.01);
+        assert!((at(&spaced_layout, 8) - at(&base_layout, 8) - 12.0).abs() < 0.01);
+        assert_eq!(
+            spaced_layout.caret_byte(at(&spaced_layout, 4), content),
+            Some(4)
+        );
+        assert_ne!(
+            base_layout.caret_byte(at(&spaced_layout, 4), content),
+            Some(4)
+        );
+        let legacy_caret = base.run.caret_x(content, 4).unwrap();
+        let word_caret = spaced_field.run.caret_x(content, 4).unwrap();
+        assert!((word_caret - legacy_caret - 6.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn best_fit_with_overflow_uses_the_capped_line_count_and_line_height() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping best-fit overflow test: no Unicode system font");
+            return;
+        };
+        let content = "one two three four five six seven eight nine ten";
+        let overflow = UiTextOverflow {
+            max_lines: 2,
+            ellipsis: true,
+        };
+        let bounds = UiTextBestFit {
+            min_size: 8.0,
+            max_size: 32.0,
+        };
+        let height = 60.0_f32;
+        let width = 100.0_f32;
+        let mut scene = overflow_scene_px(content, width, height, 20.0, None, Some(overflow));
+        let owner = scene.nodes().next().unwrap().0;
+        scene.insert_component(owner, bounds).unwrap();
+        let snapshot = extract_scene_ui(&scene, [1000.0; 2], 8).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        assert!(label.truncated);
+        assert_eq!(label.line_count, 2);
+        assert!(label.run.advance()[0] <= width);
+        // Largest candidate whose capped block height (2 rows) fits.
+        let expected = bounds
+            .candidate_sizes()
+            .into_iter()
+            .find(|size| 2.0 * snapshot.elements[0].text_line_height_at(*size) <= height)
+            .unwrap();
+        assert_eq!(label.font_size, expected);
+        assert!(2.0 * snapshot.elements[0].text_line_height_at(expected) <= height);
+        if let Some(next) = bounds
+            .candidate_sizes()
+            .into_iter()
+            .find(|size| *size > expected)
+        {
+            assert!(
+                2.0 * snapshot.elements[0].text_line_height_at(next) > height,
+                "the next larger candidate must overflow the capped block"
+            );
+        }
+        // `fits` charges only the capped line count: the prepared capped run
+        // fits at the chosen size and the next candidate fails on height.
+        assert!(crate::ui_scene::text_best_fit::fits(
+            &snapshot.elements[0],
+            &label.run,
+            expected
+        ));
+        if let Some(next) = bounds
+            .candidate_sizes()
+            .into_iter()
+            .find(|size| *size > expected)
+        {
+            let probe_scene = overflow_scene_px(content, width, height, next, None, Some(overflow));
+            let probe_snapshot = extract_scene_ui(&probe_scene, [1000.0; 2], 8).unwrap();
+            let probe = prepare_ui_text(&probe_snapshot, |_| Some(&font)).unwrap();
+            assert_eq!(probe[0].line_count, 2);
+            assert!(!crate::ui_scene::text_best_fit::fits(
+                &snapshot.elements[0],
+                &probe[0].run,
+                next
+            ));
+        }
+        // Without overflow the same rect needs a smaller best-fit size.
+        let mut plain_scene = overflow_scene_px(content, width, height, 20.0, None, None);
+        let plain_owner = plain_scene.nodes().next().unwrap().0;
+        plain_scene.insert_component(plain_owner, bounds).unwrap();
+        let plain_snapshot = extract_scene_ui(&plain_scene, [1000.0; 2], 8).unwrap();
+        let plain_labels = prepare_ui_text(&plain_snapshot, |_| Some(&font)).unwrap();
+        assert!(
+            plain_labels[0].font_size < expected,
+            "capping the line count must let best fit choose a larger size"
+        );
+        assert!(!plain_labels[0].truncated);
+    }
+
+    #[test]
+    fn ui_text_overflow_rich_text_decorations_follow_visible_glyphs() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping rich-text overflow test: no Unicode system font");
+            return;
+        };
+        let markup = "<u>one two three four five six seven eight</u>";
+        let plain = "one two three four five six seven eight";
+        let mut scene = overflow_scene_px(
+            markup,
+            90.0,
+            1000.0,
+            20.0,
+            None,
+            Some(UiTextOverflow {
+                max_lines: 2,
+                ellipsis: true,
+            }),
+        );
+        let owner = scene.nodes().next().unwrap().0;
+        scene.insert_component(owner, crate::UiRichText {}).unwrap();
+        let snapshot = extract_scene_ui(&scene, [1000.0; 2], 8).unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            plain
+        );
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        assert!(label.truncated);
+        assert_eq!(label.line_count, 2);
+        let decorations = snapshot.elements[0].rich_text_decorations(label);
+        assert!(!decorations.is_empty());
+        let underline_rows = decorations
+            .iter()
+            .filter(|decoration| decoration.kind == crate::UiRichTextDecorationKind::Underline)
+            .map(|decoration| decoration.rect[1].to_bits())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            underline_rows.len(),
+            2,
+            "only the two visible rows are decorated"
+        );
+        assert!(decorations.iter().all(|decoration| {
+            decoration.rect[1] + decoration.rect[3] <= label.clip[1] + label.clip[3] + 0.01
+        }));
+        // The untruncated legacy label decorates all its rows; overflow only
+        // emits the visible subset.
+        let mut legacy_scene = overflow_scene_px(markup, 90.0, 1000.0, 20.0, None, None);
+        let legacy_owner = legacy_scene.nodes().next().unwrap().0;
+        legacy_scene
+            .insert_component(legacy_owner, crate::UiRichText {})
+            .unwrap();
+        let legacy_snapshot = extract_scene_ui(&legacy_scene, [1000.0; 2], 8).unwrap();
+        let legacy_labels = prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        assert!(legacy_labels[0].line_count > 2);
+        let legacy_decorations =
+            legacy_snapshot.elements[0].rich_text_decorations(&legacy_labels[0]);
+        let legacy_rows = legacy_decorations
+            .iter()
+            .filter(|decoration| decoration.kind == crate::UiRichTextDecorationKind::Underline)
+            .map(|decoration| decoration.rect[1].to_bits())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(legacy_rows.len() > underline_rows.len());
+    }
+
+    #[test]
+    fn invalid_snapshot_text_overflow_is_rejected_and_textless_is_a_noop() {
+        let Some(font) = spacing_font() else {
+            eprintln!("skipping UI overflow validation test: no Unicode system font");
+            return;
+        };
+        let (scene, _) = spacing_scene("one two", [1.0, 1.0], None);
+        let mut snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+        for bad in [
+            UiTextOverflow {
+                max_lines: 0,
+                ellipsis: true,
+            },
+            UiTextOverflow {
+                max_lines: 17,
+                ellipsis: false,
+            },
+            UiTextOverflow {
+                max_lines: u8::MAX,
+                ellipsis: true,
+            },
+        ] {
+            snapshot.elements[0].text_overflow = Some(bad);
+            assert!(prepare_ui_text(&snapshot, |_| Some(&font)).is_err());
+        }
+        snapshot.elements[0].text_overflow = Some(UiTextOverflow {
+            max_lines: 16,
+            ellipsis: false,
+        });
+        assert!(prepare_ui_text(&snapshot, |_| Some(&font)).is_ok());
+        snapshot.elements[0].text_overflow = None;
+        assert!(prepare_ui_text(&snapshot, |_| Some(&font)).is_ok());
+
+        let mut textless = SceneGraph::new(1);
+        let node = textless.spawn(None, Transform::default()).unwrap();
+        textless
+            .insert_component(node, crate::ui_scene::tests::element(None))
+            .unwrap();
+        textless
+            .insert_component(
+                node,
+                UiTextOverflow {
+                    max_lines: 3,
+                    ellipsis: true,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_ui(&textless, [200.0, 100.0], 4).unwrap();
+        assert!(
+            prepare_ui_text(&snapshot, |_| Some(&font))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

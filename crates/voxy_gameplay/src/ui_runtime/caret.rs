@@ -47,7 +47,11 @@ impl TextCaretLayout {
     /// without shaped pen spans fall back to the neighbour-edge approximation.
     #[must_use]
     pub fn from_prepared(label: &crate::PreparedUiText) -> Option<Self> {
-        let text = label.source.content.as_str();
+        // Overflow-clipped labels expose only their visible prefix (and
+        // optional ellipsis), so click/caret boundaries are constrained to the
+        // rendered rows. For legacy and non-truncated labels this is exactly
+        // `source.content`.
+        let text = label.visible_text.as_str();
         let origin_x = label.origin[0];
         let advance = label.run.advance()[0];
         if !origin_x.is_finite() || !advance.is_finite() || advance < 0.0 {

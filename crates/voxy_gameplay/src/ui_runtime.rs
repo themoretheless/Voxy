@@ -1775,6 +1775,7 @@ mod tests {
             .insert_component(
                 spaced_owner,
                 crate::UiTextSpacing {
+                    word_spacing: 0.0,
                     line_spacing: 1.0,
                     character_spacing: 10.0,
                 },

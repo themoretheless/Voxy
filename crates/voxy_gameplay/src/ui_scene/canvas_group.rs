@@ -548,6 +548,7 @@ mod tests {
                 text_outline: None,
                 text_spacing: None,
                 text_best_fit: None,
+                text_overflow: None,
                 rich_text: None,
                 text_align: UiTextAlign::Start,
                 text_valign: UiTextVAlign::Top,

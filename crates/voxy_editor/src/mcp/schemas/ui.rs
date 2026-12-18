@@ -10,7 +10,8 @@ use voxy_gameplay::{
     UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
     UiRichText, UiRole, UiScroll, UiSpriteElement, UiSpriteImage, UiSpriteTransition, UiTabPage,
     UiTextAlignment, UiTextBestFit, UiTextInput, UiTextInputContentType, UiTextOutline,
-    UiTextScale, UiTextShadow, UiTextSpacing, UiTooltip, VideoAspectRatio, VideoPlayerElement,
+    UiTextOverflow, UiTextScale, UiTextShadow, UiTextSpacing, UiTooltip, VideoAspectRatio,
+    VideoPlayerElement,
 };
 
 #[expect(
@@ -362,10 +363,11 @@ fn layout_and_text() -> Vec<SchemaEntry> {
         entry(
             "game.ui-text-spacing.v1",
             "ui",
-            "Unity-style spacing for a same-owner game.ui-element.v1 label: line_spacing 0.5..=3.0 multiplies the paragraph line height (default 1.0); character_spacing -10..=50 adds that many logical pixels after every shaped glyph advance (default 0.0) and is also used for wrapping, alignment and caret/click metrics; negative values tighten and effective glyph advances clamp at zero. Textless elements are no-ops; rich-text tags and text effects use the same effective spacing.",
+            "Unity-style spacing for a same-owner game.ui-element.v1 label: line_spacing 0.5..=3.0 multiplies the paragraph line height (default 1.0); character_spacing -10..=50 adds that many logical pixels after every shaped glyph advance (default 0.0); word_spacing -10..=50 adds that many logical pixels once after each inter-word Unicode whitespace cluster, so leading/trailing whitespace and a trailing space get no extra gap (default 0.0, omitted on the wire when zero so legacy JSON stays byte-identical). All three compose and are used for wrapping, alignment and caret/click metrics; negative values tighten and effective glyph advances clamp at zero. Textless elements are no-ops; rich-text tags and text effects use the same effective spacing.",
             &UiTextSpacing {
                 line_spacing: 1.25,
                 character_spacing: 2.0,
+                word_spacing: 1.0,
             },
         ),
         entry(
@@ -375,6 +377,15 @@ fn layout_and_text() -> Vec<SchemaEntry> {
             &UiTextBestFit {
                 min_size: 8.0,
                 max_size: 32.0,
+            },
+        ),
+        entry(
+            "game.ui-text-overflow.v1",
+            "ui",
+            "Unity-style max-line clipping and ellipsis for a same-owner game.ui-element.v1 label (presence enables; no enabled flag, unknown fields reject; textless elements are validated no-ops). max_lines is 1..=16 (default 1) and ellipsis defaults to true. prepare_ui_text* wraps at the element clip width: when the text needs more rows than max_lines the visible layout is clipped to max_lines (glyphs after the last visible line omitted, caret/click/selection metrics built from the visible text only) and with ellipsis=true the last visible row is shortened to the longest UTF-8 prefix whose shape with an appended U+2026 ellipsis fits the clip width (binary search; trailing whitespace is trimmed before the ellipsis; a single unbreakable word wider than the clip is ellipsized too). Rich-text markup is parsed before clipping so the stripped plain text is truncated while decorations follow the visible glyphs. Best-fit measures the capped line count (min(rendered, max_lines) * line_height). PreparedUiText exposes line_count, truncated and visible_text; source keeps the authored text. Resolved truncation is derived at prepare time and never checkpointed; only the descriptor is stored in snapshot/layout checkpoints. Absent component keeps the legacy layout bit-identical; editable single-line scrolling fields ignore the policy.",
+            &UiTextOverflow {
+                max_lines: 2,
+                ellipsis: true,
             },
         ),
         entry(

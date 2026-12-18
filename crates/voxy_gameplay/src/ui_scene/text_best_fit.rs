@@ -102,7 +102,12 @@ impl UiTextBestFit {
 /// effective line height yields its line index. Empty text renders no line;
 /// glyphless non-empty text (for example spaces) still occupies one paragraph
 /// line per source paragraph.
-fn rendered_line_count(run: &TextRun, size: f32, line_height: f32, content: &str) -> usize {
+pub(crate) fn rendered_line_count(
+    run: &TextRun,
+    size: f32,
+    line_height: f32,
+    content: &str,
+) -> usize {
     let mut max_line: Option<f32> = None;
     for glyph in run.glyphs() {
         let height = glyph.region.size[1] as f32;
@@ -130,6 +135,10 @@ fn rendered_line_count(run: &TextRun, size: f32, line_height: f32, content: &str
 /// element rect width, and the rendered block height (`line_count` times the
 /// effective [`UiElementSnapshot::text_line_height_at`], including optional
 /// `UiTextSpacing::line_spacing`) must not exceed the element rect height.
+/// When `game.ui-text-overflow.v1` is present the rendered line count is
+/// capped at `max_lines` (the prepared run is already clipped to that many
+/// rows), so the height criterion is `min(rendered, max_lines) * line_height
+/// <= rect height` and never charges rows that overflow hides.
 /// Both comparisons are exact `<=` on `f32` values.
 pub(crate) fn fits(element: &UiElementSnapshot, run: &TextRun, size: f32) -> bool {
     let [_, _, width, height] = element.rect;
@@ -149,7 +158,10 @@ pub(crate) fn fits(element: &UiElementSnapshot, run: &TextRun, size: f32) -> boo
         .text
         .as_ref()
         .map_or("", |text| text.content.as_str());
-    let line_count = rendered_line_count(run, size, line_height, content);
+    let mut line_count = rendered_line_count(run, size, line_height, content);
+    if let Some(overflow) = element.text_overflow {
+        line_count = line_count.min(overflow.max_lines as usize);
+    }
     (line_count as f32) * line_height <= height
 }
 

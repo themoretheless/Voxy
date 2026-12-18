@@ -11,7 +11,7 @@ fn glyph_offset(run: &voxy_text::TextRun, cursor: usize) -> f32 {
 fn caret_offset(label: &PreparedUiText, cursor: usize) -> f32 {
     label
         .run
-        .caret_x(&label.source.content, cursor)
+        .caret_x(&label.visible_text, cursor)
         .unwrap_or_else(|| glyph_offset(&label.run, cursor))
 }
 
@@ -73,6 +73,7 @@ pub(super) fn append(
                 text_outline: None,
                 text_spacing: None,
                 text_best_fit: None,
+                text_overflow: None,
                 rich_text: None,
                 text_align: voxy_gameplay::UiTextAlign::Start,
                 text_valign: voxy_gameplay::UiTextVAlign::Top,

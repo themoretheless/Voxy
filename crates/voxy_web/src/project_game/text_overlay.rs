@@ -54,7 +54,7 @@ impl CaretLayout {
             .clamp(1.0, clip[3].max(1.0));
         let carets = label
             .run
-            .caret_positions(&label.source.content)
+            .caret_positions(&label.visible_text)
             .unwrap_or_default();
         let positions = label
             .run
