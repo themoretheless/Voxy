@@ -66,7 +66,10 @@ MCP-каталог остаётся **109** (новых authored-схем нет
 ## Проверка
 
 - `cargo test -p voxy_gameplay --lib` — 1289 passed, 0 failed.
-- editor lib + play_mode navigation tests + game_host_tests + checkpoint —
-  после интеграции в чистом worktree.
 - `cargo test -p voxy_editor --lib app::particles` — 12 passed, 1 ignored.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7332 passed, 0 failed,
+  433 ignored**. Staging merge вынесен в
+  `character_physics/navigation_staging.rs` для line budget.
