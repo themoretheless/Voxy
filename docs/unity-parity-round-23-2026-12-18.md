@@ -82,4 +82,10 @@ MCP-каталог остаётся **113** (новых authored-схем нет
 ## Проверка
 
 - Temp: gameplay 1548/1549, editor 814, native 134.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7703 passed, 0 failed,
+  433 ignored**. UiScroll вынесен в `ui_scene/scroll.rs`, web project_game
+  ужат до 1500; восстановлены корректные версии round23 audio/web/native
+  файлов после интеграции через index-blob.
