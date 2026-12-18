@@ -46,6 +46,12 @@
 //! and `end_size` are never modified. The effective size stays finite and
 //! positive (and at least the degenerate-quad threshold) so extreme authored
 //! values cannot yield a NaN or zero-area quad.
+//!
+//! Mesh-renderer particles do not use the quad geometry: all three hosts build
+//! projected triangles from `ParticleMesh3D::transformed_vertices` using
+//! [`project_particle_point`] for each corner and [`particle_render_color`]
+//! for the flat vertex colour, then order them with the shared
+//! [`super::ParticleSortItem`] (see `mesh_renderer.rs`).
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
@@ -179,8 +185,9 @@ fn particle_size_color(particle: &Particle3D, renderer: &ParticleRenderer3D) -> 
 /// The RGB channels interpolate `color -> end_color` by
 /// `progress = age / lifetime` (clamped), and alpha applies the legacy
 /// `(1 - progress)` fade in exactly that operation order. The editor mesh
-/// particle path writes this colour into every vertex of a template; billboard
-/// and trail geometry keep using it through `particle_size_color` /
+/// particle path, the native player and the browser player all write this
+/// colour into every vertex of a mesh template; billboard and trail geometry
+/// keep using it through `particle_size_color` /
 /// `particle_trail_strip_quads` bit-for-bit.
 #[must_use]
 pub fn particle_render_color(particle: &Particle3D) -> [f32; 4] {

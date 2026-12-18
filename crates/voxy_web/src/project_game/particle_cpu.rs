@@ -35,6 +35,17 @@
 //! is textured, trail batches (textured and untextured strips mixed and
 //! coalesced by key) paint before every billboard batch.
 //!
+//! Mesh-renderer particles (`game.particle-mesh-renderer-3d.v1`) never produce
+//! billboards: [`particle_mesh_geometry`] projects each template triangle to
+//! flat, unlit logical-pixel geometry (all-or-nothing per-triangle clipping,
+//! screen-area skip, the shared interpolated + lifetime-faded colour and
+//! `uv = [0, 0]`), sorted with the shared [`voxy_gameplay::ParticleSortItem`].
+//! [`overlay_batches`] appends that triangle mesh as one `texture: None` batch
+//! **last**, after every trail and billboard batch, mirroring the editor and
+//! native overlays; a mesh-only or mesh+untextured-billboard system therefore
+//! enters the batch path even when no live texture is present, while a system
+//! without mesh particles keeps the exact legacy output.
+//!
 //! Depth simplification: billboards are screen-space overlay quads in the same
 //! layer as HUD panels. They are depth-ordered relative to each other only and
 //! are never occluded by world geometry, exactly like the native/editor
@@ -43,8 +54,11 @@ use std::collections::BTreeSet;
 
 use glam::{Mat4, Vec2};
 use voxy_gameplay::{Particle3D, ParticleRenderer3D, ParticleSystem, ParticleTrailStrip3D};
-use voxy_render::{SceneMesh, Sprite, SpriteBatch, UiQuad};
+use voxy_render::{SceneMesh, SceneVertex, Sprite, SpriteBatch, UiQuad};
 use voxy_scene::SceneGraph;
+
+/// Smallest projected triangle area (logical px²) kept in the mesh overlay.
+const MIN_SCREEN_TRIANGLE_AREA: f32 = 1.0e-4;
 
 /// Registers the particle components owned by the browser project runtime:
 /// emitter, optional renderer and external-force volume.
@@ -53,9 +67,9 @@ pub(crate) fn register_project_particles(
 ) -> Result<(), voxy_scene::DocumentError> {
     registry.register::<voxy_gameplay::ParticleEmitter3D>("game.particle-emitter-3d.v1")?;
     registry.register::<ParticleRenderer3D>("game.particle-renderer-3d.v1")?;
-    // The browser host does not render mesh particles yet, but it must still
-    // load and validate scenes that author the component (and then skip those
-    // particles in its billboard paths instead of drawing wrong billboards).
+    // Mesh-renderer particles draw through the projected triangle batch instead
+    // of billboards; the host still has to load and validate the component so
+    // those particles never become wrong billboard quads.
     registry
         .register::<voxy_gameplay::ParticleMeshRenderer3D>("game.particle-mesh-renderer-3d.v1")?;
     registry.register::<voxy_gameplay::ParticleExternalForceElement>(
@@ -145,8 +159,9 @@ pub(crate) fn billboards(
 /// its emitter's renderer (same-owner `game.particle-renderer-3d.v1`). With no
 /// renderers authored this is exactly [`billboards`] over the same particles.
 /// Particles whose emitter carries a `game.particle-mesh-renderer-3d.v1`
-/// template are skipped: the browser host does not render mesh particles in
-/// this slice, and drawing them as billboards would be wrong.
+/// template are skipped here: drawing them as billboards would be wrong, and
+/// their projected triangles are built separately by
+/// [`particle_mesh_geometry`].
 fn billboards_for_system(
     system: &ParticleSystem,
     view_projection: Mat4,
@@ -239,6 +254,99 @@ fn untextured_mesh(
     batch.mesh().map(Some).map_err(|error| error.to_string())
 }
 
+/// Builds the depth-sorted mesh-particle triangle batch for one viewport.
+///
+/// Mirrors the editor viewport's `app/particle_mesh.rs` and the native
+/// player's `render/particle_mesh.rs`. Returns `None` when the system has no
+/// mesh-renderer particles or every mesh particle/triangle was culled (behind
+/// the camera, outside the clip volume, non-finite or degenerate after
+/// projection). [`overlay_batches`] appends the returned mesh after every
+/// trail and billboard batch.
+///
+/// Each corner is a logical-pixel top-left `SceneVertex` with `uv = [0, 0]`
+/// and the flat particle colour from
+/// [`voxy_gameplay::particle_render_color`]; template UVs are not sampled and
+/// the batch draws through the caller's white fallback (`texture: None`).
+///
+/// # Errors
+/// Rejects geometry the renderer's [`SceneMesh`] validation refuses (never
+/// expected for validated templates and clip-tested, finite screen vertices).
+fn particle_mesh_geometry(
+    system: &ParticleSystem,
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Result<Option<SceneMesh>, String> {
+    if !system.has_mesh_particles() {
+        return Ok(None);
+    }
+    // Resolve each mesh particle's projected-centre depth key first; a
+    // clipped centre drops that particle as a whole.
+    let mut keyed = Vec::with_capacity(system.len());
+    for (index, particle) in system.particles().iter().enumerate() {
+        if !system.particle_is_mesh(index) {
+            continue;
+        }
+        let Some((_, depth)) =
+            voxy_gameplay::project_particle_point(particle.position, view_projection, viewport)
+        else {
+            continue;
+        };
+        let renderer = system.particle_renderer(index).unwrap_or_default();
+        keyed.push((
+            voxy_gameplay::ParticleSortItem::new(index, depth, particle.age, renderer),
+            index,
+        ));
+    }
+    voxy_gameplay::sort_particles(&mut keyed, |(sort, _)| *sort);
+
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for (_, index) in keyed {
+        let Some((mesh, particle)) = system.particle_mesh_for_particle(index) else {
+            continue;
+        };
+        let world = mesh.transformed_vertices(particle);
+        let projected: Vec<Option<Vec2>> = world
+            .iter()
+            .map(|point| {
+                voxy_gameplay::project_particle_point(*point, view_projection, viewport)
+                    .map(|(screen, _)| screen)
+            })
+            .collect();
+        let color = voxy_gameplay::particle_render_color(particle);
+        for &[a, b, c] in mesh.triangles() {
+            let (Some(a), Some(b), Some(c)) = (
+                projected[a as usize],
+                projected[b as usize],
+                projected[c as usize],
+            ) else {
+                continue;
+            };
+            let twice_area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            let area = twice_area.abs() * 0.5;
+            if !area.is_finite() || area <= MIN_SCREEN_TRIANGLE_AREA {
+                continue;
+            }
+            let base = u32::try_from(vertices.len())
+                .map_err(|_| "particle mesh vertex count overflow".to_owned())?;
+            for corner in [a, b, c] {
+                vertices.push(SceneVertex {
+                    position: [corner.x, corner.y, 0.0],
+                    uv: [0.0, 0.0],
+                    color,
+                });
+            }
+            indices.extend_from_slice(&[base, base + 1, base + 2]);
+        }
+    }
+    if vertices.is_empty() {
+        return Ok(None);
+    }
+    SceneMesh::new(vertices, indices)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
 struct TexturedBillboard {
     sort: voxy_gameplay::ParticleSortItem,
     texture: Option<String>,
@@ -306,9 +414,8 @@ fn textured_batches(
     }
     let mut keyed = Vec::with_capacity(system.len());
     for (index, particle) in system.particles().iter().enumerate() {
-        // Mesh-renderer emitters are skipped by the billboard/quad overlay
-        // (browser mesh rendering is not wired in this slice; the editor owns
-        // the mesh overlay).
+        // Mesh-renderer particles never produce billboard quads: `overlay_batches`
+        // appends their projected triangles after all trail/billboard batches.
         if system.particle_is_mesh(index) {
             continue;
         }
@@ -393,6 +500,15 @@ fn textured_trail_batches(
 /// with full UVs, so they paint through the white fallback at the right depth.
 /// A `None` key, or a missing/undecodable texture key, selects the white
 /// fallback.
+///
+/// Mesh-renderer particles never contribute billboard quads. Their
+/// depth-sorted projected triangles ([`particle_mesh_geometry`]) are appended
+/// as one final `texture: None` batch after every trail and billboard batch,
+/// mirroring the editor/native overlay order; `uv = [0, 0]` draws through the
+/// white fallback. A mesh system with untextured billboards/trails therefore
+/// takes this batch path too (the legacy untextured mesh's bytes stay the
+/// same), while a system without mesh particles returns exactly the old
+/// batches.
 pub(crate) fn overlay_batches(
     system: &ParticleSystem,
     trails: &[ParticleTrailStrip3D],
@@ -401,42 +517,48 @@ pub(crate) fn overlay_batches(
 ) -> Result<Vec<ParticleBatch>, String> {
     let textured_particles = system.has_textured_particles();
     let textured_trails = system.has_textured_trails();
+    let mut batches = Vec::new();
     if !textured_particles && !textured_trails {
         let sprites = billboards_for_system(system, view_projection, viewport);
-        return Ok(
-            untextured_mesh(&sprites, trails, view_projection, viewport)?
-                .map(|mesh| ParticleBatch {
-                    texture: None,
-                    mesh,
-                })
-                .into_iter()
-                .collect(),
-        );
-    }
-    let mut batches = Vec::new();
-    if textured_trails {
-        batches.extend(textured_trail_batches(
-            system,
-            trails,
-            view_projection,
-            viewport,
-        )?);
-    } else if let Some(mesh) = untextured_mesh(&[], trails, view_projection, viewport)? {
-        batches.push(ParticleBatch {
-            texture: None,
-            mesh,
-        });
-    }
-    if textured_particles {
-        batches.extend(textured_batches(system, view_projection, viewport)?);
-    } else {
-        let sprites = billboards_for_system(system, view_projection, viewport);
-        if let Some(mesh) = untextured_mesh(&sprites, &[], view_projection, viewport)? {
+        if let Some(mesh) = untextured_mesh(&sprites, trails, view_projection, viewport)? {
             batches.push(ParticleBatch {
                 texture: None,
                 mesh,
             });
         }
+    } else {
+        if textured_trails {
+            batches.extend(textured_trail_batches(
+                system,
+                trails,
+                view_projection,
+                viewport,
+            )?);
+        } else if let Some(mesh) = untextured_mesh(&[], trails, view_projection, viewport)? {
+            batches.push(ParticleBatch {
+                texture: None,
+                mesh,
+            });
+        }
+        if textured_particles {
+            batches.extend(textured_batches(system, view_projection, viewport)?);
+        } else {
+            let sprites = billboards_for_system(system, view_projection, viewport);
+            if let Some(mesh) = untextured_mesh(&sprites, &[], view_projection, viewport)? {
+                batches.push(ParticleBatch {
+                    texture: None,
+                    mesh,
+                });
+            }
+        }
+    }
+    // Mesh triangles always paint last: after every trail and billboard batch
+    // (the editor and native overlay order), through the white fallback.
+    if let Some(mesh) = particle_mesh_geometry(system, view_projection, viewport)? {
+        batches.push(ParticleBatch {
+            texture: None,
+            mesh,
+        });
     }
     Ok(batches)
 }
@@ -485,7 +607,7 @@ mod tests {
     use glam::Vec3;
     use voxy_gameplay::{ParticleEmitter3D, ParticleTrailVertex3D};
     use voxy_render::{SceneCamera, SceneProjection, SceneVertex};
-    use voxy_scene::Transform;
+    use voxy_scene::{NodeId, Transform};
 
     fn particle(position: [f32; 3], age: f32) -> Particle3D {
         Particle3D {
@@ -1869,7 +1991,8 @@ mod tests {
         )
         .unwrap();
         let template = voxy_gameplay::ParticleMeshRenderer3D {
-            vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
+            // 0.02 template units × size 10 = 0.2 world units -> 10 px.
+            vertices: vec![[0.0, 0.0, 0.0], [0.02, 0.0, 0.0], [0.0, 0.02, 0.0]],
             triangles: vec![[0, 1, 2]],
             uvs: None,
         };
@@ -1908,11 +2031,22 @@ mod tests {
         assert_eq!(batches[0].texture.as_deref(), Some("fx/sprite"));
         assert_eq!(batches[0].mesh.vertices().len(), 4);
         let overlay = overlay_batches(&system, &[], Mat4::IDENTITY, viewport).unwrap();
-        assert_eq!(overlay.len(), 1);
+        assert_eq!(overlay.len(), 2, "textured billboard, then mesh triangles");
         assert_eq!(overlay[0].texture.as_deref(), Some("fx/sprite"));
+        assert_eq!(overlay[0].mesh.vertices().len(), 4);
+        assert_eq!(overlay[1].texture, None);
+        assert_eq!(overlay[1].mesh.vertices().len(), 3);
+        assert_eq!(overlay[1].mesh.indices(), &[0, 1, 2]);
+        let expected_mesh = [[50.0, 50.0], [60.0, 50.0], [50.0, 40.0]];
+        for (vertex, [x, y]) in overlay[1].mesh.vertices().iter().zip(expected_mesh) {
+            assert!((vertex.position[0] - x).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((vertex.position[1] - y).abs() <= 1.0e-4, "{vertex:?}");
+            assert_eq!(vertex.uv, [0.0, 0.0]);
+        }
 
         // A mesh-only textured emitter does not enter the billboard/quad paths
-        // at all, so its particles are absent rather than wrong billboards.
+        // at all: its texture is ignored for the billboard path, and the mesh
+        // triangles still render through the white fallback.
         let mut mesh_scene = SceneGraph::new(4);
         let owner = mesh_scene.spawn(None, Transform::default()).unwrap();
         mesh_scene.insert_component(owner, emitter).unwrap();
@@ -1926,10 +2060,576 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        let overlay = overlay_batches(&mesh_only, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(overlay.len(), 1);
+        assert_eq!(overlay[0].texture, None);
+        assert_eq!(overlay[0].mesh.vertices().len(), 3);
+        assert_eq!(overlay[0].mesh.indices(), &[0, 1, 2]);
+    }
+
+    fn mesh_template() -> voxy_gameplay::ParticleMeshRenderer3D {
+        voxy_gameplay::ParticleMeshRenderer3D {
+            vertices: vec![[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.0, 0.2, 0.0]],
+            triangles: vec![[0, 1, 2]],
+            uvs: None,
+        }
+    }
+
+    /// A triangle centred on the template origin, so a particle's screen
+    /// centre is the mean of its three projected corners.
+    fn centered_mesh_template() -> voxy_gameplay::ParticleMeshRenderer3D {
+        voxy_gameplay::ParticleMeshRenderer3D {
+            vertices: vec![[-0.1, -0.1, 0.0], [0.1, -0.1, 0.0], [0.0, 0.1, 0.0]],
+            triangles: vec![[0, 1, 2]],
+            uvs: None,
+        }
+    }
+
+    fn mesh_emitter(size: f32, rotation: f32) -> ParticleEmitter3D {
+        ParticleEmitter3D {
+            lifetime: 1.0,
+            gravity: 0.0,
+            speed: 0.0,
+            size,
+            initial_burst: 1,
+            rotation_min: rotation,
+            rotation_max: rotation,
+            ..ParticleEmitter3D::default()
+        }
+    }
+
+    fn add_mesh_emitter(
+        scene: &mut SceneGraph,
+        translation: [f32; 3],
+        emitter: ParticleEmitter3D,
+    ) -> NodeId {
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::from_array(translation),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+        owner
+    }
+
+    fn close(actual: f32, expected: f32) -> bool {
+        (actual - expected).abs() <= 1.0e-4
+    }
+
+    fn mesh_centers_x(mesh: &SceneMesh) -> Vec<f32> {
+        mesh.vertices()
+            .chunks_exact(3)
+            .map(|triangle| {
+                triangle
+                    .iter()
+                    .map(|vertex| vertex.position[0])
+                    .sum::<f32>()
+                    / 3.0
+            })
+            .collect()
+    }
+
+    /// Builds a scene from `(emitter JSON, translation, has mesh template)`
+    /// tuples. Mesh-renderer emitters use the shared 10 px template at size 1
+    /// (`0.2` template units -> 10 logical pixels under identity projection).
+    fn mesh_system(emitters: &[(&str, [f32; 3], bool)]) -> ParticleSystem {
+        stepped_mesh_system(emitters, 0)
+    }
+
+    fn stepped_mesh_system(emitters: &[(&str, [f32; 3], bool)], steps: usize) -> ParticleSystem {
+        let mut scene = SceneGraph::new(8);
+        for (json, translation, mesh) in emitters {
+            let emitter: ParticleEmitter3D = serde_json::from_str(json).unwrap();
+            let owner = add_mesh_emitter(&mut scene, *translation, emitter);
+            if *mesh {
+                scene.insert_component(owner, mesh_template()).unwrap();
+            }
+        }
+        let mut system = ParticleSystem::build(&scene, 16).unwrap();
+        for _ in 0..steps {
+            system.step(&scene, 0.5).unwrap();
+        }
+        system
+    }
+
+    /// The same emitter without a mesh template, for legacy-bit comparisons.
+    const MESH_ONLY: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,
+        "size":1.0,"initial_burst":1}"#;
+    const MESH_TEXTURED: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,
+        "size":1.0,"initial_burst":1,"texture":"fx/mesh"}"#;
+    const MESH_TRAIL: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.2,
+        "direction":[1.0,0.0,0.0],"gravity":0.0,"size":1.0,"initial_burst":1,
+        "trail":{"enabled":true,"lifetime":10.0,"min_vertex_distance":0.0,
+                 "max_points":16,"width_start":4.0,"width_end":4.0,
+                 "alpha_start":1.0,"alpha_end":1.0}}"#;
+    const MESH_TEXTURED_TRAIL: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.2,
+        "direction":[1.0,0.0,0.0],"gravity":0.0,"size":1.0,"initial_burst":1,
+        "texture":"fx/sprite",
+        "trail":{"enabled":true,"lifetime":10.0,"min_vertex_distance":0.0,
+                 "max_points":16,"width_start":4.0,"width_end":4.0,
+                 "alpha_start":1.0,"alpha_end":1.0,
+                 "texture":"fx/trail","texture_mode":"stretch"}}"#;
+
+    #[test]
+    fn web_mesh_geometry_projects_transformed_triangles_to_logical_pixels() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let mut scene = SceneGraph::new(4);
+        let owner = add_mesh_emitter(&mut scene, [0.0, 0.0, 0.5], mesh_emitter(1.0, 0.0));
+        let mut authored = mesh_template();
+        authored.uvs = Some(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+        scene.insert_component(owner, authored).unwrap();
+        let system = ParticleSystem::build(&scene, 8).unwrap();
+
+        let mesh = particle_mesh_geometry(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("mesh geometry");
+        assert_eq!(mesh.indices(), &[0, 1, 2]);
+        assert_eq!(mesh.vertices().len(), 3);
+        // Identity projection: x = ndc.x * 50 + 50, y = 50 - ndc.y * 50.
+        let expected = [[50.0, 50.0], [60.0, 50.0], [50.0, 40.0]];
+        for (vertex, [x, y]) in mesh.vertices().iter().zip(expected) {
+            assert!(close(vertex.position[0], x), "{vertex:?}");
+            assert!(close(vertex.position[1], y), "{vertex:?}");
+            assert_eq!(vertex.position[2], 0.0);
+            assert_eq!(vertex.uv, [0.0, 0.0], "template UVs are not sampled");
+            assert_eq!(vertex.color, ParticleEmitter3D::default().color);
+        }
+    }
+
+    #[test]
+    fn web_mesh_geometry_applies_rotation_size_and_lifetime_colour() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let mut scene = SceneGraph::new(4);
+        let mut authored_emitter = mesh_emitter(2.0, std::f32::consts::FRAC_PI_2);
+        authored_emitter.color = [1.0, 0.0, 0.0, 1.0];
+        authored_emitter.color_end = Some([0.0, 0.0, 1.0, 0.0]);
+        // The mesh path scales by the live `Particle3D::size` field: the
+        // billboard-only `size -> end_size` ramp does not resize the template.
+        authored_emitter.size_end = Some(20.0);
+        let owner = add_mesh_emitter(&mut scene, [0.0, 0.0, 0.5], authored_emitter);
+        scene.insert_component(owner, mesh_template()).unwrap();
+        let mut system = ParticleSystem::build(&scene, 8).unwrap();
+        system.step(&scene, 0.5).unwrap();
+        assert!((system.particles()[0].age - 0.5).abs() < 1.0e-5);
+
+        let mesh = particle_mesh_geometry(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("mesh geometry");
+        // size 2 × (0.2, 0) = (0.4, 0); +90° about +Z -> (0, 0.4) -> screen y 30.
+        // size 2 × (0, 0.2) = (0, 0.4) -> (-0.4, 0) -> screen x 30.
+        let expected = [[50.0, 50.0], [50.0, 30.0], [30.0, 50.0]];
+        for (vertex, [x, y]) in mesh.vertices().iter().zip(expected) {
+            assert!(close(vertex.position[0], x), "{vertex:?}");
+            assert!(close(vertex.position[1], y), "{vertex:?}");
+        }
+        // `particle_render_color` at progress 0.5: rgb midway to `color_end`
+        // and alpha = (1 + (0 - 1) * 0.5) * (1 - 0.5) = 0.25.
+        for vertex in mesh.vertices() {
+            assert!(close(vertex.color[0], 0.5), "{:?}", vertex.color);
+            assert_eq!(vertex.color[1], 0.0);
+            assert!(close(vertex.color[2], 0.5), "{:?}", vertex.color);
+            assert!(close(vertex.color[3], 0.25), "{:?}", vertex.color);
+        }
+    }
+
+    #[test]
+    fn web_mesh_geometry_culls_behind_camera_clipped_and_degenerate_triangles() {
+        let viewport = Vec2::new(100.0, 100.0);
+        // A particle whose centre is behind the camera / outside the clip
+        // volume has no depth key and is dropped whole.
+        let mut behind_scene = SceneGraph::new(4);
+        let behind = add_mesh_emitter(&mut behind_scene, [0.0, 0.0, -0.5], mesh_emitter(1.0, 0.0));
+        behind_scene
+            .insert_component(behind, mesh_template())
+            .unwrap();
+        let behind_system = ParticleSystem::build(&behind_scene, 8).unwrap();
         assert!(
-            overlay_batches(&mesh_only, &[], Mat4::IDENTITY, viewport)
+            particle_mesh_geometry(&behind_system, Mat4::IDENTITY, viewport)
                 .unwrap()
-                .is_empty()
+                .is_none()
         );
+
+        // A triangle with a vertex outside the clip volume is culled whole;
+        // another triangle of the same particle that stays fully inside still
+        // renders.
+        let mut scene = SceneGraph::new(4);
+        let owner = add_mesh_emitter(&mut scene, [0.0, 0.0, 0.5], mesh_emitter(1.0, 0.0));
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::ParticleMeshRenderer3D {
+                    vertices: vec![
+                        [0.0, 0.0, 0.0],
+                        [0.2, 0.0, 0.0],
+                        [0.0, 0.2, 0.0],
+                        [2.0, 0.2, 0.0],
+                    ],
+                    triangles: vec![[0, 1, 2], [0, 1, 3]],
+                    uvs: None,
+                },
+            )
+            .unwrap();
+        let system = ParticleSystem::build(&scene, 8).unwrap();
+        let mesh = particle_mesh_geometry(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("in-clip triangle");
+        assert_eq!(mesh.vertices().len(), 3);
+        assert_eq!(mesh.indices(), &[0, 1, 2]);
+
+        // Every triangle outside the clip volume leaves no overlay geometry.
+        let mut clipped_scene = SceneGraph::new(4);
+        let clipped = add_mesh_emitter(&mut clipped_scene, [0.0, 0.0, 0.5], mesh_emitter(1.0, 0.0));
+        clipped_scene
+            .insert_component(
+                clipped,
+                voxy_gameplay::ParticleMeshRenderer3D {
+                    vertices: vec![[1.2, 0.0, 0.0], [1.4, 0.0, 0.0], [1.2, 0.2, 0.0]],
+                    triangles: vec![[0, 1, 2]],
+                    uvs: None,
+                },
+            )
+            .unwrap();
+        let clipped_system = ParticleSystem::build(&clipped_scene, 8).unwrap();
+        assert!(
+            particle_mesh_geometry(&clipped_system, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none()
+        );
+
+        // A template that is non-degenerate in 3D but collapses to a line on
+        // screen is skipped (zero projected area).
+        let mut edge_scene = SceneGraph::new(4);
+        let edge = add_mesh_emitter(&mut edge_scene, [0.0, 0.0, 0.5], mesh_emitter(1.0, 0.0));
+        edge_scene
+            .insert_component(
+                edge,
+                voxy_gameplay::ParticleMeshRenderer3D {
+                    vertices: vec![[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.2, 0.0, 0.2]],
+                    triangles: vec![[0, 1, 2]],
+                    uvs: None,
+                },
+            )
+            .unwrap();
+        let edge_system = ParticleSystem::build(&edge_scene, 8).unwrap();
+        assert!(edge_system.has_mesh_particles());
+        assert!(
+            particle_mesh_geometry(&edge_system, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none()
+        );
+
+        // A view-projection that pushes the particle out of the depth range
+        // also culls it.
+        let mut shifted_scene = SceneGraph::new(4);
+        let shifted = add_mesh_emitter(&mut shifted_scene, [0.0, 0.0, 0.5], mesh_emitter(1.0, 0.0));
+        shifted_scene
+            .insert_component(shifted, mesh_template())
+            .unwrap();
+        let shifted_system = ParticleSystem::build(&shifted_scene, 8).unwrap();
+        let shifted_vp = Mat4::from_translation(Vec3::new(0.0, 0.0, -2.0));
+        assert!(
+            particle_mesh_geometry(&shifted_system, shifted_vp, viewport)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn web_mesh_geometry_depth_sorts_by_projected_centre() {
+        let viewport = Vec2::new(100.0, 100.0);
+        // Near particle is spawned first (index 0) but the far particle must
+        // be painted first (bottom): far is size 3 (30 px wide), near size 1
+        // (10 px wide). Both centres project to the same pixel.
+        let mut scene = SceneGraph::new(8);
+        let near = add_mesh_emitter(&mut scene, [0.0, 0.0, 0.3], mesh_emitter(1.0, 0.0));
+        scene.insert_component(near, mesh_template()).unwrap();
+        let far = add_mesh_emitter(&mut scene, [0.0, 0.0, 0.7], mesh_emitter(3.0, 0.0));
+        scene.insert_component(far, mesh_template()).unwrap();
+        let system = ParticleSystem::build(&scene, 8).unwrap();
+        assert!(system.particle_is_mesh(0));
+        assert!(system.particle_is_mesh(1));
+
+        let mesh = particle_mesh_geometry(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .unwrap();
+        assert_eq!(mesh.vertices().len(), 6);
+        assert_eq!(mesh.indices(), &[0, 1, 2, 3, 4, 5]);
+        let far_width = mesh.vertices()[1].position[0] - mesh.vertices()[0].position[0];
+        let near_width = mesh.vertices()[4].position[0] - mesh.vertices()[3].position[0];
+        assert!(close(far_width, 30.0), "far first: {far_width}");
+        assert!(close(near_width, 10.0), "near second: {near_width}");
+
+        // Equal centre depth keeps the live-particle/index order (ascending
+        // index = emission order), still with the shared sort item.
+        let mut tied_scene = SceneGraph::new(8);
+        let first = add_mesh_emitter(&mut tied_scene, [0.0, 0.0, 0.5], mesh_emitter(1.0, 0.0));
+        tied_scene.insert_component(first, mesh_template()).unwrap();
+        let second = add_mesh_emitter(&mut tied_scene, [0.0, 0.0, 0.5], mesh_emitter(2.0, 0.0));
+        tied_scene
+            .insert_component(second, mesh_template())
+            .unwrap();
+        let tied = ParticleSystem::build(&tied_scene, 8).unwrap();
+        let tied_mesh = particle_mesh_geometry(&tied, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .unwrap();
+        let first_width = tied_mesh.vertices()[1].position[0] - tied_mesh.vertices()[0].position[0];
+        let second_width =
+            tied_mesh.vertices()[4].position[0] - tied_mesh.vertices()[3].position[0];
+        assert!(close(first_width, 10.0), "{first_width}");
+        assert!(close(second_width, 20.0), "{second_width}");
+    }
+
+    /// Two equal-size mesh emitters: index 0 is near (x = -0.5 -> 25 px,
+    /// z = 0.2), index 1 is far (x = 0.5 -> 75 px, z = 0.8). The centred
+    /// template makes the mean corner x equal the particle's screen centre.
+    fn mesh_sort_system(renderers: [Option<&str>; 2]) -> ParticleSystem {
+        let mut scene = SceneGraph::new(8);
+        for (x, z, renderer) in [(-0.5, 0.2, renderers[0]), (0.5, 0.8, renderers[1])] {
+            let owner = add_mesh_emitter(&mut scene, [x, 0.0, z], mesh_emitter(1.0, 0.0));
+            scene
+                .insert_component(owner, centered_mesh_template())
+                .unwrap();
+            if let Some(json) = renderer {
+                let renderer: ParticleRenderer3D = serde_json::from_str(json).unwrap();
+                scene.insert_component(owner, renderer).unwrap();
+            }
+        }
+        ParticleSystem::build(&scene, 8).unwrap()
+    }
+
+    fn mesh_sort_centers_x(system: &ParticleSystem) -> Vec<f32> {
+        let mesh = particle_mesh_geometry(system, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+            .unwrap()
+            .expect("mesh geometry");
+        mesh_centers_x(&mesh)
+    }
+
+    #[test]
+    fn web_mesh_geometry_follows_emitter_sort_mode_fudge_and_mixed_renderers() {
+        // Default `by_distance`: far first (bottom), near last.
+        assert_eq!(
+            mesh_sort_centers_x(&mesh_sort_system([None, None])),
+            vec![75.0, 25.0]
+        );
+
+        // A positive sorting fudge pushes the near emitter behind the far one.
+        assert_eq!(
+            mesh_sort_centers_x(&mesh_sort_system([Some(r#"{"sorting_fudge":1.0}"#), None])),
+            vec![25.0, 75.0]
+        );
+
+        // `sort_mode: none` keeps live-particle/index order regardless of depth.
+        assert_eq!(
+            mesh_sort_centers_x(&mesh_sort_system([
+                Some(r#"{"sort_mode":"none"}"#),
+                Some(r#"{"sort_mode":"none"}"#),
+            ])),
+            vec![25.0, 75.0]
+        );
+
+        // Mixed renderers sort globally by mode group: the by_distance emitter
+        // paints first even though it is nearer.
+        assert_eq!(
+            mesh_sort_centers_x(&mesh_sort_system([None, Some(r#"{"sort_mode":"none"}"#)])),
+            vec![25.0, 75.0]
+        );
+    }
+
+    #[test]
+    fn web_mesh_geometry_is_none_without_mesh_particles() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let mut scene = SceneGraph::new(4);
+        add_mesh_emitter(&mut scene, [0.0, 0.0, 0.5], mesh_emitter(1.0, 0.0));
+        let plain = ParticleSystem::build(&scene, 8).unwrap();
+        assert!(!plain.has_mesh_particles());
+        assert!(
+            particle_mesh_geometry(&plain, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none()
+        );
+        let empty = ParticleSystem::build(&SceneGraph::new(1), 8).unwrap();
+        assert!(
+            particle_mesh_geometry(&empty, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn web_mesh_only_system_renders_its_triangle_batch() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = mesh_system(&[(MESH_ONLY, [0.0, 0.0, 0.5], true)]);
+        assert!(system.has_mesh_particles());
+        assert!(!system.has_textured_particles());
+        assert!(
+            billboards_for_system(&system, Mat4::IDENTITY, viewport).is_empty(),
+            "mesh particles never become billboard quads"
+        );
+        let batches = overlay_batches(&system, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(
+            batches[0].texture, None,
+            "mesh draws through the white fallback"
+        );
+        assert_eq!(batches[0].mesh.vertices().len(), 3);
+        assert_eq!(batches[0].mesh.indices(), &[0, 1, 2]);
+        let expected = [[50.0, 50.0], [60.0, 50.0], [50.0, 40.0]];
+        for (vertex, [x, y]) in batches[0].mesh.vertices().iter().zip(expected) {
+            assert!(close(vertex.position[0], x), "{vertex:?}");
+            assert!(close(vertex.position[1], y), "{vertex:?}");
+            assert_eq!(vertex.position[2], 0.0);
+            assert_eq!(vertex.uv, [0.0, 0.0]);
+            assert_eq!(vertex.color, ParticleEmitter3D::default().color);
+        }
+
+        // A texture on a mesh-only emitter does not switch to the textured
+        // billboard path: the same single `None` mesh batch is produced.
+        let textured = mesh_system(&[(MESH_TEXTURED, [0.0, 0.0, 0.5], true)]);
+        assert!(textured.has_mesh_particles());
+        assert!(!textured.has_textured_particles());
+        let textured_batches = overlay_batches(&textured, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(textured_batches.len(), 1);
+        assert_eq!(textured_batches[0].texture, None);
+        assert_eq!(
+            mesh_bits(&textured_batches[0].mesh),
+            mesh_bits(&batches[0].mesh)
+        );
+
+        // Without the mesh component the same emitter is the old untextured
+        // system: the legacy single billboard mesh, bit-identical to
+        // `upload_ui_quads` over the old `billboards` helper.
+        let plain = mesh_system(&[(MESH_ONLY, [0.0, 0.0, 0.5], false)]);
+        assert!(!plain.has_mesh_particles());
+        let legacy = legacy_ui_quad_mesh(
+            &billboards(plain.particles(), Mat4::IDENTITY, viewport),
+            viewport,
+        );
+        let plain_batches = overlay_batches(&plain, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(plain_batches.len(), 1);
+        assert_eq!(plain_batches[0].texture, None);
+        assert_eq!(mesh_bits(&plain_batches[0].mesh), mesh_bits(&legacy));
+        assert!(
+            particle_mesh_geometry(&plain, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn web_mesh_batch_paints_after_billboards_and_keeps_legacy_bits() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let billboard_only = mesh_system(&[(DUST, [-0.5, 0.0, 0.5], false)]);
+        let mixed = mesh_system(&[
+            (DUST, [-0.5, 0.0, 0.5], false),
+            (MESH_ONLY, [0.5, 0.0, 0.5], true),
+        ]);
+        assert!(mixed.has_mesh_particles());
+        assert_eq!(mixed.len(), 2);
+        assert!(!mixed.particle_is_mesh(0));
+        assert!(mixed.particle_is_mesh(1));
+
+        let legacy_quads = billboards(billboard_only.particles(), Mat4::IDENTITY, viewport);
+        assert_eq!(legacy_quads.len(), 1);
+        assert_eq!(
+            billboards_for_system(&mixed, Mat4::IDENTITY, viewport),
+            legacy_quads,
+            "the mesh particle contributes no billboard quad"
+        );
+        let legacy_mesh = legacy_ui_quad_mesh(&legacy_quads, viewport);
+
+        let batches = overlay_batches(&mixed, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 2, "billboard batch, then mesh batch");
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(batches[0].mesh.vertices().len(), 4);
+        assert_eq!(batches[0].mesh.indices().len(), 6);
+        assert_eq!(
+            mesh_bits(&batches[0].mesh),
+            mesh_bits(&legacy_mesh),
+            "the untextured billboard batch keeps the legacy geometry bit-for-bit"
+        );
+        assert_eq!(batches[1].texture, None);
+        assert_eq!(batches[1].mesh.vertices().len(), 3);
+        assert_eq!(batches[1].mesh.indices(), &[0, 1, 2]);
+        // Mesh emitter at x = 0.5: template 0.2 at size 1 -> screen 75..85.
+        let expected = [[75.0, 50.0], [85.0, 50.0], [75.0, 40.0]];
+        for (vertex, [x, y]) in batches[1].mesh.vertices().iter().zip(expected) {
+            assert!(close(vertex.position[0], x), "{vertex:?}");
+            assert!(close(vertex.position[1], y), "{vertex:?}");
+        }
+
+        // No mesh particles -> exactly the old single untextured batch.
+        let old = overlay_batches(&billboard_only, &[], Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(mesh_bits(&old[0].mesh), mesh_bits(&legacy_mesh));
+    }
+
+    #[test]
+    fn web_mesh_batch_paints_after_trails_and_keeps_legacy_trail_bits() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let mixed = stepped_mesh_system(&[(MESH_TRAIL, [0.0, 0.0, 0.0], true)], 3);
+        assert!(mixed.has_mesh_particles());
+        assert!(!mixed.has_textured_particles());
+        assert!(!mixed.has_textured_trails());
+        let trails = mixed.trail_strips();
+        assert_eq!(trails.len(), 1);
+
+        let legacy_trail_mesh =
+            legacy_ui_quad_mesh(&trail_quads(&trails, Mat4::IDENTITY, viewport), viewport);
+        let batches = overlay_batches(&mixed, &trails, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 2, "trail batch, then mesh batch");
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(batches[0].mesh.vertices().len(), 3 * 4);
+        assert_eq!(batches[0].mesh.indices().len(), 3 * 6);
+        assert_eq!(
+            mesh_bits(&batches[0].mesh),
+            mesh_bits(&legacy_trail_mesh),
+            "untextured trail geometry is unchanged by the mesh template"
+        );
+        assert_eq!(batches[1].texture, None);
+        assert_eq!(batches[1].mesh.vertices().len(), 3);
+        assert_eq!(batches[1].mesh.indices(), &[0, 1, 2]);
+
+        // The mesh-less twin stays on the legacy single untextured batch;
+        // its trail prefix keeps the same bytes as the mesh system's trail
+        // batch (the mesh template does not change trail simulation).
+        let plain = stepped_mesh_system(&[(MESH_TRAIL, [0.0, 0.0, 0.0], false)], 3);
+        assert!(!plain.has_mesh_particles());
+        let plain_trails = plain.trail_strips();
+        let old = overlay_batches(&plain, &plain_trails, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].mesh.vertices().len(), 3 * 4 + 4);
+        assert_eq!(
+            mesh_bits(&old[0].mesh).0[..3 * 4],
+            mesh_bits(&batches[0].mesh).0[..3 * 4]
+        );
+    }
+
+    #[test]
+    fn web_mesh_batch_paints_after_textured_trail_batches() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = stepped_mesh_system(&[(MESH_TEXTURED_TRAIL, [0.0, 0.0, 0.0], true)], 3);
+        assert!(system.has_mesh_particles());
+        assert!(system.has_textured_trails());
+        assert!(!system.has_textured_particles());
+
+        let trails = system.trail_strips();
+        let batches = overlay_batches(&system, &trails, Mat4::IDENTITY, viewport).unwrap();
+        assert_eq!(batches.len(), 2, "textured trail batch, then mesh");
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/trail"));
+        assert_eq!(batches[0].mesh.vertices().len(), 3 * 4);
+        assert_eq!(batches[1].texture, None);
+        assert_eq!(batches[1].mesh.vertices().len(), 3);
+        assert_eq!(batches[1].mesh.indices(), &[0, 1, 2]);
+        // After 3 × 0.5 s at +X 0.2 u/s: particle at x = 0.3 -> screen 65..75.
+        let expected = [[65.0, 50.0], [75.0, 50.0], [65.0, 40.0]];
+        for (vertex, [x, y]) in batches[1].mesh.vertices().iter().zip(expected) {
+            assert!(close(vertex.position[0], x), "{vertex:?}");
+            assert!(close(vertex.position[1], y), "{vertex:?}");
+            assert_eq!(vertex.uv, [0.0, 0.0]);
+        }
     }
 }

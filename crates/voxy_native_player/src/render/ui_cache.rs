@@ -54,7 +54,8 @@ pub(super) struct UiCache {
     geometry: Option<(Vec2, Vec<UiQuad>)>,
     /// Cached textured 9-slice UI image draws keyed by viewport and snapshot.
     pub(super) images: Option<(Vec2, SceneUiSnapshot, Vec<ui_images::UploadedUiImage>)>,
-    /// Depth-sorted textured particle billboard batches for the current frame.
+    /// Depth-sorted particle batches for the current frame: trail and billboard
+    /// quads plus, last, the mesh-renderer triangle batch.
     pub(super) particle_images: Option<Vec<ui_images::UploadedUiImage>>,
     // Draw above all game labels and below player notices.
     pub(super) tooltip: Option<(SceneGeometry, UiTextDraw)>,
@@ -247,12 +248,14 @@ impl StandaloneGraphics {
         // Mirror `overlay_rects`: particle billboards and trails are only part
         // of the regular HUD overlay when no rebind overlay is active and a UI
         // snapshot exists. Keeping the same gate leaves the legacy untextured
-        // path's visibility unchanged in those modes. A trail texture also
-        // switches to this path (trail batches first, then billboards).
+        // path's visibility unchanged in those modes. A trail texture or a
+        // mesh-renderer particle also switches to this path (trail batches
+        // first, then billboards, then the mesh triangle batch last).
         let particle_batches = if runtime.rebind_overlay.is_none()
             && runtime.ui.snapshot().is_some()
             && (runtime.particles.has_textured_particles()
-                || runtime.particles.has_textured_trails())
+                || runtime.particles.has_textured_trails()
+                || runtime.particles.has_mesh_particles())
         {
             let vp = compute_view_projection_for(runtime.shaken_view().as_ref(), viewport)?;
             particle_quad_batches(&runtime.particles, vp, viewport)?
@@ -442,11 +445,14 @@ fn overlay_rects(
     }
     if !runtime.particles.is_empty() {
         let vp = compute_view_projection_for(runtime.shaken_view().as_ref(), viewport)?;
-        // Textured trails are emitted as sprite batches by
-        // `particle_quad_batches` (before the billboards), so only untextured
-        // trails stay in the legacy overlay geometry. Drawing them first keeps
-        // trails behind the particle heads.
-        if !(skip_particle_sprites && runtime.particles.has_textured_trails()) {
+        // Textured trails, and every trail of a mesh-renderer system, are
+        // emitted as sprite batches by `particle_quad_batches` (before the
+        // billboards), so only untextured trails of a non-mesh system stay in
+        // the legacy overlay geometry. Drawing them first keeps trails behind
+        // the particle heads.
+        let batched_trails =
+            runtime.particles.has_textured_trails() || runtime.particles.has_mesh_particles();
+        if !(skip_particle_sprites && batched_trails) {
             let trails = runtime.particles.trail_strips();
             rects.extend(particle_trail_quads(&trails, vp, viewport));
         }
@@ -527,22 +533,33 @@ fn particle_quad_runs(
     Ok(batches)
 }
 
-/// Depth-sorted, texture-coalesced particle quad batches for the textured
-/// particle/trail path.
+/// Depth-sorted, texture-coalesced particle quad batches plus the mesh
+/// triangle batch for systems that leave the legacy untextured path.
 ///
-/// Returns `None` when neither live billboards nor live trails are textured so
-/// the caller keeps the legacy untextured `ui_geometry` sprite path
-/// bit-for-bit. Otherwise textured trail batches come first (trails always
-/// paint behind billboard heads), built from the system's captured trail
-/// settings through the shared [`voxy_gameplay::particle_trail_strip_quads`]
-/// geometry: each strip carries its U span — stretched across the whole strip
-/// or tiled and split at tile boundaries — and its logical texture key.
-/// Untextured trails mixed into the same frame use `[0, 0, 1, 1]` UVs and a
-/// `None` key. Then every visible billboard (including untextured ones, which
-/// coalesce into a `None`-texture batch drawn with the white fallback) is
-/// emitted in the same far-to-near painter order as `particle_sprites`. Quads
-/// are split into contiguous runs that share one texture key; `SpriteBatch`
-/// carries the per-quad UV rectangle, rotation and interpolated tint.
+/// Returns `None` when no live billboard, trail or mesh-renderer particle
+/// needs the batch path so the caller keeps the legacy untextured
+/// `ui_geometry` sprite path bit-for-bit. Otherwise textured trail batches
+/// come first (trails always paint behind billboard heads), built from the
+/// system's captured trail settings through the shared
+/// [`voxy_gameplay::particle_trail_strip_quads`] geometry: each strip carries
+/// its U span — stretched across the whole strip or tiled and split at tile
+/// boundaries — and its logical texture key. Untextured trails mixed into the
+/// same frame use `[0, 0, 1, 1]` UVs and a `None` key.
+///
+/// Then every visible billboard (including untextured ones, which coalesce
+/// into a `None`-texture batch drawn with the white fallback) is emitted in
+/// the same far-to-near painter order as `particle_sprites`. Quads are split
+/// into contiguous runs that share one texture key; `SpriteBatch` carries the
+/// per-quad UV rectangle, rotation and interpolated tint.
+///
+/// Finally, mesh-renderer particles — which never produce billboard quads —
+/// contribute one depth-sorted triangle batch appended **last**, after every
+/// trail and billboard batch, mirroring the editor overlay. That batch carries
+/// `texture: None` and `uv = [0, 0]` per corner (template UVs are not sampled;
+/// it draws through the white fallback). A mesh system with untextured
+/// billboards/trails also enters this path: those sprites become `None`-key
+/// runs whose geometry stays bit-identical to the legacy quad geometry, so
+/// the mesh triangles can paint on top of them.
 fn particle_quad_batches(
     particles: &voxy_gameplay::ParticleSystem,
     view_projection: Mat4,
@@ -550,11 +567,15 @@ fn particle_quad_batches(
 ) -> Result<Option<Vec<ui_images::UiImageBatch>>, String> {
     let textured_particles = particles.has_textured_particles();
     let textured_trails = particles.has_textured_trails();
-    if !textured_particles && !textured_trails {
+    let mesh_particles = particles.has_mesh_particles();
+    if !textured_particles && !textured_trails && !mesh_particles {
         return Ok(None);
     }
     let mut batches = Vec::new();
-    if textured_trails {
+    // Trails travel through this path when they are textured (legacy
+    // behaviour) and whenever a mesh emitter is present: the whole particle
+    // overlay is then batched here so the mesh triangles can paint last.
+    if textured_trails || mesh_particles {
         let trails = particles.trail_strips();
         let mut keyed = Vec::new();
         let mut sort_index = 0_usize;
@@ -584,9 +605,9 @@ fn particle_quad_batches(
     }
     let mut keyed = Vec::with_capacity(particles.len());
     for (index, particle) in particles.particles().iter().enumerate() {
-        // Mesh-renderer emitters are skipped by the billboard/quad overlay
-        // (native mesh rendering is not wired in this slice; the editor owns
-        // the mesh overlay). The particle's trails still take the trail path.
+        // Mesh-renderer particles never produce billboard quads; their
+        // projected triangles are appended after every sprite batch below.
+        // The particle's trails still take the trail path above.
         if particles.particle_is_mesh(index) {
             continue;
         }
@@ -608,6 +629,16 @@ fn particle_quad_batches(
         });
     }
     batches.extend(particle_quad_runs(keyed, viewport)?);
+    // The mesh triangle batch paints last (the editor overlay order): after
+    // every trail and billboard batch, through the white fallback texture.
+    if let Some(mesh) =
+        super::particle_mesh::particle_mesh_geometry(particles, view_projection, viewport)?
+    {
+        batches.push(ui_images::UiImageBatch {
+            texture: None,
+            mesh,
+        });
+    }
     Ok(Some(batches))
 }
 
@@ -998,6 +1029,115 @@ mod tests {
         }
         range
     }
+
+    /// Exact float bits plus indices, so legacy parity is bit-for-bit, not
+    /// approximate equality.
+    fn mesh_bits(mesh: &voxy_render::SceneMesh) -> (Vec<[u32; 9]>, Vec<u32>) {
+        let vertices = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| {
+                [
+                    vertex.position[0].to_bits(),
+                    vertex.position[1].to_bits(),
+                    vertex.position[2].to_bits(),
+                    vertex.uv[0].to_bits(),
+                    vertex.uv[1].to_bits(),
+                    vertex.color[0].to_bits(),
+                    vertex.color[1].to_bits(),
+                    vertex.color[2].to_bits(),
+                    vertex.color[3].to_bits(),
+                ]
+            })
+            .collect();
+        (vertices, mesh.indices().to_vec())
+    }
+
+    /// The CPU loop of the legacy untextured path (`upload_ui_quads`), so
+    /// legacy parity is checked against the real old geometry algorithm.
+    fn legacy_quad_mesh(quads: &[voxy_render::UiQuad], viewport: Vec2) -> voxy_render::SceneMesh {
+        let mut batch = SpriteBatch::new(quads.len());
+        for quad in quads {
+            let mut sprite = Sprite::from_logical_rect(
+                Vec2::new(quad.rect[0], quad.rect[1]),
+                Vec2::new(quad.rect[2], quad.rect[3]),
+                viewport,
+                quad.color,
+            )
+            .unwrap();
+            sprite.rotation = quad.rotation;
+            batch.push(sprite).unwrap();
+        }
+        batch.mesh().unwrap()
+    }
+
+    /// Builds a scene from `(emitter JSON, translation, has mesh template)`
+    /// tuples. Mesh-renderer emitters use the shared 10 px template at size 1
+    /// (`0.2` template units -> 10 logical pixels under identity projection).
+    fn mesh_system(emitters: &[(&str, [f32; 3], bool)]) -> voxy_gameplay::ParticleSystem {
+        stepped_mesh_system(emitters, 0)
+    }
+
+    fn stepped_mesh_system(
+        emitters: &[(&str, [f32; 3], bool)],
+        steps: usize,
+    ) -> voxy_gameplay::ParticleSystem {
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        for (json, translation, mesh) in emitters {
+            let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(json).unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    voxy_scene::Transform {
+                        translation: Vec3::from_array(*translation),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, emitter).unwrap();
+            if *mesh {
+                scene
+                    .insert_component(
+                        owner,
+                        voxy_gameplay::ParticleMeshRenderer3D {
+                            vertices: vec![[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.0, 0.2, 0.0]],
+                            triangles: vec![[0, 1, 2]],
+                            uvs: None,
+                        },
+                    )
+                    .unwrap();
+            }
+        }
+        let mut system = voxy_gameplay::ParticleSystem::build(&scene, 16).unwrap();
+        for _ in 0..steps {
+            system.step(&scene, 0.5).unwrap();
+        }
+        system
+    }
+
+    /// A one-particle untextured mesh emitter sized so the standard `0.2`
+    /// template spans 10 logical pixels under the identity projection.
+    const MESH_ONLY: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,
+        "size":1.0,"initial_burst":1}"#;
+    /// The same emitter with a texture: mesh particles still ignore the
+    /// billboard texture and never enter the textured billboard path.
+    const MESH_TEXTURED: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,
+        "size":1.0,"initial_burst":1,"texture":"fx/mesh"}"#;
+    /// Untextured +X trail at size 1; after three 0.5 s steps its strip spans
+    /// world x = 0..0.3 (screen 50..65 px) with three 4 px-wide segments.
+    const MESH_TRAIL: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.2,
+        "direction":[1.0,0.0,0.0],"gravity":0.0,"size":1.0,"initial_burst":1,
+        "trail":{"enabled":true,"lifetime":10.0,"min_vertex_distance":0.0,
+                 "max_points":16,"width_start":4.0,"width_end":4.0,
+                 "alpha_start":1.0,"alpha_end":1.0}}"#;
+    /// Textured +X trail with a stretched `fx/trail` ribbon.
+    const MESH_TEXTURED_TRAIL: &str = r#"{"rate":0.0,"lifetime":10.0,"speed":0.2,
+        "direction":[1.0,0.0,0.0],"gravity":0.0,"size":1.0,"initial_burst":1,
+        "texture":"fx/sprite",
+        "trail":{"enabled":true,"lifetime":10.0,"min_vertex_distance":0.0,
+                 "max_points":16,"width_start":4.0,"width_end":4.0,
+                 "alpha_start":1.0,"alpha_end":1.0,
+                 "texture":"fx/trail","texture_mode":"stretch"}}"#;
 
     const SPARK: &str = r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"gravity":0.0,
         "color":[1.0,0.5,0.25,1.0],"size":10.0,"initial_burst":1,
@@ -1560,72 +1700,265 @@ mod tests {
     }
 
     #[test]
-    fn native_textured_quad_batches_skip_mesh_renderer_particles() {
+    fn native_mesh_only_system_renders_its_triangle_batch() {
         let viewport = Vec2::new(100.0, 100.0);
-        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
-            r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":10.0,"initial_burst":1,"texture":"fx/sprite"}"#,
-        )
-        .unwrap();
-        // Textured billboard at z 0.2 and a textured mesh emitter at z 0.
-        let mut scene = voxy_scene::SceneGraph::new(8);
-        for (z, mesh) in [(0.2_f32, false), (0.0_f32, true)] {
-            let owner = scene
-                .spawn(
-                    None,
-                    voxy_scene::Transform {
-                        translation: Vec3::new(0.0, 0.0, z),
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            scene.insert_component(owner, emitter.clone()).unwrap();
-            if mesh {
-                scene
-                    .insert_component(
-                        owner,
-                        voxy_gameplay::ParticleMeshRenderer3D {
-                            vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
-                            triangles: vec![[0, 1, 2]],
-                            uvs: None,
-                        },
-                    )
-                    .unwrap();
-            }
-        }
-        let system = voxy_gameplay::ParticleSystem::build(&scene, 16).unwrap();
-        assert!(system.has_textured_particles());
+        let system = mesh_system(&[(MESH_ONLY, [0.0, 0.0, 0.5], true)]);
+        assert!(system.has_mesh_particles());
+        assert!(!system.has_textured_particles());
+        assert!(
+            particle_sprites_for_system(&system, Mat4::IDENTITY, viewport).is_empty(),
+            "mesh particles never become billboard quads"
+        );
         let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
             .unwrap()
-            .expect("billboard particle still takes the textured path");
+            .expect("mesh-only system must produce a mesh batch");
         assert_eq!(batches.len(), 1);
-        assert_eq!(batches[0].texture.as_deref(), Some("fx/sprite"));
-        assert_eq!(batches[0].mesh.vertices().len(), 4);
-        assert_eq!(batches[0].mesh.indices().len(), 6);
+        assert_eq!(
+            batches[0].texture, None,
+            "mesh draws through the white fallback"
+        );
+        assert_eq!(batches[0].mesh.vertices().len(), 3);
+        assert_eq!(batches[0].mesh.indices(), &[0, 1, 2]);
+        let expected = [[50.0, 50.0], [60.0, 50.0], [50.0, 40.0]];
+        for (vertex, [x, y]) in batches[0].mesh.vertices().iter().zip(expected) {
+            assert!((vertex.position[0] - x).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((vertex.position[1] - y).abs() <= 1.0e-4, "{vertex:?}");
+            assert_eq!(vertex.position[2], 0.0);
+            // Template UVs are not sampled in this slice.
+            assert_eq!(vertex.uv, [0.0, 0.0]);
+            assert_eq!(
+                vertex.color,
+                voxy_gameplay::ParticleEmitter3D::default().color
+            );
+        }
+        assert_eq!(
+            mesh_bits(
+                &super::super::particle_mesh::particle_mesh_geometry(
+                    &system,
+                    Mat4::IDENTITY,
+                    viewport
+                )
+                .unwrap()
+                .unwrap()
+            ),
+            mesh_bits(&batches[0].mesh)
+        );
 
-        // A mesh-only textured emitter does not enter the textured billboard
-        // path at all (its texture must not switch the host to the quad path).
-        let mut mesh_scene = voxy_scene::SceneGraph::new(8);
-        let owner = mesh_scene
-            .spawn(None, voxy_scene::Transform::default())
-            .unwrap();
-        mesh_scene.insert_component(owner, emitter).unwrap();
-        mesh_scene
-            .insert_component(
-                owner,
-                voxy_gameplay::ParticleMeshRenderer3D {
-                    vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
-                    triangles: vec![[0, 1, 2]],
-                    uvs: None,
-                },
-            )
-            .unwrap();
-        let mesh_only = voxy_gameplay::ParticleSystem::build(&mesh_scene, 8).unwrap();
-        assert!(mesh_only.has_mesh_particles());
-        assert!(!mesh_only.has_textured_particles());
+        // A texture on a mesh-only emitter does not switch to the textured
+        // billboard path: the same single `None` mesh batch is produced.
+        let textured = mesh_system(&[(MESH_TEXTURED, [0.0, 0.0, 0.5], true)]);
+        assert!(textured.has_mesh_particles());
+        assert!(!textured.has_textured_particles());
+        let textured_batches = particle_quad_batches(&textured, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("textured mesh emitter still produces a mesh batch");
+        assert_eq!(textured_batches.len(), 1);
+        assert_eq!(textured_batches[0].texture, None);
+        assert_eq!(
+            mesh_bits(&textured_batches[0].mesh),
+            mesh_bits(&batches[0].mesh)
+        );
+
+        // Without the mesh component the same emitter is the old untextured
+        // system: no batch path and exactly the legacy billboard quad.
+        let plain = mesh_system(&[(MESH_ONLY, [0.0, 0.0, 0.5], false)]);
+        assert!(!plain.has_mesh_particles());
         assert!(
-            particle_quad_batches(&mesh_only, Mat4::IDENTITY, viewport)
+            particle_quad_batches(&plain, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none(),
+            "no mesh particles -> the untouched legacy untextured path"
+        );
+        let legacy = particle_sprites(plain.particles(), Mat4::IDENTITY, viewport);
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(
+            particle_sprites_for_system(&plain, Mat4::IDENTITY, viewport),
+            legacy
+        );
+        assert!(
+            super::super::particle_mesh::particle_mesh_geometry(&plain, Mat4::IDENTITY, viewport)
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn native_mesh_batch_paints_after_billboards_and_keeps_legacy_bits() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let billboard_only = mesh_system(&[(DUST, [-0.5, 0.0, 0.5], false)]);
+        let mixed = mesh_system(&[
+            (DUST, [-0.5, 0.0, 0.5], false),
+            (MESH_ONLY, [0.5, 0.0, 0.5], true),
+        ]);
+        assert!(mixed.has_mesh_particles());
+        assert_eq!(mixed.len(), 2);
+        assert!(!mixed.particle_is_mesh(0));
+        assert!(mixed.particle_is_mesh(1));
+
+        // The billboard path still sees exactly the one billboard quad and
+        // its bytes equal the legacy helper over the same particles.
+        let legacy_quads = particle_sprites(billboard_only.particles(), Mat4::IDENTITY, viewport);
+        assert_eq!(legacy_quads.len(), 1);
+        assert_eq!(
+            particle_sprites_for_system(&mixed, Mat4::IDENTITY, viewport),
+            legacy_quads,
+            "the mesh particle contributes no billboard quad"
+        );
+        let legacy_mesh = legacy_quad_mesh(&legacy_quads, viewport);
+
+        let batches = particle_quad_batches(&mixed, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("mesh system takes the particle batch path");
+        assert_eq!(batches.len(), 2, "billboard batch, then mesh batch");
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(batches[0].mesh.vertices().len(), 4);
+        assert_eq!(batches[0].mesh.indices().len(), 6);
+        assert_eq!(
+            mesh_bits(&batches[0].mesh),
+            mesh_bits(&legacy_mesh),
+            "the untextured billboard batch keeps the legacy geometry bit-for-bit"
+        );
+        assert_eq!(batches[1].texture, None);
+        assert_eq!(batches[1].mesh.vertices().len(), 3);
+        assert_eq!(batches[1].mesh.indices(), &[0, 1, 2]);
+        // Mesh emitter at x = 0.5: template 0.2 at size 1 -> screen 75..85.
+        let expected = [[75.0, 50.0], [85.0, 50.0], [75.0, 40.0]];
+        for (vertex, [x, y]) in batches[1].mesh.vertices().iter().zip(expected) {
+            assert!((vertex.position[0] - x).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((vertex.position[1] - y).abs() <= 1.0e-4, "{vertex:?}");
+        }
+
+        // No mesh particles -> the old untextured path is used unchanged.
+        assert!(
+            particle_quad_batches(&billboard_only, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn native_mesh_batch_paints_after_trails_and_keeps_legacy_trail_bits() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let mixed = stepped_mesh_system(&[(MESH_TRAIL, [0.0, 0.0, 0.0], true)], 3);
+        assert!(mixed.has_mesh_particles());
+        assert!(!mixed.has_textured_particles());
+        assert!(!mixed.has_textured_trails());
+        let trails = mixed.trail_strips();
+        assert_eq!(trails.len(), 1);
+
+        let legacy_trail_mesh = legacy_quad_mesh(
+            &particle_trail_quads(&trails, Mat4::IDENTITY, viewport),
+            viewport,
+        );
+        let batches = particle_quad_batches(&mixed, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("mesh+trail system takes the particle batch path");
+        assert_eq!(batches.len(), 2, "trail batch, then mesh batch");
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(batches[0].mesh.vertices().len(), 3 * 4);
+        assert_eq!(batches[0].mesh.indices().len(), 3 * 6);
+        assert_eq!(
+            mesh_bits(&batches[0].mesh),
+            mesh_bits(&legacy_trail_mesh),
+            "untextured trail geometry is unchanged by the mesh template"
+        );
+        assert_eq!(batches[1].texture, None);
+        assert_eq!(batches[1].mesh.vertices().len(), 3);
+        assert_eq!(batches[1].mesh.indices(), &[0, 1, 2]);
+
+        // The mesh-less twin keeps the legacy untextured path (`None` from
+        // the batch builder) and produces the exact same trail bytes.
+        let plain = stepped_mesh_system(&[(MESH_TRAIL, [0.0, 0.0, 0.0], false)], 3);
+        assert!(!plain.has_mesh_particles());
+        assert!(
+            particle_quad_batches(&plain, Mat4::IDENTITY, viewport)
+                .unwrap()
+                .is_none()
+        );
+        let plain_trails = plain.trail_strips();
+        assert_eq!(
+            mesh_bits(&legacy_quad_mesh(
+                &particle_trail_quads(&plain_trails, Mat4::IDENTITY, viewport),
+                viewport
+            )),
+            mesh_bits(&batches[0].mesh)
+        );
+    }
+
+    #[test]
+    fn native_textured_mesh_system_keeps_billboards_and_appends_mesh_batch() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = mesh_system(&[
+            (SPARK, [0.5, 0.0, 0.2], false),
+            (MESH_TEXTURED, [0.0, 0.0, 0.5], true),
+        ]);
+        assert!(system.has_textured_particles());
+        assert!(system.has_mesh_particles());
+        let sprites = particle_sprites_for_system(&system, Mat4::IDENTITY, viewport);
+        assert_eq!(sprites.len(), 1, "only the billboard particle is a quad");
+        assert_eq!(sprites[0].rect[2], 10.0);
+
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("billboard particle still takes the textured path");
+        assert_eq!(batches.len(), 2, "textured billboard batch, then mesh");
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/spark"));
+        assert_eq!(batches[0].mesh.vertices().len(), 4);
+        assert_eq!(batches[0].mesh.indices().len(), 6);
+        assert_eq!(batches[1].texture, None, "mesh uses the white fallback");
+        assert_eq!(batches[1].mesh.vertices().len(), 3);
+        assert_eq!(batches[1].mesh.indices(), &[0, 1, 2]);
+        for vertex in batches[1].mesh.vertices() {
+            assert_eq!(vertex.uv, [0.0, 0.0]);
+        }
+        let expected = [[50.0, 50.0], [60.0, 50.0], [50.0, 40.0]];
+        for (vertex, [x, y]) in batches[1].mesh.vertices().iter().zip(expected) {
+            assert!((vertex.position[0] - x).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((vertex.position[1] - y).abs() <= 1.0e-4, "{vertex:?}");
+        }
+    }
+
+    #[test]
+    fn native_mesh_batch_paints_after_textured_trail_batches() {
+        let viewport = Vec2::new(100.0, 100.0);
+        let system = stepped_mesh_system(&[(MESH_TEXTURED_TRAIL, [0.0, 0.0, 0.0], true)], 3);
+        assert!(system.has_mesh_particles());
+        assert!(system.has_textured_trails());
+        assert!(!system.has_textured_particles());
+
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
+            .unwrap()
+            .expect("textured trail batches");
+        assert_eq!(batches.len(), 2, "textured trail batch, then mesh");
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/trail"));
+        assert_eq!(batches[0].mesh.vertices().len(), 3 * 4);
+        assert_eq!(batches[1].texture, None);
+        assert_eq!(batches[1].mesh.vertices().len(), 3);
+        assert_eq!(batches[1].mesh.indices(), &[0, 1, 2]);
+        for vertex in batches[1].mesh.vertices() {
+            assert_eq!(vertex.uv, [0.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn native_mesh_particles_only_reach_the_batch_path_not_legacy_overlay_rects() {
+        let viewport = Vec2::new(960.0, 540.0);
+        let mut runtime = sample();
+        assert!(runtime.particles.is_empty());
+        let baseline = overlay_rects(&runtime, viewport, None, false).unwrap();
+
+        runtime.particles = stepped_mesh_system(&[(MESH_TRAIL, [0.0, 0.0, 0.0], true)], 3);
+        assert!(runtime.particles.has_mesh_particles());
+        // With the batch path active (`skip_particle_sprites = true`) neither
+        // the mesh triangles nor the trails may be duplicated in ui_geometry.
+        let skipped = overlay_rects(&runtime, viewport, None, true).unwrap();
+        assert_eq!(skipped, baseline);
+        // Without the batch path the legacy overlay still contributes only
+        // the trail quads (mesh particles never become billboard quads).
+        let vp = compute_view_projection_for(runtime.shaken_view().as_ref(), viewport).unwrap();
+        let legacy_trails = particle_trail_quads(&runtime.particles.trail_strips(), vp, viewport);
+        assert_eq!(legacy_trails.len(), 3);
+        let legacy = overlay_rects(&runtime, viewport, None, false).unwrap();
+        assert_eq!(legacy.len(), baseline.len() + legacy_trails.len());
     }
 }

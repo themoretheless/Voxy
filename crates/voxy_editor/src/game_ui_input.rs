@@ -418,19 +418,7 @@ impl GameUiInput {
         };
         let direction = pad_direction.or_else(|| self.stick_navigation_direction(input));
         if let Some(direction) = direction {
-            let slider =
-                self.runtime.focused_control_kind() == Some(voxy_gameplay::UiControlKind::Slider);
-            if slider
-                && matches!(
-                    direction,
-                    voxy_gameplay::FocusDirection::Left | voxy_gameplay::FocusDirection::Right
-                )
-            {
-                let delta = if direction == voxy_gameplay::FocusDirection::Left {
-                    -1.0
-                } else {
-                    1.0
-                };
+            if let Some(delta) = self.runtime.focused_slider_key_delta(direction) {
                 if let Some(event) = self.runtime.adjust_focused_control(delta)
                     && let Some(action) = event.action
                 {
@@ -3207,6 +3195,114 @@ mod tests {
                 .content,
             "*******"
         );
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use super::*;
+    use voxy_gameplay::{
+        GAMEPAD_UI_DOWN, GAMEPAD_UI_LEFT, GAMEPAD_UI_RIGHT, GAMEPAD_UI_UP, UiControl,
+        UiControlDirection, UiElement,
+    };
+    use voxy_scene::{NodeId, Transform};
+
+    fn slider_scene(direction: UiControlDirection) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let slider = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                slider,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: Some("changed".into()),
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                slider,
+                UiControl::slider(5.0, 0.0, 10.0, 1.0)
+                    .unwrap()
+                    .with_direction(direction),
+            )
+            .unwrap();
+        (scene, slider)
+    }
+
+    #[test]
+    fn editor_gamepad_arrows_follow_slider_direction_axis_and_sign() {
+        for (direction, positive, negative, cross) in [
+            (
+                UiControlDirection::LeftToRight,
+                GAMEPAD_UI_RIGHT,
+                GAMEPAD_UI_LEFT,
+                GAMEPAD_UI_UP,
+            ),
+            (
+                UiControlDirection::RightToLeft,
+                GAMEPAD_UI_LEFT,
+                GAMEPAD_UI_RIGHT,
+                GAMEPAD_UI_UP,
+            ),
+            (
+                UiControlDirection::BottomToTop,
+                GAMEPAD_UI_UP,
+                GAMEPAD_UI_DOWN,
+                GAMEPAD_UI_LEFT,
+            ),
+            (
+                UiControlDirection::TopToBottom,
+                GAMEPAD_UI_DOWN,
+                GAMEPAD_UI_UP,
+                GAMEPAD_UI_LEFT,
+            ),
+        ] {
+            let (scene, slider) = slider_scene(direction);
+            let viewport = [100.0; 2];
+            let mut input = GameUiInput::new();
+            assert!(input.focus_owner(&scene, viewport, slider).unwrap());
+            input.runtime.toggle_keyboard_navigation();
+            assert_eq!(input.focused_owner(), Some(slider));
+
+            let mut pad = voxy_gameplay::player_input_with_gamepad().unwrap();
+            pad.event(positive, 1.0).unwrap();
+            let event = input.poll_gamepad_ui(&pad).expect("positive slider event");
+            assert_eq!(event.action, "changed", "{direction:?}");
+            assert_eq!(
+                input.runtime.control_value(slider),
+                Some((6.0, false)),
+                "{direction:?}"
+            );
+            pad.event(positive, 0.0).unwrap();
+            pad.finish_frame();
+
+            pad.event(negative, 1.0).unwrap();
+            let event = input.poll_gamepad_ui(&pad).expect("negative slider event");
+            assert_eq!(event.action, "changed", "{direction:?}");
+            assert_eq!(
+                input.runtime.control_value(slider),
+                Some((5.0, false)),
+                "{direction:?}"
+            );
+            pad.event(negative, 0.0).unwrap();
+            pad.finish_frame();
+
+            pad.event(cross, 1.0).unwrap();
+            assert!(input.poll_gamepad_ui(&pad).is_none(), "{direction:?}");
+            assert_eq!(
+                input.runtime.control_value(slider),
+                Some((5.0, false)),
+                "{direction:?}"
+            );
+            pad.event(cross, 0.0).unwrap();
+            pad.finish_frame();
+        }
     }
 }
 

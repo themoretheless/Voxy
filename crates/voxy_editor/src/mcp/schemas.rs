@@ -1817,4 +1817,37 @@ mod tests {
             "{default_json}"
         );
     }
+
+    #[test]
+    fn ui_control_schema_documents_direction_with_bottom_to_top_sample() {
+        let entry = find_schema("game.ui-control.v1").expect("ui-control schema");
+        assert_eq!(entry.category, "ui");
+        for term in [
+            "direction",
+            "left_to_right",
+            "right_to_left",
+            "bottom_to_top",
+            "top_to_bottom",
+        ] {
+            assert!(
+                entry.summary.contains(term),
+                "missing {term}: {}",
+                entry.summary
+            );
+        }
+        assert_eq!(entry.sample["kind"], json!("slider"));
+        assert_eq!(entry.sample["direction"], json!("bottom_to_top"));
+        let control: voxy_gameplay::UiControl =
+            serde_json::from_value(entry.sample.clone()).unwrap();
+        assert_eq!(
+            control.direction,
+            voxy_gameplay::UiControlDirection::BottomToTop
+        );
+        assert!(control.valid());
+        let registry = crate::editor_component_registry().unwrap();
+        assert_eq!(
+            registry.default_component_json("game.ui-control.v1"),
+            Some(entry.sample.clone())
+        );
+    }
 }

@@ -20,6 +20,8 @@ mod draw_transform;
 use draw_transform::DrawTransform;
 #[path = "render/fog.rs"]
 mod fog;
+#[path = "render/particle_mesh.rs"]
+mod particle_mesh;
 #[path = "render/skin.rs"]
 mod skin;
 #[path = "render/text_overlay.rs"]
@@ -1041,9 +1043,11 @@ fn particle_sprites(
 
 /// Mode-aware sprite list for the live system. All-billboard particles stay in
 /// exactly the legacy far-to-near order and geometry. Particles whose emitter
-/// carries a `game.particle-mesh-renderer-3d.v1` template are skipped: the
-/// native host does not render mesh particles in this slice, and treating them
-/// as billboards would be wrong. The editor viewport owns the mesh overlay.
+/// carries a `game.particle-mesh-renderer-3d.v1` template are skipped here:
+/// treating them as billboards would be wrong, and their projected triangles
+/// are built separately by
+/// [`particle_mesh::particle_mesh_geometry`] (appended after every trail and
+/// billboard batch by `ui_cache::particle_quad_batches`).
 fn particle_sprites_for_system(
     system: &voxy_gameplay::ParticleSystem,
     view_projection: Mat4,
@@ -2660,6 +2664,43 @@ mod control_tests {
         assert_eq!(rects.len(), 1);
         assert!(rects[0].1[3] < 0.35);
     }
+
+    #[test]
+    fn slider_direction_moves_native_overlay_fill_and_knob() {
+        let mut rects = Vec::new();
+        let rtl = UiControl::slider(2.5, 0.0, 10.0, 0.0)
+            .unwrap()
+            .with_direction(voxy_gameplay::UiControlDirection::RightToLeft);
+        append_control_rects(
+            &mut rects,
+            &rtl,
+            (2.5, false),
+            [0.0, 0.0, 200.0, 40.0],
+            true,
+        );
+        assert_eq!(rects.len(), 2);
+        assert!((rects[0].0[0] - 150.0).abs() < f32::EPSILON);
+        assert!((rects[0].0[2] - 50.0).abs() < f32::EPSILON);
+        assert!((rects[1].0[0] - 141.0).abs() < f32::EPSILON);
+
+        rects.clear();
+        let btt = UiControl::slider(2.5, 0.0, 10.0, 0.0)
+            .unwrap()
+            .with_direction(voxy_gameplay::UiControlDirection::BottomToTop);
+        append_control_rects(
+            &mut rects,
+            &btt,
+            (2.5, false),
+            [0.0, 0.0, 40.0, 200.0],
+            true,
+        );
+        assert_eq!(rects.len(), 2);
+        assert!((rects[0].0[0] - 16.0).abs() < f32::EPSILON);
+        assert!((rects[0].0[1] - 150.0).abs() < f32::EPSILON);
+        assert!((rects[0].0[3] - 50.0).abs() < f32::EPSILON);
+        assert!((rects[1].0[1] - 141.0).abs() < f32::EPSILON);
+    }
+
     #[test]
     fn focus_ring_emits_four_border_rects() {
         let mut rects = Vec::new();

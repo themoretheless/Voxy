@@ -2,7 +2,6 @@
 use crate::replay::Key;
 use voxy_gameplay::{
     FocusDirection, GameplayError, PreparedUiText, SceneUiRuntime, TextCaretLayout, UiActionEvent,
-    UiControlKind,
 };
 use voxy_scene::{NodeId, SceneGraph};
 
@@ -39,26 +38,18 @@ pub fn key(
         if !ui.keyboard_navigation_active() || ui.focused_owner().is_none() {
             return Ok((false, None));
         }
-        let slider = ui.focused_control_kind() == Some(UiControlKind::Slider)
-            && matches!(direction, FocusDirection::Left | FocusDirection::Right);
-        if slider {
-            if pressed {
-                let delta = if direction == FocusDirection::Left {
-                    -1.0
-                } else {
-                    1.0
-                };
-                if let Some(event) = ui.adjust_focused_control(delta)
-                    && let Some(action) = event.action
-                {
-                    return Ok((
-                        true,
-                        Some(UiActionEvent {
-                            owner: event.owner,
-                            action,
-                        }),
-                    ));
-                }
+        if let Some(delta) = ui.focused_slider_key_delta(direction) {
+            if pressed
+                && let Some(event) = ui.adjust_focused_control(delta)
+                && let Some(action) = event.action
+            {
+                return Ok((
+                    true,
+                    Some(UiActionEvent {
+                        owner: event.owner,
+                        action,
+                    }),
+                ));
             }
             return Ok((true, None));
         }
@@ -201,7 +192,7 @@ pub fn caret_layout_from_prepared(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxy_gameplay::{UiControl, UiElement, UiText, UiTextInput};
+    use voxy_gameplay::{UiControl, UiControlDirection, UiElement, UiText, UiTextInput};
     use voxy_scene::Transform;
 
     fn slider_scene() -> (SceneGraph, voxy_scene::NodeId) {
@@ -223,6 +214,19 @@ mod tests {
             .unwrap();
         scene
             .insert_component(owner, UiControl::slider(5.0, 0.0, 10.0, 1.0).unwrap())
+            .unwrap();
+        (scene, owner)
+    }
+
+    fn slider_scene_with(direction: UiControlDirection) -> (SceneGraph, voxy_scene::NodeId) {
+        let (mut scene, owner) = slider_scene();
+        scene
+            .insert_component(
+                owner,
+                UiControl::slider(5.0, 0.0, 10.0, 1.0)
+                    .unwrap()
+                    .with_direction(direction),
+            )
             .unwrap();
         (scene, owner)
     }
@@ -263,6 +267,77 @@ mod tests {
         .unwrap();
         assert!(event.is_some());
         assert_eq!(ui.control_value(slider), Some((5.0, false)));
+    }
+
+    #[test]
+    fn slider_arrows_follow_direction_axis_and_sign() {
+        for (direction, positive, negative, cross) in [
+            (
+                UiControlDirection::LeftToRight,
+                Key::ArrowRight,
+                Key::ArrowLeft,
+                Key::ArrowUp,
+            ),
+            (
+                UiControlDirection::RightToLeft,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::ArrowDown,
+            ),
+            (
+                UiControlDirection::BottomToTop,
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::ArrowLeft,
+            ),
+            (
+                UiControlDirection::TopToBottom,
+                Key::ArrowDown,
+                Key::ArrowUp,
+                Key::ArrowRight,
+            ),
+        ] {
+            let (scene, slider) = slider_scene_with(direction);
+            let mut ui = SceneUiRuntime::new(1);
+            ui.refresh(&scene, [100.0; 2]).unwrap();
+            assert!(ui.focus_owner(slider));
+            ui.toggle_keyboard_navigation();
+            let mut keys = 0_u8;
+            let edge = |code, pressed| KeyEdge {
+                code,
+                pressed,
+                repeat: false,
+                reverse: false,
+            };
+            let (consumed, event) =
+                key(&mut ui, &mut keys, &scene, [100.0; 2], edge(positive, true)).unwrap();
+            assert!(consumed, "{direction:?}");
+            assert_eq!(event.unwrap().action, "changed", "{direction:?}");
+            assert_eq!(
+                ui.control_value(slider),
+                Some((6.0, false)),
+                "{direction:?}"
+            );
+
+            let (_, event) =
+                key(&mut ui, &mut keys, &scene, [100.0; 2], edge(negative, true)).unwrap();
+            assert!(event.is_some(), "{direction:?}");
+            assert_eq!(
+                ui.control_value(slider),
+                Some((5.0, false)),
+                "{direction:?}"
+            );
+
+            let (consumed, event) =
+                key(&mut ui, &mut keys, &scene, [100.0; 2], edge(cross, true)).unwrap();
+            assert!(consumed, "{direction:?}");
+            assert!(event.is_none(), "{direction:?}");
+            assert_eq!(
+                ui.control_value(slider),
+                Some((5.0, false)),
+                "{direction:?}"
+            );
+        }
     }
 
     #[test]

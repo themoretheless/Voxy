@@ -1,4 +1,4 @@
-use super::{UiControl, UiControlKind};
+use super::{UiControl, UiControlDirection, UiControlKind};
 
 /// Overlay rectangles for a control's current state, in the same logical
 /// coordinate space as the element clip. Each entry is `(rect, color)`.
@@ -64,17 +64,57 @@ fn slider_rects(
     } else {
         0.0
     };
+    let direction = control.value_direction();
+    if direction.is_vertical() {
+        // Vertical sliders centre their 20%-wide track in the element width.
+        let track_width = clip[2] * 0.2;
+        let track_x = clip[0] + (clip[2] - track_width) * 0.5;
+        let fill_height = clip[3] * fraction;
+        if fill_height > 0.0 {
+            let fill_y = if direction == UiControlDirection::BottomToTop {
+                clip[1] + clip[3] - fill_height
+            } else {
+                clip[1]
+            };
+            rects.push((
+                [track_x, fill_y, track_width, fill_height],
+                [0.95, 0.95, 0.95, alpha],
+            ));
+        }
+        let knob = clip[2] * 0.45;
+        if knob > 0.0 && knob <= clip[2].min(clip[3]) {
+            let center = if direction == UiControlDirection::BottomToTop {
+                clip[1] + clip[3] * (1.0 - fraction)
+            } else {
+                clip[1] + clip[3] * fraction
+            };
+            let x = clip[0] + (clip[2] - knob) * 0.5;
+            let y = (center - knob * 0.5).clamp(clip[1], clip[1] + clip[3] - knob);
+            rects.push(([x, y, knob, knob], [1.0, 1.0, 1.0, alpha]));
+        }
+        return rects;
+    }
+    // Horizontal tracks keep the legacy bottom-aligned 20% band and knob size.
     let track_height = clip[3] * 0.2;
     let track_width = clip[2] * fraction;
     if track_width > 0.0 {
+        let track_x = if direction == UiControlDirection::RightToLeft {
+            clip[0] + clip[2] - track_width
+        } else {
+            clip[0]
+        };
         rects.push((
-            [clip[0], clip[1] + clip[3] * 0.7, track_width, track_height],
+            [track_x, clip[1] + clip[3] * 0.7, track_width, track_height],
             [0.95, 0.95, 0.95, alpha],
         ));
     }
     let knob = clip[3] * 0.45;
     if knob > 0.0 && knob <= clip[2].min(clip[3]) {
-        let center = clip[0] + clip[2] * fraction;
+        let center = if direction == UiControlDirection::RightToLeft {
+            clip[0] + clip[2] * (1.0 - fraction)
+        } else {
+            clip[0] + clip[2] * fraction
+        };
         let x = (center - knob * 0.5).clamp(clip[0], clip[0] + clip[2] - knob);
         let y = clip[1] + (clip[3] - knob) * 0.5;
         rects.push(([x, y, knob, knob], [1.0, 1.0, 1.0, alpha]));
@@ -94,25 +134,43 @@ fn progress_rects(
     } else {
         0.0
     };
+    let direction = control.value_direction();
+    if direction.is_vertical() {
+        let track_width = clip[2] * 0.25;
+        let track_x = clip[0] + (clip[2] - track_width) * 0.5;
+        let mut rects = vec![(
+            [track_x, clip[1], track_width, clip[3]],
+            [0.0, 0.0, 0.0, 0.45 * alpha],
+        )];
+        let fill_height = clip[3] * fraction;
+        if fill_height > 0.0 {
+            let fill_y = if direction == UiControlDirection::BottomToTop {
+                clip[1] + clip[3] - fill_height
+            } else {
+                clip[1]
+            };
+            rects.push((
+                [track_x, fill_y, track_width, fill_height],
+                [0.95, 0.95, 0.95, alpha],
+            ));
+        }
+        return rects;
+    }
     let track_height = clip[3] * 0.25;
+    let track_y = clip[1] + (clip[3] - track_height) * 0.5;
     let mut rects = vec![(
-        [
-            clip[0],
-            clip[1] + (clip[3] - track_height) * 0.5,
-            clip[2],
-            track_height,
-        ],
+        [clip[0], track_y, clip[2], track_height],
         [0.0, 0.0, 0.0, 0.45 * alpha],
     )];
     let fill_width = clip[2] * fraction;
     if fill_width > 0.0 {
+        let fill_x = if direction == UiControlDirection::RightToLeft {
+            clip[0] + clip[2] - fill_width
+        } else {
+            clip[0]
+        };
         rects.push((
-            [
-                clip[0],
-                clip[1] + (clip[3] - track_height) * 0.5,
-                fill_width,
-                track_height,
-            ],
+            [fill_x, track_y, fill_width, track_height],
             [0.95, 0.95, 0.95, alpha],
         ));
     }

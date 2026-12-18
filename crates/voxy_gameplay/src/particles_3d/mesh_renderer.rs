@@ -10,9 +10,9 @@
 //!   `triangles` (`1..=128` index triples into `vertices`, each with a
 //!   non-degenerate area greater than [`MIN_PARTICLE_MESH_TRIANGLE_AREA`]) and
 //!   optional `uvs` (exactly one finite `[u, v]` per vertex). Unknown fields
-//!   are rejected. UVs are validated and carried on [`ParticleMesh3D`] but the
-//!   first slice does not sample a mesh texture, so the editor emits
-//!   `SceneVertex::uv = [0, 0]` and draws through the white fallback.
+//!   are rejected. UVs are validated and carried on [`ParticleMesh3D`] but no
+//!   host samples a mesh texture: the editor, native player and browser player
+//!   all emit `SceneVertex::uv = [0, 0]` and draw through their white fallback.
 //! * a live particle's world-space vertices are
 //!   `position + Rz(rotation) * (vertex * size)`: template units are scaled by
 //!   the live [`Particle3D::size`] field (so one template unit is
@@ -28,9 +28,14 @@
 //!   while live particles and their parallel state (trails, custom data,
 //!   triggers, lights) stay untouched.
 //! * no billboard geometry is produced for a mesh-renderer emitter: the
-//!   editor viewport paints its own depth-sorted triangle batch, while the
-//!   native and browser hosts skip those particles in their billboard/quad
-//!   paths because mesh rendering is not wired there yet.
+//!   editor, native player and browser player all skip those particles in
+//!   their billboard/quad paths and paint the same depth-sorted projected
+//!   triangle batch instead. Each template triangle is projected corner by
+//!   corner through [`project_particle_point`] (all-or-nothing clipping: any
+//!   clipped/behind/non-finite corner drops the triangle, and screen area
+//!   `<= 1e-4` px² is skipped), every corner takes the flat
+//!   [`particle_render_color`] with `uv = [0, 0]`, and the batch is appended
+//!   last, after every trail and billboard batch.
 //!
 //! [`ParticleRenderer3D`] is optional for a mesh-renderer emitter. When one is
 //! authored, its `sort_mode` / `sorting_fudge` still choose the painter order
@@ -336,7 +341,8 @@ impl ParticleSystem {
 
     /// Whether the live particle at `index` is rendered through a mesh
     /// template (its owning emitter has `game.particle-mesh-renderer-3d.v1`).
-    /// Hosts use this to skip the particle in their billboard/quad paths.
+    /// Hosts use this to skip the particle in their billboard/quad paths; the
+    /// triangle itself comes from [`Self::particle_mesh_for_particle`].
     #[must_use]
     pub fn particle_is_mesh(&self, index: usize) -> bool {
         self.particle_mesh_for_particle(index).is_some()
@@ -353,8 +359,9 @@ impl ParticleSystem {
     }
 
     /// Whether any live particle's emitter has a mesh template. Hosts use this
-    /// as the cheap switch to the mesh path (the editor appends its triangle
-    /// batch; native/web only skip billboards in this slice).
+    /// as the cheap switch to the mesh path: the editor, native player and
+    /// browser player append the projected triangle batch after every
+    /// billboard/trail batch.
     #[must_use]
     pub fn has_mesh_particles(&self) -> bool {
         let mesh_emitters: BTreeSet<u32> = self

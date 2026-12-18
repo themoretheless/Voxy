@@ -8,8 +8,9 @@
 //! * a focused editable field receives text, Backspace/Delete, Home/End,
 //!   caret/word movement, selection, undo/redo and the clipboard chords;
 //! * Tab/Shift+Tab traverse focus, arrows move spatial focus or adjust a
-//!   focused slider, Enter/Space press and release the focused control, and
-//!   PageUp/PageDown page the focused scroll container;
+//!   focused slider along its direction axis, Enter/Space press and release
+//!   the focused control, and PageUp/PageDown page the focused scroll
+//!   container;
 //! * Escape clears text focus, closes an open dropdown, or leaves keyboard
 //!   navigation and focus without touching the browser when no UI state is
 //!   active.
@@ -337,8 +338,8 @@ pub(crate) fn control_kind_name(kind: UiControlKind) -> &'static str {
 mod tests {
     use super::*;
     use voxy_gameplay::{
-        SceneUiSnapshot, UiControl, UiElement, UiText, UiTextAlign, UiTextAlignment, UiTextInput,
-        UiTextInputContentType, UiTextVAlign, extract_scene_ui,
+        SceneUiSnapshot, UiControl, UiControlDirection, UiElement, UiText, UiTextAlign,
+        UiTextAlignment, UiTextInput, UiTextInputContentType, UiTextVAlign, extract_scene_ui,
     };
     use voxy_scene::{SceneGraph, Transform};
 
@@ -1242,6 +1243,94 @@ mod tests {
             .consumed
         );
         assert_eq!(ui.control_value(slider), Some((5.0, false)));
+    }
+
+    #[test]
+    fn slider_arrows_follow_direction_axis_and_sign_in_the_browser() {
+        for (direction, positive, negative, cross) in [
+            (
+                UiControlDirection::LeftToRight,
+                "ArrowRight",
+                "ArrowLeft",
+                "ArrowUp",
+            ),
+            (
+                UiControlDirection::RightToLeft,
+                "ArrowLeft",
+                "ArrowRight",
+                "ArrowUp",
+            ),
+            (
+                UiControlDirection::BottomToTop,
+                "ArrowUp",
+                "ArrowDown",
+                "ArrowLeft",
+            ),
+            (
+                UiControlDirection::TopToBottom,
+                "ArrowDown",
+                "ArrowUp",
+                "ArrowLeft",
+            ),
+        ] {
+            let mut scene = SceneGraph::new(1);
+            let slider = scene.spawn(None, Transform::default()).unwrap();
+            let mut slider_element = element([0.05, 0.07], [0.50, 0.14], [0.2, 0.3, 0.4, 1.0]);
+            slider_element.action = Some("moved".into());
+            scene.insert_component(slider, slider_element).unwrap();
+            scene
+                .insert_component(
+                    slider,
+                    UiControl::slider(5.0, 0.0, 10.0, 1.0)
+                        .unwrap()
+                        .with_direction(direction),
+                )
+                .unwrap();
+            let mut ui = SceneUiRuntime::new(8);
+            ui.refresh(&scene, VIEWPORT).unwrap();
+            let mut activation = 0;
+            assert!(ui.focus_owner(slider));
+            ui.toggle_keyboard_navigation();
+            let routed = press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key(positive, positive, true),
+            );
+            assert!(routed.consumed, "{direction:?}");
+            assert_eq!(routed.action.unwrap().action, "moved", "{direction:?}");
+            assert_eq!(
+                ui.control_value(slider),
+                Some((6.0, false)),
+                "{direction:?}"
+            );
+            let routed = press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key(negative, negative, true),
+            );
+            assert!(routed.consumed, "{direction:?}");
+            assert_eq!(routed.action.unwrap().action, "moved", "{direction:?}");
+            assert_eq!(
+                ui.control_value(slider),
+                Some((5.0, false)),
+                "{direction:?}"
+            );
+            let routed = press(
+                &mut ui,
+                &mut activation,
+                &mut scene,
+                key(cross, cross, true),
+            );
+            assert!(routed.consumed, "{direction:?}");
+            assert!(routed.action.is_none(), "{direction:?}");
+            assert_eq!(
+                ui.control_value(slider),
+                Some((5.0, false)),
+                "{direction:?}"
+            );
+        }
     }
 
     #[test]

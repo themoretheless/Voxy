@@ -188,10 +188,11 @@ fn ui_image_meshes(
 
 /// One uploaded particle overlay batch: logical texture key plus geometry.
 ///
-/// `texture: None` covers trails, untextured billboards and the legacy
-/// untextured mesh; it paints through the white fallback. `Some(key)` resolves
-/// through the shared UI image texture cache in [`Display::append`]; missing
-/// or undecodable keys also fall back to white with the quad's UVs and tint.
+/// `texture: None` covers trails, untextured billboards, the projected mesh
+/// particle triangle batch and the legacy untextured mesh; it paints through
+/// the white fallback. `Some(key)` resolves through the shared UI image
+/// texture cache in [`Display::append`]; missing or undecodable keys also fall
+/// back to white with the quad's UVs and tint.
 #[derive(Debug)]
 pub(super) struct ParticleDraw {
     pub(super) texture: Option<String>,
@@ -201,12 +202,15 @@ pub(super) struct ParticleDraw {
 /// Builds and uploads the screen-space particle overlay for one frame: trail
 /// ribbons first, then texture-coalesced billboards in the shared per-particle
 /// painter order (`by_distance` far-to-near by default; `sort_mode` and
-/// `sorting_fudge` come from each emitter's `ParticleRenderer3D`), or the
-/// legacy single untextured mesh when no live particle is textured. Uses the
-/// resolved scene camera before the opaque-depth fit (matching the
-/// native/editor billboard path) and the same logical-pixel viewport as the
-/// HUD. An empty or fully culled system returns no draws so particle-free
-/// scenes never upload overlay geometry or add a draw.
+/// `sorting_fudge` come from each emitter's `ParticleRenderer3D`), then the
+/// projected mesh-particle triangles as one `texture: None` batch last, or the
+/// legacy single untextured mesh when no live particle is textured and no mesh
+/// template is authored. Mesh particles never become billboards; template UVs
+/// are not sampled and the batch uses the white fallback with `uv = [0, 0]`.
+/// Uses the resolved scene camera before the opaque-depth fit (matching the
+/// native/editor billboard and mesh path) and the same logical-pixel viewport
+/// as the HUD. An empty or fully culled system returns no draws so
+/// particle-free scenes never upload overlay geometry or add a draw.
 pub(super) fn particle_overlay(
     gpu: Gpu<'_>,
     particles: &voxy_gameplay::ParticleSystem,
@@ -759,11 +763,12 @@ impl Display {
     }
 
     /// Appends this HUD layer in painter order. `particles` are the
-    /// screen-space particle batches (trail ribbons first, then billboards),
-    /// painted after panels and before UI images/text to match the native
-    /// overlay ordering. Each batch's logical key resolves through the shared
-    /// UI image texture cache; `None` (trails, untextured billboards, legacy
-    /// mesh) and missing/undecodable keys use the white fallback texture.
+    /// screen-space particle batches (trail ribbons first, then billboards,
+    /// then mesh-particle triangles last), painted after panels and before UI
+    /// images/text to match the native overlay ordering. Each batch's logical
+    /// key resolves through the shared UI image texture cache; `None` (trails,
+    /// untextured billboards, mesh triangles, legacy mesh) and
+    /// missing/undecodable keys use the white fallback texture.
     pub(super) fn append<'a>(
         &'a self,
         white: &'a SceneTexture,

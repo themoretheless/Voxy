@@ -14,6 +14,7 @@ use button_transitions::ButtonTransitionState;
 mod sprite_transitions;
 use sprite_transitions::SpriteTransitionState;
 mod caret;
+mod direction;
 mod scroll_inertia;
 pub use caret::TextCaretLayout;
 use scroll_inertia::{ScrollDragState, ScrollMotionState};
@@ -1336,14 +1337,8 @@ impl SceneUiRuntime {
         let Some(rect) = self.geometry.get(&id).copied() else {
             return;
         };
-        let fraction = ((position[0] - rect[0]) / rect[2]).clamp(0.0, 1.0);
         let descriptor = binding.descriptor;
-        let mut value = descriptor.min + fraction * (descriptor.max - descriptor.min);
-        if descriptor.step > 0.0 {
-            value = descriptor.min
-                + ((value - descriptor.min) / descriptor.step).round() * descriptor.step;
-        }
-        value = value.clamp(descriptor.min, descriptor.max);
+        let value = descriptor.slider_value_at(position, rect);
         let state = self
             .control_state
             .entry(binding.owner)

@@ -65,19 +65,7 @@ impl WindowedPlayer {
         };
         let direction = pad_direction.or_else(|| self.stick_navigation_direction());
         if let Some(direction) = direction {
-            let slider = self.runtime.ui.focused_control_kind()
-                == Some(voxy_gameplay::UiControlKind::Slider);
-            if slider
-                && matches!(
-                    direction,
-                    voxy_gameplay::FocusDirection::Left | voxy_gameplay::FocusDirection::Right
-                )
-            {
-                let delta = if direction == voxy_gameplay::FocusDirection::Left {
-                    -1.0
-                } else {
-                    1.0
-                };
+            if let Some(delta) = self.runtime.ui.focused_slider_key_delta(direction) {
                 if let Some(event) = self.runtime.ui.adjust_focused_control(delta)
                     && let Some(action) = event.action
                 {

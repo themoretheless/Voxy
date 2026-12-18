@@ -4,13 +4,13 @@ use super::{SchemaEntry, entry};
 use std::collections::BTreeMap;
 use voxy_gameplay::{
     LocalizationAssetEntry, LocalizationAssetTable, LocalizationEntry, LocalizationLocale,
-    LocalizationTable, UiAccessibility, UiButtonTransition, UiCanvasGroup, UiControl, UiDropdown,
-    UiDropdownOption, UiImage, UiImageAspectFit, UiImageFillMethod, UiImageMode, UiInputHints,
-    UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage,
-    UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, UiRichText, UiRole, UiScroll,
-    UiSpriteElement, UiSpriteImage, UiSpriteTransition, UiTabPage, UiTextAlignment, UiTextInput,
-    UiTextInputContentType, UiTextOutline, UiTextScale, UiTextShadow, UiTextSpacing, UiTooltip,
-    VideoAspectRatio, VideoPlayerElement,
+    LocalizationTable, UiAccessibility, UiButtonTransition, UiCanvasGroup, UiControl,
+    UiControlDirection, UiDropdown, UiDropdownOption, UiImage, UiImageAspectFit, UiImageFillMethod,
+    UiImageMode, UiInputHints, UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions,
+    UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
+    UiRichText, UiRole, UiScroll, UiSpriteElement, UiSpriteImage, UiSpriteTransition, UiTabPage,
+    UiTextAlignment, UiTextInput, UiTextInputContentType, UiTextOutline, UiTextScale, UiTextShadow,
+    UiTextSpacing, UiTooltip, VideoAspectRatio, VideoPlayerElement,
 };
 
 #[expect(
@@ -55,8 +55,10 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.ui-control.v1",
             "ui",
-            "Value control attached to game.ui-element.v1. This sample is a checkbox.",
-            &UiControl::checkbox(false),
+            "Value control attached to game.ui-element.v1: checkbox/radio (checked), slider (value in min..max with optional step), read-only progress indicator, dropdown or tab bar. direction selects the value axis for slider fill/knob and progress indicator geometry: left_to_right (legacy default, omitted), right_to_left, bottom_to_top or top_to_bottom. Horizontal directions keep the legacy track; vertical directions centre a 20%-wide slider track (25% progress track) and fill from the bottom or top. Pointer click/drag mapping and slider arrow keys follow the same axis and sign (RTL: Left increments, TTB: Down increments; cross-axis arrows keep moving focus). Other control kinds ignore direction. This sample is a bottom_to_top slider.",
+            &UiControl::slider(0.5, 0.0, 1.0, 0.0)
+                .unwrap()
+                .with_direction(UiControlDirection::BottomToTop),
         ),
         entry(
             "game.localization-table.v1",
