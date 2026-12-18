@@ -79,4 +79,9 @@ MCP-каталог остаётся **119** (новых authored-схем нет
 
 - Temp: size — gameplay 1814, editor859, native159, voxy_text46; charlimit —
   full workspace 8098, gameplay1813, editor859, voxy_ui22, web92, player33.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **8124 passed, 0 failed,
+  433 ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown
+  --lib --tests` — OK.
