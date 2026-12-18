@@ -45,4 +45,8 @@ MCP-каталог остаётся **118** (новых authored-схем нет
 
 - Temp: editor ui_probe 12, editor full 919 (lib 850), render 424; clippy/fmt/
   depgraph/boundaries OK.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **8042 passed, 0 failed,
+  433 ignored**.
