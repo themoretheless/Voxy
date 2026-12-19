@@ -1,14 +1,14 @@
-# Unity parity: текущий статус после 43 раундов
+# Unity parity: текущий статус после 44 раундов
 
 Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 43
-([unity-parity-round-43-2026-12-19.md](unity-parity-round-43-2026-12-19.md)).
+([unity-parity-round-44-2026-12-19.md](unity-parity-round-44-2026-12-19.md)).
 Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
-описывает состояние до раундов и во многом устарел; раунды 1–43 закрыли
+описывает состояние до раундов и во многом устарел; раунды 1–44 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **120** схем. Полный test suite: **8216 passed, 0 failed, 433
+- MCP-каталог: **120** схем. Полный test suite: **8233 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
-- Раунды 1–43 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+- Раунды 1–44 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
 
 ## Частицы
@@ -144,3 +144,6 @@ direction, scroll elasticity, etc.
 
 - 42: матрица покрытия REA и актуализация статуса.
 - 43: `NavMeshBakeElement` + editor/native/web opt-in auto-bake, baked overlay/diagnostics/checkpoint.
+
+- 44: ParticleTrail3D `width_over_trail`/`color_over_trail`, `size_affects_width`,
+  `size_affects_lifetime`, `inherit_particle_color`; legacy bits exact.
