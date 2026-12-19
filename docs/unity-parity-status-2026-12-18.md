@@ -1,14 +1,14 @@
-# Unity parity: текущий статус после 53 раундов
+# Unity parity: текущий статус после 54 раундов
 
 Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 43
-([unity-parity-round-53-2026-12-19.md](unity-parity-round-53-2026-12-19.md)).
+([unity-parity-round-54-2026-12-19.md](unity-parity-round-54-2026-12-19.md)).
 Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
-описывает состояние до раундов и во многом устарел; раунды 1–53 закрыли
+описывает состояние до раундов и во многом устарел; раунды 1–54 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **127** схем. Полный test suite: **8375 passed, 0 failed, 433
+- MCP-каталог: **127** схем. Полный test suite: **8382 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
-- Раунды 1–53 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+- Раунды 1–54 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
 
 ## Частицы
@@ -175,3 +175,6 @@ direction, scroll elasticity, etc.
 
 - 53: `AudioMicrophoneElement` + `push_microphone_pcm` host-injected PCM ring,
   sync clip/loop/restart, transient checkpoint.
+
+- 54: HRTF `interpolate`: two-nearest angular-distance tap blend, zero-padded per-ear
+  taps, checkpoint wire unchanged.
