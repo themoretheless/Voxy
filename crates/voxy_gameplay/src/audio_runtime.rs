@@ -270,9 +270,15 @@
 //!
 //! `game.audio-hrtf-profile.v1` (optional, same owner as the active
 //! `AudioListener`) is the measured-style HRTF path: the snapshot carries the
-//! nearest-direction selection per spatial source (`AudioSourceSnapshot::hrtf`,
-//! great-circle distance, lowest-index ties, no interpolation) plus the
-//! listener profile. For each source the runtime installs
+//! direction selection per spatial source (`AudioSourceSnapshot::hrtf`,
+//! great-circle distance, lowest-index ties) plus the listener profile.
+//! `AudioHrtfProfileElement::interpolate` defaults false and keeps the exact
+//! round-46 nearest-direction selection; true blends the two nearest directions
+//! by linear angular proximity (`w_near = d_far / (d_near + d_far)`, equal
+//! distances 0.5/0.5, exact hits/single-direction/duplicate zero-distance use
+//! the lowest-index nearest direction alone), zero-padding differing per-ear
+//! tap lengths before the componentwise blend. For each source the runtime
+//! installs
 //! `blend_hrtf_raw_taps(raw, spatial_weight)` (`w * tap`, first tap += `1 - w`);
 //! at weight above zero the FIR convolves the mono `(L+R)/2` mix and replaces
 //! the analytic azimuth gain pair, elevation ILD, spread, ITD, head-shadow and
@@ -282,7 +288,9 @@
 //! Some(0.0)` keeps the exact legacy 2D route and scenes without a profile are
 //! bit-identical. Checkpoints store the effective per-voice taps plus bounded
 //! mono FIR history in the optional mixer-wire `hrtf_*` fields (legacy wires
-//! restore the analytic path); the direction index returns on the next sync.
+//! restore the analytic path); the direction index and weights return on the
+//! next sync. Runtime getters: `source_hrtf_direction`,
+//! `source_hrtf_blend` and `source_hrtf_direction_weights`.
 //!
 //! `AudioSource::play_on_awake` (Unity `playOnAwake`, default `true`) and the
 //! explicit [`SceneAudioRuntime::play_source`] / `stop_source` controls live in
@@ -357,7 +365,7 @@
 use crate::GameplayError;
 use crate::audio_scene::{
     AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPREAD_MAX,
-    AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode, blend_hrtf_raw_taps,
+    AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode, HrtfDirectionBlend, blend_hrtf_raw_taps,
     rolloff_custom_curve_valid, validate_snapshot_mixer,
 };
 use crate::{
@@ -510,19 +518,20 @@ struct SourceVoice {
     /// `set_source_spatial(true)` can re-enable HRTF. `None` after a checkpoint
     /// restore until the next synchronize re-selects the profile.
     hrtf_raw: Option<HrtfTaps>,
-    /// Selected profile direction index from the latest snapshot; `None` when
-    /// no profile cue matched or after restore until the next sync.
-    hrtf_direction: Option<usize>,
+    /// Nearest-two direction selection and angular-proximity weights from the
+    /// latest snapshot; `None` when no profile cue matched or after restore
+    /// until the next sync.
+    hrtf_blend: Option<HrtfDirectionBlend>,
 }
 
 /// HRTF state prepared for one synchronize pass: the raw selected profile
-/// taps, the effective weight-crossfaded taps to install now, and the matched
-/// direction index.
+/// taps (already direction-blended when `interpolate` is true), the effective
+/// weight-crossfaded taps to install now, and the matched direction selection.
 #[derive(Clone, Debug)]
 struct PreparedHrtf {
     raw: HrtfTaps,
     effective: Option<HrtfTaps>,
-    direction_index: usize,
+    blend: HrtfDirectionBlend,
 }
 
 /// Builds the HRTF state for one snapshot source at its effective spatial
@@ -544,7 +553,7 @@ fn prepared_hrtf(
     Ok(Some(PreparedHrtf {
         raw,
         effective,
-        direction_index: cue.direction_index,
+        blend: cue.blend(),
     }))
 }
 
@@ -1223,7 +1232,7 @@ impl SceneAudioRuntime {
                         pinna_extended: pinna.is_some(),
                         hrtf: hrtf.as_ref().and_then(|hrtf| hrtf.effective.clone()),
                         hrtf_raw: hrtf.as_ref().map(|hrtf| hrtf.raw.clone()),
-                        hrtf_direction: hrtf.as_ref().map(|hrtf| hrtf.direction_index),
+                        hrtf_blend: hrtf.as_ref().map(|hrtf| hrtf.blend),
                         base_pitch,
                         doppler_pitch: 1.0,
                         velocity: [0.0; 3],
@@ -1366,7 +1375,7 @@ impl SceneAudioRuntime {
             entry.pinna_extended = pinna.is_some();
             entry.hrtf = hrtf.as_ref().and_then(|hrtf| hrtf.effective.clone());
             entry.hrtf_raw = hrtf.as_ref().map(|hrtf| hrtf.raw.clone());
-            entry.hrtf_direction = hrtf.as_ref().map(|hrtf| hrtf.direction_index);
+            entry.hrtf_blend = hrtf.as_ref().map(|hrtf| hrtf.blend);
             entry.mixer_gain = mixer_gain;
             entry.output_bus = source.output_bus;
             entry.voice_gain_target = target_gain;

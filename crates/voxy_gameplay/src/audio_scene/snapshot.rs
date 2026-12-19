@@ -90,11 +90,14 @@ pub struct AudioSourceSnapshot {
     pub sample_provider: Option<AudioSampleProviderElement>,
     /// Validated same-owner `game.audio-microphone.v1`, which overrides the asset.
     pub microphone: Option<AudioMicrophoneElement>,
-    /// Nearest-direction HRTF selection from the active listener's enabled
-    /// profile (`game.audio-hrtf-profile.v1`), with the authored (unblended)
-    /// per-ear taps; `None` when no listener profile matches. The runtime
-    /// installs `blend_hrtf_taps(cue, spatial_weight)` only for effective
-    /// spatial weight `> 0`; weight `1` uses the taps unchanged.
+    /// HRTF direction selection from the active listener's enabled profile
+    /// (`game.audio-hrtf-profile.v1`), with the raw per-ear taps: authored
+    /// verbatim for nearest-only selection or blended by angular proximity
+    /// when the profile sets `interpolate: true`; `None` when no listener
+    /// profile matches. The cue also reports the primary direction index, the
+    /// optional second direction and their weights. The runtime installs
+    /// `blend_hrtf_taps(cue, spatial_weight)` only for effective spatial
+    /// weight `> 0`; weight `1` uses the taps unchanged.
     pub hrtf: Option<AudioHrtfCue>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]

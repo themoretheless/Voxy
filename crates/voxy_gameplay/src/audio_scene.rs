@@ -108,15 +108,21 @@
 //! have a same-owner `AudioListener`; `enabled` defaults true and the
 //! metadata-only `spatialize` flag does not gate the profile. For each active
 //! `spatial` source the nearest direction by great-circle angle is selected
-//! (lowest index breaks ties; no interpolation) into `AudioSourceSnapshot::hrtf`.
-//! The runtime crossfades those taps toward identity by `spatial_blend`
-//! (`w * tap`, first tap += `1 - w`) and, for any weight above zero, replaces
-//! the analytic azimuth equal-power pair, elevation ILD, spread, ITD,
-//! head-shadow and pinna/notch cues with a uniform distance × cone × occlusion
-//! gain and the mono `(L+R)/2` → stereo FIR. `spatial_blend: Some(0.0)` stays
-//! the exact legacy 2D route; scenes without a profile are bit-identical.
-//! `pan_stereo`, gain/bus, reverb send, Doppler and the spatial low-pass
-//! compose unchanged.
+//! (lowest index breaks ties) into `AudioSourceSnapshot::hrtf`. `interpolate`
+//! defaults false and keeps the exact round-46 nearest-direction taps; when
+//! true the two nearest directions are blended by linear angular proximity
+//! `w_near = d_far / (d_near + d_far)` (equal distances 0.5/0.5; exact hits,
+//! single-direction and duplicate zero-distance profiles use the lowest-index
+//! nearest direction alone), zero-padding differing per-ear tap lengths before
+//! the componentwise blend. `AudioHrtfCue` reports the primary direction
+//! index plus the secondary index and weights. The runtime crossfades the
+//! resulting raw taps toward identity by `spatial_blend` (`w * tap`, first tap
+//! += `1 - w`) and, for any weight above zero, replaces the analytic azimuth
+//! equal-power pair, elevation ILD, spread, ITD, head-shadow and pinna/notch
+//! cues with a uniform distance × cone × occlusion gain and the mono
+//! `(L+R)/2` → stereo FIR. `spatial_blend: Some(0.0)` stays the exact legacy
+//! 2D route; scenes without a profile are bit-identical. `pan_stereo`,
+//! gain/bus, reverb send, Doppler and the spatial low-pass compose unchanged.
 //!
 //! `game.audio-random-container.v1` (`AudioRandomContainerElement`) on the same
 //! owner as an `AudioSource` supplies `1..=32` unique clip-variant asset keys
@@ -173,9 +179,9 @@ pub use filters::{
 };
 pub use hrtf::{
     AUDIO_HRTF_MAX_AZIMUTH_DEGREES, AUDIO_HRTF_MAX_DIRECTIONS, AUDIO_HRTF_MAX_ELEVATION_DEGREES,
-    AudioHrtfCue, AudioHrtfProfileElement, HrtfDirection, blend_hrtf_raw_taps, blend_hrtf_taps,
-    hrtf_angular_distance_degrees, select_hrtf_direction, source_hrtf_cue,
-    source_hrtf_direction_degrees,
+    AudioHrtfCue, AudioHrtfProfileElement, HrtfDirection, HrtfDirectionBlend, blend_hrtf_raw_taps,
+    blend_hrtf_taps, hrtf_angular_distance_degrees, select_hrtf_direction,
+    select_hrtf_direction_blend, source_hrtf_cue, source_hrtf_direction_degrees,
 };
 pub use microphone::*;
 pub use mixer::{

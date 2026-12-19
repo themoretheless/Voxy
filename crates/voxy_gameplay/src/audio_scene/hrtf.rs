@@ -1,5 +1,6 @@
-//! Optional measured-style HRTF profile descriptors and nearest-direction
-//! selection (`game.audio-hrtf-profile.v1`).
+//! Optional measured-style HRTF profile descriptors, nearest-direction
+//! selection and optional angular-proximity interpolation
+//! (`game.audio-hrtf-profile.v1`).
 //!
 //! A profile is a same-owner component of an [`AudioListener`]: `1..=64`
 //! authored `{ azimuth_deg, elevation_deg, left_taps, right_taps }` directions.
@@ -17,10 +18,23 @@
 //! distance between the listener-relative source direction and each authored
 //! direction is the great-circle angle on the unit sphere (so azimuth wrap at
 //! `±180°` and elevation are handled together); the lowest direction index
-//! wins exact ties. No interpolation is performed. A coincident source
-//! (distance `<= 1e-6 m`), a degenerate direction basis, a disabled profile or
-//! a listener without a profile yields no selected cue (legacy analytic
-//! spatialization remains in effect).
+//! wins exact ties. With `interpolate == false` (the default, and the exact
+//! round-46 behavior) no interpolation is performed. With `interpolate ==
+//! true` the two nearest directions are blended by linear angular proximity:
+//! for great-circle distances `dn <= ds` in degrees the weights are
+//! `w_near = ds / (dn + ds)` and `w_far = 1 - w_near` (equal distances give
+//! `0.5 / 0.5`; a target 25% along the arc from the nearer to the farther
+//! direction gives `0.75 / 0.25`). An exact hit (`dn` at or below `1e-7`
+//! degrees, absorbing `acos` round-off), a
+//! single-direction profile or two zero-distance directions uses the
+//! lowest-index nearest direction alone (weight `1`). Candidates are ordered
+//! by `(distance, index)` so every tie is deterministic (lowest index first).
+//! Per-ear taps are zero-padded to the longer direction's per-ear length and
+//! blended componentwise; the blended raw taps then flow through the ordinary
+//! [`blend_hrtf_taps`] spatial crossfade. A coincident source (distance `<=
+//! 1e-6 m`), a degenerate direction basis, a disabled profile or a listener
+//! without a profile yields no selected cue (legacy analytic spatialization
+//! remains in effect).
 //!
 //! [`blend_hrtf_taps`] crossfades selected profile taps toward the identity
 //! (unit-gain mono) response by the effective `spatial_blend` weight: weight
@@ -42,6 +56,11 @@ pub const AUDIO_HRTF_MAX_AZIMUTH_DEGREES: f32 = 180.0;
 pub const AUDIO_HRTF_MAX_ELEVATION_DEGREES: f32 = 90.0;
 /// Minimum listener-to-source distance for direction selection (metres).
 const HRTF_DIRECTION_EPSILON_M: f64 = 1.0e-6;
+/// Angular distance (degrees) at or below which a target is treated as an exact
+/// direction hit for interpolation. Absorbs `acos` round-off at an authored
+/// direction so it uses that direction's taps alone instead of a spurious
+/// secondary weight.
+const HRTF_EXACT_HIT_EPSILON_DEGREES: f64 = 1.0e-7;
 
 /// One measured-style HRTF direction: listener-relative angles plus per-ear FIR
 /// taps. `azimuth_deg` is `-180..=180` (`0` ahead, `+90` right, `±180` behind)
@@ -74,24 +93,37 @@ fn default_hrtf_enabled() -> bool {
     true
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// `game.audio-hrtf-profile.v1`: an optional measured-style HRTF profile on the
 /// same owner as an [`AudioListener`].
 ///
 /// `directions` holds `1..=64` validated [`HrtfDirection`] entries; `enabled`
 /// defaults to `true` and omitted legacy scenes have no profile (the analytic
-/// cue path stays bit-identical). Validation covers every descriptor, even
-/// disabled or inactive ones, and a profile without a same-owner
-/// `game.audio-listener.v1` is rejected. A disabled profile is ignored at
-/// extraction; its coordinates and taps are still validated.
+/// cue path stays bit-identical). `interpolate` defaults to `false` (omitted
+/// from JSON when false), which keeps the exact round-46 nearest-direction
+/// selection. When `true`, the two nearest directions are blended by linear
+/// angular proximity ([`HrtfDirectionBlend`]). Validation covers every
+/// descriptor, even disabled or inactive ones, and a profile without a
+/// same-owner `game.audio-listener.v1` is rejected. A disabled profile is
+/// ignored at extraction; its coordinates and taps are still validated.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioHrtfProfileElement {
-    /// `1..=64` direction entries; the nearest match supplies per-ear FIR taps.
+    /// `1..=64` direction entries; the nearest match (or the nearest-two
+    /// angular-proximity blend when `interpolate` is true) supplies per-ear FIR taps.
     pub directions: Vec<HrtfDirection>,
     /// Authored enable flag (default `true`); disabled profiles are validated
     /// but never selected.
     #[serde(default = "default_hrtf_enabled")]
     pub enabled: bool,
+    /// Blend the two nearest directions by angular proximity (default `false`:
+    /// exact round-46 nearest-direction selection). Omitted from JSON when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub interpolate: bool,
 }
 impl AudioHrtfProfileElement {
     /// Whether the profile has `1..=64` valid directions.
@@ -103,16 +135,75 @@ impl AudioHrtfProfileElement {
     }
 }
 
+/// Nearest-two HRTF direction selection with angular-proximity weights.
+///
+/// `direction_index` is always the nearest authored direction (lowest index on
+/// exact ties). `direction_weight` is `1.0` with `second_direction_index: None`
+/// for nearest-only selection (`interpolate: false`), an exact direction hit, a
+/// single-direction profile or two zero-distance directions. Otherwise the
+/// second-nearest direction is blended in with `direction_weight` and
+/// `second_direction_weight` summing to `1.0`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HrtfDirectionBlend {
+    /// Nearest authored direction index (lowest index on exact ties).
+    pub direction_index: usize,
+    /// Angular-proximity weight of `direction_index` (`1.0` for nearest-only).
+    pub direction_weight: f32,
+    /// Second-nearest direction index when interpolation is active, ordered by
+    /// `(distance, index)`; `None` when the nearest direction alone is used.
+    pub second_direction_index: Option<usize>,
+    /// Angular-proximity weight of `second_direction_index` (`0.0` when none);
+    /// `direction_weight + second_direction_weight == 1.0`.
+    pub second_direction_weight: f32,
+}
+impl HrtfDirectionBlend {
+    /// `[primary, secondary]` angular-proximity weights (sum to `1.0`).
+    #[must_use]
+    pub fn weights(&self) -> [f32; 2] {
+        [self.direction_weight, self.second_direction_weight]
+    }
+}
+
 /// Raw (unblended) HRTF selection for one active source snapshot: the index of
-/// the nearest authored direction and its authored taps.
+/// the nearest authored direction, its interpolation weights and the raw
+/// per-ear taps (authored verbatim for nearest-only selection, blended when
+/// `interpolate` is true).
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioHrtfCue {
-    /// Index into the active listener profile's `directions`.
+    /// Index of the nearest direction in the active listener profile's `directions`.
     pub direction_index: usize,
-    /// Authored left-ear (output channel 0) FIR taps.
+    /// Angular-proximity weight of `direction_index` (`1.0` for nearest-only,
+    /// exact-hit and single-direction selection).
+    pub direction_weight: f32,
+    /// Second-nearest direction index when interpolation blended two
+    /// directions; `None` when the primary direction's taps are used alone.
+    pub second_direction_index: Option<usize>,
+    /// Weight of `second_direction_index` (`0.0` when none).
+    pub second_direction_weight: f32,
+    /// Raw left-ear (output channel 0) FIR taps; blended componentwise when
+    /// `second_direction_index` is `Some`.
     pub left_taps: Vec<f32>,
-    /// Authored right-ear (output channel 1) FIR taps.
+    /// Raw right-ear (output channel 1) FIR taps; blended componentwise when
+    /// `second_direction_index` is `Some`.
     pub right_taps: Vec<f32>,
+}
+impl AudioHrtfCue {
+    /// Interpolation metadata for this cue (see [`HrtfDirectionBlend`]).
+    #[must_use]
+    pub fn blend(&self) -> HrtfDirectionBlend {
+        HrtfDirectionBlend {
+            direction_index: self.direction_index,
+            direction_weight: self.direction_weight,
+            second_direction_index: self.second_direction_index,
+            second_direction_weight: self.second_direction_weight,
+        }
+    }
+
+    /// `[primary, secondary]` angular-proximity weights (sum to `1.0`).
+    #[must_use]
+    pub fn direction_weights(&self) -> [f32; 2] {
+        [self.direction_weight, self.second_direction_weight]
+    }
 }
 
 /// Listener-relative azimuth/elevation of `source_position` in degrees.
@@ -193,11 +284,38 @@ pub fn hrtf_angular_distance_degrees(a: (f32, f32), b: (f32, f32)) -> f64 {
     dot.acos().to_degrees()
 }
 
+/// Sorted `(index, great-circle distance)` candidates for a target direction.
+/// Ordering is `(distance, index)`, so equal distances keep the lowest index
+/// first (the round-46 tie rule).
+fn hrtf_direction_distances(
+    profile: &AudioHrtfProfileElement,
+    target: (f32, f32),
+) -> Vec<(usize, f64)> {
+    let mut distances: Vec<(usize, f64)> = profile
+        .directions
+        .iter()
+        .enumerate()
+        .map(|(index, direction)| {
+            (
+                index,
+                hrtf_angular_distance_degrees(
+                    target,
+                    (direction.azimuth_deg, direction.elevation_deg),
+                ),
+            )
+        })
+        .filter(|(_, distance)| distance.is_finite())
+        .collect();
+    distances.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    distances
+}
+
 /// Index of the profile direction nearest to the listener→source direction.
 ///
 /// Angular distance is the great-circle angle on the unit sphere. Exact ties
-/// keep the lowest authored index (strict-less replacement). Returns `None`
-/// for an invalid/empty profile, nonfinite geometry or a coincident source.
+/// keep the lowest authored index (candidates are ordered by `(distance,
+/// index)`). Returns `None` for an invalid/empty profile, nonfinite geometry
+/// or a coincident source.
 #[must_use]
 pub fn select_hrtf_direction(
     profile: &AudioHrtfProfileElement,
@@ -214,23 +332,93 @@ pub fn select_hrtf_direction(
         listener.up,
         source_position,
     )?;
-    let mut best: Option<(usize, f64)> = None;
-    for (index, direction) in profile.directions.iter().enumerate() {
-        let distance =
-            hrtf_angular_distance_degrees(target, (direction.azimuth_deg, direction.elevation_deg));
-        if !distance.is_finite() {
-            continue;
-        }
-        if best.is_none_or(|(_, best_distance)| distance.total_cmp(&best_distance).is_lt()) {
-            best = Some((index, distance));
-        }
-    }
-    best.map(|(index, _)| index)
+    hrtf_direction_distances(profile, target)
+        .first()
+        .map(|&(index, _)| index)
 }
 
-/// Selects the nearest profile direction (if any) and copies its authored taps
-/// into an [`AudioHrtfCue`]. Disabled profiles and missing/disabled listener
-/// profiles yield `None`.
+/// Nearest-two direction selection plus linear angular-proximity weights.
+///
+/// With `interpolate == false` this is exactly the round-46 nearest-direction
+/// selection: `direction_weight == 1.0` and no second direction. With
+/// `interpolate == true` the two nearest directions are ordered by
+/// `(distance, index)` and weighted `w_near = d_far / (d_near + d_far)`,
+/// `w_far = 1 - w_near` (equal distances give `0.5 / 0.5`). An exact hit
+/// (`d_near <= 1e-7` degrees), a single-direction profile or two
+/// zero-distance directions uses the lowest-index nearest direction alone.
+/// Returns `None` for an invalid/empty profile, nonfinite geometry or a
+/// coincident source.
+#[must_use]
+pub fn select_hrtf_direction_blend(
+    profile: &AudioHrtfProfileElement,
+    listener: &AudioListenerSnapshot,
+    source_position: [f32; 3],
+) -> Option<HrtfDirectionBlend> {
+    if !profile.valid() {
+        return None;
+    }
+    let target = source_hrtf_direction_degrees(
+        listener.position,
+        listener.right,
+        listener.forward,
+        listener.up,
+        source_position,
+    )?;
+    let distances = hrtf_direction_distances(profile, target);
+    let &(direction_index, direction_distance) = distances.first()?;
+    let mut blend = HrtfDirectionBlend {
+        direction_index,
+        direction_weight: 1.0,
+        second_direction_index: None,
+        second_direction_weight: 0.0,
+    };
+    if !profile.interpolate || direction_distance <= HRTF_EXACT_HIT_EPSILON_DEGREES {
+        return Some(blend);
+    }
+    let Some(&(second_direction_index, second_distance)) = distances.get(1) else {
+        return Some(blend);
+    };
+    if second_distance <= HRTF_EXACT_HIT_EPSILON_DEGREES {
+        return Some(blend);
+    }
+    let total = direction_distance + second_distance;
+    if !total.is_finite() || total <= 0.0 {
+        return Some(blend);
+    }
+    let weight = (second_distance / total).clamp(0.0, 1.0) as f32;
+    let second_weight = 1.0 - weight;
+    if !(0.0..=1.0).contains(&weight) || second_weight <= 0.0 {
+        return Some(blend);
+    }
+    blend.direction_weight = weight;
+    blend.second_direction_index = Some(second_direction_index);
+    blend.second_direction_weight = second_weight;
+    Some(blend)
+}
+
+/// Blends one ear's tap vectors componentwise after zero-padding the shorter
+/// vector to the longer length. Accumulation uses `f64`, rounded once to `f32`.
+fn blend_hrtf_direction_taps(
+    primary: &[f32],
+    secondary: &[f32],
+    primary_weight: f32,
+    secondary_weight: f32,
+) -> Vec<f32> {
+    let length = primary.len().max(secondary.len());
+    (0..length)
+        .map(|index| {
+            let primary_tap = primary.get(index).copied().unwrap_or(0.0);
+            let secondary_tap = secondary.get(index).copied().unwrap_or(0.0);
+            (f64::from(primary_tap) * f64::from(primary_weight)
+                + f64::from(secondary_tap) * f64::from(secondary_weight)) as f32
+        })
+        .collect()
+}
+
+/// Selects the nearest profile direction (or, when `interpolate` is true, the
+/// angular-proximity blend of the two nearest directions) and copies/blends
+/// its raw per-ear taps into an [`AudioHrtfCue`]. Disabled profiles and
+/// missing/disabled listener profiles yield `None`.
 #[must_use]
 pub fn source_hrtf_cue(
     listener: Option<AudioListenerSnapshot>,
@@ -239,12 +427,35 @@ pub fn source_hrtf_cue(
 ) -> Option<AudioHrtfCue> {
     let listener = listener?;
     let profile = profile.filter(|profile| profile.enabled)?;
-    let direction_index = select_hrtf_direction(profile, &listener, source_position)?;
-    let direction = &profile.directions[direction_index];
+    let blend = select_hrtf_direction_blend(profile, &listener, source_position)?;
+    let primary = &profile.directions[blend.direction_index];
+    let (left_taps, right_taps) = match blend.second_direction_index {
+        Some(second_direction_index) => {
+            let secondary = &profile.directions[second_direction_index];
+            (
+                blend_hrtf_direction_taps(
+                    &primary.left_taps,
+                    &secondary.left_taps,
+                    blend.direction_weight,
+                    blend.second_direction_weight,
+                ),
+                blend_hrtf_direction_taps(
+                    &primary.right_taps,
+                    &secondary.right_taps,
+                    blend.direction_weight,
+                    blend.second_direction_weight,
+                ),
+            )
+        }
+        None => (primary.left_taps.clone(), primary.right_taps.clone()),
+    };
     Some(AudioHrtfCue {
-        direction_index,
-        left_taps: direction.left_taps.clone(),
-        right_taps: direction.right_taps.clone(),
+        direction_index: blend.direction_index,
+        direction_weight: blend.direction_weight,
+        second_direction_index: blend.second_direction_index,
+        second_direction_weight: blend.second_direction_weight,
+        left_taps,
+        right_taps,
     })
 }
 
@@ -333,6 +544,14 @@ mod tests {
         AudioHrtfProfileElement {
             directions,
             enabled: true,
+            interpolate: false,
+        }
+    }
+    fn interpolated_profile(directions: Vec<HrtfDirection>) -> AudioHrtfProfileElement {
+        AudioHrtfProfileElement {
+            directions,
+            enabled: true,
+            interpolate: true,
         }
     }
     fn listener_at(
@@ -372,21 +591,60 @@ mod tests {
         let minimal = r#"{"directions":[{"azimuth_deg":0.0,"elevation_deg":0.0,"left_taps":[1.0],"right_taps":[1.0]}]}"#;
         let parsed: AudioHrtfProfileElement = serde_json::from_str(minimal).unwrap();
         assert!(parsed.enabled);
+        assert!(!parsed.interpolate);
         assert!(parsed.valid());
         let explicit: AudioHrtfProfileElement = serde_json::from_str(
             r#"{"directions":[{"azimuth_deg":0.0,"elevation_deg":0.0,"left_taps":[1.0],"right_taps":[1.0]}],"enabled":false}"#,
         )
         .unwrap();
         assert!(!explicit.enabled);
+        assert!(!explicit.interpolate);
         assert!(explicit.valid());
 
-        // Serialization round trip keeps the enabled default and taps.
+        // Serialization round trip keeps the enabled default and taps; the
+        // default `interpolate: false` is omitted from the JSON.
         let json = serde_json::to_string(&parsed).unwrap();
         assert_eq!(
             serde_json::from_str::<AudioHrtfProfileElement>(&json).unwrap(),
             parsed
         );
         assert!(json.contains("\"enabled\":true"));
+        assert!(!json.contains("\"interpolate\""));
+
+        // `interpolate: true` round-trips and is serialized explicitly; it
+        // does not relax direction bounds or unknown-field rejection.
+        let interpolated: AudioHrtfProfileElement = serde_json::from_str(
+            r#"{"directions":[{"azimuth_deg":0.0,"elevation_deg":0.0,"left_taps":[1.0],"right_taps":[1.0]}],"interpolate":true}"#,
+        )
+        .unwrap();
+        assert!(interpolated.enabled);
+        assert!(interpolated.interpolate);
+        assert!(interpolated.valid());
+        let mut invalid_interpolated = interpolated.clone();
+        invalid_interpolated.directions[0].left_taps = vec![9.0];
+        assert!(!invalid_interpolated.valid());
+        let interpolated_json = serde_json::to_string(&interpolated).unwrap();
+        assert!(interpolated_json.contains("\"interpolate\":true"));
+        assert_eq!(
+            serde_json::from_str::<AudioHrtfProfileElement>(&interpolated_json).unwrap(),
+            interpolated
+        );
+        assert!(
+            serde_json::from_str::<AudioHrtfProfileElement>(
+                r#"{"directions":[],"interpolate":true}"#
+            )
+            .is_ok()
+        );
+        assert!(
+            serde_json::from_str::<AudioHrtfProfileElement>(
+                r#"{"directions":[],"interpolate":true,"bogus":1}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<AudioHrtfProfileElement>(r#"{"directions":[],"interpolate":1}"#)
+                .is_err()
+        );
 
         // Structurally valid JSON whose descriptor is outside the authored
         // bounds still deserializes; `valid()` / extraction reject it.
@@ -713,6 +971,9 @@ mod tests {
     fn hrtf_blend_crossfades_towards_identity_and_ends_exact() {
         let cue = AudioHrtfCue {
             direction_index: 3,
+            direction_weight: 1.0,
+            second_direction_index: None,
+            second_direction_weight: 0.0,
             left_taps: vec![0.5, 0.25],
             right_taps: vec![0.25],
         };
@@ -732,9 +993,239 @@ mod tests {
         assert_eq!(raw.right(), &[0.8125]);
         let invalid = AudioHrtfCue {
             direction_index: 0,
+            direction_weight: 1.0,
+            second_direction_index: None,
+            second_direction_weight: 0.0,
             left_taps: vec![9.0],
             right_taps: vec![1.0],
         };
         assert!(blend_hrtf_taps(&invalid, 1.0).is_err());
+    }
+
+    fn at_azimuth(azimuth_deg: f32) -> [f32; 3] {
+        let azimuth = azimuth_deg.to_radians();
+        [5.0 * azimuth.sin(), 0.0, -5.0 * azimuth.cos()]
+    }
+
+    fn assert_taps_close(actual: &[f32], expected: &[f32], tolerance: f32) {
+        assert_eq!(actual.len(), expected.len(), "{actual:?} vs {expected:?}");
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() <= tolerance,
+                "{actual} vs {expected} ({actual:?} vs {expected:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn hrtf_interpolation_weights_follow_angular_proximity_at_0_25_50_75_percent() {
+        let listener = identity_listener();
+        let profile = interpolated_profile(vec![
+            direction(0.0, 0.0, &[1.0], &[0.5]),
+            direction(90.0, 0.0, &[3.0, 1.0], &[1.0]),
+        ]);
+
+        // 0%: an exact hit uses the authored direction alone.
+        let hit = select_hrtf_direction_blend(&profile, &listener, [0.0, 0.0, -5.0]).unwrap();
+        assert_eq!(hit.direction_index, 0);
+        assert_eq!(hit.direction_weight, 1.0);
+        assert_eq!(hit.second_direction_index, None);
+        assert_eq!(hit.second_direction_weight, 0.0);
+        let hit_cue = source_hrtf_cue(Some(listener), Some(&profile), [0.0, 0.0, -5.0]).unwrap();
+        assert_eq!(hit_cue.left_taps, vec![1.0]);
+        assert_eq!(hit_cue.right_taps, vec![0.5]);
+        assert_eq!(hit_cue.direction_weights(), [1.0, 0.0]);
+
+        // 25% along the arc from 0 to +90: linear angular proximity gives
+        // the nearer direction 75% and the farther 25%.
+        let quarter = select_hrtf_direction_blend(&profile, &listener, at_azimuth(22.5)).unwrap();
+        assert_eq!(quarter.direction_index, 0);
+        assert_eq!(quarter.second_direction_index, Some(1));
+        assert!(
+            (quarter.direction_weight - 0.75).abs() < 1.0e-4,
+            "{quarter:?}"
+        );
+        assert!((quarter.second_direction_weight - 0.25).abs() < 1.0e-4);
+        let quarter_cue =
+            source_hrtf_cue(Some(listener), Some(&profile), at_azimuth(22.5)).unwrap();
+        assert_eq!(quarter_cue.direction_index, 0);
+        assert_eq!(quarter_cue.second_direction_index, Some(1));
+        assert_taps_close(&quarter_cue.left_taps, &[1.5, 0.25], 1.0e-3);
+        assert_taps_close(&quarter_cue.right_taps, &[0.625], 1.0e-3);
+
+        // 50%: equal distances weight 0.5/0.5 and ties break by lowest index.
+        let middle = select_hrtf_direction_blend(&profile, &listener, at_azimuth(45.0)).unwrap();
+        assert_eq!(middle.direction_index, 0);
+        assert_eq!(middle.second_direction_index, Some(1));
+        assert_eq!(middle.direction_weight, 0.5);
+        assert_eq!(middle.second_direction_weight, 0.5);
+        let middle_cue = source_hrtf_cue(Some(listener), Some(&profile), at_azimuth(45.0)).unwrap();
+        assert_eq!(middle_cue.left_taps, vec![2.0, 0.5]);
+        assert_eq!(middle_cue.right_taps, vec![0.75]);
+
+        // 75% along the arc: the primary becomes +90 with weight 0.75 and the
+        // old primary is the second direction with weight 0.25.
+        let three_quarters =
+            select_hrtf_direction_blend(&profile, &listener, at_azimuth(67.5)).unwrap();
+        assert_eq!(three_quarters.direction_index, 1);
+        assert_eq!(three_quarters.second_direction_index, Some(0));
+        assert!((three_quarters.direction_weight - 0.75).abs() < 1.0e-4);
+        assert!((three_quarters.second_direction_weight - 0.25).abs() < 1.0e-4);
+        let three_quarters_cue =
+            source_hrtf_cue(Some(listener), Some(&profile), at_azimuth(67.5)).unwrap();
+        assert_taps_close(&three_quarters_cue.left_taps, &[2.5, 0.75], 1.0e-3);
+        assert_taps_close(&three_quarters_cue.right_taps, &[0.875], 1.0e-3);
+
+        // 100%: an exact hit on the second direction uses it alone.
+        let other_hit = select_hrtf_direction_blend(&profile, &listener, [5.0, 0.0, 0.0]).unwrap();
+        assert_eq!(other_hit.direction_index, 1);
+        assert_eq!(other_hit.direction_weight, 1.0);
+        assert_eq!(other_hit.second_direction_index, None);
+        let other_hit_cue =
+            source_hrtf_cue(Some(listener), Some(&profile), [5.0, 0.0, 0.0]).unwrap();
+        assert_eq!(other_hit_cue.left_taps, vec![3.0, 1.0]);
+        assert_eq!(other_hit_cue.right_taps, vec![1.0]);
+    }
+
+    #[test]
+    fn hrtf_interpolation_exact_hits_single_direction_ties_wrap_and_duplicate_directions() {
+        let listener = identity_listener();
+
+        // Single direction: always full weight, even when far from the target.
+        let single = interpolated_profile(vec![direction(45.0, 0.0, &[0.5], &[0.25])]);
+        let cue = source_hrtf_cue(Some(listener), Some(&single), at_azimuth(-90.0)).unwrap();
+        assert_eq!(cue.direction_index, 0);
+        assert_eq!(cue.direction_weight, 1.0);
+        assert_eq!(cue.second_direction_index, None);
+        assert_eq!(cue.left_taps, vec![0.5]);
+        assert_eq!(cue.right_taps, vec![0.25]);
+
+        // Equal angular distance: 0.5/0.5 and the lowest index is primary.
+        let tie = interpolated_profile(vec![
+            direction(0.0, 20.0, &[1.0], &[1.0]),
+            direction(0.0, -20.0, &[3.0], &[5.0]),
+        ]);
+        let tied = select_hrtf_direction_blend(&tie, &listener, [0.0, 0.0, -5.0]).unwrap();
+        assert_eq!(tied.direction_index, 0);
+        assert_eq!(tied.second_direction_index, Some(1));
+        assert_eq!(tied.direction_weight, 0.5);
+        assert_eq!(tied.second_direction_weight, 0.5);
+        let tie_cue = source_hrtf_cue(Some(listener), Some(&tie), [0.0, 0.0, -5.0]).unwrap();
+        assert_eq!(tie_cue.left_taps, vec![2.0]);
+        assert_eq!(tie_cue.right_taps, vec![3.0]);
+
+        // More than two equal-distance candidates: the two lowest indices are
+        // selected in index order.
+        let three_way = interpolated_profile(vec![
+            direction(-30.0, 0.0, &[1.0], &[1.0]),
+            direction(30.0, 0.0, &[3.0], &[3.0]),
+            direction(-30.0, 0.0, &[5.0], &[5.0]),
+        ]);
+        let three = select_hrtf_direction_blend(&three_way, &listener, at_azimuth(0.0)).unwrap();
+        assert_eq!(three.direction_index, 0);
+        assert_eq!(three.second_direction_index, Some(1));
+        assert_eq!(three.direction_weight, 0.5);
+        assert_eq!(three.second_direction_weight, 0.5);
+
+        // Two zero-distance directions (duplicates at the exact hit): the
+        // lowest index wins alone, not an average of identical angles.
+        let duplicates = interpolated_profile(vec![
+            direction(0.0, 0.0, &[1.0], &[1.0]),
+            direction(0.0, 0.0, &[4.0], &[4.0]),
+        ]);
+        let duplicate_cue =
+            source_hrtf_cue(Some(listener), Some(&duplicates), [0.0, 0.0, -5.0]).unwrap();
+        assert_eq!(duplicate_cue.direction_index, 0);
+        assert_eq!(duplicate_cue.direction_weight, 1.0);
+        assert_eq!(duplicate_cue.second_direction_index, None);
+        assert_eq!(duplicate_cue.left_taps, vec![1.0]);
+
+        // Azimuth wrap: +170 and -170 straddle the seam. A target at +175 is
+        // 5 degrees from +170 and 15 from -170, so weights are 0.75/0.25.
+        let wrap = interpolated_profile(vec![
+            direction(170.0, 0.0, &[1.0], &[1.0]),
+            direction(-170.0, 0.0, &[3.0, 1.0], &[1.0]),
+        ]);
+        let wrapped = select_hrtf_direction_blend(&wrap, &listener, at_azimuth(175.0)).unwrap();
+        assert_eq!(wrapped.direction_index, 0);
+        assert_eq!(wrapped.second_direction_index, Some(1));
+        assert!(
+            (wrapped.direction_weight - 0.75).abs() < 1.0e-4,
+            "{wrapped:?}"
+        );
+        assert!((wrapped.second_direction_weight - 0.25).abs() < 1.0e-4);
+        assert_eq!(
+            select_hrtf_direction(&wrap, &listener, at_azimuth(175.0)),
+            Some(0)
+        );
+        let wrapped_cue = source_hrtf_cue(Some(listener), Some(&wrap), at_azimuth(175.0)).unwrap();
+        assert_taps_close(&wrapped_cue.left_taps, &[1.5, 0.25], 1.0e-3);
+
+        // Directly behind (180) is exactly 10 degrees from both seam sides:
+        // equal weights and the lower index primary.
+        let seam_tie = select_hrtf_direction_blend(&wrap, &listener, [0.0, 0.0, 5.0]).unwrap();
+        assert_eq!(seam_tie.direction_index, 0);
+        assert_eq!(seam_tie.second_direction_index, Some(1));
+        assert!(
+            (seam_tie.direction_weight - 0.5).abs() < 1.0e-5,
+            "{seam_tie:?}"
+        );
+        assert!((seam_tie.second_direction_weight - 0.5).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn hrtf_interpolation_extraction_carries_blend_but_false_is_exact_nearest() {
+        let interpolated = interpolated_profile(vec![
+            direction(-30.0, 0.0, &[1.0], &[0.5]),
+            direction(30.0, 0.0, &[3.0, 1.0], &[1.0]),
+        ]);
+        let mut scene = SceneGraph::new(4);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        scene
+            .insert_component(listener, interpolated.clone())
+            .unwrap();
+        let position = at_azimuth(-15.0);
+        let source_node = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(position[0], position[1], position[2]),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(source_node, spatial_source())
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        assert_eq!(snapshot.hrtf_profile, Some(interpolated.clone()));
+        let source = snapshot
+            .sources
+            .iter()
+            .find(|source| source.owner == source_node)
+            .unwrap();
+        let cue = source.hrtf.as_ref().unwrap();
+        assert_eq!(cue.direction_index, 0);
+        assert_eq!(cue.second_direction_index, Some(1));
+        assert!((cue.direction_weight - 0.75).abs() < 1.0e-4);
+        assert!((cue.second_direction_weight - 0.25).abs() < 1.0e-4);
+        assert_taps_close(&cue.left_taps, &[1.5, 0.25], 1.0e-3);
+        assert_taps_close(&cue.right_taps, &[0.625], 1.0e-3);
+
+        // With interpolate false (the serde default), the same geometry yields
+        // the authored nearest-direction taps bit-exactly.
+        let mut legacy = interpolated;
+        legacy.interpolate = false;
+        let legacy_cue =
+            source_hrtf_cue(Some(identity_listener()), Some(&legacy), position).unwrap();
+        assert_eq!(legacy_cue.direction_index, 0);
+        assert_eq!(legacy_cue.direction_weight, 1.0);
+        assert_eq!(legacy_cue.second_direction_index, None);
+        assert_eq!(legacy_cue.second_direction_weight, 0.0);
+        assert_eq!(legacy_cue.left_taps, vec![1.0]);
+        assert_eq!(legacy_cue.right_taps, vec![0.5]);
     }
 }

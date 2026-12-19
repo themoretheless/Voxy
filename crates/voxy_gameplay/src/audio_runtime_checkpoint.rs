@@ -1370,7 +1370,7 @@ impl SceneAudioCheckpoint {
                     pinna_extended: restored_pinna_extended,
                     hrtf: restored_hrtf,
                     hrtf_raw: None,
-                    hrtf_direction: None,
+                    hrtf_blend: None,
                     base_pitch,
                     doppler_pitch,
                     velocity: source_velocity,

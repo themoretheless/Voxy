@@ -171,7 +171,7 @@ pub(super) fn silent_source_voice(
         pinna_extended: false,
         hrtf: None,
         hrtf_raw: None,
-        hrtf_direction: None,
+        hrtf_blend: None,
         base_pitch: source.descriptor.pitch,
         doppler_pitch: 1.0,
         velocity: [0.0; 3],

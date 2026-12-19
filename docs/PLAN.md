@@ -1953,6 +1953,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   ring buffer, sync clip/loop/restart, transient checkpoint, schema 127).
   MCP каталог 127 схем; подробности —
   [unity-parity-round-53-2026-12-19.md](unity-parity-round-53-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 54: аудио — HRTF
+  `interpolate`: blend двух ближайших направлений по angular distance
+  (zero-padded per-ear taps, spatial_blend composition, checkpoint wire
+  unchanged). MCP каталог 127 схем; подробности —
+  [unity-parity-round-54-2026-12-19.md](unity-parity-round-54-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

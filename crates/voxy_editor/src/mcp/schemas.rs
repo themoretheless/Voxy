@@ -431,7 +431,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-hrtf-profile.v1",
             "audio",
-            "Optional measured-style HRTF profile on a same-owner AudioListener: 1..=64 directions { azimuth_deg -180..=180 (0 ahead, +90 right, +-180 behind), elevation_deg -90..=90, left_taps/right_taps 1..=32 finite |tap|<=8 FIR coefficients applied verbatim (no normalization) }, enabled default true (disabled profiles are validated but ignored; a same-owner AudioListener is required even when disabled). Nearest direction by great-circle angular distance (lowest index breaks ties, no interpolation); for spatial sources the selected taps convolve the mono (L+R)/2 mix and replace the analytic ITD/head-shadow/pinna/notch cues, crossfaded toward identity by spatial_blend (weight 0 keeps the exact legacy 2D route; partial weight uses w*tap and adds 1-w to the first tap).",
+            "Optional measured-style HRTF profile on a same-owner AudioListener: 1..=64 directions { azimuth_deg -180..=180 (0 ahead, +90 right, +-180 behind), elevation_deg -90..=90, left_taps/right_taps 1..=32 finite |tap|<=8 FIR coefficients applied verbatim (no normalization) }, enabled default true (disabled profiles are validated but ignored; a same-owner AudioListener is required even when disabled), interpolate default false (omitted from JSON when false). interpolate false selects the single nearest direction by great-circle angular distance (lowest index breaks ties, no interpolation), identical to round 46; interpolate true blends the two nearest directions by linear angular proximity: with great-circle distances dn <= ds in degrees, w_near = ds / (dn + ds) and w_far = 1 - w_near (equal distances 0.5/0.5; an exact hit, a single-direction profile or two zero-distance directions uses the lowest-index nearest direction alone at weight 1; candidates are ordered by distance then index so ties are deterministic); per-ear taps are zero-padded to the longer direction's per-ear length and blended componentwise, then treated as the raw taps. For spatial sources the selected/blended raw taps convolve the mono (L+R)/2 mix and replace the analytic ITD/head-shadow/pinna/notch cues, crossfaded toward identity by spatial_blend (weight 0 keeps the exact legacy 2D route; partial weight uses w*tap and adds 1-w to the first tap).",
             &AudioHrtfProfileElement {
                 directions: vec![
                     HrtfDirection {
@@ -448,6 +448,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
                     },
                 ],
                 enabled: true,
+                interpolate: true,
             },
         ),
         entry(
@@ -1020,6 +1021,55 @@ mod tests {
         assert_eq!(snapshot.sources[0].microphone, Some(sample));
         assert!(snapshot.sources[0].playback_assets.is_empty());
         assert!(snapshot.import_recipes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn audio_hrtf_profile_schema_documents_interpolation_and_roundtrips() {
+        let schema = find_schema("game.audio-hrtf-profile.v1").expect("hrtf schema");
+        assert_eq!(schema.category, "audio");
+        for needle in [
+            "interpolate default false",
+            "identical to round 46",
+            "w_near = ds / (dn + ds)",
+            "0.5/0.5",
+            "zero-padded",
+            "lowest-index",
+            "1..=64",
+        ] {
+            assert!(
+                schema.summary.contains(needle),
+                "{needle}: {}",
+                schema.summary
+            );
+        }
+        let sample: AudioHrtfProfileElement =
+            serde_json::from_value(schema.sample.clone()).expect("hrtf sample parses");
+        assert!(sample.valid());
+        assert!(sample.enabled);
+        assert!(sample.interpolate);
+        assert_eq!(schema.sample["interpolate"], serde_json::json!(true));
+        assert_eq!(schema.sample, serde_json::to_value(&sample).unwrap());
+
+        // Legacy/default JSON omits interpolate and deserializes as false, and
+        // the updated sample stays usable on a real same-owner listener.
+        let legacy: AudioHrtfProfileElement = serde_json::from_str(
+            r#"{"directions":[{"azimuth_deg":0.0,"elevation_deg":0.0,"left_taps":[1.0],"right_taps":[1.0]}]}"#,
+        )
+        .unwrap();
+        assert!(!legacy.interpolate);
+        assert!(
+            !serde_json::to_string(&legacy)
+                .unwrap()
+                .contains("interpolate")
+        );
+        let mut scene = voxy_scene::SceneGraph::new(4);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(owner, AudioListener::default())
+            .unwrap();
+        scene.insert_component(owner, sample.clone()).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&scene, 2).unwrap();
+        assert_eq!(snapshot.hrtf_profile, Some(sample));
     }
 
     #[test]

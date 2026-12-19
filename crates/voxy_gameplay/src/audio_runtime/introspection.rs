@@ -455,12 +455,36 @@ impl SceneAudioRuntime {
     /// Selected HRTF profile direction index for one source from the latest
     /// synchronize (`game.audio-hrtf-profile.v1`), or `None` when no profile
     /// cue matched, the owner is unknown, or the runtime was restored from a
-    /// checkpoint before another synchronize. The cue is applied only for an
-    /// effective spatial weight above zero; `spatial_blend` crossfades the
-    /// profile taps toward the identity response.
+    /// checkpoint before another synchronize. The reported index is the
+    /// primary nearest direction; when the listener profile sets
+    /// `interpolate: true` the installed taps are the angular-proximity blend
+    /// of this direction and `source_hrtf_blend(owner).second_direction_index`.
+    /// The cue is applied only for an effective spatial weight above zero;
+    /// `spatial_blend` crossfades the profile taps toward the identity response.
     #[must_use]
     pub fn source_hrtf_direction(&self, owner: NodeId) -> Option<usize> {
-        self.sources.get(&owner)?.hrtf_direction
+        Some(self.sources.get(&owner)?.hrtf_blend?.direction_index)
+    }
+
+    /// Nearest-two HRTF direction selection and angular-proximity weights for
+    /// one source from the latest synchronize, or `None` when no profile cue
+    /// matched, the owner is unknown, or a checkpoint restore preceded the
+    /// next synchronize. For `interpolate: false`, an exact direction hit or a
+    /// single-direction profile, `direction_weight` is `1.0` and
+    /// `second_direction_index` is `None`; a blended selection reports both
+    /// indices and weights summing to `1.0`.
+    #[must_use]
+    pub fn source_hrtf_blend(&self, owner: NodeId) -> Option<HrtfDirectionBlend> {
+        self.sources.get(&owner)?.hrtf_blend
+    }
+
+    /// `[primary, secondary]` HRTF direction weights for one source from the
+    /// latest synchronize, or `None` when no profile cue matched, the owner is
+    /// unknown, or a checkpoint restore preceded the next synchronize. The
+    /// pair sums to `1.0`; nearest-only selection reports `[1.0, 0.0]`.
+    #[must_use]
+    pub fn source_hrtf_direction_weights(&self, owner: NodeId) -> Option<[f32; 2]> {
+        Some(self.sources.get(&owner)?.hrtf_blend?.weights())
     }
 
     /// Effective per-ear HRTF taps currently installed on one source's voice,
