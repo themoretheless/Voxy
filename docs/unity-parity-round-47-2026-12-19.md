@@ -46,4 +46,9 @@ MCP-каталог 121 → **122** схемы (`game.rigid-damping-3d.v1`).
 
 - Temp: gameplay 1925, editor 877, physics_3d 215, tests 50; fmt/clippy/wasm/
   depgraph OK.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **8284 passed, 0 failed,
+  433 ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown
+  --lib --tests` — OK.

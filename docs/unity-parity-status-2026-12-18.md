@@ -1,14 +1,14 @@
-# Unity parity: текущий статус после 46 раундов
+# Unity parity: текущий статус после 47 раундов
 
 Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 43
-([unity-parity-round-46-2026-12-19.md](unity-parity-round-46-2026-12-19.md)).
+([unity-parity-round-47-2026-12-19.md](unity-parity-round-47-2026-12-19.md)).
 Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
-описывает состояние до раундов и во многом устарел; раунды 1–46 закрыли
+описывает состояние до раундов и во многом устарел; раунды 1–47 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **121** схем. Полный test suite: **8267 passed, 0 failed, 433
+- MCP-каталог: **122** схем. Полный test suite: **8284 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
-- Раунды 1–46 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+- Раунды 1–47 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
 
 ## Частицы
@@ -153,3 +153,6 @@ direction, scroll elasticity, etc.
 
 - 46: HRTF profile (AudioHrtfProfileElement + per-ear FIR convolution, spatial_blend
   crossfade, checkpoint, legacy exact).
+
+- 47: `RigidDamping3D` (linear/angular drag, exp decay до solver, все dynamic
+  kinds, legacy exact).
