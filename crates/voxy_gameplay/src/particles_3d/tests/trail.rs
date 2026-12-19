@@ -1,4 +1,5 @@
 use super::*;
+use glam::Vec2;
 
 fn trail_config(max_points: u8, min_vertex_distance: f32) -> ParticleTrail3D {
     ParticleTrail3D {
@@ -13,6 +14,7 @@ fn trail_config(max_points: u8, min_vertex_distance: f32) -> ParticleTrail3D {
         texture: None,
         texture_mode: ParticleTrailTextureMode::Stretch,
         texture_scale: 1.0,
+        ..ParticleTrail3D::default()
     }
 }
 
@@ -304,4 +306,319 @@ fn legacy_untextured_trails_have_no_texture_settings_or_textured_trail_flag() {
     system.step(&scene, 0.1).unwrap();
     assert!(!system.has_textured_trails());
     assert!(!system.trail_strips().is_empty());
+}
+
+fn parity_trail_config() -> ParticleTrail3D {
+    ParticleTrail3D {
+        lifetime: 10.0,
+        min_vertex_distance: 0.0,
+        max_points: 16,
+        width_start: 4.0,
+        width_end: 2.0,
+        alpha_start: 1.0,
+        alpha_end: 0.0,
+        width_over_trail: Some(ParticleCurve3D::from_keys(vec![
+            ParticleCurveKey3D {
+                time: 0.0,
+                value: 0.5,
+            },
+            ParticleCurveKey3D {
+                time: 0.5,
+                value: 1.0,
+            },
+            ParticleCurveKey3D {
+                time: 1.0,
+                value: 2.0,
+            },
+        ])),
+        color_over_trail: Some(ParticleGradient3D::from_keys(vec![
+            ParticleGradientKey3D {
+                time: 0.0,
+                color: [1.0, 0.0, 0.0, 0.5],
+            },
+            ParticleGradientKey3D {
+                time: 1.0,
+                color: [0.0, 0.0, 1.0, 1.0],
+            },
+        ])),
+        size_affects_width: true,
+        ..ParticleTrail3D::default()
+    }
+}
+
+#[test]
+fn trail_parity_fields_are_serde_defaulted_and_validated_before_build() {
+    // Defaults serialise exactly like the legacy trail: no parity keys appear.
+    let trail = trail_config(8, 0.0);
+    let json = serde_json::to_value(&trail).unwrap();
+    for key in [
+        "width_over_trail",
+        "color_over_trail",
+        "size_affects_width",
+        "size_affects_lifetime",
+        "inherit_particle_color",
+    ] {
+        assert!(json.get(key).is_none(), "default trail omits {key}");
+    }
+    assert_eq!(
+        serde_json::from_value::<ParticleTrail3D>(json).unwrap(),
+        trail
+    );
+
+    let parity: ParticleTrail3D = serde_json::from_str(
+        r#"{
+            "lifetime":10.0,"min_vertex_distance":0.0,"max_points":16,
+            "width_start":4.0,"width_end":2.0,"alpha_start":1.0,"alpha_end":0.0,
+            "width_over_trail":{"keys":[{"time":0.0,"value":0.5},{"time":1.0,"value":2.0}]},
+            "color_over_trail":{"keys":[{"time":0.0,"color":[1.0,0.0,0.0,0.5]},{"time":1.0,"color":[0.0,0.0,1.0,1.0]}]},
+            "size_affects_width":true,"size_affects_lifetime":true,
+            "inherit_particle_color":false
+        }"#,
+    )
+    .unwrap();
+    assert!(parity.valid());
+    let round_trip: ParticleTrail3D =
+        serde_json::from_value(serde_json::to_value(&parity).unwrap()).unwrap();
+    assert_eq!(round_trip, parity);
+    // Unknown parity keys and wrong value types are serde errors.
+    assert!(serde_json::from_str::<ParticleTrail3D>(r#"{"width_over_trail":7}"#).is_err());
+    assert!(
+        serde_json::from_str::<ParticleTrail3D>(r#"{"width_over_trail":{"bogus":1}}"#).is_err()
+    );
+    assert!(serde_json::from_str::<ParticleTrail3D>(r#"{"size_affects_width":1}"#).is_err());
+
+    // Out-of-range curves deserialise but fail the same validation as the
+    // emitter over-lifetime curves, and `build` rejects the descriptor.
+    let out_of_range: ParticleTrail3D =
+        serde_json::from_str(r#"{"width_over_trail":{"constant":17.0}}"#).unwrap();
+    assert!(!out_of_range.valid());
+    let mut invalid_emitter = trail_emitter(ParticleTrail3D {
+        width_over_trail: Some(ParticleCurve3D::from_keys(vec![
+            ParticleCurveKey3D {
+                time: 0.5,
+                value: 1.0,
+            },
+            ParticleCurveKey3D {
+                time: 0.25,
+                value: 1.0,
+            },
+        ])),
+        ..trail_config(8, 0.0)
+    });
+    assert!(!invalid_emitter.valid());
+    let mut scene = SceneGraph::new(1);
+    let owner = scene.spawn(None, Transform::default()).unwrap();
+    invalid_emitter.trail = Some(ParticleTrail3D {
+        color_over_trail: Some(ParticleGradient3D::constant([1.0, 1.0, 1.0, 1.5])),
+        ..trail_config(8, 0.0)
+    });
+    scene.insert_component(owner, invalid_emitter).unwrap();
+    assert!(ParticleSystem::build(&scene, 4).is_err());
+}
+
+#[test]
+fn trail_curves_and_size_scaling_apply_to_live_snapshots() {
+    let mut emitter = trail_emitter(parity_trail_config());
+    emitter.lifetime = 1.0;
+    emitter.size = 2.0;
+    emitter.color = [0.8, 0.6, 0.4, 0.7];
+    emitter.color_end = Some([0.2, 0.4, 0.6, 0.5]);
+    let (scene, _, mut system) = module_scene([0.0; 3], emitter);
+    for _ in 0..3 {
+        system.step(&scene, 0.1).unwrap();
+    }
+    let strips = system.trail_strips();
+    assert_eq!(strips.len(), 1);
+    let strip = &strips[0];
+    assert_eq!(strip.points.len(), 4);
+    // width = (width_end -> width_start) * width_over_trail(along) * particle.size
+    // with along = 0, 1/3, 2/3, 1 and particle.size = 2.
+    let widths: Vec<f32> = strip.points.iter().map(|point| point.width).collect();
+    for (actual, expected) in widths.iter().zip([2.0_f32, 4.444_444_5, 8.888_889, 16.0]) {
+        assert!((actual - expected).abs() < 1.0e-4, "{actual} vs {expected}");
+    }
+    // color = (color -> end_color at progress) * alpha ramp(along) * gradient(along).
+    let expected_colors = [
+        [0.8, 0.0, 0.0, 0.0],
+        [0.493_333_32, 0.0, 0.14, 0.151_111_1],
+        [0.226_666_67, 0.0, 0.293_333_32, 0.366_666_66],
+        [0.0, 0.0, 0.46, 0.64],
+    ];
+    for (index, point) in strip.points.iter().enumerate() {
+        for channel in 0..4 {
+            let (actual, expected) = (point.color[channel], expected_colors[index][channel]);
+            assert!(
+                (actual - expected).abs() < 1.0e-4,
+                "color[{channel}] at {index}: {actual} vs {expected}"
+            );
+        }
+    }
+    // The shared host projection still turns the curved strip into quads.
+    let quads = particle_trail_strip_quads(strip, None, Mat4::IDENTITY, Vec2::new(100.0, 100.0));
+    assert_eq!(quads.len(), 3);
+}
+
+#[test]
+fn trail_size_affects_width_follows_size_over_lifetime() {
+    let mut emitter = trail_emitter(ParticleTrail3D {
+        lifetime: 10.0,
+        min_vertex_distance: 0.0,
+        max_points: 16,
+        width_start: 4.0,
+        width_end: 4.0,
+        size_affects_width: true,
+        ..ParticleTrail3D::default()
+    });
+    emitter.lifetime = 1.0;
+    emitter.size = 2.0;
+    emitter.size_over_lifetime = Some(ParticleCurve3D::from_keys(vec![
+        ParticleCurveKey3D {
+            time: 0.0,
+            value: 0.5,
+        },
+        ParticleCurveKey3D {
+            time: 1.0,
+            value: 2.0,
+        },
+    ]));
+    let (scene, _, mut system) = module_scene([0.0; 3], emitter);
+    for _ in 0..3 {
+        system.step(&scene, 0.1).unwrap();
+    }
+    let particle = system.particles()[0];
+    let strip = &system.trail_strips()[0];
+    let progress = particle.age / particle.lifetime;
+    let expected_size = 2.0 * (0.5 + 1.5 * progress);
+    assert!((particle.size - expected_size).abs() < 1.0e-5);
+    assert!(
+        strip
+            .points
+            .iter()
+            .all(|point| (point.width - 4.0 * particle.size).abs() < 1.0e-3),
+        "every vertex uses the particle's current (over-lifetime) size"
+    );
+    assert!((strip.points[0].width - 7.6).abs() < 1.0e-2);
+}
+
+#[test]
+fn trail_size_affects_lifetime_scales_the_retained_history() {
+    // dt = 0.25 keeps every age exactly representable: with trail lifetime
+    // 0.5 s and particle size 2.0 the scaled cap is 1.0 s.
+    for (size_affects_lifetime, expected_points) in [(false, 3_usize), (true, 5)] {
+        let mut emitter = trail_emitter(ParticleTrail3D {
+            lifetime: 0.5,
+            min_vertex_distance: 0.0,
+            max_points: 16,
+            width_start: 4.0,
+            width_end: 0.0,
+            size_affects_lifetime,
+            ..ParticleTrail3D::default()
+        });
+        emitter.lifetime = 4.0;
+        emitter.size = 2.0;
+        let (scene, _, mut system) = module_scene([0.0; 3], emitter);
+        for _ in 0..5 {
+            system.step(&scene, 0.25).unwrap();
+        }
+        let strip = &system.trail_strips()[0];
+        assert_eq!(
+            strip.points.len(),
+            expected_points,
+            "size_affects_lifetime={size_affects_lifetime}"
+        );
+        assert_eq!(strip.points.last().unwrap().position[0], 1.25);
+    }
+}
+
+#[test]
+fn trail_inherit_particle_color_false_ignores_emitter_colour_gradients() {
+    let make_emitter = |inherit: bool| {
+        let mut emitter = trail_emitter(ParticleTrail3D {
+            lifetime: 10.0,
+            min_vertex_distance: 0.0,
+            max_points: 16,
+            width_start: 2.0,
+            width_end: 2.0,
+            alpha_start: 1.0,
+            alpha_end: 1.0,
+            inherit_particle_color: inherit,
+            ..ParticleTrail3D::default()
+        });
+        emitter.color = [1.0, 0.0, 0.0, 1.0];
+        emitter.color_over_lifetime = Some(ParticleGradient3D::from_keys(vec![
+            ParticleGradientKey3D {
+                time: 0.0,
+                color: [1.0, 0.0, 0.0, 1.0],
+            },
+            ParticleGradientKey3D {
+                time: 1.0,
+                color: [0.0, 1.0, 0.0, 1.0],
+            },
+        ]));
+        emitter
+    };
+    let (scene_neutral, _, mut neutral) = module_scene([0.0; 3], make_emitter(false));
+    let (scene_inherited, _, mut inherited) = module_scene([0.0; 3], make_emitter(true));
+    for _ in 0..3 {
+        neutral.step(&scene_neutral, 0.1).unwrap();
+        inherited.step(&scene_inherited, 0.1).unwrap();
+    }
+    for point in &neutral.trail_strips()[0].points {
+        assert_eq!(point.color, [1.0, 1.0, 1.0, 1.0]);
+    }
+    // With inheritance the strip follows the current particle colour: the
+    // red spawn colour multiplied by the emitter gradient at the current
+    // progress.
+    let particle = inherited.particles()[0];
+    let progress = particle.age / particle.lifetime;
+    let expected = [1.0 - progress, 0.0, 0.0, 1.0];
+    for point in &inherited.trail_strips()[0].points {
+        for channel in 0..4 {
+            assert!(
+                (point.color[channel] - expected[channel]).abs() < 1.0e-5,
+                "color[{channel}] at progress {progress}: {:?} vs {expected:?}",
+                point.color
+            );
+        }
+    }
+}
+
+#[test]
+fn trail_parity_config_is_captured_at_birth() {
+    let mut emitter = trail_emitter(ParticleTrail3D {
+        lifetime: 10.0,
+        min_vertex_distance: 0.0,
+        max_points: 16,
+        width_start: 4.0,
+        width_end: 4.0,
+        width_over_trail: Some(ParticleCurve3D::constant(2.0)),
+        color_over_trail: Some(ParticleGradient3D::constant([1.0, 0.0, 0.0, 1.0])),
+        ..ParticleTrail3D::default()
+    });
+    emitter.color = [0.2, 0.8, 0.4, 1.0];
+    let (scene, owner, mut system) = module_scene([0.0; 3], emitter.clone());
+    system.step(&scene, 0.1).unwrap();
+    let before = system.trail_strips()[0].clone();
+    let head = before.points.last().unwrap();
+    assert_eq!(head.width, 8.0, "4 px * width curve 2");
+    assert_eq!(
+        head.color,
+        [0.2, 0.0, 0.0, 1.0],
+        "particle colour * red gradient"
+    );
+
+    // Changing the emitter after birth only affects particles spawned later.
+    let trail = emitter.trail.as_mut().unwrap();
+    trail.width_over_trail = Some(ParticleCurve3D::constant(0.5));
+    trail.color_over_trail = Some(ParticleGradient3D::constant([1.0, 1.0, 1.0, 1.0]));
+    trail.inherit_particle_color = false;
+    assert!(system.set_emitter(owner, emitter).unwrap());
+    assert_eq!(system.trail_strips()[0], before, "captured config wins");
+
+    assert_eq!(system.burst(&scene, owner, 1).unwrap(), 1);
+    let strips = system.trail_strips();
+    let fresh = strips.last().unwrap();
+    assert_eq!(fresh.points.len(), 1);
+    assert_eq!(fresh.points[0].width, 2.0, "4 px * new width curve 0.5");
+    assert_eq!(fresh.points[0].color, [1.0, 1.0, 1.0, 1.0], "neutral white");
 }

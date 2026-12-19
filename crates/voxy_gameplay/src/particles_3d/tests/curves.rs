@@ -918,6 +918,7 @@ fn gradient_trails_reflect_the_current_visible_colour() {
         texture: None,
         texture_mode: ParticleTrailTextureMode::Stretch,
         texture_scale: 1.0,
+        ..ParticleTrail3D::default()
     });
     let (scene, _, mut system) = module_scene([0.0; 3], emitter);
     system.step(&scene, 0.25).unwrap();

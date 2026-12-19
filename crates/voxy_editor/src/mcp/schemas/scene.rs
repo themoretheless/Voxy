@@ -155,7 +155,7 @@ fn effects() -> Vec<SchemaEntry> {
         entry(
             "game.particle-emitter-3d.v1",
             "effects",
-            "Particle source with rate, lifetime, shape, color, rotation, noise, sub-emitters and optional force-field/collider modules; optional Unity TrailModule ribbon (texture key, stretch/tile texture_mode, texture_scale 0.01..100, tapered width/alpha).",
+            "Particle source with rate, lifetime, shape, color, rotation, noise, sub-emitters and optional force-field/collider modules; optional Unity TrailModule ribbon (texture key, stretch/tile texture_mode, texture_scale 0.01..100, tapered width/alpha). TrailModule parity: width_over_trail is a ParticleCurve3D multiplier sampled at the normalised along-trail position (0 = oldest tail, 1 = newest head) and multiplies the width_end..width_start taper (0..16); color_over_trail is a ParticleGradient3D RGBA multiplier sampled at the same along position after the alpha_end..alpha_start ramp (final alpha = particle alpha x alpha ramp x gradient alpha); size_affects_width multiplies the width by the particle's current size in logical px and clamps the result to 0..=1024; size_affects_lifetime scales the trail vertex lifetime by particle.size, clamped to 0.01..=60 s; inherit_particle_color=false replaces the inherited color->end_color interpolation with neutral white so only the alpha ramp and color_over_trail apply. All new fields default to the legacy behaviour (no curves, false, false, true); dieWithParticles=false is not modelled (a trail always dies with its particle).",
             &ParticleEmitter3D {
                 rate: 8.,
                 lifetime: 1.,
@@ -363,6 +363,39 @@ fn effects() -> Vec<SchemaEntry> {
                     width_end: 0.0,
                     alpha_start: 1.0,
                     alpha_end: 0.0,
+                    width_over_trail: Some(voxy_gameplay::ParticleCurve3D {
+                        constant: 1.0,
+                        keys: vec![
+                            voxy_gameplay::ParticleCurveKey3D {
+                                time: 0.0,
+                                value: 0.25,
+                            },
+                            voxy_gameplay::ParticleCurveKey3D {
+                                time: 0.5,
+                                value: 1.0,
+                            },
+                            voxy_gameplay::ParticleCurveKey3D {
+                                time: 1.0,
+                                value: 0.75,
+                            },
+                        ],
+                    }),
+                    color_over_trail: Some(voxy_gameplay::ParticleGradient3D {
+                        constant: [1.0; 4],
+                        keys: vec![
+                            voxy_gameplay::ParticleGradientKey3D {
+                                time: 0.0,
+                                color: [1.0, 1.0, 1.0, 0.3],
+                            },
+                            voxy_gameplay::ParticleGradientKey3D {
+                                time: 1.0,
+                                color: [1.0, 0.8, 0.6, 1.0],
+                            },
+                        ],
+                    }),
+                    size_affects_width: true,
+                    size_affects_lifetime: true,
+                    inherit_particle_color: false,
                     texture: Some("particles/trail".into()),
                     texture_mode: voxy_gameplay::ParticleTrailTextureMode::Tile,
                     texture_scale: 2.0,

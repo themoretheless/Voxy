@@ -1095,7 +1095,7 @@ impl ParticleSystem {
                 &external_forces,
             );
             if let Some(trail) = particle_trails[index].as_mut() {
-                trail.sample(particle.position, particle.age);
+                trail.sample(particle.position, particle.age, particle.size);
             }
         }
         let mut write = 0;

@@ -1903,6 +1903,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   `from_scene_with_active_bake`, baked Play/overlay/diagnostics/checkpoint;
   MCP каталог 120 схем; подробности —
   [unity-parity-round-43-2026-12-19.md](unity-parity-round-43-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 44: частицы — TrailModule
+  `width_over_trail`/`color_over_trail`, `size_affects_width`,
+  `size_affects_lifetime`, `inherit_particle_color`; legacy bits exact.
+  MCP каталог 120 схем; подробности —
+  [unity-parity-round-44-2026-12-19.md](unity-parity-round-44-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного
