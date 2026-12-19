@@ -350,6 +350,10 @@ impl SceneAudioRuntime {
         }
         let effective = effective_pitch(entry.base_pitch, entry.doppler_pitch);
         let send = descriptor.effective_reverb_send();
+        let desired_hrtf = entry
+            .hrtf
+            .clone()
+            .filter(|_| descriptor.spatial_weight() > 0.0);
         let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
             spatial_route(SpatialRouteInput {
                 listener: self.listener,
@@ -360,6 +364,7 @@ impl SceneAudioRuntime {
                 occlusion_gain: entry.occlusion_gain,
                 rate: self.rate,
                 custom_lowpass_cutoff_hz: custom_cutoff_hz,
+                hrtf: desired_hrtf.is_some(),
             })?;
         // A stale tombstone or any old voice handle is released first; the old
         // mapping is cleared so later requests target only the new voice.
@@ -379,6 +384,9 @@ impl SceneAudioRuntime {
         self.mixer.ramp_channel_gains(voice, channel_gains, 0)?;
         if self.mixer.voice_lowpass(voice) != lowpass {
             self.mixer.set_voice_lowpass(voice, lowpass)?;
+        }
+        if desired_hrtf.is_some() && self.mixer.voice_hrtf(voice) != desired_hrtf {
+            self.mixer.set_voice_hrtf(voice, desired_hrtf.clone())?;
         }
         if self.mixer.voice_itd(voice) != Some(itd) {
             self.mixer.set_voice_itd(voice, itd)?;

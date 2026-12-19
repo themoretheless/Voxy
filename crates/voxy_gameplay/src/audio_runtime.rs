@@ -227,9 +227,11 @@
 //! route without restarting the voice, and the authored curve travels in the
 //! descriptor snapshot/checkpoint (omitted when empty, so legacy wires stay
 //! byte-identical). `spatialize` / `spatialize_post_effects` (default false,
-//! omitted) are metadata only: Voxy always applies its analytic spatializer
-//! for a nonzero spatial weight, loads no plug-in HRTF and has no post-effect
-//! spatial stage; local setters exist but change no calculation.
+//! omitted) are metadata only: Voxy applies its analytic spatializer for a
+//! nonzero spatial weight unless an enabled same-owner
+//! `game.audio-hrtf-profile.v1` on the active listener selects an FIR HRTF
+//! cue; there is no plug-in or post-effect spatial stage and local setters
+//! change no calculation.
 //! Scalar AudioSource parity fields are applied on every sync without
 //! restarting voices: `pan_stereo` (-1..=1, default 0) is a final per-ear
 //! balance applied after spatial routing — positive values attenuate the left
@@ -265,6 +267,22 @@
 //! defaults on old wires: `0.0`, `None`, `0.0`, `1.0`); saved
 //! ITD/head-shadow/pinna/Doppler state is validated against the effective
 //! blend weight and Doppler level on restore.
+//!
+//! `game.audio-hrtf-profile.v1` (optional, same owner as the active
+//! `AudioListener`) is the measured-style HRTF path: the snapshot carries the
+//! nearest-direction selection per spatial source (`AudioSourceSnapshot::hrtf`,
+//! great-circle distance, lowest-index ties, no interpolation) plus the
+//! listener profile. For each source the runtime installs
+//! `blend_hrtf_raw_taps(raw, spatial_weight)` (`w * tap`, first tap += `1 - w`);
+//! at weight above zero the FIR convolves the mono `(L+R)/2` mix and replaces
+//! the analytic azimuth gain pair, elevation ILD, spread, ITD, head-shadow and
+//! pinna/notch cues (uniform distance × cone × occlusion gain; `pan_stereo`,
+//! gain/bus, reverb send, Doppler and the spatial low-pass remain). Direction /
+//! profile changes retune taps without restarting the voice; `spatial_blend:
+//! Some(0.0)` keeps the exact legacy 2D route and scenes without a profile are
+//! bit-identical. Checkpoints store the effective per-voice taps plus bounded
+//! mono FIR history in the optional mixer-wire `hrtf_*` fields (legacy wires
+//! restore the analytic path); the direction index returns on the next sync.
 //!
 //! `AudioSource::play_on_awake` (Unity `playOnAwake`, default `true`) and the
 //! explicit [`SceneAudioRuntime::play_source`] / `stop_source` controls live in
@@ -305,8 +323,8 @@
 use crate::GameplayError;
 use crate::audio_scene::{
     AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPREAD_MAX,
-    AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode, rolloff_custom_curve_valid,
-    validate_snapshot_mixer,
+    AUDIO_SOURCE_SPREAD_MIN, AudioRange, AudioRolloffMode, blend_hrtf_raw_taps,
+    rolloff_custom_curve_valid, validate_snapshot_mixer,
 };
 use crate::{
     AudioCone, AudioListenerSnapshot, AudioSource, AudioSourceSnapshot, AudioVelocityUpdateMode,
@@ -314,8 +332,9 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 use voxy_audio::{
-    AudioError, Clip, MAX_INTERAURAL_DELAY_SECONDS, Mixer, ReverbSettings, VoiceId, VoiceRange,
-    air_absorption_lowpass_cutoff_hz_at, directional_cone_gain, occlusion_muffle_cutoff_hz,
+    AudioError, Clip, HrtfTaps, MAX_INTERAURAL_DELAY_SECONDS, Mixer, ReverbSettings, VoiceId,
+    VoiceRange, air_absorption_lowpass_cutoff_hz_at, directional_cone_gain,
+    occlusion_muffle_cutoff_hz,
 };
 use voxy_scene::NodeId;
 
@@ -330,6 +349,8 @@ use mixer_controls::{MixerRuntimeModel, mixer_frames_for_seconds};
 use playback::PlaybackState;
 use variants::VariantState;
 
+#[cfg(test)]
+mod hrtf_tests;
 #[cfg(test)]
 mod listener_ignore_tests;
 #[cfg(test)]
@@ -430,6 +451,51 @@ struct SourceVoice {
     /// index, seeded RNG, consumed loop wraps); `None` for legacy single-asset
     /// sources so their playback path stays bit-identical.
     variants: Option<VariantState>,
+    /// Effective HRTF taps last intended for this source after the
+    /// `spatial_blend` crossfade (`None` = analytic cue path, weight zero or no
+    /// listener profile cue).
+    hrtf: Option<HrtfTaps>,
+    /// Raw selected profile taps from the latest snapshot before the
+    /// `spatial_blend` crossfade; kept while the weight is zero so a local
+    /// `set_source_spatial(true)` can re-enable HRTF. `None` after a checkpoint
+    /// restore until the next synchronize re-selects the profile.
+    hrtf_raw: Option<HrtfTaps>,
+    /// Selected profile direction index from the latest snapshot; `None` when
+    /// no profile cue matched or after restore until the next sync.
+    hrtf_direction: Option<usize>,
+}
+
+/// HRTF state prepared for one synchronize pass: the raw selected profile
+/// taps, the effective weight-crossfaded taps to install now, and the matched
+/// direction index.
+#[derive(Clone, Debug)]
+struct PreparedHrtf {
+    raw: HrtfTaps,
+    effective: Option<HrtfTaps>,
+    direction_index: usize,
+}
+
+/// Builds the HRTF state for one snapshot source at its effective spatial
+/// weight. A selected cue is always retained raw; the effective taps are the
+/// weight-crossfaded pair (absent for weight zero, where the 2D route runs).
+fn prepared_hrtf(
+    source: &AudioSourceSnapshot,
+    weight: f32,
+) -> Result<Option<PreparedHrtf>, GameplayError> {
+    let Some(cue) = source.hrtf.as_ref() else {
+        return Ok(None);
+    };
+    let raw = HrtfTaps::new(cue.left_taps.clone(), cue.right_taps.clone())?;
+    let effective = if weight > 0.0 {
+        Some(blend_hrtf_raw_taps(raw.left(), raw.right(), weight)?)
+    } else {
+        None
+    };
+    Ok(Some(PreparedHrtf {
+        raw,
+        effective,
+        direction_index: cue.direction_index,
+    }))
 }
 
 /// One snapshot source after preflight/resolution, waiting for admission and
@@ -446,6 +512,7 @@ struct PreparedSource<'a> {
     itd: f32,
     head_shadow: f32,
     pinna: Option<PinnaCue>,
+    hrtf: Option<PreparedHrtf>,
     clip: Option<Clip>,
     published_revision: u64,
     source_velocity: [f32; 3],
@@ -706,6 +773,8 @@ impl SceneAudioRuntime {
                 Some(source.position),
                 d,
             );
+            let hrtf = prepared_hrtf(source, d.spatial_weight())?;
+            let hrtf_active = hrtf.as_ref().is_some_and(|hrtf| hrtf.effective.is_some());
             let (gains, lowpass, cone_gain, itd, head_shadow, pinna) =
                 spatial_route(SpatialRouteInput {
                     listener: snapshot.listener,
@@ -716,6 +785,7 @@ impl SceneAudioRuntime {
                     occlusion_gain: source.occlusion_gain,
                     rate: self.rate,
                     custom_lowpass_cutoff_hz: curve_cutoff_hz,
+                    hrtf: hrtf_active,
                 })?;
             let source_velocity = match (valid_elapsed, self.positions.get(&source.owner).copied())
             {
@@ -848,6 +918,7 @@ impl SceneAudioRuntime {
                 itd,
                 head_shadow,
                 pinna,
+                hrtf,
                 clip,
                 published_revision,
                 source_velocity,
@@ -963,6 +1034,7 @@ impl SceneAudioRuntime {
             itd,
             head_shadow,
             pinna,
+            hrtf,
             clip,
             published_revision,
             source_velocity,
@@ -1058,6 +1130,9 @@ impl SceneAudioRuntime {
                         cone_gain,
                         pinna,
                         pinna_extended: pinna.is_some(),
+                        hrtf: hrtf.as_ref().and_then(|hrtf| hrtf.effective.clone()),
+                        hrtf_raw: hrtf.as_ref().map(|hrtf| hrtf.raw.clone()),
+                        hrtf_direction: hrtf.as_ref().map(|hrtf| hrtf.direction_index),
                         base_pitch,
                         doppler_pitch: 1.0,
                         velocity: [0.0; 3],
@@ -1118,6 +1193,14 @@ impl SceneAudioRuntime {
                         if self.mixer.voice_lowpass(voice) != lowpass {
                             self.mixer.set_voice_lowpass(voice, lowpass)?;
                         }
+                        let desired_hrtf = hrtf.as_ref().and_then(|hrtf| hrtf.effective.clone());
+                        // Enable/retune HRTF before zeroing analytic cues: with
+                        // HRTF already active a draining one-shot keeps its
+                        // pending tail instead of being released by the ITD
+                        // zero setter.
+                        if desired_hrtf.is_some() && self.mixer.voice_hrtf(voice) != desired_hrtf {
+                            self.mixer.set_voice_hrtf(voice, desired_hrtf.clone())?;
+                        }
                         if self.mixer.voice_itd(voice) != Some(itd) {
                             self.mixer.set_voice_itd(voice, itd)?;
                         }
@@ -1156,6 +1239,11 @@ impl SceneAudioRuntime {
                                 Ok(()) => {}
                             }
                         }
+                        // Clearing HRTF goes last: it may release a draining
+                        // one-shot, and no later step touches that voice.
+                        if desired_hrtf.is_none() && self.mixer.voice_hrtf(voice).is_some() {
+                            self.mixer.set_voice_hrtf(voice, None)?;
+                        }
                     }
                 }
             }
@@ -1173,6 +1261,9 @@ impl SceneAudioRuntime {
             entry.cone_gain = cone_gain;
             entry.pinna = pinna;
             entry.pinna_extended = pinna.is_some();
+            entry.hrtf = hrtf.as_ref().and_then(|hrtf| hrtf.effective.clone());
+            entry.hrtf_raw = hrtf.as_ref().map(|hrtf| hrtf.raw.clone());
+            entry.hrtf_direction = hrtf.as_ref().map(|hrtf| hrtf.direction_index);
             entry.mixer_gain = mixer_gain;
             entry.output_bus = source.output_bus;
             entry.voice_gain_target = target_gain;

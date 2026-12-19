@@ -169,9 +169,8 @@ use super::variants::ContainerWire;
 use super::*;
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
-    ChorusFilterCheckpoint, DistortionFilterCheckpoint, EchoFilterCheckpoint,
-    FilterBiquadCheckpoint, GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint,
-    ReverbFilterCheckpoint, VoiceCheckpoint, VoiceFilterCheckpoint, VoiceRange,
+    GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint, VoiceCheckpoint,
+    VoiceRange,
 };
 use voxy_scene::{ObjectId, SceneGraph};
 
@@ -180,6 +179,9 @@ use crate::audio_scene::valid_mixer_name;
 #[path = "audio_runtime_checkpoint/validation.rs"]
 mod validation;
 use validation::*;
+
+#[path = "audio_runtime_checkpoint/filter_wire.rs"]
+mod filter_wire;
 
 #[path = "audio_runtime_checkpoint/mixer_runtime.rs"]
 mod mixer_runtime;
@@ -422,130 +424,6 @@ struct FiltersWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reverb_filter: Option<ReverbFilterWire>,
 }
-impl From<VoiceFilterCheckpoint> for FiltersWire {
-    fn from(filters: VoiceFilterCheckpoint) -> Self {
-        Self {
-            low_pass: filters.low_pass.map(|biquad| FilterBiquadWire {
-                cutoff_hz: biquad.cutoff_hz,
-                resonance: biquad.resonance,
-                state: biquad.state,
-                custom_cutoff_curve: biquad.custom_cutoff_curve,
-                applied_cutoff_hz: biquad.applied_cutoff_hz,
-            }),
-            high_pass: filters.high_pass.map(|biquad| FilterBiquadWire {
-                cutoff_hz: biquad.cutoff_hz,
-                resonance: biquad.resonance,
-                state: biquad.state,
-                custom_cutoff_curve: Vec::new(),
-                applied_cutoff_hz: None,
-            }),
-            distortion: filters.distortion.map(|distortion| DistortionFilterWire {
-                distortion_level: distortion.distortion_level,
-            }),
-            echo: filters.echo.map(|echo| EchoFilterWire {
-                delay_ms: echo.delay_ms,
-                decay_ratio: echo.decay_ratio,
-                wet_mix: echo.wet_mix,
-                dry_mix: echo.dry_mix,
-                index: echo.index,
-                state: echo.state,
-            }),
-            chorus: filters.chorus.map(|chorus| ChorusFilterWire {
-                delay_ms: chorus.delay_ms,
-                rate_hz: chorus.rate_hz,
-                depth: chorus.depth,
-                wet_mix: chorus.wet_mix,
-                dry_mix: chorus.dry_mix,
-                spread_degrees: chorus.spread_degrees,
-                feedback: (f32::from_bits(chorus.feedback) != 0.0).then_some(chorus.feedback),
-                wet_mix_2: (f32::from_bits(chorus.wet_mix_2) != 0.0).then_some(chorus.wet_mix_2),
-                wet_mix_3: (f32::from_bits(chorus.wet_mix_3) != 0.0).then_some(chorus.wet_mix_3),
-                phase: chorus.phase,
-                index: chorus.index,
-                state: chorus.state,
-            }),
-            reverb_filter: filters.reverb_filter.map(|filter| ReverbFilterWire {
-                dry_level: filter.dry_level,
-                room: filter.room,
-                room_hf: filter.room_hf,
-                decay_time: filter.decay_time,
-                decay_hf_ratio: filter.decay_hf_ratio,
-                reflections_level: filter.reflections_level,
-                reflections_delay: filter.reflections_delay,
-                reverb_level: filter.reverb_level,
-                reverb_delay: filter.reverb_delay,
-                diffusion: filter.diffusion,
-                density: filter.density,
-                hf_reference: filter.hf_reference,
-                lf_reference: filter.lf_reference,
-                state: filter.state,
-            }),
-        }
-    }
-}
-impl From<FiltersWire> for VoiceFilterCheckpoint {
-    fn from(filters: FiltersWire) -> Self {
-        Self {
-            low_pass: filters.low_pass.map(|biquad| FilterBiquadCheckpoint {
-                cutoff_hz: biquad.cutoff_hz,
-                resonance: biquad.resonance,
-                state: biquad.state,
-                custom_cutoff_curve: biquad.custom_cutoff_curve,
-                applied_cutoff_hz: biquad.applied_cutoff_hz,
-            }),
-            high_pass: filters.high_pass.map(|biquad| FilterBiquadCheckpoint {
-                cutoff_hz: biquad.cutoff_hz,
-                resonance: biquad.resonance,
-                state: biquad.state,
-                custom_cutoff_curve: Vec::new(),
-                applied_cutoff_hz: None,
-            }),
-            distortion: filters
-                .distortion
-                .map(|distortion| DistortionFilterCheckpoint {
-                    distortion_level: distortion.distortion_level,
-                }),
-            echo: filters.echo.map(|echo| EchoFilterCheckpoint {
-                delay_ms: echo.delay_ms,
-                decay_ratio: echo.decay_ratio,
-                wet_mix: echo.wet_mix,
-                dry_mix: echo.dry_mix,
-                index: echo.index,
-                state: echo.state,
-            }),
-            chorus: filters.chorus.map(|chorus| ChorusFilterCheckpoint {
-                delay_ms: chorus.delay_ms,
-                rate_hz: chorus.rate_hz,
-                depth: chorus.depth,
-                wet_mix: chorus.wet_mix,
-                dry_mix: chorus.dry_mix,
-                spread_degrees: chorus.spread_degrees,
-                feedback: chorus.feedback.unwrap_or_else(|| 0.0_f32.to_bits()),
-                wet_mix_2: chorus.wet_mix_2.unwrap_or_else(|| 0.0_f32.to_bits()),
-                wet_mix_3: chorus.wet_mix_3.unwrap_or_else(|| 0.0_f32.to_bits()),
-                phase: chorus.phase,
-                index: chorus.index,
-                state: chorus.state,
-            }),
-            reverb_filter: filters.reverb_filter.map(|filter| ReverbFilterCheckpoint {
-                dry_level: filter.dry_level,
-                room: filter.room,
-                room_hf: filter.room_hf,
-                decay_time: filter.decay_time,
-                decay_hf_ratio: filter.decay_hf_ratio,
-                reflections_level: filter.reflections_level,
-                reflections_delay: filter.reflections_delay,
-                reverb_level: filter.reverb_level,
-                reverb_delay: filter.reverb_delay,
-                diffusion: filter.diffusion,
-                density: filter.density,
-                hf_reference: filter.hf_reference,
-                lf_reference: filter.lf_reference,
-                state: filter.state,
-            }),
-        }
-    }
-}
 fn default_speed_bits() -> u32 {
     1.0_f32.to_bits()
 }
@@ -654,6 +532,15 @@ struct VoiceWire {
     /// voices without authored filters (exact bypass).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     filters: Option<FiltersWire>,
+    /// Optional per-ear FIR HRTF taps (`f32` bits) and canonical base64 mono
+    /// input history; all three are absent on legacy wires and when HRTF is
+    /// bypassed (the exact analytic cue path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hrtf_left_taps: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hrtf_right_taps: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hrtf_state: Option<String>,
     /// Optional playable sub-range frame bounds `[start, end)` at the mixer
     /// rate; both absent on legacy/unrestricted voices. Restored bounds are
     /// validated against the resolved clip frame count by the mixer checkpoint.
@@ -691,6 +578,9 @@ impl From<VoiceCheckpoint> for VoiceWire {
             paused: v.paused,
             lowpass: v.lowpass.map(Into::into),
             filters: v.filters.map(Into::into),
+            hrtf_left_taps: v.hrtf_left_taps,
+            hrtf_right_taps: v.hrtf_right_taps,
+            hrtf_state: v.hrtf_state,
             range_start_frame: v.range_start_frame,
             range_end_frame: v.range_end_frame,
         }
@@ -723,6 +613,9 @@ impl From<VoiceWire> for VoiceCheckpoint {
             paused: v.paused,
             lowpass: v.lowpass.map(Into::into),
             filters: v.filters.map(Into::into),
+            hrtf_left_taps: v.hrtf_left_taps,
+            hrtf_right_taps: v.hrtf_right_taps,
+            hrtf_state: v.hrtf_state,
             range_start_frame: v.range_start_frame,
             range_end_frame: v.range_end_frame,
         }
@@ -1244,6 +1137,11 @@ impl SceneAudioCheckpoint {
                 {
                     return Err("inconsistent audio pinna cue".into());
                 }
+                if let Some(v) = raw_voice
+                    && !valid_source_hrtf(&saved.descriptor, v)
+                {
+                    return Err("inconsistent audio HRTF profile state".into());
+                }
                 Some(mixer.restore_voice_reference(serial)?)
             } else {
                 None
@@ -1402,6 +1300,10 @@ impl SceneAudioCheckpoint {
             if saved.admission_order.is_none() {
                 missing_admission.push((owner, saved.voice));
             }
+            // Restored voices keep the saved effective HRTF taps and history;
+            // the raw profile selection and direction index return on the next
+            // successful synchronize.
+            let restored_hrtf = voice.and_then(|voice| mixer.voice_hrtf(voice));
             sources.insert(
                 owner,
                 SourceVoice {
@@ -1426,6 +1328,9 @@ impl SceneAudioCheckpoint {
                     cone_gain: 1.0,
                     pinna: restored_pinna,
                     pinna_extended: restored_pinna_extended,
+                    hrtf: restored_hrtf,
+                    hrtf_raw: None,
+                    hrtf_direction: None,
                     base_pitch,
                     doppler_pitch,
                     velocity: source_velocity,

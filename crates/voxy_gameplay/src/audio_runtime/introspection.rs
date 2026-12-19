@@ -284,8 +284,9 @@ impl SceneAudioRuntime {
 
     /// Authored metadata-only Unity `AudioSource.spatialize` flag of one active
     /// source (default `false`), or `None` when the owner is absent. Voxy's
-    /// analytic spatializer is always used for a nonzero spatial weight; no
-    /// plug-in HRTF is loaded and this flag changes no calculation.
+    /// analytic spatializer is used for a nonzero spatial weight unless an
+    /// enabled listener `game.audio-hrtf-profile.v1` selects an FIR HRTF cue;
+    /// no plug-in HRTF is loaded and this flag changes no calculation.
     #[must_use]
     pub fn source_spatialize(&self, owner: NodeId) -> Option<bool> {
         self.sources
@@ -447,6 +448,27 @@ impl SceneAudioRuntime {
     #[must_use]
     pub fn source_pinna_cue(&self, owner: NodeId) -> Option<PinnaCue> {
         self.sources.get(&owner)?.pinna
+    }
+
+    /// Selected HRTF profile direction index for one source from the latest
+    /// synchronize (`game.audio-hrtf-profile.v1`), or `None` when no profile
+    /// cue matched, the owner is unknown, or the runtime was restored from a
+    /// checkpoint before another synchronize. The cue is applied only for an
+    /// effective spatial weight above zero; `spatial_blend` crossfades the
+    /// profile taps toward the identity response.
+    #[must_use]
+    pub fn source_hrtf_direction(&self, owner: NodeId) -> Option<usize> {
+        self.sources.get(&owner)?.hrtf_direction
+    }
+
+    /// Effective per-ear HRTF taps currently installed on one source's voice,
+    /// or `None` when HRTF is bypassed (no profile cue, effective weight zero,
+    /// or no live voice). Restored checkpoints keep their saved taps and
+    /// convolution history until the next synchronize re-derives the selection.
+    #[must_use]
+    pub fn source_hrtf_taps(&self, owner: NodeId) -> Option<HrtfTaps> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_hrtf(voice)
     }
 
     /// Directional cone gain of one source from the latest snapshot in `[0, 1]`.

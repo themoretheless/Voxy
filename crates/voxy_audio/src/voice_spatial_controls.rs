@@ -34,7 +34,9 @@ impl Mixer {
     /// drain frames so the ring history can serve the new delay; any residual
     /// far-ear head-shadow IIR state is truncated at release.
     /// Head-shadow far-ear state follows the ITD sign (side flip resets filter
-    /// memory; zero ITD drops the filter).
+    /// memory; zero ITD drops the filter). While HRTF is active the delay stage
+    /// is bypassed, so setting `0.0` leaves a pending HRTF tail untouched
+    /// instead of releasing the voice.
     /// # Errors
     /// Rejects nonfinite or out-of-range delays or foreign, stopped or finished voices.
     pub fn set_voice_itd(&mut self, id: VoiceId, seconds: f32) -> Result<(), AudioError> {
@@ -50,8 +52,17 @@ impl Mixer {
             .ok_or(AudioError::InvalidVoice)?;
         let voice = slot.as_mut().ok_or(AudioError::InvalidVoice)?;
         if seconds == 0.0 {
-            if voice.tail_remaining > 0 && voice.filter_tail_remaining == 0 {
-                // No delayed or authored-filter history remains to emit: cancel
+            // While HRTF is active the delay stage is bypassed and its flush
+            // frames are not needed; only the authored filter and HRTF tails
+            // remain.
+            let remaining = voice.filter_tail_remaining.saturating_add(
+                voice
+                    .hrtf
+                    .as_ref()
+                    .map_or(0, hrtf::HrtfConvolver::tail_samples),
+            );
+            if voice.tail_remaining > 0 && remaining == 0 {
+                // No delayed, filtered or HRTF history remains to emit: cancel
                 // silent drain frames and release capacity immediately.
                 *slot = None;
                 return Ok(());
@@ -59,23 +70,23 @@ impl Mixer {
             voice.itd = 0.0;
             voice.itd_delay = None;
             if voice.tail_remaining > 0 {
-                // Only the echo/chorus filter tail remains; ITD's flush frames
+                // Only echo/chorus and/or HRTF tails remain; ITD's flush frames
                 // are no longer needed.
-                voice.tail_remaining = voice.filter_tail_remaining;
+                voice.tail_remaining = remaining;
             }
         } else {
             match voice.itd_delay.as_mut() {
                 Some(delay) => delay.retune(rate, seconds),
                 None => voice.itd_delay = Some(ItdDelay::new(rate, seconds)),
             }
+            voice.itd = seconds;
             if voice.tail_remaining > 0 {
                 voice.tail_remaining = voice.tail_remaining.max(
                     voice
                         .filter_tail_remaining
-                        .saturating_add(itd_tail_samples(seconds, rate)),
+                        .saturating_add(hrtf::spatial_tail_samples(voice, rate)),
                 );
             }
-            voice.itd = seconds;
         }
         sync_head_shadow(voice, rate);
         Ok(())

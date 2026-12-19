@@ -838,8 +838,10 @@ impl SceneAudioRuntime {
     /// Changes the metadata-only Unity `AudioSource.spatialize` flag for one
     /// active source without restarting or re-routing it. Voxy's deterministic
     /// analytic spatializer remains authoritative for every source with a
-    /// nonzero effective spatial weight and loads no plug-in HRTF, so the
-    /// calculation is unchanged. Returns `Ok(false)` for an absent owner.
+    /// nonzero effective spatial weight unless an enabled listener
+    /// `game.audio-hrtf-profile.v1` selects an FIR HRTF cue; no plug-in HRTF is
+    /// loaded and the calculation is unchanged. Returns `Ok(false)` for an
+    /// absent owner.
     /// # Errors
     /// Never fails for a known owner.
     pub fn set_source_spatialize(
@@ -887,6 +889,15 @@ impl SceneAudioRuntime {
         {
             low_pass.applied_cutoff_hz = Some(cutoff_hz);
         }
+        let hrtf_weight = entry.descriptor.spatial_weight();
+        let hrtf = if hrtf_weight > 0.0 {
+            match &entry.hrtf_raw {
+                Some(raw) => Some(blend_hrtf_raw_taps(raw.left(), raw.right(), hrtf_weight)?),
+                None => entry.hrtf.clone(),
+            }
+        } else {
+            None
+        };
         let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
             spatial_route(SpatialRouteInput {
                 listener,
@@ -897,6 +908,7 @@ impl SceneAudioRuntime {
                 occlusion_gain: entry.occlusion_gain,
                 rate: self.rate,
                 custom_lowpass_cutoff_hz: curve_cutoff_hz,
+                hrtf: hrtf.is_some(),
             })?;
         entry.cone_gain = cone_gain;
         entry.pinna = pinna;
@@ -912,6 +924,11 @@ impl SceneAudioRuntime {
             if self.mixer.voice_filters(voice).as_ref() != Some(&filters) {
                 self.mixer.set_voice_filters(voice, &filters)?;
             }
+            if let Some(hrtf) = hrtf.as_ref()
+                && self.mixer.voice_hrtf(voice).as_ref() != Some(hrtf)
+            {
+                self.mixer.set_voice_hrtf(voice, Some(hrtf.clone()))?;
+            }
             if self.mixer.voice_itd(voice) != Some(itd) {
                 self.mixer.set_voice_itd(voice, itd)?;
             }
@@ -926,7 +943,11 @@ impl SceneAudioRuntime {
             if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
                 self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
             }
+            if hrtf.is_none() && self.mixer.voice_hrtf(voice).is_some() {
+                self.mixer.set_voice_hrtf(voice, None)?;
+            }
         }
+        entry.hrtf = hrtf;
         Ok(true)
     }
 

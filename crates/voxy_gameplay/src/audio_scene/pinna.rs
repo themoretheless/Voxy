@@ -127,3 +127,53 @@ pub fn source_pinna_cutoff_hz(
     )
     .map(|cue| cue.cutoff_hz)
 }
+
+/// Signed source azimuth around the listener for interaural time delay.
+///
+/// With `delta = source_position - listener_position` and `right` normalized to
+/// the listener's interaural axis:
+///
+/// `azimuth = atan2(dot(delta, right), sqrt(max(|delta|^2 - dot(delta, right)^2, 0)))`
+///
+/// Positive azimuth means the source is on the listener's right, negative on the
+/// left, and `0` means centered/front/back (or coincident/invalid geometry). The
+/// result is in `[-pi/2, pi/2]`; front/back are intentionally symmetric because
+/// the Woodworth primitive uses only the lateral angle.
+#[must_use]
+pub fn source_azimuth_radians(
+    listener_position: [f32; 3],
+    listener_right: [f32; 3],
+    source_position: [f32; 3],
+) -> f32 {
+    if listener_position
+        .iter()
+        .chain(&listener_right)
+        .chain(&source_position)
+        .any(|value| !value.is_finite())
+    {
+        return 0.0;
+    }
+    let delta = std::array::from_fn::<f64, 3, _>(|axis| {
+        f64::from(source_position[axis]) - f64::from(listener_position[axis])
+    });
+    let right = listener_right.map(f64::from);
+    let right_length = right.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if !right_length.is_finite() || right_length <= 1.0e-12 {
+        return 0.0;
+    }
+    let lateral = delta
+        .iter()
+        .zip(right)
+        .map(|(delta, right)| delta * right)
+        .sum::<f64>()
+        / right_length;
+    let distance_squared = delta.iter().map(|value| value * value).sum::<f64>();
+    let forward_squared = (distance_squared - lateral * lateral).max(0.0);
+    let azimuth = lateral.atan2(forward_squared.sqrt());
+    if azimuth.is_finite() {
+        let azimuth = azimuth as f32;
+        if azimuth == 0.0 { 0.0 } else { azimuth }
+    } else {
+        0.0
+    }
+}

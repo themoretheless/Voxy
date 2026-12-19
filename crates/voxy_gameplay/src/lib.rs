@@ -64,7 +64,8 @@ pub use audio_assets::{
 pub use audio_runtime::{SceneAudioCheckpoint, SceneAudioCheckpointLimits, SceneAudioRuntime};
 pub use audio_scene::{
     AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
-    AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS,
+    AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_HRTF_MAX_AZIMUTH_DEGREES, AUDIO_HRTF_MAX_DIRECTIONS,
+    AUDIO_HRTF_MAX_ELEVATION_DEGREES, AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS,
     AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_GROUPS, AUDIO_MIXER_MAX_NAME_LEN,
     AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS, AUDIO_MIXER_MAX_SNAPSHOTS,
     AUDIO_MIXER_MAX_TRANSITION_SECONDS, AUDIO_RANDOM_CONTAINER_MAX_ASSET_BYTES,
@@ -76,20 +77,22 @@ pub use audio_scene::{
     AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN,
     AUDIO_SOURCE_SPATIAL_BLEND_MAX, AUDIO_SOURCE_SPATIAL_BLEND_MIN, AUDIO_SOURCE_SPREAD_MAX,
     AUDIO_SOURCE_SPREAD_MIN, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter,
-    AudioEchoFilter, AudioHighPassFilter, AudioListener, AudioListenerSnapshot, AudioLowPassFilter,
-    AudioMixerGroupElement, AudioMixerGroupSnapshot, AudioMixerSnapshotDefinition,
-    AudioMixerSnapshotElement, AudioMixerSnapshotSelection, AudioMixerSnapshotSelector,
-    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb,
-    AudioReverbFilter, AudioReverbPreset, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
-    AudioVelocityUpdateMode, EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats,
-    ExternalVoxelOcclusionCache, PinnaCue, SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL,
-    VOXEL_OCCLUSION_MAX_STEPS, VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats,
-    atmospheric_speed_of_sound_m_s, compute_doppler_pitch_shift, extract_scene_audio,
+    AudioEchoFilter, AudioHighPassFilter, AudioHrtfCue, AudioHrtfProfileElement, AudioListener,
+    AudioListenerSnapshot, AudioLowPassFilter, AudioMixerGroupElement, AudioMixerGroupSnapshot,
+    AudioMixerSnapshotDefinition, AudioMixerSnapshotElement, AudioMixerSnapshotSelection,
+    AudioMixerSnapshotSelector, AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange,
+    AudioReverb, AudioReverbFilter, AudioReverbPreset, AudioRolloffMode, AudioSource,
+    AudioSourceSnapshot, AudioVelocityUpdateMode, EXTERNAL_VOXEL_CACHE_ENTRIES,
+    ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, HrtfDirection, PinnaCue,
+    SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
+    VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s,
+    blend_hrtf_raw_taps, blend_hrtf_taps, compute_doppler_pitch_shift, extract_scene_audio,
     extract_scene_audio_with_voxel_world, extract_scene_audio_with_voxel_world_cached,
-    head_shadow_strength_for_azimuth, inverse_distance_windowed_attenuation,
-    rolloff_custom_curve_valid, source_azimuth_radians, source_head_shadow_strength,
-    source_itd_seconds, source_pinna_cue, source_pinna_cutoff_hz, valid_container_asset_key,
-    voxel_snapshot_cache_stats, voxel_world_occlusion_gain,
+    head_shadow_strength_for_azimuth, hrtf_angular_distance_degrees,
+    inverse_distance_windowed_attenuation, rolloff_custom_curve_valid, select_hrtf_direction,
+    source_azimuth_radians, source_head_shadow_strength, source_hrtf_cue,
+    source_hrtf_direction_degrees, source_itd_seconds, source_pinna_cue, source_pinna_cutoff_hz,
+    valid_container_asset_key, voxel_snapshot_cache_stats, voxel_world_occlusion_gain,
 };
 pub use behaviors::{
     AngularMotion, AngularMotionBatch, AngularMotionCheckpoint, GameplayFixedError,
@@ -573,6 +576,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<SceneStreamZone>("game.scene-stream-zone.v1")?;
     registry.register::<AudioBus>("game.audio-bus.v1")?;
     registry.register::<AudioListener>("game.audio-listener.v1")?;
+    registry.register::<AudioHrtfProfileElement>("game.audio-hrtf-profile.v1")?;
     registry.register::<AudioSource>("game.audio-source.v1")?;
     registry.register::<AudioCone>("game.audio-cone.v1")?;
     registry.register::<AudioReverb>("game.audio-reverb.v1")?;

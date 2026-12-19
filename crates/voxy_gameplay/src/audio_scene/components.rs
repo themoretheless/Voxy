@@ -304,10 +304,12 @@ pub struct AudioSource {
     /// Unity `AudioSource.spatialize` metadata (default `false`; omitted from
     /// JSON).
     ///
-    /// Voxy always applies its deterministic analytic spatializer to sources
-    /// with a nonzero effective spatial weight and never loads a plug-in HRTF.
-    /// This flag is validated, extracted and checkpointed metadata only; it
-    /// changes no calculation.
+    /// Voxy applies its deterministic analytic spatializer to sources with a
+    /// nonzero effective spatial weight unless an enabled same-owner
+    /// `game.audio-hrtf-profile.v1` on the active listener selects a
+    /// measured-style FIR HRTF cue; no plug-in HRTF is loaded. This flag is
+    /// validated, extracted and checkpointed metadata only; it changes no
+    /// calculation.
     #[serde(default, skip_serializing_if = "is_false")]
     pub spatialize: bool,
     /// Unity `AudioSource.spatializePostEffects` metadata (default `false`;

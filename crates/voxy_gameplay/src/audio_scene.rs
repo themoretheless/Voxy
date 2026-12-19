@@ -73,8 +73,10 @@
 //! `t = clamp((distance - near) / (far - near), 0, 1)` with uniform anchors,
 //! held endpoints and a single constant anchor; the sample is the base
 //! attenuation. `spatialize` / `spatialize_post_effects` are metadata only:
-//! Voxy always applies its analytic spatializer for a nonzero spatial weight
-//! and has no plug-in HRTF or post-effect spatial stage. `velocity_update_mode`
+//! Voxy applies its analytic spatializer for a nonzero spatial weight unless
+//! an enabled same-owner `game.audio-hrtf-profile.v1` on the active listener
+//! selects an FIR HRTF cue (below); there is no plug-in/dynamic HRTF or
+//! post-effect spatial stage. `velocity_update_mode`
 //! is validated metadata only: Voxy derives Doppler velocity from synchronized positions
 //! identically for every mode. `spatial_blend` is an opt-in continuous
 //! 2D↔3D weight: `None` keeps the legacy boolean `spatial` semantics
@@ -94,6 +96,24 @@
 //! source filter-chain bypass (`bypass_effects` is accepted as its alias).
 //! `AudioListener.velocity_update_mode` is metadata only, mirroring the
 //! source field.
+//!
+//! Optional measured-style HRTF: a same-owner `game.audio-hrtf-profile.v1`
+//! (`AudioHrtfProfileElement`) on the active listener carries `1..=64`
+//! directions { azimuth_deg -180..=180 (0 ahead, +90 right, ±180 behind),
+//! elevation_deg -90..=90, left_taps/right_taps 1..=32 finite |tap| <= 8 FIR
+//! taps }. Every descriptor is validated even when disabled/inactive and must
+//! have a same-owner `AudioListener`; `enabled` defaults true and the
+//! metadata-only `spatialize` flag does not gate the profile. For each active
+//! `spatial` source the nearest direction by great-circle angle is selected
+//! (lowest index breaks ties; no interpolation) into `AudioSourceSnapshot::hrtf`.
+//! The runtime crossfades those taps toward identity by `spatial_blend`
+//! (`w * tap`, first tap += `1 - w`) and, for any weight above zero, replaces
+//! the analytic azimuth equal-power pair, elevation ILD, spread, ITD,
+//! head-shadow and pinna/notch cues with a uniform distance × cone × occlusion
+//! gain and the mono `(L+R)/2` → stereo FIR. `spatial_blend: Some(0.0)` stays
+//! the exact legacy 2D route; scenes without a profile are bit-identical.
+//! `pan_stereo`, gain/bus, reverb send, Doppler and the spatial low-pass
+//! compose unchanged.
 //!
 //! `game.audio-random-container.v1` (`AudioRandomContainerElement`) on the same
 //! owner as an `AudioSource` supplies `1..=32` unique clip-variant asset keys
@@ -129,6 +149,7 @@ mod components;
 mod custom_rolloff_tests;
 mod external_cache;
 mod filters;
+mod hrtf;
 mod mixer;
 mod pinna;
 mod random_container;
@@ -144,6 +165,12 @@ pub use filters::{
     AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS, AudioChorusFilter, AudioDistortionFilter,
     AudioEchoFilter, AudioHighPassFilter, AudioLowPassFilter, AudioReverbFilter,
 };
+pub use hrtf::{
+    AUDIO_HRTF_MAX_AZIMUTH_DEGREES, AUDIO_HRTF_MAX_DIRECTIONS, AUDIO_HRTF_MAX_ELEVATION_DEGREES,
+    AudioHrtfCue, AudioHrtfProfileElement, HrtfDirection, blend_hrtf_raw_taps, blend_hrtf_taps,
+    hrtf_angular_distance_degrees, select_hrtf_direction, source_hrtf_cue,
+    source_hrtf_direction_degrees,
+};
 pub use mixer::{
     AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_GROUPS, AUDIO_MIXER_MAX_NAME_LEN,
     AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS, AUDIO_MIXER_MAX_SNAPSHOTS,
@@ -152,7 +179,7 @@ pub use mixer::{
     AudioMixerSnapshotSelector,
 };
 pub(crate) use mixer::{valid_mixer_name, validate_snapshot_mixer};
-pub use pinna::{PinnaCue, source_pinna_cue, source_pinna_cutoff_hz};
+pub use pinna::{PinnaCue, source_azimuth_radians, source_pinna_cue, source_pinna_cutoff_hz};
 pub use random_container::{
     AUDIO_RANDOM_CONTAINER_MAX_ASSET_BYTES, AUDIO_RANDOM_CONTAINER_MAX_ASSETS,
     AudioRandomContainerElement, AudioRandomPlaybackMode, valid_container_asset_key,
@@ -480,6 +507,12 @@ pub struct AudioSourceSnapshot {
     /// Validated snapshot of the same-owner `game.audio-random-container.v1`
     /// descriptor, or `None` for legacy single-asset playback.
     pub random_container: Option<AudioRandomContainerElement>,
+    /// Nearest-direction HRTF selection from the active listener's enabled
+    /// profile (`game.audio-hrtf-profile.v1`), with the authored (unblended)
+    /// per-ear taps; `None` when no listener profile matches. The runtime
+    /// installs `blend_hrtf_taps(cue, spatial_weight)` only for effective
+    /// spatial weight `> 0`; weight `1` uses the taps unchanged.
+    pub hrtf: Option<AudioHrtfCue>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioListenerSnapshot {
@@ -528,6 +561,8 @@ pub struct SceneAudioSnapshot {
     pub mixer_snapshots: Vec<AudioMixerSnapshotDefinition>,
     /// Active mixer snapshot selection, if any.
     pub mixer_selection: Option<AudioMixerSnapshotSelection>,
+    /// Validated, enabled HRTF profile of the active listener, if any.
+    pub hrtf_profile: Option<AudioHrtfProfileElement>,
 }
 impl SceneAudioSnapshot {
     /// Shared desktop limit for all distinct resident clips at the mixer rate.
@@ -909,6 +944,7 @@ fn extract_scene_audio_impl(
             .into());
         }
     }
+    hrtf::validate_hrtf_descriptors(scene)?;
     filters::validate_filter_descriptors(scene)?;
     validate_listener_descriptors(scene)?;
     let mut listeners = scene.active_components::<AudioListener>();
@@ -954,6 +990,13 @@ fn extract_scene_audio_impl(
     if listeners.next().is_some() {
         return Err("multiple active audio listeners".into());
     }
+    let hrtf_profile = match listener_owner {
+        Some(owner) => scene
+            .component::<AudioHrtfProfileElement>(owner)?
+            .filter(|profile| profile.enabled)
+            .cloned(),
+        None => None,
+    };
     let reverb = select_reverb_zone(&zones, listener.map(|listener| listener.position))?;
     let mixer = mixer::resolve_mixer(scene)?;
     let mut sources = Vec::new();
@@ -1016,6 +1059,11 @@ fn extract_scene_audio_impl(
             })
             .flatten();
         let pinna_cutoff_hz = pinna_cue.map(|cue| cue.cutoff_hz);
+        let hrtf = if descriptor.spatial {
+            source_hrtf_cue(listener, hrtf_profile.as_ref(), position_array)
+        } else {
+            None
+        };
         sources.push(AudioSourceSnapshot {
             owner,
             descriptor: snapshot_descriptor,
@@ -1036,6 +1084,7 @@ fn extract_scene_audio_impl(
             filters,
             playback_assets,
             random_container,
+            hrtf,
         });
     }
     sources.sort_by_key(|source| source.owner);
@@ -1055,6 +1104,7 @@ fn extract_scene_audio_impl(
         mixer_groups: mixer.groups,
         mixer_snapshots: mixer.snapshots,
         mixer_selection: mixer.selection,
+        hrtf_profile,
     })
 }
 
@@ -1353,56 +1403,6 @@ pub fn atmospheric_speed_of_sound_m_s(temperature_c: f32) -> f32 {
     let temperature_c =
         temperature_c.clamp(ATMOSPHERE_MIN_TEMPERATURE_C, ATMOSPHERE_MAX_TEMPERATURE_C);
     343.0 + 0.606 * (temperature_c - AIR_ABSORPTION_REFERENCE_TEMP_C)
-}
-
-/// Signed source azimuth around the listener for interaural time delay.
-///
-/// With `delta = source_position - listener_position` and `right` normalized to
-/// the listener's interaural axis:
-///
-/// `azimuth = atan2(dot(delta, right), sqrt(max(|delta|^2 - dot(delta, right)^2, 0)))`
-///
-/// Positive azimuth means the source is on the listener's right, negative on the
-/// left, and `0` means centered/front/back (or coincident/invalid geometry). The
-/// result is in `[-pi/2, pi/2]`; front/back are intentionally symmetric because
-/// the Woodworth primitive uses only the lateral angle.
-#[must_use]
-pub fn source_azimuth_radians(
-    listener_position: [f32; 3],
-    listener_right: [f32; 3],
-    source_position: [f32; 3],
-) -> f32 {
-    if listener_position
-        .iter()
-        .chain(&listener_right)
-        .chain(&source_position)
-        .any(|value| !value.is_finite())
-    {
-        return 0.0;
-    }
-    let delta = std::array::from_fn::<f64, 3, _>(|axis| {
-        f64::from(source_position[axis]) - f64::from(listener_position[axis])
-    });
-    let right = listener_right.map(f64::from);
-    let right_length = right.iter().map(|value| value * value).sum::<f64>().sqrt();
-    if !right_length.is_finite() || right_length <= 1.0e-12 {
-        return 0.0;
-    }
-    let lateral = delta
-        .iter()
-        .zip(right)
-        .map(|(delta, right)| delta * right)
-        .sum::<f64>()
-        / right_length;
-    let distance_squared = delta.iter().map(|value| value * value).sum::<f64>();
-    let forward_squared = (distance_squared - lateral * lateral).max(0.0);
-    let azimuth = lateral.atan2(forward_squared.sqrt());
-    if azimuth.is_finite() {
-        let azimuth = azimuth as f32;
-        if azimuth == 0.0 { 0.0 } else { azimuth }
-    } else {
-        0.0
-    }
 }
 
 /// Signed Woodworth ITD in seconds for a source relative to a listener.

@@ -1913,6 +1913,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   bidirectional/cost/area/group, capacity/validation, fingerprint/link_count).
   MCP каталог 120 схем; подробности —
   [unity-parity-round-45-2026-12-19.md](unity-parity-round-45-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 46: аудио —
+  `AudioHrtfProfileElement` + per-ear FIR HRTF convolution в spatial mixer
+  (nearest direction, spatial_blend crossfade, checkpoint, legacy exact).
+  MCP каталог 121 схема; подробности —
+  [unity-parity-round-46-2026-12-19.md](unity-parity-round-46-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

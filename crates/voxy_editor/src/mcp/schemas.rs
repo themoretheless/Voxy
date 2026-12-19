@@ -8,14 +8,15 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
-    AudioHighPassFilter, AudioListener, AudioLocalizedClip, AudioLowPassFilter,
-    AudioMixerGroupElement, AudioMixerSnapshotElement, AudioMixerSnapshotSelector,
-    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb,
-    AudioRolloffMode, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
-    FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
-    NavAgentElement, NavAreaElement, NavMeshBakeElement, NavMeshLinkElement, NavObstacleElement,
-    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint,
-    PhysicsJointKind, RigidPointForce, RigidPointLoads, SceneNavigationSettings, UiElement,
+    AudioHighPassFilter, AudioHrtfProfileElement, AudioListener, AudioLocalizedClip,
+    AudioLowPassFilter, AudioMixerGroupElement, AudioMixerSnapshotElement,
+    AudioMixerSnapshotSelector, AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange,
+    AudioReverb, AudioRolloffMode, AudioSource, BoxCollider, BoxTrigger, CharacterBody,
+    CollisionLayers, FollowCamera, HrtfDirection, KinematicBody, LiquidBody,
+    LiquidMassDistribution, LiquidMassPart, LiquidSource, NavAgentElement, NavAreaElement,
+    NavMeshBakeElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement, NpcDestination,
+    NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind, RigidPointForce,
+    RigidPointLoads, SceneNavigationSettings, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -414,6 +415,28 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             &AudioListener::default(),
         ),
         entry(
+            "game.audio-hrtf-profile.v1",
+            "audio",
+            "Optional measured-style HRTF profile on a same-owner AudioListener: 1..=64 directions { azimuth_deg -180..=180 (0 ahead, +90 right, +-180 behind), elevation_deg -90..=90, left_taps/right_taps 1..=32 finite |tap|<=8 FIR coefficients applied verbatim (no normalization) }, enabled default true (disabled profiles are validated but ignored; a same-owner AudioListener is required even when disabled). Nearest direction by great-circle angular distance (lowest index breaks ties, no interpolation); for spatial sources the selected taps convolve the mono (L+R)/2 mix and replace the analytic ITD/head-shadow/pinna/notch cues, crossfaded toward identity by spatial_blend (weight 0 keeps the exact legacy 2D route; partial weight uses w*tap and adds 1-w to the first tap).",
+            &AudioHrtfProfileElement {
+                directions: vec![
+                    HrtfDirection {
+                        azimuth_deg: 0.0,
+                        elevation_deg: 0.0,
+                        left_taps: vec![1.0],
+                        right_taps: vec![1.0],
+                    },
+                    HrtfDirection {
+                        azimuth_deg: 90.0,
+                        elevation_deg: 0.0,
+                        left_taps: vec![0.25, 0.0],
+                        right_taps: vec![1.0],
+                    },
+                ],
+                enabled: true,
+            },
+        ),
+        entry(
             "game.audio-source.v1",
             "audio",
             "WAV audio asset emitter with bus, gain, pitch, mute, loop, rolloff_mode legacy|linear|logarithmic|custom (default legacy, omitted from JSON; custom samples rolloff_custom_curve), rolloff_factor 0.1..10 (default 1 = exact legacy curve; distance attenuation is the rolloff-mode base curve raised to rolloff_factor), rolloff_custom_curve (default empty, omitted from JSON; 1..=32 finite uniform anchors 0..1, required non-empty for custom, linearly sampled at t=clamp((distance-near)/(far-near),0,1) with held endpoints and 1 anchor constant; the sample is the distance-stage base attenuation before rolloff_factor and min/max clamping; non-custom modes ignore it), min_volume/max_volume 0..1 (defaults 0/1, min<=max) clamping the distance-attenuation stage before spread/cone/occlusion/spatial_blend/pan (defaults omitted from JSON), velocity_update_mode auto|fixed_update|dynamic_update (default auto, omitted from JSON; aliases fixed/dynamic; metadata only, Doppler velocity derivation is unchanged), pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), spatialize and spatialize_post_effects (both default false, omitted from JSON; metadata only: Voxy always applies its analytic spatializer for nonzero spatial weight, loads no plug-in HRTF and has no post-effect spatial stage), doppler_level 0..1 (default 1), spread 0..360 degrees (default 0 = legacy point source; stereo power-spread widening, 360 = equal-level diffuse pair at same total power), priority, bypass (source filter-chain bypass; deserialization alias bypass_effects), optional mixer_group routing, per-source reverb send (reverb_send 0..1, default 1 = full legacy send), reverb_zone_mix 0..1 (default 1, omitted from JSON; effective mixer send = reverb_send * reverb_zone_mix, clamped), bypass_reverb_zones and bypass_listener_effects (both default false, omitted from JSON; bypass_reverb_zones zeroes only the wet send; bypass_listener_effects is the listener-level umbrella for listener pause, listener volume and shared reverb wet, without bypassing source filters or spatial cues), play_on_awake (default true, omitted from JSON; false keeps the source silent until an explicit Play), and ignore_listener_pause / ignore_listener_volume (both default false, omitted from JSON; true keeps the source advancing while AudioListener.pause is set / exempts its contribution from AudioListener.volume attenuation).",
@@ -582,7 +605,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 120);
+        assert_eq!(schemas.len(), 121);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

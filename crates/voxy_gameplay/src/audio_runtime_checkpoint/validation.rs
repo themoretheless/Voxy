@@ -307,3 +307,29 @@ pub(super) fn valid_source_pinna(
             })
     }
 }
+
+/// Validates the optional per-voice HRTF state against the descriptor.
+///
+/// HRTF is an opt-in replacement for the complete analytic cue chain. The
+/// mixer checkpoint has already validated the tap/history shape, so an active
+/// tap pair requires a nonzero effective spatial weight and bypassed analytic
+/// cues: zero ITD bits, zero head-shadow bits, and no pinna cutoff, notch or
+/// elevation state (the runtime installs those bypass values whenever HRTF is
+/// active). Wires without any HRTF fields are the legacy analytic path and are
+/// always accepted here.
+pub(super) fn valid_source_hrtf(descriptor: &AudioSource, voice: &VoiceWire) -> bool {
+    let active = voice.hrtf_left_taps.is_some()
+        || voice.hrtf_right_taps.is_some()
+        || voice.hrtf_state.is_some();
+    if !active {
+        return true;
+    }
+    descriptor.spatial_weight() > 0.0
+        && voice.itd == 0.0_f32.to_bits()
+        && voice.head_shadow == 0.0_f32.to_bits()
+        && voice.pinna_cutoff_hz.is_none()
+        && voice.pinna_notch_depth.is_none()
+        && voice.pinna_notch_state.is_none()
+        && voice.pinna_elevation_itd.is_none()
+        && voice.pinna_elevation_ild.is_none()
+}

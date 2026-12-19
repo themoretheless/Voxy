@@ -338,6 +338,16 @@ pub struct VoiceCheckpoint {
     /// `None` is the exact legacy bypass; old wires without it restore no
     /// authored filters.
     pub filters: Option<VoiceFilterCheckpoint>,
+    /// Optional per-ear FIR HRTF taps encoded with `f32::to_bits`. Both tap
+    /// vectors are present together with `hrtf_state` (1..=32 finite taps per
+    /// ear, `|tap| <= 8.0`); all three are `None` for the exact legacy bypass.
+    pub hrtf_left_taps: Option<Vec<u32>>,
+    /// Right-ear HRTF taps; see `hrtf_left_taps`.
+    pub hrtf_right_taps: Option<Vec<u32>>,
+    /// Canonical base64 of the oldest-to-newest mono input history (exactly
+    /// `max(left taps, right taps)` little-endian `f32` samples); present iff
+    /// the tap vectors are present.
+    pub hrtf_state: Option<String>,
     /// First playable frame of an optional sub-range; `None` (with
     /// `range_end_frame == None`) is unrestricted full-clip playback and the
     /// legacy wire shape. Both fields must be present together with
@@ -366,6 +376,7 @@ fn prepare_voice_itd(
     looping: bool,
     saved: &VoiceCheckpoint,
     filter_tail_limit: usize,
+    hrtf_tail_limit: usize,
 ) -> Result<(f32, Option<ItdDelay>, usize), AudioError> {
     let tail_frames = saved.tail_frames;
     if play_start >= play_end
@@ -373,7 +384,10 @@ fn prepare_voice_itd(
         || cursor < play_start
         || cursor > play_end
         || (cursor == play_end && tail_frames == 0)
-        || tail_frames as usize > itd_max_delay_samples(rate).saturating_add(filter_tail_limit)
+        || tail_frames as usize
+            > itd_max_delay_samples(rate)
+                .saturating_add(filter_tail_limit)
+                .saturating_add(hrtf_tail_limit)
         || (tail_frames > 0 && (cursor != play_end || looping))
         || saved.filter_tail_frames > tail_frames
     {
@@ -401,10 +415,51 @@ fn prepare_voice_itd(
             .ok_or(AudioError::InvalidFormat)?;
         Some(ItdDelay::prepare(rate, itd, state)?)
     };
-    if tail_frames > 0 && itd_delay.is_none() && saved.filter_tail_frames == 0 {
+    if tail_frames > 0
+        && itd_delay.is_none()
+        && saved.filter_tail_frames == 0
+        && hrtf_tail_limit == 0
+    {
         return Err(AudioError::InvalidFormat);
     }
     Ok((itd, itd_delay, tail_frames as usize))
+}
+/// Validates and rebuilds the optional per-voice FIR HRTF convolver. All three
+/// fields are present together (1..=32 finite `|tap| <= 8` taps per ear plus a
+/// canonical oldest-to-newest mono history of exactly `max(taps)` samples) or
+/// all absent for the exact legacy bypass.
+fn prepare_voice_hrtf(saved: &VoiceCheckpoint) -> Result<Option<HrtfConvolver>, AudioError> {
+    let (Some(left_bits), Some(right_bits), Some(state)) = (
+        &saved.hrtf_left_taps,
+        &saved.hrtf_right_taps,
+        &saved.hrtf_state,
+    ) else {
+        return if saved.hrtf_left_taps.is_none()
+            && saved.hrtf_right_taps.is_none()
+            && saved.hrtf_state.is_none()
+        {
+            Ok(None)
+        } else {
+            Err(AudioError::InvalidFormat)
+        };
+    };
+    let decode = |bits: &[u32]| -> Result<Vec<f32>, AudioError> {
+        bits.iter()
+            .map(|bits| {
+                let tap = f32::from_bits(*bits);
+                if tap.is_finite() && tap.abs() <= AUDIO_HRTF_TAP_LIMIT {
+                    Ok(tap)
+                } else {
+                    Err(AudioError::InvalidFormat)
+                }
+            })
+            .collect()
+    };
+    Ok(Some(HrtfConvolver::restore(
+        decode(left_bits)?,
+        decode(right_bits)?,
+        state,
+    )?))
 }
 /// Validates the authored-filter part of the drain counter: nonzero only for
 /// an ended non-looping voice with an actual echo/chorus tail in its saved
@@ -630,6 +685,19 @@ impl Mixer {
                         state: lowpass.state.map(|channel| channel.map(f64::to_bits)),
                     }),
                     filters: v.filters.as_ref().map(FilterChain::checkpoint),
+                    hrtf_left_taps: v
+                        .hrtf
+                        .as_ref()
+                        .map(|hrtf| hrtf.left_taps().iter().map(|tap| tap.to_bits()).collect()),
+                    hrtf_right_taps: v
+                        .hrtf
+                        .as_ref()
+                        .map(|hrtf| hrtf.right_taps().iter().map(|tap| tap.to_bits()).collect()),
+                    hrtf_state: v
+                        .hrtf
+                        .as_ref()
+                        .map(HrtfConvolver::checkpoint_state)
+                        .transpose()?,
                     range_start_frame: v.range.map(|range| range.start),
                     range_end_frame: v.range.map(|range| range.end),
                 })
@@ -778,6 +846,8 @@ impl MixerCheckpoint {
                 let filter_tail_limit = filters
                     .as_ref()
                     .map_or(0, |chain| chain.settings.tail_frames(self.rate));
+                let hrtf = prepare_voice_hrtf(v)?;
+                let hrtf_tail_limit = hrtf.as_ref().map_or(0, HrtfConvolver::tail_samples);
                 let (itd, itd_delay, tail_remaining) = prepare_voice_itd(
                     self.rate,
                     v.cursor,
@@ -787,6 +857,7 @@ impl MixerCheckpoint {
                     v.looping,
                     v,
                     filter_tail_limit,
+                    hrtf_tail_limit,
                 )?;
                 let (head_shadow, head_shadow_filter) =
                     prepare_voice_head_shadow(self.rate, itd, v)?;
@@ -821,6 +892,7 @@ impl MixerCheckpoint {
                     head_shadow_filter,
                     pinna,
                     pinna_notch,
+                    hrtf,
                     tail_remaining,
                     filters,
                     filter_tail_remaining,

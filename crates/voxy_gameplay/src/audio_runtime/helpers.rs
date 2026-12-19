@@ -300,6 +300,11 @@ pub(super) struct SpatialRouteInput<'a> {
     /// `custom_cutoff_curve` (`None` = legacy empty curve or bypassed filters).
     /// Combined into the spatial cutoff by `min` before the Nyquist guard.
     pub(super) custom_lowpass_cutoff_hz: Option<f32>,
+    /// A nearest-direction HRTF cue is available for this source. With an
+    /// effective spatial weight above zero the FIR replaces the analytic
+    /// azimuth gain pair, elevation ILD, ITD, head shadow and pinna cues;
+    /// weight `0` still returns the exact legacy 2D route.
+    pub(super) hrtf: bool,
 }
 pub(super) fn rolloff_spatial_gains(
     listener: &AudioListenerSnapshot,
@@ -334,6 +339,7 @@ pub(super) fn spatial_route(
         occlusion_gain,
         rate,
         custom_lowpass_cutoff_hz,
+        hrtf,
     } = input;
     // Effective 3D weight: non-spatial is always the legacy 2D route; a
     // spatial source defaults to full 3D (legacy `None`) or the authored blend.
@@ -372,15 +378,30 @@ pub(super) fn spatial_route(
         ),
         _ => 1.0,
     };
-    let gains = rolloff_spatial_gains(&listener, position, descriptor)?;
-    // Spread is a power-domain stereo widening applied to the equal-power
-    // azimuthal pair before any uniform (distance, cone, occlusion), spectral
-    // or interaural cue; `spread == 0` returns `gains` bit-exactly.
-    let gains = spread_spatial_gains(gains, descriptor.spread);
-    let mut gains = [
-        gains[0] * cone_gain * occlusion_gain,
-        gains[1] * cone_gain * occlusion_gain,
-    ];
+    let hrtf = hrtf && weight > 0.0;
+    let mut gains = if hrtf {
+        // HRTF replaces the analytic azimuthal equal-power pair (and its
+        // elevation ILD/spread widening): only the uniform distance × cone ×
+        // occlusion attenuation remains so the FIR owns interaural level and
+        // spectral differences without a second pan stage. `spatial_blend`
+        // still blends the uniform gain toward the 2D `[1, 1]` pair below.
+        let delta = std::array::from_fn::<f64, 3, _>(|axis| {
+            f64::from(position[axis]) - f64::from(listener.position[axis])
+        });
+        let distance = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
+        let uniform = descriptor.distance_attenuation(distance) as f32 * cone_gain * occlusion_gain;
+        [uniform, uniform]
+    } else {
+        let gains = rolloff_spatial_gains(&listener, position, descriptor)?;
+        // Spread is a power-domain stereo widening applied to the equal-power
+        // azimuthal pair before any uniform (distance, cone, occlusion), spectral
+        // or interaural cue; `spread == 0` returns `gains` bit-exactly.
+        let gains = spread_spatial_gains(gains, descriptor.spread);
+        [
+            gains[0] * cone_gain * occlusion_gain,
+            gains[1] * cone_gain * occlusion_gain,
+        ]
+    };
     let air_cutoff = air_absorption_lowpass_cutoff_hz_at(
         listener.position,
         position,
@@ -405,46 +426,55 @@ pub(super) fn spatial_route(
         (None, None) => None,
     }
     .map(|hz| hz.min(rate as f32 * SPATIAL_LOWPASS_NYQUIST_RATIO));
-    let itd = crate::source_itd_seconds(
-        listener.position,
-        listener.right,
-        position,
-        listener.temperature_c,
-    );
-    let head_shadow =
-        crate::source_head_shadow_strength(listener.position, listener.right, position);
-    let pinna = crate::source_pinna_cue(
-        listener.position,
-        listener.right,
-        listener.forward,
-        listener.up,
-        position,
-    );
-    // Elevation ILD attenuates one ear (positive above → far ear, negative
-    // below → near ear); center/front/back lateral zero leaves both unchanged.
-    if let Some(cue) = pinna
-        && cue.elevation_ild_db != 0.0
-    {
-        let azimuth = crate::source_azimuth_radians(listener.position, listener.right, position);
-        if azimuth > 0.0 {
-            if cue.elevation_ild_db > 0.0 {
-                gains[0] *= 10.0_f32.powf(-cue.elevation_ild_db / 20.0);
-            } else {
-                gains[1] *= 10.0_f32.powf(cue.elevation_ild_db / 20.0);
-            }
-        } else if azimuth < 0.0 {
-            if cue.elevation_ild_db > 0.0 {
-                gains[1] *= 10.0_f32.powf(-cue.elevation_ild_db / 20.0);
-            } else {
-                gains[0] *= 10.0_f32.powf(cue.elevation_ild_db / 20.0);
+    let (itd, head_shadow, pinna) = if hrtf {
+        // The FIR replaces the complete analytic cue chain; the runtime also
+        // installs these bypass values on the voice so getters/checkpoints stay
+        // clean and the analytic filters are not left holding stale state.
+        (0.0, 0.0, None)
+    } else {
+        let itd = crate::source_itd_seconds(
+            listener.position,
+            listener.right,
+            position,
+            listener.temperature_c,
+        );
+        let head_shadow =
+            crate::source_head_shadow_strength(listener.position, listener.right, position);
+        let pinna = crate::source_pinna_cue(
+            listener.position,
+            listener.right,
+            listener.forward,
+            listener.up,
+            position,
+        );
+        // Elevation ILD attenuates one ear (positive above → far ear, negative
+        // below → near ear); center/front/back lateral zero leaves both unchanged.
+        if let Some(cue) = pinna
+            && cue.elevation_ild_db != 0.0
+        {
+            let azimuth =
+                crate::source_azimuth_radians(listener.position, listener.right, position);
+            if azimuth > 0.0 {
+                if cue.elevation_ild_db > 0.0 {
+                    gains[0] *= 10.0_f32.powf(-cue.elevation_ild_db / 20.0);
+                } else {
+                    gains[1] *= 10.0_f32.powf(cue.elevation_ild_db / 20.0);
+                }
+            } else if azimuth < 0.0 {
+                if cue.elevation_ild_db > 0.0 {
+                    gains[1] *= 10.0_f32.powf(-cue.elevation_ild_db / 20.0);
+                } else {
+                    gains[0] *= 10.0_f32.powf(cue.elevation_ild_db / 20.0);
+                }
             }
         }
-    }
-    // Elevation ITD is a bounded deterministic offset added to the horizontal
-    // Woodworth delay; the mixer ring bound still applies.
-    let elevation_itd = pinna.map_or(0.0, |cue| cue.elevation_itd_seconds);
-    let itd =
-        (itd + elevation_itd).clamp(-MAX_INTERAURAL_DELAY_SECONDS, MAX_INTERAURAL_DELAY_SECONDS);
+        // Elevation ITD is a bounded deterministic offset added to the horizontal
+        // Woodworth delay; the mixer ring bound still applies.
+        let elevation_itd = pinna.map_or(0.0, |cue| cue.elevation_itd_seconds);
+        let itd = (itd + elevation_itd)
+            .clamp(-MAX_INTERAURAL_DELAY_SECONDS, MAX_INTERAURAL_DELAY_SECONDS);
+        (itd, head_shadow, pinna)
+    };
     // `weight == 1.0` (legacy `spatial` and `spatial_blend: Some(1.0)`) keeps
     // every value bit-identical to the historical full-3D route. Partial
     // weights blend gains, low-pass, ITD, head shadow and pinna cues toward

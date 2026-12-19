@@ -48,8 +48,11 @@ mod wav;
 pub use wav::decode_wav;
 mod decode;
 pub use decode::{AudioCodec, AudioDecodeError, DecodeLimits, DecodedAudio, decode_audio};
+mod hrtf;
 mod itd;
+use hrtf::HrtfConvolver;
 mod voice_filters;
+pub use hrtf::{AUDIO_HRTF_MAX_TAPS, AUDIO_HRTF_TAP_LIMIT, HrtfTaps};
 #[cfg(test)]
 use itd::itd_delay_samples;
 use itd::{ItdDelay, itd_max_delay_samples, itd_tail_samples};
@@ -298,6 +301,11 @@ struct Voice {
     /// Front/back spectral notch, present iff the derived rear notch depth is
     /// nonzero and the cutoff cue is active; bypass is `None`.
     pinna_notch: Option<PinnaNotch>,
+    /// Optional FIR HRTF cue stage, present iff the voice has active HRTF
+    /// taps. While present it replaces the analytic ITD/head-shadow/pinna/
+    /// notch stages for this voice (their configured state is retained but
+    /// not processed); `None` is the exact legacy path.
+    hrtf: Option<HrtfConvolver>,
     /// Remaining zero-input frames used to drain a trailing ear after a
     /// non-looping clip ends while ITD is active; zero for active voices and
     /// the exact legacy path. Bounded by [`itd_max_delay_samples`]. The count
@@ -362,25 +370,49 @@ fn sync_head_shadow(voice: &mut Voice, rate: u32) {
     }
 }
 
+/// Applies the active spatial cue stage to one stereo frame. With active HRTF
+/// taps the FIR convolver replaces the analytic chain (mono mix → per-ear
+/// FIR); otherwise the legacy chain runs bit-identically: per-ear fractional
+/// ITD, optional far-ear head-shadow one-pole, then the optional pinna
+/// low-pass/notch on both ears (the head-shadow near ear stays untouched).
+fn process_spatial_stage(voice: &mut Voice, input: [f32; 2]) -> [f32; 2] {
+    if let Some(hrtf) = voice.hrtf.as_mut() {
+        return hrtf.process(input);
+    }
+    let delayed = match voice.itd_delay.as_mut() {
+        Some(delay) => delay.process(input),
+        None => input,
+    };
+    let shadowed = match voice.head_shadow_filter.as_mut() {
+        Some(filter) => filter.process(delayed),
+        None => delayed,
+    };
+    let spatialized = match voice.pinna.as_mut() {
+        Some(filter) => filter.process(shadowed),
+        None => shadowed,
+    };
+    match voice.pinna_notch.as_mut() {
+        Some(notch) => notch.process(spatialized),
+        None => spatialized,
+    }
+}
+
 /// Advances one voice by one output frame and returns its spatialized stereo
 /// sample plus whether the voice releases capacity after this frame. Active
 /// voices read/resample the clip, run the optional authored filter chain
 /// (distortion → low-pass → high-pass → chorus → echo → reverb filter), then
-/// the optional spatial low-pass, then per-ear fractional ITD, then the
-/// optional far-ear head-shadow one-pole, then the optional pinna low-pass/notch
-/// on both ears; the head-shadow near ear stays untouched. Non-looping voices
+/// the optional spatial low-pass, then the active spatial cue stage: an active
+/// HRTF convolver (mono mix → stereo FIR replacing the analytic cues) or the
+/// legacy analytic chain (per-ear fractional ITD, far-ear head-shadow one-pole,
+/// pinna low-pass/notch; the head-shadow near ear stays untouched). Non-looping voices
 /// with active ITD or an echo/chorus/reverb wet tail stay alive to drain with
 /// zero input: the authored filter chain and spatial low-pass run while
-/// `filter_tail_remaining > 0`, then ITD/head-shadow/pinna (and any ITD flush
+/// `filter_tail_remaining > 0`, then HRTF/ITD/head-shadow/pinna (and any flush
 /// frames) continue. Without authored filters or a wet tail the drain length is
-/// ITD-only (`ceil(d)`), the
-/// legacy path. Draining always implies `looping == false`; `set_looping(true)`
+/// ITD-only (`ceil(d)`), the legacy path; active HRTF contributes
+/// `max(taps) - 1` frames instead. Draining always implies `looping == false`; `set_looping(true)`
 /// cancels the tail and restarts at cursor 0. When the drain ends the voice
 /// releases and any residual IIR state is discarded rather than drained further.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one frame through the authored filter chain, spatial chain and filter/ITD drain"
-)]
 fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
     if voice.tail_remaining > 0 {
         // Drain a one-shot voice's tail with zero input. While the authored
@@ -397,22 +429,7 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
             }
             voice.filter_tail_remaining -= 1;
         }
-        let delayed = match voice.itd_delay.as_mut() {
-            Some(delay) => delay.process(input),
-            None => input,
-        };
-        let shadowed = match voice.head_shadow_filter.as_mut() {
-            Some(filter) => filter.process(delayed),
-            None => delayed,
-        };
-        let spatialized = match voice.pinna.as_mut() {
-            Some(filter) => filter.process(shadowed),
-            None => shadowed,
-        };
-        let notched = match voice.pinna_notch.as_mut() {
-            Some(notch) => notch.process(spatialized),
-            None => spatialized,
-        };
+        let notched = process_spatial_stage(voice, input);
         voice.tail_remaining -= 1;
         return (notched, voice.tail_remaining == 0);
     }
@@ -444,26 +461,10 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
         ],
         None => filtered,
     };
-    let delayed = match voice.itd_delay.as_mut() {
-        Some(delay) => delay.process(filtered),
-        None => filtered,
-    };
-    // Head shadow applies after ITD and before gain/bus/channel and dry/wet
-    // routing; the near ear passes through untouched.
-    let shadowed = match voice.head_shadow_filter.as_mut() {
-        Some(filter) => filter.process(delayed),
-        None => delayed,
-    };
-    // Pinna front/back + elevation cue applies after head shadow and before
-    // gain/bus/channel and dry/wet routing; both ears share the same low-pass.
-    let spatialized = match voice.pinna.as_mut() {
-        Some(filter) => filter.process(shadowed),
-        None => shadowed,
-    };
-    let spatialized = match voice.pinna_notch.as_mut() {
-        Some(notch) => notch.process(spatialized),
-        None => spatialized,
-    };
+    // The spatial cue stage applies after the authored filters/low-pass and
+    // before gain/bus/channel and dry/wet routing. An active HRTF convolver
+    // replaces the analytic ITD/head-shadow/pinna/notch chain bit-for-bit.
+    let spatialized = process_spatial_stage(voice, filtered);
     voice.fraction += voice.speed;
     let mut release = false;
     while voice.fraction >= 1.0 {
@@ -478,16 +479,15 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
                 // ear's delayed tail (ceil(fractional delay), bounded by the
                 // ring's max delay) plus the authored echo/chorus tail. The
                 // legacy zero-filter path keeps exactly the ITD-only count.
-                let itd_tail = if voice.itd_delay.is_some() {
-                    itd_tail_samples(voice.itd, rate)
-                } else {
-                    0
-                };
+                // HRTF bypasses the analytic delay stage, so only its FIR
+                // tail is counted while active; otherwise the ITD tail is the
+                // exact legacy count.
+                let spatial_tail = hrtf::spatial_tail_samples(voice, rate);
                 let filter_tail = voice
                     .filters
                     .as_ref()
                     .map_or(0, |filters| filters.settings.tail_frames(rate));
-                let tail = filter_tail.saturating_add(itd_tail);
+                let tail = filter_tail.saturating_add(spatial_tail);
                 if tail > 0 {
                     voice.cursor = play_end;
                     voice.fraction = 0.0;
@@ -503,10 +503,10 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
     (spatialized, release)
 }
 
-/// Discards per-voice low-pass, ITD delay, head-shadow, pinna and notch history,
-/// resets the authored filter chain (delay lines cleared, chorus phase zero) and
-/// cancels any pending drain tail. Used by seeks and by range updates that
-/// relocate the cursor (playback discontinuities).
+/// Discards per-voice low-pass, ITD delay, head-shadow, pinna, notch and HRTF
+/// convolution history, resets the authored filter chain (delay lines cleared,
+/// chorus phase zero) and cancels any pending drain tail. Used by seeks and by
+/// range updates that relocate the cursor (playback discontinuities).
 fn reset_voice_filters(voice: &mut Voice) {
     if let Some(lowpass) = voice.lowpass.as_mut() {
         lowpass.reset();
@@ -525,6 +525,9 @@ fn reset_voice_filters(voice: &mut Voice) {
     }
     if let Some(notch) = voice.pinna_notch.as_mut() {
         notch.reset();
+    }
+    if let Some(hrtf) = voice.hrtf.as_mut() {
+        hrtf.reset();
     }
     voice.tail_remaining = 0;
     voice.filter_tail_remaining = 0;
@@ -643,6 +646,7 @@ impl Mixer {
             head_shadow_filter: None,
             pinna: None,
             pinna_notch: None,
+            hrtf: None,
             tail_remaining: 0,
             lowpass: None,
             filters: None,
@@ -663,9 +667,9 @@ impl Mixer {
         Ok(())
     }
     /// Moves a voice cursor to an absolute clip position in seconds. A seek is a
-    /// discontinuity: low-pass, ITD delay, far-ear head-shadow, pinna and notch
-    /// filter memory plus the authored filter chain (delay lines cleared, chorus
-    /// phase zero) are reset, any pending drain tail is cancelled, and the
+    /// discontinuity: low-pass, ITD delay, far-ear head-shadow, pinna, notch and
+    /// HRTF convolution memory plus the authored filter chain (delay lines
+    /// cleared, chorus phase zero) are reset, any pending drain tail is cancelled, and the
     /// cursor jumps to the new frame while strength/side/cutoff/range/filter
     /// settings are preserved.
     ///
