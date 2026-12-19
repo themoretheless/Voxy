@@ -5,7 +5,11 @@
 //! polygon mesh with the round-40 [`SceneNavMesh::bake`] result: the sampled
 //! walkable heightfield (static colliders, active bounds, areas, obstacles,
 //! agent radius/height and polygon budget) produces the polygon mesh used for
-//! [`NpcNavMeshDestination`](super::NpcNavMeshDestination) routes. Hosts use
+//! [`NpcNavMeshDestination`](super::NpcNavMeshDestination) routes. Active
+//! world-space [`NavLinkElement`](super::super::NavLinkElement) links are
+//! resolved against the baked polygons as off-mesh links (endpoint snap,
+//! midpoint, cost, direction and group rules match the bake module); authored
+//! `NavMeshLinkElement` links stay ignored. Hosts use
 //! [`NavMeshBakeElement::active`] to decide between
 //! [`NavigationRuntime::from_scene_with_bake`](super::super::NavigationRuntime::from_scene_with_bake)
 //! and the unchanged legacy [`NavigationRuntime::from_scene`](super::super::NavigationRuntime::from_scene).
@@ -22,7 +26,10 @@
 //! active group's agent profile (height, climb, slope, radius, ledge/jump/region
 //! limits) overrides the matching `agent_radius`/`agent_height` and navigation
 //! fields, exactly like the round-40 runtime builder. The region, floor band and
-//! `max_polygons` budget still come from this element.
+//! `max_polygons` budget still come from this element. World-space
+//! [`NavLinkElement`](super::super::NavLinkElement) links whose `agent_group`
+//! matches the resolved group (or is absent) are applied to the baked mesh;
+//! other group-gated links are skipped.
 use super::super::{
     NavGroupElement, SceneNavigationError, SceneNavigationGrid, SceneNavigationSettings, group,
 };

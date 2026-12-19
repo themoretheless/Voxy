@@ -3,10 +3,11 @@
 //! The digest gates [`super::NavigationRuntime::refresh`]: unchanged content
 //! skips rebuilds, while bake settings, geometry, navigation descriptors or
 //! resolved links changing triggers a rebuild. When auto-bake is enabled the
-//! authored polygon and navmesh-link components are ignored (the baked mesh is
-//! derived from static colliders), so they are excluded from the digest too.
-//! All other metadata (groups, bounds, areas, obstacles, destinations,
-//! agents) stays included.
+//! authored polygon and `NavMeshLinkElement` components are ignored (the baked
+//! mesh is derived from static colliders), so they are excluded from the digest
+//! too. World-space `NavLinkElement` links are always included: they feed both
+//! sampled grid routing and baked polygon mesh links. All other metadata
+//! (groups, bounds, areas, obstacles, destinations, agents) stays included.
 
 use super::super::is_static_box;
 use super::super::{
@@ -86,9 +87,10 @@ pub(super) fn compute_fingerprint(
     for node in bodies {
         hash_node(&mut hasher, node);
     }
-    // Authored polygon/navmesh-link geometry feeds `SceneNavMesh::build` only.
-    // With auto-bake enabled the mesh is derived from static colliders, so a
-    // valid edit to those ignored components must not force a rebuild.
+    // Authored polygon/`NavMeshLinkElement` geometry feeds `SceneNavMesh::build`
+    // only. With auto-bake enabled the mesh is derived from static colliders and
+    // world-space `NavLinkElement` links (hashed below in every mode), so a valid
+    // edit to these ignored components must not force a rebuild.
     if bake.is_none() {
         hash_components::<NavPolygonElement>(&mut hasher, scene, POLYGON_TAG, |hasher, polygon| {
             hasher.update(&(polygon.vertices.len() as u64).to_le_bytes());

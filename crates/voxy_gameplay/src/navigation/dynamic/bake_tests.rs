@@ -7,8 +7,8 @@
 
 use super::*;
 use crate::navigation::{
-    NavGroupElement, NavMeshBakeElement, NavObstacleElement, NavPolygonElement, NavigationFollower,
-    SceneNavigationSettings, prepare_npc_routes_with_resolver,
+    NavGroupElement, NavLinkElement, NavMeshBakeElement, NavObstacleElement, NavPolygonElement,
+    NavigationFollower, SceneNavigationSettings, prepare_npc_routes_with_resolver,
 };
 use crate::{CharacterPhysics, player_input};
 use glam::{DVec2, Vec3};
@@ -1242,4 +1242,160 @@ fn refresh_with_resolve(
 ) -> Result<NavigationRefresh, NavigationRuntimeError> {
     let mut budget = SupportQueryBudget::new(65_536)?;
     runtime.refresh(scene, resolve, &mut budget)
+}
+
+/// Two one-cell walkable islands at x=2.5 and x=7.5 (z=2.5), two cells apart.
+fn island_scene() -> Result<SceneGraph, Box<dyn Error>> {
+    let mut scene = SceneGraph::new(64);
+    spawn_floor_cells(&mut scene, 1, 3, 1, 3, 1.0)?;
+    spawn_floor_cells(&mut scene, 6, 8, 1, 3, 1.0)?;
+    Ok(scene)
+}
+
+fn spawn_active_bake(
+    scene: &mut SceneGraph,
+    width: usize,
+    depth: usize,
+) -> Result<NodeId, Box<dyn Error>> {
+    let node = scene.spawn(None, Transform::default())?;
+    scene.insert_component(node, NavMeshBakeElement::new(navigation(width, depth)))?;
+    Ok(node)
+}
+
+fn island_link(from: [f32; 3], to: [f32; 3], cost: f32, bidirectional: bool) -> NavLinkElement {
+    NavLinkElement {
+        from,
+        to,
+        cost,
+        bidirectional,
+        ..NavLinkElement::default()
+    }
+}
+
+#[test]
+fn baked_link_bridges_islands_and_link_edits_rebuild_runtime() -> TestResult {
+    let mut scene = island_scene()?;
+    spawn_active_bake(&mut scene, 10, 5)?;
+    let owner = spawn_navmesh_owner(&mut scene, [2.5, FLOOR_TOP, 2.5], [7.5, FLOOR_TOP, 2.5])?;
+    let mut budget = SupportQueryBudget::new(65_536)?;
+    let mut runtime =
+        NavigationRuntime::from_scene_with_active_bake(&scene, |_| None, &mut budget)?;
+    let first = refresh(&mut runtime, &scene)?;
+    assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+    assert_eq!(first.unreachable_routes, 1);
+    assert!(runtime.route(owner).is_none(), "islands start disconnected");
+    assert!(runtime.navmesh_is_baked());
+    let metadata = runtime.bake_metadata().expect("bake metadata");
+    assert_eq!(metadata.polygon_count, 2);
+    assert_eq!(metadata.link_count, 0);
+    let before_link = runtime.fingerprint().expect("fingerprint");
+
+    let link = scene.spawn(None, Transform::default())?;
+    scene.insert_component(
+        link,
+        island_link([2.5, FLOOR_TOP, 2.5], [7.5, FLOOR_TOP, 2.5], 2.0, true),
+    )?;
+    let linked = refresh(&mut runtime, &scene)?;
+    assert_eq!(linked.state, NavigationRefreshState::Rebuilt);
+    assert_eq!(linked.recomputed_routes, 1);
+    assert_eq!(runtime.bake_metadata().unwrap().link_count, 1);
+    let linked_fingerprint = runtime.fingerprint().expect("fingerprint");
+    assert_ne!(linked_fingerprint, before_link);
+    let route = route_points(&runtime, owner);
+    assert_eq!(route.len(), 3);
+    assert_waypoint(route.first(), [2.5, f64::from(FLOOR_TOP), 2.5]);
+    assert_waypoint(route.get(1), [5.0, f64::from(FLOOR_TOP), 2.5]);
+    assert_waypoint(route.last(), [7.5, f64::from(FLOOR_TOP), 2.5]);
+
+    // Changing the link cost is part of the runtime fingerprint: it rebuilds
+    // even though the scene token was already observed. The route geometry is
+    // unchanged, so its valid suffix is preserved.
+    scene
+        .component_mut::<NavLinkElement>(link)?
+        .expect("link component")
+        .cost = 3.0;
+    let recosted = refresh(&mut runtime, &scene)?;
+    assert_eq!(recosted.state, NavigationRefreshState::Rebuilt);
+    assert_eq!(recosted.revision, linked.revision + 1);
+    assert_ne!(runtime.fingerprint(), Some(linked_fingerprint));
+    assert_eq!(route_points(&runtime, owner), route);
+
+    // Deactivating the link removes the bridge and the no-longer-routable
+    // destination route on the next rebuild.
+    scene.set_active(link, false)?;
+    let unlinked = refresh(&mut runtime, &scene)?;
+    assert_eq!(unlinked.state, NavigationRefreshState::Rebuilt);
+    assert_eq!(unlinked.removed_routes, 1);
+    assert_eq!(unlinked.unreachable_routes, 1);
+    assert!(runtime.route(owner).is_none());
+    assert_eq!(runtime.bake_metadata().unwrap().link_count, 0);
+    Ok(())
+}
+
+#[test]
+fn baked_link_endpoint_error_preserves_previous_runtime_state() -> TestResult {
+    let mut scene = island_scene()?;
+    spawn_active_bake(&mut scene, 10, 5)?;
+    let owner = spawn_navmesh_owner(&mut scene, [2.5, FLOOR_TOP, 2.5], [7.5, FLOOR_TOP, 2.5])?;
+    let link = scene.spawn(None, Transform::default())?;
+    scene.insert_component(
+        link,
+        island_link([2.5, FLOOR_TOP, 2.5], [7.5, FLOOR_TOP, 2.5], 2.0, true),
+    )?;
+    let mut budget = SupportQueryBudget::new(65_536)?;
+    let mut runtime =
+        NavigationRuntime::from_scene_with_active_bake(&scene, |_| None, &mut budget)?;
+    let first = refresh(&mut runtime, &scene)?;
+    assert_eq!(first.recomputed_routes, 1);
+    let baseline = route_points(&runtime, owner);
+    let fingerprint = runtime.fingerprint().expect("fingerprint");
+    let revision = runtime.revision();
+    let rejected = runtime.status().rejected_refreshes;
+
+    // Move the endpoint into the gap between the islands: it is no longer on a
+    // walkable polygon, so staging fails before anything is published.
+    scene
+        .component_mut::<NavLinkElement>(link)?
+        .expect("link component")
+        .from = [5.0, FLOOR_TOP, 2.5];
+    let mut budget = SupportQueryBudget::new(65_536)?;
+    let remaining = budget.remaining();
+    let result = runtime.refresh(&scene, |_| None, &mut budget);
+    assert!(
+        matches!(
+            result,
+            Err(NavigationRuntimeError::Scene(
+                SceneNavigationError::BakedNavLinkEndpoint
+            ))
+        ),
+        "unexpected invalid-link refresh result: {result:?}"
+    );
+    assert_eq!(budget.remaining(), remaining);
+    assert_eq!(runtime.revision(), revision);
+    assert_eq!(runtime.fingerprint(), Some(fingerprint));
+    assert_eq!(route_points(&runtime, owner), baseline);
+    assert_eq!(runtime.status().rejected_refreshes, rejected + 1);
+    assert!(
+        runtime
+            .status()
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("baked navigation link endpoint"))
+    );
+    assert_eq!(
+        runtime.status().last_state,
+        Some(NavigationRefreshState::Rebuilt)
+    );
+
+    // Restoring the valid endpoint restores the prior content fingerprint, so
+    // the next refresh is an Unchanged no-op and the published route survives.
+    scene
+        .component_mut::<NavLinkElement>(link)?
+        .expect("link component")
+        .from = [2.5, FLOOR_TOP, 2.5];
+    let restored = refresh(&mut runtime, &scene)?;
+    assert_eq!(restored.state, NavigationRefreshState::Unchanged);
+    assert_eq!(route_points(&runtime, owner), baseline);
+    assert!(runtime.status().last_error.is_none());
+    Ok(())
 }

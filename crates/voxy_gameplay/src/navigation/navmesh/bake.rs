@@ -31,20 +31,50 @@
 //! 4-neighbour path (the grid requires both orthogonal neighbours to be
 //! steppable), so they add no reachability; jump-across edges and one-way
 //! ledge drops do add grid-only reachability and have no shared-edge polygon
-//! portal. A boundary whose cell pairs mix connected and disconnected steps is
-//! split until every boundary piece is uniform; a boundary whose two edge
-//! profiles cross (non-monotone step) cannot be represented by a planar riser
-//! and fails with [`SceneNavigationError::InvalidNavMeshBake`]. `raycast` stays
-//! a straight-segment planar-coverage query, so a segment that leaves both
-//! polygon planes (for example, crossing a step) is reported as obstructed
-//! even though the portal graph routes across it.
+//! portal. A world-space [`NavLinkElement`](super::super::NavLinkElement)
+//! can bridge such gaps and disconnected islands explicitly; see `Baked
+//! links` below. A boundary whose cell pairs mix connected and disconnected
+//! steps is split until every boundary piece is uniform; a boundary whose two
+//! edge profiles cross (non-monotone step) cannot be represented by a planar
+//! riser and fails with [`SceneNavigationError::InvalidNavMeshBake`].
+//! `raycast` stays a straight-segment planar-coverage query, so a segment that
+//! leaves both polygon planes (for example, crossing a step) is reported as
+//! obstructed even though the portal graph routes across it; off-mesh links
+//! are waypoints only and never add geometric coverage to the spatial queries.
 //!
-//! Authored [`NavPolygonElement`](super::NavPolygonElement),
-//! [`NavMeshLinkElement`](super::NavMeshLinkElement) and
-//! [`NavLinkElement`](super::super::NavLinkElement) components are ignored: a
-//! baked mesh has no authored links (`link_count() == 0`) and its geometry is
-//! derived only from static colliders. Authored polygons remain the input of
+//! # Baked links
+//!
+//! Active world-space [`NavLinkElement`](super::super::NavLinkElement)
+//! components are resolved after the polygons are built and added as explicit
+//! [`NavMeshLink`](voxy_navigation::navmesh::NavMeshLink)s. Endpoints use the
+//! same baked floor snap as runtime route endpoints: authored X/Z must stay
+//! over a walkable polygon and authored Y may differ from the sampled floor by
+//! at most the effective agent height. The link midpoint is the arithmetic
+//! mean of the two snapped endpoints and may lie off-mesh (for example above a
+//! gap). `cost`, `bidirectional`, `area` and `agent_group` follow the sampled
+//! grid's authored-link semantics: `area` multiplies the authored cost by the
+//! active area's authored cost at bake time and clamps to the `1.0` floor
+//! (per-query `cost_overrides` rescale polygon costs only, not an already baked
+//! link cost), and a group-gated link applies only when `bake_with_group`
+//! resolves the same group. `width` stays validated metadata only. A link may
+//! not join a polygon to itself, unordered polygon pairs must be unique, and at
+//! most four resolved links may touch one polygon. Endpoint, duplicate,
+//! same-polygon and capacity failures reject the whole bake.
+//!
+//! Authored [`NavPolygonElement`](super::NavPolygonElement) and
+//! [`NavMeshLinkElement`](super::NavMeshLinkElement) components (durable
+//! `ObjectId` endpoints) remain authored-mesh inputs and are ignored by the
+//! bake; while auto-bake is enabled they are also excluded from the runtime
+//! navigation fingerprint. Authored polygons remain the input of
 //! [`SceneNavMesh::build`], which is unchanged.
+//!
+//! Baked links add no polygon geometry and are not part of spatial queries.
+//! Endpoint resolution is vertical only: authored X/Z must already be over a
+//! walkable polygon (there is no horizontal nearest-polygon search), and
+//! `width` is not a proximity threshold. `NavLinkElement` has no authored
+//! midpoint, so the route midpoint is the mean of the snapped endpoints.
+//! Per-query `cost_overrides` cannot rescale an `area`-multiplied link cost
+//! already fixed at bake time.
 use super::super::{
     ResolvedGridSettings, SceneNavigationError, SceneNavigationGrid, SceneNavigationSettings, area,
     group,
@@ -53,8 +83,10 @@ use super::SceneNavMesh;
 use crate::SupportQueryBudget;
 use std::collections::{BTreeMap, BTreeSet};
 use voxy_navigation::NavigationError;
-use voxy_navigation::navmesh::{NavBounds, NavMesh, NavPolygon};
+use voxy_navigation::navmesh::{NavBounds, NavMesh, NavMeshLink, NavPolygon};
 use voxy_scene::SceneGraph;
+
+mod links;
 
 /// Maximum absolute residual (world units) of cell centres from a fitted
 /// rectangle plane. Below the polygon containment tolerance (`1e-3`) so an
@@ -171,7 +203,11 @@ pub struct NavMeshBakeMetadata {
     pub risers: usize,
     /// Total polygon count of the published mesh.
     pub polygon_count: usize,
-    /// Deterministic fingerprint of the effective settings and baked polygons.
+    /// Number of resolved off-mesh links in the published mesh.
+    #[serde(default)]
+    pub link_count: usize,
+    /// Deterministic fingerprint of the effective settings, baked polygons and
+    /// resolved links.
     pub fingerprint: [u8; 32],
 }
 
@@ -243,15 +279,22 @@ impl SceneNavMesh {
     /// rectangles share full edges (step boundaries get a vertical riser) so
     /// the ordinary [`NavMesh`] portal graph routes over them.
     ///
-    /// Authored [`NavPolygonElement`](super::NavPolygonElement),
-    /// [`NavMeshLinkElement`](super::NavMeshLinkElement) and grid link
-    /// components are ignored; the baked mesh has no authored links.
+    /// Authored [`NavPolygonElement`](super::NavPolygonElement) and
+    /// [`NavMeshLinkElement`](super::NavMeshLinkElement) components are
+    /// ignored. Active world-space
+    /// [`NavLinkElement`](super::super::NavLinkElement) links are resolved to
+    /// the baked polygons and added as off-mesh links; see the module
+    /// documentation for endpoint snapping, midpoint and validation rules.
     ///
     /// # Errors
     /// Rejects invalid settings ([`SceneNavigationError::InvalidNavMeshBake`]),
     /// scene metadata validation failures, an empty walkable result
     /// ([`SceneNavigationError::EmptyNavMeshBake`]), an exceeded polygon budget
-    /// ([`SceneNavigationError::NavMeshBakeCapacity`]) and underlying
+    /// ([`SceneNavigationError::NavMeshBakeCapacity`]), invalid authored
+    /// world-space links ([`SceneNavigationError::BakedNavLinkEndpoint`],
+    /// [`SceneNavigationError::AuthoredLink`],
+    /// [`SceneNavigationError::DuplicateNavMeshLink`],
+    /// [`SceneNavigationError::BakedNavLinkCapacity`]) and underlying
     /// physics/grid budget failures.
     pub fn bake(
         scene: &SceneGraph,
@@ -275,7 +318,10 @@ impl SceneNavMesh {
     /// group's `radius`/`height`. The region, floor band and polygon budget
     /// still come from `settings`. As documented on the module, the group's
     /// `ledge_drop_height` and `max_jump_across_distance` are resolved into the
-    /// grid build but do not add polygon portals.
+    /// grid build but do not add polygon portals. A
+    /// [`NavLinkElement`](super::super::NavLinkElement) whose `agent_group`
+    /// names this group (or is absent) is applied; other group-gated links are
+    /// skipped, matching sampled-grid link application.
     ///
     /// # Errors
     /// Same as [`Self::bake`], plus [`SceneNavigationError::UnknownNavGroup`]
@@ -386,15 +432,26 @@ fn bake_resolved(
         .map(|area| area.map_or(1.0, |index| active_areas[index].cost))
         .collect();
     let polygon_blocked = vec![false; polygon_count];
+    let mut mesh = NavMesh::new(polygons, request.max_polygons).map_err(map_mesh_error)?;
+    let resolved_links = links::resolve_baked_links(
+        scene,
+        &mesh,
+        request.navigation.min_clearance,
+        request.agent_group.as_deref(),
+        &active_areas,
+    )?;
+    links::add_baked_links(&mut mesh, &resolved_links)?;
+    let link_count = mesh.link_count();
     let fingerprint = bake_fingerprint(
         &request,
         active_bounds.as_ref(),
-        &polygons,
+        &mesh,
         &polygon_areas,
         &polygon_costs,
         walkable_cells,
         rectangles,
         risers,
+        &resolved_links,
     );
     let metadata = NavMeshBakeMetadata {
         navigation: request.navigation,
@@ -406,13 +463,13 @@ fn bake_resolved(
         rectangles,
         risers,
         polygon_count,
+        link_count,
         fingerprint,
     };
-    let mesh = NavMesh::new(polygons, request.max_polygons).map_err(map_mesh_error)?;
     Ok(SceneNavMesh {
         mesh,
         polygon_count,
-        link_count: 0,
+        link_count,
         bounds: active_bounds,
         polygon_areas,
         polygon_costs,
@@ -1099,17 +1156,18 @@ fn hash_optional_str(hasher: &mut blake3::Hasher, value: Option<&str>) {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "deterministic digest covers settings, bounds, polygons and areas in one pass"
+    reason = "deterministic digest covers settings, bounds, polygons, areas and links in one pass"
 )]
 fn bake_fingerprint(
     request: &BakeRequest,
     bounds: Option<&NavBounds>,
-    polygons: &[NavPolygon],
+    mesh: &NavMesh,
     polygon_areas: &[Option<String>],
     polygon_costs: &[f32],
     walkable_cells: usize,
     rectangles: usize,
     risers: usize,
+    links: &[NavMeshLink],
 ) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"voxy.navmesh.bake.v1");
@@ -1145,10 +1203,13 @@ fn bake_fingerprint(
     hasher.update(&(walkable_cells as u64).to_le_bytes());
     hasher.update(&(rectangles as u64).to_le_bytes());
     hasher.update(&(risers as u64).to_le_bytes());
-    hasher.update(&(polygons.len() as u64).to_le_bytes());
-    for (index, polygon) in polygons.iter().enumerate() {
-        hasher.update(&(polygon.vertices.len() as u64).to_le_bytes());
-        for vertex in &polygon.vertices {
+    hasher.update(&(mesh.polygon_count() as u64).to_le_bytes());
+    for index in 0..mesh.polygon_count() {
+        let vertices = mesh
+            .polygon_vertices(index)
+            .expect("published polygon index is in range");
+        hasher.update(&(vertices.len() as u64).to_le_bytes());
+        for vertex in vertices {
             for value in vertex {
                 hash_f32(&mut hasher, *value);
             }
@@ -1156,9 +1217,26 @@ fn bake_fingerprint(
         hash_optional_str(&mut hasher, polygon_areas[index].as_deref());
         hash_f32(&mut hasher, polygon_costs[index]);
     }
+    // Link-free bakes keep the round-43 digest stream byte-identical. Adding
+    // resolved links (or changing any of their polygon endpoints, midpoint,
+    // cost or direction) appends data and changes the digest.
+    if !links.is_empty() {
+        hasher.update(&(links.len() as u64).to_le_bytes());
+        for link in links {
+            hasher.update(&(link.from as u64).to_le_bytes());
+            hasher.update(&(link.to as u64).to_le_bytes());
+            for value in link.midpoint {
+                hash_f32(&mut hasher, value);
+            }
+            hash_f32(&mut hasher, link.cost);
+            hasher.update(&[u8::from(link.bidirectional)]);
+        }
+    }
     let digest = hasher.finalize();
     *digest.as_bytes()
 }
 
+#[cfg(test)]
+mod link_tests;
 #[cfg(test)]
 mod tests;

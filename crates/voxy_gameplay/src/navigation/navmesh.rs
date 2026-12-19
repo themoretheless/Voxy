@@ -5,7 +5,10 @@
 //! hosts translate those identities to runtime [`NodeId`] handles when building.
 //! The same polygon graph can also be auto-baked from the sampled walkable grid
 //! by [`SceneNavMesh::bake`]; see the `bake` submodule for its geometry rules
-//! and limitations.
+//! and limitations. Baking also resolves active world-space
+//! [`NavLinkElement`](super::NavLinkElement) links against the baked polygons
+//! as off-mesh connections; authored [`NavMeshLinkElement`] links remain
+//! authored-mesh only and are ignored by the bake.
 use super::area;
 use super::{SceneNavigationError, bounds};
 use std::collections::{BTreeMap, BTreeSet};

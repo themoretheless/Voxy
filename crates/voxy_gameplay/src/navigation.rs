@@ -193,6 +193,10 @@ pub enum SceneNavigationError {
     Region,
     #[error("invalid authored navigation link")]
     AuthoredLink,
+    #[error("baked navigation link endpoint is not inside a walkable polygon")]
+    BakedNavLinkEndpoint,
+    #[error("baked navigation links exceed the per-polygon link capacity")]
+    BakedNavLinkCapacity,
     #[error("invalid authored navigation polygon")]
     AuthoredPolygon,
     #[error("invalid authored navigation mesh link")]
@@ -1090,8 +1094,10 @@ fn build_linked_grid(
 /// When the scene has an active [`NavMeshBakeElement`], its settings and
 /// optional agent group drive [`SceneNavMesh::bake`] /
 /// [`SceneNavMesh::bake_with_group`] for the polygon routes instead of authored
-/// polygon/link components (which are then ignored, matching
-/// [`NavigationRuntime::from_scene_with_bake`]).
+/// polygon and `NavMeshLinkElement` components (which are then ignored, matching
+/// [`NavigationRuntime::from_scene_with_bake`]); active world-space
+/// [`NavLinkElement`] links are resolved to the baked polygons and may bridge
+/// otherwise disconnected regions.
 /// Without an active bake element the legacy authored-[`SceneNavMesh::build`]
 /// path is byte-for-byte unchanged. The staged budget is only committed after
 /// every route is planned.
@@ -1099,7 +1105,8 @@ fn build_linked_grid(
 /// Rejects conflicting authored routes, unresolved or inactive navmesh links,
 /// invalid descriptors, invalid/duplicate/over-capacity authored grid links,
 /// unreachable goals, invalid bake descriptors/conflicts, missing bake groups,
-/// empty/over-capacity bakes and exhausted budgets.
+/// empty/over-capacity bakes, invalid/duplicate/over-capacity baked world-space
+/// links and exhausted budgets.
 #[expect(
     clippy::too_many_lines,
     reason = "grid, baked/authored navmesh and both destination families share one atomic staged pass"
@@ -1201,12 +1208,12 @@ pub fn prepare_npc_routes_with_resolver(
                 // effective agent height. Authored meshes keep the legacy
                 // on-plane endpoint requirement unchanged.
                 let filter = destination.area_filter.as_deref();
-                let Some(snapped_start) = dynamic::snap_baked_endpoint(mesh, start, filter) else {
+                let Some(snapped_start) = mesh.snap_baked_endpoint(start, filter) else {
                     return Err(SceneNavigationError::Navigation(
                         NavigationError::Unreachable,
                     ));
                 };
-                let Some(snapped_goal) = dynamic::snap_baked_endpoint(mesh, goal, filter) else {
+                let Some(snapped_goal) = mesh.snap_baked_endpoint(goal, filter) else {
                     return Err(SceneNavigationError::Navigation(
                         NavigationError::Unreachable,
                     ));

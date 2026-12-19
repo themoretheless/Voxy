@@ -340,7 +340,7 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.nav-mesh-bake.v1",
             "navigation",
-            "Scene-scoped opt-in for auto-baked polygon navigation: one active component bakes the navmesh from static colliders using its sampled region/floor band, agent radius 0.05..10 m (default 0.5), agent height 0.5..10 m (default 2.0, also sampled headroom), polygon budget 1..256 (default 256) and an optional active NavGroup name whose agent profile overrides the agent fields; inactive/no component keeps legacy authored routing, and a second active component is rejected.",
+            "Scene-scoped opt-in for auto-baked polygon navigation: one active component bakes the navmesh from static colliders using its sampled region/floor band, agent radius 0.05..10 m (default 0.5), agent height 0.5..10 m (default 2.0, also sampled headroom), polygon budget 1..256 (default 256) and an optional active NavGroup name whose agent profile overrides the agent fields; active world-space NavLinkElement off-mesh links resolve onto baked polygons (authored NavMeshLinkElement links stay ignored); inactive/no component keeps legacy authored routing, and a second active component is rejected.",
             &NavMeshBakeElement {
                 navigation: SceneNavigationSettings {
                     origin: DVec2::new(-2.0, -2.0),

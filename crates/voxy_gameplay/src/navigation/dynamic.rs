@@ -31,10 +31,13 @@
 //! [`SceneNavMesh::bake`]: the sampled heightfield (static colliders, active
 //! bounds, areas, obstacles, agent radius/height, polygon budget) produces the
 //! polygon mesh used for [`NpcNavMeshDestination`] routes. Authored polygons and
-//! navmesh links are ignored while baking is enabled. Bake settings and the
-//! optional nav-group name are part of the content fingerprint, so changing them
-//! rebuilds on the next refresh; failed bakes return [`NavigationRuntimeError`]
-//! and preserve the previous published state. An all-blocked region is an
+//! `NavMeshLinkElement` links are ignored while baking is enabled;
+//! active world-space `NavLinkElement` links are resolved to baked polygons and
+//! added as off-mesh links (endpoint snap, midpoint, cost, direction and group
+//! rules match the bake module). Bake settings, link authoring and the optional
+//! nav-group name are part of the content fingerprint, so changing them rebuilds
+//! on the next refresh; failed bakes return [`NavigationRuntimeError`] and
+//! preserve the previous published state. An all-blocked region is an
 //! `EmptyNavMeshBake` error while a [`NpcNavMeshDestination`] is active, and
 //! simply publishes no navmesh when no navmesh destination exists. Baked
 //! endpoints are projected vertically onto the sampled floor (within one
@@ -1197,10 +1200,10 @@ fn plan_navmesh_route(
         // are normally centred above the floor (and destinations often store
         // the body-centre height). Snap both endpoints vertically onto the
         // baked surface; authored meshes keep the exact legacy plane contract.
-        let Some(snapped_start) = snap_baked_endpoint(mesh, start, area_filter) else {
+        let Some(snapped_start) = mesh.snap_baked_endpoint(start, area_filter) else {
             return Ok(PlannedRoute::Unreachable);
         };
-        let Some(snapped_goal) = snap_baked_endpoint(mesh, goal, area_filter) else {
+        let Some(snapped_goal) = mesh.snap_baked_endpoint(goal, area_filter) else {
             return Ok(PlannedRoute::Unreachable);
         };
         start = snapped_start;
@@ -1223,34 +1226,6 @@ fn plan_navmesh_route(
     }
 }
 
-/// Projects `point` vertically onto a baked mesh surface.
-///
-/// The X/Z position must stay over the same walkable polygon (the legacy
-/// "endpoint lies on the active polygon" rule); only the sampled floor
-/// elevation is substituted. The search is bounded by one effective agent
-/// height so a floating or off-mesh endpoint still fails as unreachable.
-/// A second sample at the found elevation removes the horizontal drift
-/// [`SceneNavMesh::sample_position`] has on tilted ramp polygons.
-pub(super) fn snap_baked_endpoint(
-    mesh: &SceneNavMesh,
-    point: [f32; 3],
-    area_filter: Option<&[String]>,
-) -> Option<[f32; 3]> {
-    let max_distance = mesh.bake_metadata()?.agent_height;
-    if !point.iter().all(|value| value.is_finite()) || !max_distance.is_finite() {
-        return None;
-    }
-    let first = mesh.sample_position_filtered(point, max_distance, area_filter)?;
-    let second = mesh.sample_position_filtered(
-        [point[0], first.position[1] as f32, point[2]],
-        max_distance,
-        area_filter,
-    )?;
-    let horizontal = (second.position[0] - f64::from(point[0])).abs() <= 1e-3
-        && (second.position[2] - f64::from(point[2])).abs() <= 1e-3;
-    horizontal.then_some([point[0], second.position[1] as f32, point[2]])
-}
-
 fn grid_route_matches_destination(route: &NpcRoute, destination: &NpcDestination) -> bool {
     let Some(last) = route.waypoints.last() else {
         return false;
@@ -1271,7 +1246,7 @@ fn navmesh_route_matches_destination(
 ) -> bool {
     let goal = if mesh.is_baked() {
         let Some(goal) =
-            snap_baked_endpoint(mesh, destination.goal, destination.area_filter.as_deref())
+            mesh.snap_baked_endpoint(destination.goal, destination.area_filter.as_deref())
         else {
             return false;
         };

@@ -9,6 +9,7 @@
 //! like `find_path`. Off-mesh links never affect `sample_position`, `raycast`
 //! or `find_closest_edge`; `path_status` uses them exactly like `find_path`.
 use super::SceneNavMesh;
+use voxy_navigation::navmesh::NavMesh;
 use voxy_navigation::query::{
     NavClosestEdge, NavPathQuery, NavPathStatus, NavRaycastHit, NavSample,
 };
@@ -54,6 +55,29 @@ impl SceneNavMesh {
         let allowed = self.allowed_mask(area_filter);
         self.mesh
             .sample_position(point, max_distance, Some(&allowed))
+    }
+
+    /// Projects `point` vertically onto the baked mesh surface.
+    ///
+    /// Shared baked-endpoint snap contract for runtime route planning and
+    /// baked `NavLinkElement` endpoint resolution. The X/Z position must stay
+    /// over an allowed walkable polygon (at most `1e-3` world units of
+    /// horizontal drift after the vertical projection); only the sampled floor
+    /// elevation is substituted. The search is bounded by one effective agent
+    /// height ([`super::NavMeshBakeMetadata::agent_height`]); authored meshes
+    /// have no bake metadata and always return `None`.
+    ///
+    /// The second sample at the found elevation removes the horizontal drift
+    /// [`Self::sample_position_filtered`] can have on tilted ramp polygons.
+    #[must_use]
+    pub(crate) fn snap_baked_endpoint(
+        &self,
+        point: [f32; 3],
+        area_filter: Option<&[String]>,
+    ) -> Option<[f32; 3]> {
+        let max_distance = self.bake_metadata()?.agent_height;
+        let allowed = self.allowed_mask(area_filter);
+        snap_baked_point(&self.mesh, point, max_distance, Some(&allowed))
     }
 
     /// Straight walkability raycast across the allowed polygon corridor.
@@ -189,6 +213,34 @@ impl SceneNavMesh {
             Some(&allowed),
         )
     }
+}
+
+/// Shared two-sample vertical snap used by baked route endpoints and links.
+///
+/// The point's X/Z must stay over a polygon in `allowed` (at most `1e-3`
+/// world units of horizontal drift after the floor projection); only the
+/// sampled floor elevation is substituted. The search is bounded by
+/// `max_distance` (one effective agent height). The second sample at the
+/// found elevation removes the horizontal drift `sample_position` can have on
+/// tilted ramp polygons.
+pub(crate) fn snap_baked_point(
+    mesh: &NavMesh,
+    point: [f32; 3],
+    max_distance: f32,
+    allowed: Option<&[bool]>,
+) -> Option<[f32; 3]> {
+    if !point.iter().all(|value| value.is_finite()) || !max_distance.is_finite() {
+        return None;
+    }
+    let first = mesh.sample_position(point, max_distance, allowed)?;
+    let second = mesh.sample_position(
+        [point[0], first.position[1] as f32, point[2]],
+        max_distance,
+        allowed,
+    )?;
+    let horizontal = (second.position[0] - f64::from(point[0])).abs() <= 1e-3
+        && (second.position[2] - f64::from(point[2])).abs() <= 1e-3;
+    horizontal.then_some([point[0], second.position[1] as f32, point[2]])
 }
 
 #[cfg(test)]

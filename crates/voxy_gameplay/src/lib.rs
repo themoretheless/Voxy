@@ -753,10 +753,12 @@ pub fn validate_game_descriptors_with_liquid_runtime(
 /// destination components are left untouched, while active navmesh data is
 /// resolved through `resolve` and must form a valid mesh.
 ///
-/// With one active `game.nav-mesh-bake.v1` the authored polygon/link mesh is
-/// ignored (matching route preparation and the runtime) and the auto-baked mesh
-/// is validated instead whenever an active `NpcNavMeshDestination` needs it.
-/// No active bake element keeps the exact legacy authored-mesh validation.
+/// With one active `game.nav-mesh-bake.v1` the authored polygon and
+/// `NavMeshLinkElement` mesh is ignored (matching route preparation and the
+/// runtime) and the auto-baked mesh is validated instead whenever an active
+/// `NpcNavMeshDestination` needs it; active world-space `NavLinkElement` links
+/// participate in the baked mesh. No active bake element keeps the exact legacy
+/// authored-mesh validation.
 /// # Errors
 /// Rejects malformed descriptors, missing/non-polygon/inactive link targets,
 /// duplicate links, invalid/conflicting bake descriptors, unknown bake groups,
