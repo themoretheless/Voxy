@@ -1958,6 +1958,9 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   (zero-padded per-ear taps, spatial_blend composition, checkpoint wire
   unchanged). MCP каталог 127 схем; подробности —
   [unity-parity-round-54-2026-12-19.md](unity-parity-round-54-2026-12-19.md).
+- Сверка 19 декабря 2026 года: финальная приёмка Unity parity
+  [unity-parity-acceptance-2026-12-19.md](unity-parity-acceptance-2026-12-19.md)
+  (раунды 1–54: 8382 tests, 127 MCP схем; deferred/out-of-scope перечислены).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

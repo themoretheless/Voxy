@@ -2,7 +2,7 @@
 
 Дата: 19 декабря 2026 года. Сводка по [статусу](unity-parity-status-2026-12-18.md)
 и раундам [1–54]. Полный suite: **8382 passed / 0 failed / 433 ignored**,
-MCP-каталог **127** схем, `origin/main` на `881e1b15` (после раунда 54).
+MCP-каталог **127** схем, `origin/main` на `3468e71b` (после раунда 54).
 
 | REA-область | Реализовано (сжато) | Раунды | Остаётся |
 | --- | --- | --- | --- |
@@ -19,10 +19,10 @@ MCP-каталог **127** схем, `origin/main` на `881e1b15` (после �
 ## Приоритетные незакрытые пункты
 
 1. Реальные video-контейнеры (FFmpeg/платформенный backend), audio-tracks.
-2. Microphone/WebCam capture; внешний SOFA/spatializer plug-in (HRTF FIR-profile есть).
+2. WebCam/device capture backend (microphone host-injected PCM есть); внешний SOFA/spatializer plug-in (HRTF FIR-profile есть).
 3. GPU particle simulation/jobs; particle lights rendering.
 4. Точные Unity-пресеты AudioReverb/AudioReverbFilter (сейчас — аппроксимации).
-5. Полный SmartFormat/CLDR; host opt-in для auto-bake; NavMeshData pipeline.
+5. Полный SmartFormat/CLDR; NavMeshData pipeline; soft bodies/GPU particle jobs.
 
 Каждый раунд имеет отчёт `docs/unity-parity-round-<N>-*.md`; подробности —
 в [status-документе](unity-parity-status-2026-12-18.md).
