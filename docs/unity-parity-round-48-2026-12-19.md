@@ -80,3 +80,7 @@ MCP-каталог 122 → **123** схемы (`game.rigid-gravity-scale-3d.v1`)
   `cargo test -p voxy_depgraph --test sources` (5/5, budgets <1500),
   `cargo check -p voxy_web --target wasm32-unknown-unknown --lib --tests` — ok.
 - Финальный чистый worktree / полный workspace test / wasm — после интеграции.
+
+## Финальная проверка
+
+- Чистый worktree: `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` — **8305 passed, 0 failed, 433 ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown --lib --tests` — OK.
