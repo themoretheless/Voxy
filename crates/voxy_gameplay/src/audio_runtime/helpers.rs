@@ -514,6 +514,43 @@ pub(super) fn validate_snapshot_reverb(
     Ok(())
 }
 
+/// One snapshot source after preflight/resolution, waiting for admission and
+/// apply. Carries the resolved playback decision so the apply loop can insert
+/// stopped `play_on_awake: false` sources without treating them as deferred.
+/// Moved out of `audio_runtime.rs` to keep the runtime production-line budget.
+pub(super) struct PreparedSource<'a> {
+    pub(super) source: &'a AudioSourceSnapshot,
+    pub(super) gains: [f32; 2],
+    pub(super) lowpass: Option<f32>,
+    /// Distance-resolved custom low-pass cutoff from a non-empty
+    /// `custom_cutoff_curve` (`None` = legacy empty curve / bypassed filters).
+    pub(super) custom_lowpass_cutoff_hz: Option<f32>,
+    pub(super) cone_gain: f32,
+    pub(super) itd: f32,
+    pub(super) head_shadow: f32,
+    pub(super) pinna: Option<PinnaCue>,
+    pub(super) hrtf: Option<PreparedHrtf>,
+    pub(super) clip: Option<Clip>,
+    pub(super) published_revision: u64,
+    pub(super) source_velocity: [f32; 3],
+    pub(super) doppler_pitch: f32,
+    pub(super) variant_state: Option<VariantState>,
+    /// Current microphone stream revision for this source (`0` for
+    /// non-microphone sources); compared with `SourceVoice::microphone_revision`
+    /// to treat new PCM as a new publication.
+    pub(super) microphone_revision: u64,
+    /// Mixer-group chain product for this sync: authored group gains with the
+    /// selected snapshot and runtime group trims applied.
+    pub(super) mixer_gain: f32,
+    /// This source needs a new voice (new source, replacement, wake from
+    /// stopped/completed, or a deferred retry) and enters priority admission.
+    pub(super) needs_new: bool,
+    /// Playback intent after this synchronization.
+    pub(super) next_state: PlaybackState,
+    /// Whether playback has ever started after this synchronization.
+    pub(super) next_started: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

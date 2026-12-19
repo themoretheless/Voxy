@@ -1948,6 +1948,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   checkpoint/portable restore, tamper validation. MCP каталог 126 схем;
   подробности —
   [unity-parity-round-52-2026-12-19.md](unity-parity-round-52-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 53: аудио —
+  `AudioMicrophoneElement` + host-injected PCM stream (`push_microphone_pcm`,
+  ring buffer, sync clip/loop/restart, transient checkpoint, schema 127).
+  MCP каталог 127 схем; подробности —
+  [unity-parity-round-53-2026-12-19.md](unity-parity-round-53-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

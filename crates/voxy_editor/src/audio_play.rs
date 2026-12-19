@@ -806,6 +806,105 @@ mod tests {
         );
         assert_eq!(prepared.runtime.source_clip_frames(owner), Some(960));
     }
+
+    #[test]
+    fn microphone_only_scene_plays_after_host_pcm_push_and_roundtrips() {
+        use voxy_gameplay::AudioMicrophoneElement;
+        use voxy_scene::ObjectId;
+        let temp = crate::project_prefab_tests::Temp::new();
+        let project = AuthoringProject::new(&temp.0, &crate::InputRecipe::Direct).unwrap();
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Default::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::AudioSource {
+                    asset: String::new(),
+                    spatial: false,
+                    gain: 0.5,
+                    looping: false,
+                    reverb_send: 0.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioMicrophoneElement {
+                    device: Some("host-mic-0".into()),
+                    sample_rate_hz: 48_000,
+                    buffer_seconds: 0.25,
+                    looping: true,
+                },
+            )
+            .unwrap();
+
+        let mut play = AudioPlay::prepare(&scene, &project, None).unwrap().unwrap();
+        play.advance(&scene, 1).unwrap();
+        // No PCM yet: the microphone source is silent and has no voice.
+        assert!(!play.runtime.source_has_voice(owner));
+        assert_eq!(play.peak, 0.0);
+        let silent_frames = play.frames;
+
+        // The host pushes captured PCM; the next held tick builds the clip and
+        // plays it through the normal voice path.
+        play.runtime
+            .push_microphone_pcm(owner, &[0.5, -0.5, 0.25])
+            .unwrap();
+        play.advance(&scene, 1).unwrap();
+        assert!(play.runtime.source_has_voice(owner));
+        assert_eq!(play.runtime.source_clip_frames(owner), Some(3));
+        assert_eq!(play.frames, silent_frames + 800);
+        assert!(play.peak > 0.0);
+
+        let saved = play
+            .checkpoint_playback(
+                |node| (node == owner).then(|| ObjectId("mic-source".into())),
+                1_000_000,
+            )
+            .unwrap();
+        let json = saved.to_json(1_000_000).unwrap();
+        assert!(json.contains("\"microphone\":{"), "{json}");
+        assert!(!json.contains("voxy-microphone"), "{json}");
+        let restored =
+            super::playback_checkpoint::AudioPlaybackCheckpoint::from_json(&json, 1_000_000)
+                .unwrap();
+        let prepared = restored
+            .prepare(
+                &scene,
+                |id| (id.0 == "mic-source").then_some(owner),
+                1_000_000,
+            )
+            .unwrap();
+        let mut restored = AudioPlay {
+            catalog: prepared.catalog,
+            runtime: prepared.runtime,
+            reload: None,
+            output: None,
+            offline_output: prepared.offline_output,
+            rate: 48_000,
+            remainder: 0,
+            frames: 0,
+            peak: 0.0,
+        };
+        restored.restore_clock(&prepared.clock).unwrap();
+        // The PCM buffer is transient: restore yields a silent source that
+        // accepts fresh host PCM and plays again.
+        assert!(!restored.runtime.source_has_voice(owner));
+        assert_eq!(
+            restored.runtime.source_microphone_buffer_frames(owner),
+            Some(0)
+        );
+        restored
+            .runtime
+            .push_microphone_pcm(owner, &[0.25, 0.25])
+            .unwrap();
+        restored.advance(&scene, 1).unwrap();
+        assert!(restored.runtime.source_has_voice(owner));
+        assert_eq!(restored.runtime.source_clip_frames(owner), Some(2));
+        assert!(restored.peak > 0.0);
+    }
 }
 
 #[path = "audio_clock_checkpoint.rs"]

@@ -9,14 +9,15 @@ use serde_json::{Value, json};
 use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
     AudioHighPassFilter, AudioHrtfProfileElement, AudioListener, AudioLocalizedClip,
-    AudioLowPassFilter, AudioMixerDuckElement, AudioMixerGroupElement, AudioMixerSnapshotElement,
-    AudioMixerSnapshotSelector, AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange,
-    AudioReverb, AudioRolloffMode, AudioSampleProviderElement, AudioSampleWaveform, AudioSource,
-    BoxCollider, BoxTrigger, BoxTrigger2D, CharacterBody, CollisionLayers, FollowCamera,
-    HrtfDirection, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
-    NavAgentElement, NavAreaElement, NavMeshBakeElement, NavMeshLinkElement, NavObstacleElement,
-    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint,
-    PhysicsJointKind, RigidPointForce, RigidPointLoads, SceneNavigationSettings, UiElement,
+    AudioLowPassFilter, AudioMicrophoneElement, AudioMixerDuckElement, AudioMixerGroupElement,
+    AudioMixerSnapshotElement, AudioMixerSnapshotSelector, AudioRandomContainerElement,
+    AudioRandomPlaybackMode, AudioRange, AudioReverb, AudioRolloffMode, AudioSampleProviderElement,
+    AudioSampleWaveform, AudioSource, BoxCollider, BoxTrigger, BoxTrigger2D, CharacterBody,
+    CollisionLayers, FollowCamera, HrtfDirection, KinematicBody, LiquidBody,
+    LiquidMassDistribution, LiquidMassPart, LiquidSource, NavAgentElement, NavAreaElement,
+    NavMeshBakeElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement, NpcDestination,
+    NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind, RigidPointForce,
+    RigidPointLoads, SceneNavigationSettings, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -483,6 +484,17 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.audio-microphone.v1",
+            "audio",
+            "Host-injected microphone PCM stream on a same-owner AudioSource: overrides AudioSource.asset, which may be empty (a non-empty asset is validated but ignored; neither asset nor microphone stays the legacy game.audio-source.v1 error) and emits no import recipe. No device capture backend is wired: device is an optional opaque host identifier (omitted when absent; non-empty, at most 1024 bytes, no control characters) and host apps push captured mono PCM with SceneAudioRuntime::push_microphone_pcm(owner, &[f32]). sample_rate_hz 8000..=48000 default 48000; buffer_seconds 0.05..=2.0 default 0.25; loop (JSON name; Rust field looping) bool default true is the effective looping flag for microphone playback and overrides AudioSource.looping, which stays validated and checkpointed but is ignored for microphone playback. The per-owner ring capacity is floor(buffer_seconds*sample_rate_hz) frames (400..=96000). push validates every sample finite and in [-1,1], rejects the whole push atomically on an invalid sample, treats an empty push as an accepted no-op, keeps only the newest capacity frames when a push overflows, and returns a strict error for an unknown or non-microphone owner. Every accepted non-empty push advances the stream revision. On synchronize the whole ring (oldest to newest, mono duplicated to L/R at sample_rate_hz, filtered-resampled when the mixer rate differs) becomes the clip; no samples means no clip, no voice and silence. A changed stream restarts the voice at the ring start on the next synchronize (a new publication, not gapless); an unchanged buffer keeps the cursor and loop; loop=false plays the clip once per publication and stops. Playback uses the normal AudioSource voice path (gain, mute, pitch/Doppler, spatial, pan, reverb, filters, priority, seek, range, play_source and stop). The PCM ring buffer and stream revision are transient and not checkpointed: a checkpoint carries an optional per-source microphone descriptor, omits live microphone voices and restores a silent source with an empty buffer (restored sources start with no clip or voice); legacy checkpoint JSON omits the field. All descriptors are validated on active and inactive owners and require the same-owner AudioSource; a microphone cannot share an owner with game.audio-sample-provider.v1 or game.audio-random-container.v1.",
+            &AudioMicrophoneElement {
+                device: Some("host-microphone-0".into()),
+                sample_rate_hz: 48_000,
+                buffer_seconds: 0.25,
+                looping: true,
+            },
+        ),
+        entry(
             "game.audio-reverb.v1",
             "audio",
             "Scene reverb zone: room size (m), absorption, wet mix, HF damping, wet pre-delay (0..0.25 s) and outside falloff (0..100 m); RT60 is derived with Sabine/Eyring; the listener selects the innermost containing zone or nearest normalized falloff candidate. Optional Unity AudioReverbZone preset (default|generic|padded_cell|room|bathroom|livingroom|stoneroom|auditorium|concerthall|cave|arena|hangar|carpeted_hallway|hallway|stone_corridor|alley|forest|city|mountains|quarry|plain|parking_lot|sewer_pipe|underwater) overrides every raw field and its validation; values are a documented Voxy approximation (default = legacy Voxy descriptor, other presets solve room/absorption from I3DL2-style decay anchors and use 5 m falloff; Arena/Hangar RT60 saturates at 5.09 s). Omit or null preset for legacy raw-field authoring; a preset-only object such as {\"preset\":\"cave\"} is valid.",
@@ -644,7 +656,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 126);
+        assert_eq!(schemas.len(), 127);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -915,6 +927,97 @@ mod tests {
         scene.insert_component(owner, sample).unwrap();
         let snapshot = voxy_gameplay::extract_scene_audio(&scene, 4).unwrap();
         assert_eq!(snapshot.sources[0].sample_provider, Some(sample));
+        assert!(snapshot.sources[0].playback_assets.is_empty());
+        assert!(snapshot.import_recipes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn audio_microphone_schema_documents_fields_semantics_and_bounds() {
+        let schema = find_schema("game.audio-microphone.v1").expect("microphone schema");
+        assert_eq!(schema.category, "audio");
+        for needle in [
+            "same-owner AudioSource",
+            "device",
+            "sample_rate_hz",
+            "8000..=48000",
+            "buffer_seconds",
+            "0.05..=2.0",
+            "loop",
+            "push_microphone_pcm",
+            "mono",
+            "[-1,1]",
+            "ring",
+            "transient",
+            "checkpoint",
+            "restored",
+            "legacy",
+            "game.audio-sample-provider.v1",
+            "game.audio-random-container.v1",
+            "No device capture backend is wired",
+            "oldest to newest",
+            "not gapless",
+            "loop=false",
+        ] {
+            assert!(
+                schema.summary.contains(needle),
+                "{needle}: {}",
+                schema.summary
+            );
+        }
+        let sample: AudioMicrophoneElement =
+            serde_json::from_value(schema.sample.clone()).expect("microphone sample parses");
+        assert_eq!(sample.device.as_deref(), Some("host-microphone-0"));
+        assert_eq!(sample.sample_rate_hz, 48_000);
+        assert_eq!(sample.buffer_seconds, 0.25);
+        assert!(sample.looping);
+        assert!(sample.valid());
+        assert_eq!(schema.sample, serde_json::to_value(&sample).unwrap());
+
+        let defaults: AudioMicrophoneElement =
+            serde_json::from_str("{}").expect("microphone serde defaults");
+        assert_eq!(defaults, AudioMicrophoneElement::default());
+        assert_eq!(defaults.device, None);
+        assert_eq!(defaults.sample_rate_hz, 48_000);
+        assert_eq!(defaults.buffer_seconds, 0.25);
+        assert!(defaults.looping);
+        assert!(defaults.valid());
+        assert!(
+            !serde_json::from_str::<AudioMicrophoneElement>(r#"{"loop":false}"#)
+                .unwrap()
+                .looping
+        );
+        assert!(
+            serde_json::from_str::<AudioMicrophoneElement>(r#"{"loop":false,"extra":1}"#).is_err()
+        );
+        for bad in [
+            r#"{"sample_rate_hz":7999}"#,
+            r#"{"sample_rate_hz":48001}"#,
+            r#"{"buffer_seconds":0.049}"#,
+            r#"{"buffer_seconds":2.01}"#,
+            r#"{"device":""}"#,
+            r#"{"device":"bad\u0000device"}"#,
+        ] {
+            let value: AudioMicrophoneElement = serde_json::from_str(bad).unwrap();
+            assert!(!value.valid(), "{bad}");
+        }
+
+        // The schema sample is usable on a same-owner AudioSource whose asset
+        // is empty (the microphone overrides the asset).
+        let mut scene = voxy_scene::SceneGraph::new(4);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: String::new(),
+                    spatial: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, sample.clone()).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&scene, 4).unwrap();
+        assert_eq!(snapshot.sources[0].microphone, Some(sample));
         assert!(snapshot.sources[0].playback_assets.is_empty());
         assert!(snapshot.import_recipes().unwrap().is_empty());
     }

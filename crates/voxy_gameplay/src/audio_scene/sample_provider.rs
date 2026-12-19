@@ -289,14 +289,15 @@ pub(crate) fn checkpoint_clip_key(owner: &str, provider: &AudioSampleProviderEle
     )
 }
 
-/// Snapshot playback asset keys for a source: providers expose none (the clip
-/// is synthesized); containers expose variants; legacy sources expose the asset.
+/// Snapshot playback asset keys for a source: generated-clip sources (sample
+/// providers and microphones) expose none (the clip is synthesized); containers
+/// expose variants; legacy sources expose the asset.
 pub(crate) fn source_playback_assets(
     container: Option<&AudioRandomContainerElement>,
-    provider: Option<&AudioSampleProviderElement>,
+    has_generated_clip: bool,
     asset: &str,
 ) -> Vec<String> {
-    if provider.is_some() {
+    if has_generated_clip {
         return Vec::new();
     }
     match container {

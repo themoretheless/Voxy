@@ -62,6 +62,7 @@ pub use audio_assets::{
     synchronize_audio_assets_at,
 };
 pub use audio_runtime::{SceneAudioCheckpoint, SceneAudioCheckpointLimits, SceneAudioRuntime};
+pub use audio_scene::microphone::*;
 pub use audio_scene::sample_provider::*;
 pub use audio_scene::{
     AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
@@ -589,6 +590,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioRange>("game.audio-range.v1")?;
     registry.register::<AudioRandomContainerElement>("game.audio-random-container.v1")?;
     registry.register::<AudioSampleProviderElement>("game.audio-sample-provider.v1")?;
+    registry.register::<AudioMicrophoneElement>("game.audio-microphone.v1")?;
     registry.register::<AudioLocalizedClip>("game.audio-localized-clip.v1")?;
     registry.register::<AudioMixerGroupElement>("game.audio-mixer-group.v1")?;
     registry.register::<AudioMixerSnapshotElement>("game.audio-mixer-snapshot.v1")?;

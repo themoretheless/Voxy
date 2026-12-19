@@ -158,6 +158,14 @@
 //! deterministic clip from the saved descriptor at the checkpoint sample rate,
 //! so no host clip lookup is required; legacy and asset-only wires omit the
 //! field and stay byte-identical.
+//! Host-injected `game.audio-microphone.v1` sources add an optional per-source
+//! `microphone` descriptor; their PCM ring buffer, stream revision and voice
+//! are transient and never serialized. Capture identifies live microphone
+//! clips synthetically and then removes their voice slots from the mixer wire,
+//! so restore recreates the microphone source silent with an empty buffer (no
+//! clip and no voice) until the host pushes new PCM and synchronizes again.
+//! Legacy wires and non-microphone sources omit the field and stay
+//! byte-identical.
 //! A pending clip sample-frame seek (recorded while a source had no live voice)
 //! travels as the optional per-source `pending_seek_frame`; it is omitted when
 //! absent so legacy JSON stays byte-identical. Restore validates the frame
@@ -194,6 +202,13 @@ use crate::audio_scene::valid_mixer_name;
 #[path = "audio_runtime_checkpoint/validation.rs"]
 mod validation;
 use validation::*;
+
+#[path = "audio_runtime_checkpoint/source_wire.rs"]
+mod source_wire;
+use source_wire::*;
+
+#[path = "audio_runtime_checkpoint/microphone.rs"]
+mod microphone;
 
 #[path = "audio_runtime_checkpoint/filter_wire.rs"]
 mod filter_wire;
@@ -243,64 +258,6 @@ pub struct SceneAudioCheckpoint {
     /// byte-identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mixer_runtime: Option<MixerRuntimeWire>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Source {
-    owner: ObjectId,
-    descriptor: AudioSource,
-    voice: Option<u64>,
-    revision: u64,
-    /// Previous world-space position at the last successful sync (Doppler
-    /// velocity baseline); absent on legacy wires.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    previous_position: Option<[f32; 3]>,
-    /// Derived source velocity at the checkpoint; present iff the wire carries a
-    /// new-format motion baseline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    velocity: Option<[f32; 3]>,
-    /// Doppler multiplier bits at the checkpoint; legacy default is `1.0`.
-    #[serde(default = "default_doppler_pitch_bits")]
-    doppler_pitch: u32,
-    /// Mixer-group chain product applied to this voice (f32 bits), present iff
-    /// `descriptor.mixer_group` is set; legacy ungrouped wires omit it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    mixer_gain: Option<u32>,
-    /// Effective routed bus applied to this voice when grouped; present iff
-    /// `descriptor.mixer_group` is set; legacy ungrouped wires omit it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    mixer_bus: Option<usize>,
-    /// Monotonic source admission order used for equal-priority eviction
-    /// ties. Only serialized while stealing/deferral state is active
-    /// (`voice_evictions` nonzero or a deferred source exists); legacy
-    /// no-steal wires omit it and derive a deterministic order on restore.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    admission_order: Option<u64>,
-    /// Source is waiting for a voice after being rejected or evicted by
-    /// priority admission. Only serialized when true (stealing scenarios).
-    #[serde(default, skip_serializing_if = "is_false")]
-    deferred: bool,
-    /// Optional playback intent for states that cannot be derived from the
-    /// legacy wire (live/tombstone voice, deferred flag, `play_on_awake`).
-    /// Omitted on every legacy/default wire so its JSON stays byte-identical.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    playback: Option<PlaybackWire>,
-    /// Optional AudioRandomContainer state: authored container definition,
-    /// selected variant index and deterministic RNG state. Absent for legacy
-    /// single-asset sources so their checkpoint JSON stays byte-identical.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    container: Option<ContainerWire>,
-    /// Optional procedural provider descriptor for `game.audio-sample-provider.v1`
-    /// sources; omitted for legacy and asset-only sources.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sample_provider: Option<AudioSampleProviderElement>,
-    /// Absolute clip sample-frame pending seek remembered while the source has
-    /// no live voice (capacity-deferred, stopped or completed one-shot). Only
-    /// serialized when a pending seek exists, so legacy JSON stays byte-
-    /// identical; the next started voice consumes it. Restore validates the
-    /// frame against the resolved clip and rejects it alongside a live voice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_seek_frame: Option<u64>,
 }
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_false(value: &bool) -> bool {
@@ -741,6 +698,7 @@ impl SceneAudioRuntime {
                 ));
             }
         }
+        microphone::capture_clip_keys(&self.sources, &self.mixer, &mut provider_clips);
         let mut mixer = self.mixer.checkpoint(|clip| {
             provider_clips
                 .iter()
@@ -762,6 +720,7 @@ impl SceneAudioRuntime {
             }
         }
         let mut mixer: MixerWire = mixer.into();
+        microphone::strip_checkpoint_voices(&self.sources, &self.mixer, &mut mixer);
         for source in self.sources.values() {
             let Some(voice) = source.voice else {
                 continue;
@@ -861,16 +820,10 @@ impl SceneAudioRuntime {
                     }
                     (None, None, default_doppler_pitch_bits())
                 };
-            let live_voice = source
-                .voice
-                .is_some_and(|voice| self.mixer.voice_time(voice).is_some());
             sources.push(Source {
                 owner,
                 descriptor: source.descriptor.clone(),
-                voice: source
-                    .voice
-                    .map(|v| self.mixer.voice_reference_key(v))
-                    .transpose()?,
+                voice: microphone::checkpoint_voice(source, &self.mixer)?,
                 revision: source.revision,
                 previous_position,
                 velocity,
@@ -887,18 +840,16 @@ impl SceneAudioRuntime {
                         .unwrap_or(usize::from(source.output_bus))
                 }),
                 admission_order: persist_admission.then_some(source.admission_order),
-                deferred: source.deferred,
-                playback: playback_wire(
-                    source.playback,
-                    source.started,
-                    source.descriptor.play_on_awake,
-                    live_voice,
-                    source.voice.is_some(),
-                    source.deferred,
-                ),
+                deferred: source.deferred && source.microphone.is_none(),
+                playback: microphone::checkpoint_playback(source, &self.mixer),
                 container: source.variants.as_ref().map(VariantState::to_wire),
                 sample_provider: source.sample_provider,
-                pending_seek_frame: source.pending_seek,
+                microphone: source.microphone.clone(),
+                pending_seek_frame: source
+                    .microphone
+                    .is_none()
+                    .then_some(source.pending_seek)
+                    .flatten(),
             });
         }
         if saw_source_baseline && saw_missing_source_baseline {
@@ -1072,15 +1023,16 @@ impl SceneAudioCheckpoint {
         for saved in &self.sources {
             if saved.owner.0.is_empty()
                 || !ids.insert(saved.owner.clone())
-                || !saved
-                    .descriptor
-                    .valid_with_sample_provider(saved.sample_provider.is_some())
+                || !saved.descriptor.valid_with_clip_source(
+                    saved.sample_provider.is_some() || saved.microphone.is_some(),
+                )
                 || usize::from(saved.descriptor.bus) >= wire.buses.len()
                 || saved.admission_order == Some(0)
                 || (saved.deferred && saved.voice.is_some())
             {
                 return Err("invalid scene audio source checkpoint".into());
             }
+            microphone::validate_checkpoint_source(saved)?;
             let grouped = saved.descriptor.mixer_group.is_some();
             let mixer_gain = match (grouped, saved.mixer_gain) {
                 (true, Some(bits)) => {
@@ -1124,7 +1076,9 @@ impl SceneAudioCheckpoint {
             // without another snapshot resolver. Legacy checkpoint restores of
             // voice-less sources remain accepted when the caller did not retain
             // every clip; such a source can play after the next sync supplies it.
-            let legacy_clip = if let Some(provider) = &saved.sample_provider {
+            let legacy_clip = if saved.microphone.is_some() {
+                None
+            } else if let Some(provider) = &saved.sample_provider {
                 let key = crate::audio_scene::sample_provider::checkpoint_clip_key(
                     &saved.owner.0,
                     provider,
@@ -1428,6 +1382,8 @@ impl SceneAudioCheckpoint {
                     voice_gain_target,
                     variants: restored_container,
                     sample_provider: saved.sample_provider,
+                    microphone: saved.microphone.clone(),
+                    microphone_revision: 0,
                 },
             );
         }
@@ -1481,6 +1437,7 @@ impl SceneAudioCheckpoint {
             mixer_initialized: true,
             next_admission_order,
             voice_evictions: self.voice_evictions,
+            microphones: HashMap::new(),
         })
     }
 }

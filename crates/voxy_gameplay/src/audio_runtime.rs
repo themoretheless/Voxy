@@ -349,6 +349,11 @@
 //! provider descriptor on the snapshot and synthesize their clip at
 //! synchronization (no host resolver or revision call), then follow the exact
 //! normal clip path; any provider field change restarts like an asset revision.
+//! Microphone `game.audio-microphone.v1` sources follow the same normal clip
+//! path with a transient, host-pushed PCM ring buffer: see
+//! [`crate::audio_scene::microphone`] and
+//! [`SceneAudioRuntime::push_microphone_pcm`] for the live-loopback rules,
+//! publication restarts and checkpoint treatment.
 use crate::GameplayError;
 use crate::audio_scene::{
     AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPREAD_MAX,
@@ -356,8 +361,9 @@ use crate::audio_scene::{
     rolloff_custom_curve_valid, validate_snapshot_mixer,
 };
 use crate::{
-    AudioCone, AudioListenerSnapshot, AudioSampleProviderElement, AudioSource, AudioSourceSnapshot,
-    AudioVelocityUpdateMode, PinnaCue, SceneAudioSnapshot, compute_doppler_pitch_shift,
+    AudioCone, AudioListenerSnapshot, AudioMicrophoneElement, AudioSampleProviderElement,
+    AudioSource, AudioSourceSnapshot, AudioVelocityUpdateMode, PinnaCue, SceneAudioSnapshot,
+    compute_doppler_pitch_shift,
 };
 use std::collections::{HashMap, HashSet};
 use voxy_audio::{
@@ -370,6 +376,7 @@ use voxy_scene::NodeId;
 mod ducking;
 mod helpers;
 mod introspection;
+mod microphone;
 mod mixer_controls;
 mod playback;
 mod source_controls;
@@ -385,6 +392,8 @@ mod ducking_tests;
 mod hrtf_tests;
 #[cfg(test)]
 mod listener_ignore_tests;
+#[cfg(test)]
+mod microphone_tests;
 #[cfg(test)]
 mod mixer_group_tests;
 #[cfg(test)]
@@ -405,6 +414,11 @@ struct SourceVoice {
     descriptor: AudioSource,
     /// Validated procedural provider from the snapshot; `None` for asset sources.
     sample_provider: Option<AudioSampleProviderElement>,
+    /// Validated microphone descriptor from the snapshot; `None` for other sources.
+    microphone: Option<AudioMicrophoneElement>,
+    /// Last stream revision used to build this voice's microphone clip (`0` for
+    /// non-microphone sources and after a checkpoint restore).
+    microphone_revision: u64,
     voice: Option<VoiceId>,
     revision: u64,
     paused_override: bool,
@@ -534,38 +548,6 @@ fn prepared_hrtf(
     }))
 }
 
-/// One snapshot source after preflight/resolution, waiting for admission and
-/// apply. Carries the resolved playback decision so the apply loop can insert
-/// stopped `play_on_awake: false` sources without treating them as deferred.
-struct PreparedSource<'a> {
-    source: &'a AudioSourceSnapshot,
-    gains: [f32; 2],
-    lowpass: Option<f32>,
-    /// Distance-resolved custom low-pass cutoff from a non-empty
-    /// `custom_cutoff_curve` (`None` = legacy empty curve / bypassed filters).
-    custom_lowpass_cutoff_hz: Option<f32>,
-    cone_gain: f32,
-    itd: f32,
-    head_shadow: f32,
-    pinna: Option<PinnaCue>,
-    hrtf: Option<PreparedHrtf>,
-    clip: Option<Clip>,
-    published_revision: u64,
-    source_velocity: [f32; 3],
-    doppler_pitch: f32,
-    variant_state: Option<VariantState>,
-    /// Mixer-group chain product for this sync: authored group gains with the
-    /// selected snapshot and runtime group trims applied.
-    mixer_gain: f32,
-    /// This source needs a new voice (new source, replacement, wake from
-    /// stopped/completed, or a deferred retry) and enters priority admission.
-    needs_new: bool,
-    /// Playback intent after this synchronization.
-    next_state: PlaybackState,
-    /// Whether playback has ever started after this synchronization.
-    next_started: bool,
-}
-
 #[derive(Debug)]
 pub struct SceneAudioRuntime {
     mixer: Mixer,
@@ -594,6 +576,9 @@ pub struct SceneAudioRuntime {
     /// Rejected candidates that never held a voice are tracked by
     /// `SourceVoice::deferred` but do not increment this counter.
     voice_evictions: u64,
+    /// Transient host-pushed PCM ring buffers keyed by microphone owner. Never
+    /// checkpointed; restore starts with an empty map (silent microphones).
+    microphones: HashMap<NodeId, microphone::MicrophoneBuffer>,
 }
 impl SceneAudioRuntime {
     /// # Errors
@@ -614,6 +599,7 @@ impl SceneAudioRuntime {
             mixer_initialized: false,
             next_admission_order: 1,
             voice_evictions: 0,
+            microphones: HashMap::new(),
         })
     }
     /// Reconciles scene owners against existing voices. Resolution and geometry
@@ -767,10 +753,13 @@ impl SceneAudioRuntime {
         for (ordinal, source) in snapshot.sources.iter().enumerate() {
             let d = &source.descriptor;
             if !owners.insert(source.owner)
-                || !d.valid_with_sample_provider(source.sample_provider.is_some())
+                || !d.valid_with_clip_source(
+                    source.sample_provider.is_some() || source.microphone.is_some(),
+                )
                 || source.sample_provider.is_some_and(|provider| {
                     !provider.valid_for_clip() || source.random_container.is_some()
                 })
+                || !microphone::valid_source(source)
                 || source.cone.is_some_and(|cone| !cone.valid())
                 || !source.occlusion_gain.is_finite()
                 || !(0.0..=1.0).contains(&source.occlusion_gain)
@@ -796,6 +785,7 @@ impl SceneAudioRuntime {
             let playback_assets = variants::playback_assets_for(source)?;
             let container = source.random_container.as_ref();
             let old_entry = self.sources.get(&source.owner);
+            let (mic_revision, mic_has_pcm) = microphone::buffer_state(&self.microphones, source);
             // A provider's identity is its full descriptor; a container's is
             // its asset list and seed; a legacy source's stays its single
             // authored asset (the provider overrides the asset).
@@ -806,7 +796,7 @@ impl SceneAudioRuntime {
                         (Some(state), Some(container)) => {
                             state.assets != container.assets || state.seed != container.seed
                         }
-                        (None, None) => old.descriptor.asset != d.asset,
+                        (None, None) => old.microphone.is_none() && old.descriptor.asset != d.asset,
                         _ => true,
                     },
                     _ => true,
@@ -856,7 +846,9 @@ impl SceneAudioRuntime {
             // Provider content revisions are descriptor hashes; container
             // sources aggregate every variant's publication revision; legacy
             // sources keep the exact single-asset revision call.
-            let published_revision = if let Some(provider) = &source.sample_provider {
+            let published_revision = if let Some(microphone) = &source.microphone {
+                microphone.content_revision()
+            } else if let Some(provider) = &source.sample_provider {
                 provider.content_revision()
             } else if container.is_some() {
                 variants::aggregate_revision(&playback_assets, &mut revision)?
@@ -869,6 +861,8 @@ impl SceneAudioRuntime {
             // never restarts the voice.
             let descriptor_restart = old_entry.is_some_and(|old| {
                 old.revision != published_revision
+                    || old.microphone != source.microphone
+                    || old.microphone_revision != mic_revision
                     || old.descriptor.looping != d.looping
                     || identity_changed
                     || (d.mixer_group.is_none()
@@ -886,11 +880,13 @@ impl SceneAudioRuntime {
                     && d.play_on_awake
                     && old.playback == PlaybackState::Stopped
             });
-            let should_start = match old_entry {
-                None => d.play_on_awake,
-                Some(old) if old.playback.is_playing() => true,
-                Some(old) => awake_transition || (descriptor_restart && old.started),
-            };
+            let has_playable_pcm = source.microphone.is_none() || mic_has_pcm;
+            let should_start = has_playable_pcm
+                && match old_entry {
+                    None => d.play_on_awake,
+                    Some(old) if old.playback.is_playing() => true,
+                    Some(old) => awake_transition || (descriptor_restart && old.started),
+                };
             // A deferred retry, a wake, a descriptor restart or a first sync
             // re-resolves the clip and rebuilds the entry. A stopped source
             // still resolves on first sync and descriptor changes so its stored
@@ -906,7 +902,13 @@ impl SceneAudioRuntime {
             let next_started = old_entry.is_some_and(|old| old.started) || d.play_on_awake;
             let mut variant_state = None;
             let clip = if reload {
-                if let Some(provider) = &source.sample_provider {
+                if let Some(microphone) = &source.microphone {
+                    microphone::clip_for(
+                        microphone,
+                        self.microphones.get(&source.owner),
+                        self.rate,
+                    )?
+                } else if let Some(provider) = &source.sample_provider {
                     Some(provider.synthesize_at_rate(self.rate)?)
                 } else if let Some(container) = container {
                     let clips = variants::resolve_clips(&playback_assets, &mut resolve, self.rate)?;
@@ -972,6 +974,7 @@ impl SceneAudioRuntime {
                 source_velocity,
                 doppler_pitch,
                 variant_state,
+                microphone_revision: mic_revision,
                 mixer_gain: next_mixer.source_chain_gain(d.mixer_group.as_deref()),
                 needs_new,
                 next_state,
@@ -1124,6 +1127,7 @@ impl SceneAudioRuntime {
             source_velocity,
             doppler_pitch,
             variant_state,
+            microphone_revision,
             mixer_gain,
             needs_new,
             next_state,
@@ -1181,7 +1185,7 @@ impl SceneAudioRuntime {
                         clip,
                         routed_bus,
                         target_gain,
-                        d.looping,
+                        microphone::effective_looping(source),
                         range,
                     )?;
                     // A pending seek recorded while this source had no voice
@@ -1199,6 +1203,8 @@ impl SceneAudioRuntime {
                     SourceVoice {
                         descriptor: d.clone(),
                         sample_provider: source.sample_provider,
+                        microphone: source.microphone.clone(),
+                        microphone_revision,
                         voice,
                         deferred: needs_new && !admitted,
                         admission_order: admission_orders[&source.owner],
@@ -1230,6 +1236,15 @@ impl SceneAudioRuntime {
                         variants: variant_state,
                     },
                 );
+            } else {
+                microphone::insert_silent_source(
+                    &mut self.sources,
+                    source,
+                    admission_orders[&source.owner],
+                    published_revision,
+                    next_started,
+                    mixer_gain,
+                );
             }
             let entry = self
                 .sources
@@ -1243,6 +1258,9 @@ impl SceneAudioRuntime {
             }
             entry.doppler_pitch = doppler_pitch;
             entry.velocity = source_velocity;
+            entry.revision = published_revision;
+            entry.microphone.clone_from(&source.microphone);
+            entry.microphone_revision = microphone_revision;
             let desired_range = source.range.map(AudioRange::to_voice_range);
             let mut applied_filters = if source.descriptor.bypass {
                 voxy_audio::AudioFilterSettings::default()
@@ -1370,6 +1388,7 @@ impl SceneAudioRuntime {
         // a stale handle) so intent never claims `Playing` without a voice or a
         // deferral. Admitted/deferred candidates keep their `Playing` state.
         self.refresh_completed_sources();
+        microphone::retain_buffers(&mut self.microphones, snapshot);
         Ok(())
     }
     fn validate_buses(
