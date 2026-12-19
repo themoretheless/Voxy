@@ -116,15 +116,28 @@
 //! scene because that solver cannot rotate a compound or represent those parts.
 //! Inactive nodes are excluded at build time; rebuild after changing activity or
 //! topology.
+//!
+//! Any dynamic body owner (box, sphere, capsule or composite; oriented
+//! composites and mesh/joint scenes included) may carry a same-owner
+//! `game.rigid-damping-3d.v1` descriptor (`RigidDamping3D`,
+//! `linear_damping`/`angular_damping` default `0`, finite `0..=100`). Each
+//! step applies Unity-style exponential drag exactly once before the selected
+//! solver runs: `velocity *= exp(-linear_damping * dt)` and
+//! `angular_velocity *= exp(-angular_damping * dt)`. Zero damping is skipped so
+//! legacy scenes stay bit-exact; sleeping flags are not changed; and damping
+//! is scene-side (read from the graph every step, never stored in a
+//! checkpoint).
 mod angular;
 mod build;
 mod checkpoint;
 mod composite;
 mod constraints;
+mod damping;
 mod oriented;
 mod oriented_joints;
 mod overlap;
 use crate::{GameplayError, body_checkpoint};
+pub use damping::{MAX_RIGID_DAMPING_3D, RigidDamping3D};
 use glam::{Quat, Vec3};
 use physics::capsule_3d::{CapsuleBody3D, StaticCapsule3D as PhysicsStaticCapsule3D};
 use physics::linear_3d;
@@ -160,6 +173,12 @@ pub(crate) fn mesh_supports_oriented_joints(scene: &SceneGraph) -> Result<bool, 
     let (mut triangles, mut owners) = (Vec::new(), Vec::new());
     cross::collect_triangles(scene, &mut triangles, &mut owners)?;
     Ok(triangles.is_empty() || build::oriented_triangle_mesh(&triangles).is_some())
+}
+
+/// Validates every `game.rigid-damping-3d.v1` descriptor and its same-owner
+/// dynamic 3D body, active or inactive.
+pub(crate) fn validate_rigid_damping_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
+    damping::validate(scene)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -770,6 +789,7 @@ impl Scene3dPhysics {
         resolve: impl FnMut(&ObjectId) -> Option<NodeId>,
     ) -> Result<Self, GameplayError> {
         crate::body_ownership::validate(scene)?;
+        damping::validate(scene)?;
         let mut bodies = build::dynamic_boxes(scene, max_bodies)?;
         let (mut statics, mut static_owners) = (Vec::new(), Vec::new());
         let mut spheres = Vec::new();
@@ -1017,6 +1037,32 @@ impl Scene3dPhysics {
         platform: Option<&crate::PlatformMotion>,
     ) -> Result<(), GameplayError> {
         self.ensure_scene(scene)?;
+        // Unity `Rigidbody.drag` / `angularDrag` parity: damp the dynamic state
+        // exactly once, before the selected solver snapshots its bodies. Zero
+        // damping is a no-op; a failed step restores the pre-damping
+        // velocities so a rejected tick leaves solver state untouched.
+        let damping = damping::DampingStep::from_scene(scene, dt)?;
+        let undo = self.apply_rigid_damping(&damping);
+        let result = self.step_selected(scene, gravity, dt, iterations, platform);
+        if result.is_err()
+            && let Some(undo) = undo
+        {
+            undo.restore(self);
+        }
+        result
+    }
+
+    /// Dispatches one step to the solver branch selected by the current scene
+    /// state. Velocities have already been damped by
+    /// [`Scene3dPhysics::apply_rigid_damping`].
+    fn step_selected(
+        &mut self,
+        scene: &mut SceneGraph,
+        gravity: [f64; 3],
+        dt: f64,
+        iterations: usize,
+        platform: Option<&crate::PlatformMotion>,
+    ) -> Result<(), GameplayError> {
         if self.oriented_capable
             && !self.joints.is_empty()
             && self.has_moving_support(scene, platform)?
@@ -1288,6 +1334,9 @@ mod tests;
 
 #[cfg(test)]
 mod capsule_tests;
+
+#[cfg(test)]
+mod damping_tests;
 
 #[cfg(test)]
 mod composite_tests;

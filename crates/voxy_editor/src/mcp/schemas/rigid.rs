@@ -2,8 +2,8 @@
 use super::{SchemaEntry, entry};
 use voxy_gameplay::{
     CompositeCollider3D, CompositePart3D, CompositePartShape3D, KinematicRotation, RigidBody2D,
-    RigidBody3D, RigidCapsule3D, RigidComposite3D, RigidSphere3D, StaticBody2D, StaticBody3D,
-    StaticCapsule3D, StaticSphere3D, TriangleMesh3D,
+    RigidBody3D, RigidCapsule3D, RigidComposite3D, RigidDamping3D, RigidSphere3D, StaticBody2D,
+    StaticBody3D, StaticCapsule3D, StaticSphere3D, TriangleMesh3D,
 };
 
 pub(super) fn entries() -> Vec<SchemaEntry> {
@@ -59,6 +59,15 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 size: [1.; 3],
                 restitution,
                 friction,
+            },
+        ),
+        entry(
+            "game.rigid-damping-3d.v1",
+            "physics",
+            "Unity Rigidbody drag parity on a same-owner dynamic 3D body (box, sphere, capsule, identity or extended composite; also mesh and oriented joint scenes): linear_damping/angular_damping default 0 (omitted JSON = exact legacy no-op) and must be finite 0..=100; each step scales velocity by exp(-linear_damping*dt) and angular velocity by exp(-angular_damping*dt) exactly once before solving across the legacy mixed, oriented, composite, mesh and joint paths; sleeping flags are never changed (no wake), the descriptor is scene-side (not checkpoint runtime state; removing it stops damping), and a static, kinematic or empty owner is rejected (validated even when inactive).",
+            &RigidDamping3D {
+                linear_damping: 0.5,
+                angular_damping: 0.25,
             },
         ),
     ];
