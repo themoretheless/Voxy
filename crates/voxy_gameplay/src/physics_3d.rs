@@ -127,18 +127,34 @@
 //! legacy scenes stay bit-exact; sleeping flags are not changed; and damping
 //! is scene-side (read from the graph every step, never stored in a
 //! checkpoint).
+//!
+//! Any dynamic body owner may also carry a same-owner
+//! `game.rigid-gravity-scale-3d.v1` descriptor (`RigidGravityScale3D`,
+//! `gravity_scale` default `1.0`, finite `-10..=10`). Each step, after damping
+//! and before the selected solver runs, every awake dynamic body with a
+//! non-unit scale receives the pre-step velocity impulse
+//! `(gravity_scale - 1) * gravity * dt`; the solver then adds its usual
+//! `gravity * dt` once, so the tick's effective acceleration is
+//! `gravity_scale * gravity`. Zero scale cancels gravity, negative values
+//! invert it, `1.0` (or no component) is skipped bit for bit, sleeping bodies
+//! are skipped so the descriptor never wakes them, and the descriptor is
+//! scene-side (never stored in a checkpoint).
 mod angular;
 mod build;
 mod checkpoint;
 mod composite;
 mod constraints;
 mod damping;
+mod gravity_scale;
 mod oriented;
 mod oriented_joints;
 mod overlap;
 use crate::{GameplayError, body_checkpoint};
 pub use damping::{MAX_RIGID_DAMPING_3D, RigidDamping3D};
 use glam::{Quat, Vec3};
+pub use gravity_scale::{
+    MAX_RIGID_GRAVITY_SCALE_3D, MIN_RIGID_GRAVITY_SCALE_3D, RigidGravityScale3D,
+};
 use physics::capsule_3d::{CapsuleBody3D, StaticCapsule3D as PhysicsStaticCapsule3D};
 use physics::linear_3d;
 use physics::oriented_3d::{ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_angle_between};
@@ -179,6 +195,21 @@ pub(crate) fn mesh_supports_oriented_joints(scene: &SceneGraph) -> Result<bool, 
 /// dynamic 3D body, active or inactive.
 pub(crate) fn validate_rigid_damping_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
     damping::validate(scene)
+}
+
+/// Validates every `game.rigid-gravity-scale-3d.v1` descriptor and its
+/// same-owner dynamic 3D body, active or inactive.
+pub(crate) fn validate_rigid_gravity_scale_descriptors(
+    scene: &SceneGraph,
+) -> Result<(), GameplayError> {
+    gravity_scale::validate(scene)
+}
+
+/// Validates the scene-side per-step velocity hooks (damping and gravity
+/// scale) before a build samples dynamic bodies.
+fn validate_step_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
+    damping::validate(scene)?;
+    gravity_scale::validate(scene)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -789,7 +820,7 @@ impl Scene3dPhysics {
         resolve: impl FnMut(&ObjectId) -> Option<NodeId>,
     ) -> Result<Self, GameplayError> {
         crate::body_ownership::validate(scene)?;
-        damping::validate(scene)?;
+        validate_step_descriptors(scene)?;
         let mut bodies = build::dynamic_boxes(scene, max_bodies)?;
         let (mut statics, mut static_owners) = (Vec::new(), Vec::new());
         let mut spheres = Vec::new();
@@ -1041,20 +1072,32 @@ impl Scene3dPhysics {
         // exactly once, before the selected solver snapshots its bodies. Zero
         // damping is a no-op; a failed step restores the pre-damping
         // velocities so a rejected tick leaves solver state untouched.
+        // Unity `Rigidbody.gravityScale` parity runs next: after damping and
+        // before the solver, add the per-body `(scale - 1) * gravity * dt`
+        // impulse so the solver's own `gravity * dt` yields `scale * gravity`.
+        // Both plans are built before either hook mutates any velocity.
         let damping = damping::DampingStep::from_scene(scene, dt)?;
-        let undo = self.apply_rigid_damping(&damping);
+        let gravity_scale = gravity_scale::GravityScaleStep::from_scene(scene, gravity, dt)?;
+        let damping_undo = self.apply_rigid_damping(&damping);
+        let gravity_undo = self.apply_rigid_gravity_scale(&gravity_scale);
         let result = self.step_selected(scene, gravity, dt, iterations, platform);
-        if result.is_err()
-            && let Some(undo) = undo
-        {
-            undo.restore(self);
+        if result.is_err() {
+            // Restore in reverse order: gravity impulse (applied after damping)
+            // first, then the pre-damping velocities.
+            if let Some(undo) = gravity_undo {
+                undo.restore(self);
+            }
+            if let Some(undo) = damping_undo {
+                undo.restore(self);
+            }
         }
         result
     }
 
     /// Dispatches one step to the solver branch selected by the current scene
     /// state. Velocities have already been damped by
-    /// [`Scene3dPhysics::apply_rigid_damping`].
+    /// [`Scene3dPhysics::apply_rigid_damping`] and scaled by
+    /// [`Scene3dPhysics::apply_rigid_gravity_scale`].
     fn step_selected(
         &mut self,
         scene: &mut SceneGraph,
@@ -1337,6 +1380,9 @@ mod capsule_tests;
 
 #[cfg(test)]
 mod damping_tests;
+
+#[cfg(test)]
+mod gravity_scale_tests;
 
 #[cfg(test)]
 mod composite_tests;

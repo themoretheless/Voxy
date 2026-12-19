@@ -214,8 +214,9 @@ pub use physics_2d::{
 };
 pub use physics_3d::cross::{OverlapHit, RaycastHit, RaycastTarget};
 pub use physics_3d::{
-    CompositeCollider3D, CompositePart3D, CompositePartShape3D, MAX_RIGID_DAMPING_3D, RigidBody3D,
-    RigidCapsule3D, RigidComposite3D, RigidDamping3D, RigidSphere3D, Scene3dBodyCheckpoint,
+    CompositeCollider3D, CompositePart3D, CompositePartShape3D, MAX_RIGID_DAMPING_3D,
+    MAX_RIGID_GRAVITY_SCALE_3D, MIN_RIGID_GRAVITY_SCALE_3D, RigidBody3D, RigidCapsule3D,
+    RigidComposite3D, RigidDamping3D, RigidGravityScale3D, RigidSphere3D, Scene3dBodyCheckpoint,
     Scene3dCapsuleCheckpoint, Scene3dPhysics, Scene3dPhysicsCheckpoint, Scene3dSphereCheckpoint,
     StaticBody3D, StaticCapsule3D, StaticSphere3D, TriangleMesh3D, body_transform_3d,
 };
@@ -691,6 +692,7 @@ pub fn register_rigid_bodies(registry: &mut ComponentRegistry) -> Result<(), Doc
     registry.register::<RigidComposite3D>("game.rigid-composite-3d.v1")?;
     registry.register::<TriangleMesh3D>("game.triangle-mesh-3d.v1")?;
     registry.register::<RigidDamping3D>("game.rigid-damping-3d.v1")?;
+    registry.register::<RigidGravityScale3D>("game.rigid-gravity-scale-3d.v1")?;
     Ok(())
 }
 
@@ -804,6 +806,7 @@ pub fn validate_authoring_navmesh(
 fn validate_physics_3d_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
     body_ownership::validate(scene)?;
     physics_3d::validate_rigid_damping_descriptors(scene)?;
+    physics_3d::validate_rigid_gravity_scale_descriptors(scene)?;
     if scene
         .components::<RigidBody3D>()
         .any(|(_, body)| !body.valid())

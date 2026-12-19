@@ -1922,6 +1922,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   `RigidDamping3D` (linear/angular damping, exp decay до solver, все dynamic
   kinds, legacy exact/checkpoint). MCP каталог 122 схемы; подробности —
   [unity-parity-round-47-2026-12-19.md](unity-parity-round-47-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 48: физика —
+  `RigidGravityScale3D` (per-body gravityScale: pre-solver impulse
+  `(scale-1)*g*dt` после damping, все dynamic kinds/oriented/mesh/joints,
+  scale 0 отменяет gravity, legacy exact/checkpoint). MCP каталог 123 схемы;
+  подробности —
+  [unity-parity-round-48-2026-12-19.md](unity-parity-round-48-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

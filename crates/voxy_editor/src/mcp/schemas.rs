@@ -605,7 +605,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 122);
+        assert_eq!(schemas.len(), 123);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

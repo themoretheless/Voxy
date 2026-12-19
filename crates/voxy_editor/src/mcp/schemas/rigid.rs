@@ -2,8 +2,8 @@
 use super::{SchemaEntry, entry};
 use voxy_gameplay::{
     CompositeCollider3D, CompositePart3D, CompositePartShape3D, KinematicRotation, RigidBody2D,
-    RigidBody3D, RigidCapsule3D, RigidComposite3D, RigidDamping3D, RigidSphere3D, StaticBody2D,
-    StaticBody3D, StaticCapsule3D, StaticSphere3D, TriangleMesh3D,
+    RigidBody3D, RigidCapsule3D, RigidComposite3D, RigidDamping3D, RigidGravityScale3D,
+    RigidSphere3D, StaticBody2D, StaticBody3D, StaticCapsule3D, StaticSphere3D, TriangleMesh3D,
 };
 
 pub(super) fn entries() -> Vec<SchemaEntry> {
@@ -69,6 +69,12 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 linear_damping: 0.5,
                 angular_damping: 0.25,
             },
+        ),
+        entry(
+            "game.rigid-gravity-scale-3d.v1",
+            "physics",
+            "Unity Rigidbody gravityScale parity on a same-owner dynamic 3D body (box, sphere, capsule, identity or extended composite; also mesh and oriented joint scenes): gravity_scale defaults 1.0 (omitted JSON = exact legacy no-op) and must be finite -10..=10; each step adds the pre-solver velocity impulse (gravity_scale-1)*gravity*dt after damping so the solver's own gravity*dt gives effective gravity*gravity_scale exactly once across the legacy mixed, oriented, composite, mesh and joint paths; 0 cancels gravity, negative values invert it and 2 doubles it; sleeping bodies are skipped (no wake), the descriptor is scene-side (not checkpoint runtime state; editing or removing it applies next step), and a static, kinematic or empty owner is rejected (validated even when inactive).",
+            &RigidGravityScale3D { gravity_scale: 0.5 },
         ),
     ];
     out.extend(round_and_compound(restitution, friction, mass));
