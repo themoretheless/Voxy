@@ -3503,3 +3503,68 @@ fn stair_step_up_and_affine_floor_snap_synchronize_mid_step_triggers() {
         ]
     );
 }
+
+#[test]
+fn public_2d_trigger_tracker_reports_enter_exit_and_checkpoint() {
+    use voxy_gameplay::{
+        BoxTrigger2D, RigidBody2D, Scene2dTriggerCheckpoint, Scene2dTriggerTracker,
+        body_transform_2d, body_transform_2d_oriented,
+    };
+    use voxy_scene::{ObjectId, SceneCheckpointView, SceneGraph, TriggerPhase};
+
+    let mut scene = SceneGraph::new(2);
+    let trigger = scene
+        .spawn(None, body_transform_2d_oriented([0.0, 0.0], 0.25))
+        .unwrap();
+    scene
+        .insert_component(
+            trigger,
+            BoxTrigger2D {
+                half_extents: [1.0, 1.0],
+                enabled: true,
+            },
+        )
+        .unwrap();
+    let body = scene.spawn(None, body_transform_2d([0.0, 0.0])).unwrap();
+    scene
+        .insert_component(
+            body,
+            RigidBody2D {
+                size: [0.5, 0.5],
+                mass: 1.0,
+                restitution: 0.0,
+                friction: 0.5,
+            },
+        )
+        .unwrap();
+    voxy_gameplay::validate_game_descriptors(&scene, 8).unwrap();
+    let view = SceneCheckpointView::new(
+        &scene,
+        [
+            (ObjectId("trigger".into()), trigger),
+            (ObjectId("body".into()), body),
+        ],
+    )
+    .unwrap();
+    let mut tracker = Scene2dTriggerTracker::new(&scene, 8).unwrap();
+    let events = tracker.update(&scene).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        (events[0].trigger, events[0].collider, events[0].phase),
+        (trigger, body, TriggerPhase::Enter)
+    );
+    let saved: Scene2dTriggerCheckpoint = tracker.checkpoint(&view).unwrap();
+    assert_eq!(
+        saved.pairs,
+        [[ObjectId("trigger".into()), ObjectId("body".into())]]
+    );
+    let mut resumed = Scene2dTriggerTracker::from_checkpoint(&view, Some(&saved), 8).unwrap();
+    assert!(resumed.update(&scene).unwrap().is_empty());
+    let mut local = scene.local(body).unwrap();
+    local.translation.x = 5.0;
+    scene.set_local(body, local).unwrap();
+    let events = resumed.update(&scene).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].phase, TriggerPhase::Exit);
+    assert!(resumed.is_empty());
+}

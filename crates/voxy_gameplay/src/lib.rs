@@ -210,9 +210,10 @@ pub use particles_3d::{
     validate_particle_mesh_renderers, validate_particle_renderers,
 };
 pub use physics_2d::{
-    Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
-    Scene2dPhysics, Scene2dPhysicsCheckpoint, StaticBody2D, body_transform_2d,
-    body_transform_2d_oriented,
+    BoxTrigger2D, Cast2dHit, MAX_TRIGGER_PAIRS_2D, MAX_TRIGGERS_2D, Overlap2dHit, Ray2dTarget,
+    Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint, Scene2dPhysics, Scene2dPhysicsCheckpoint,
+    Scene2dTriggerCheckpoint, Scene2dTriggerTracker, StaticBody2D, body_transform_2d,
+    body_transform_2d_oriented, validate_box_triggers_2d,
 };
 pub use physics_3d::cross::{OverlapHit, RaycastHit, RaycastTarget};
 pub use physics_3d::{
@@ -566,6 +567,7 @@ pub fn register_routes_and_triggers(registry: &mut ComponentRegistry) -> Result<
     registry.register::<NavObstacleElement>("game.nav-obstacle.v1")?;
     registry.register::<NavAgentElement>("game.nav-agent.v1")?;
     registry.register::<BoxTrigger>("game.box-trigger.v1")?;
+    registry.register::<BoxTrigger2D>("game.box-trigger-2d.v1")?;
     Ok(())
 }
 
@@ -989,6 +991,7 @@ fn validate_common_game_descriptors(
     {
         return Err("invalid game.rigid-body-2d.v1 descriptor".into());
     }
+    validate_box_triggers_2d(scene)?;
     validate_physics_3d_descriptors(scene)?;
     if scene
         .components::<PhysicsJoint>()

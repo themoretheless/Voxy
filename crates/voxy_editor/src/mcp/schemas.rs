@@ -11,8 +11,8 @@ use voxy_gameplay::{
     AudioHighPassFilter, AudioHrtfProfileElement, AudioListener, AudioLocalizedClip,
     AudioLowPassFilter, AudioMixerDuckElement, AudioMixerGroupElement, AudioMixerSnapshotElement,
     AudioMixerSnapshotSelector, AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange,
-    AudioReverb, AudioRolloffMode, AudioSource, BoxCollider, BoxTrigger, CharacterBody,
-    CollisionLayers, FollowCamera, HrtfDirection, KinematicBody, LiquidBody,
+    AudioReverb, AudioRolloffMode, AudioSource, BoxCollider, BoxTrigger, BoxTrigger2D,
+    CharacterBody, CollisionLayers, FollowCamera, HrtfDirection, KinematicBody, LiquidBody,
     LiquidMassDistribution, LiquidMassPart, LiquidSource, NavAgentElement, NavAreaElement,
     NavMeshBakeElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement, NpcDestination,
     NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind, RigidPointForce,
@@ -160,6 +160,10 @@ fn editor_and_scene_schemas() -> Vec<SchemaEntry> {
     ]
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one built-in catalog function lists physics and liquid schemas"
+)]
 fn physics_and_liquid_schemas() -> Vec<SchemaEntry> {
     let target = ObjectId("target".into());
     vec![
@@ -250,6 +254,15 @@ fn physics_and_liquid_schemas() -> Vec<SchemaEntry> {
             "Axis-aligned trigger volume half-extents.",
             &BoxTrigger {
                 half_extents: [0.5, 0.5, 0.5],
+            },
+        ),
+        entry(
+            "game.box-trigger-2d.v1",
+            "physics",
+            "Oriented 2D trigger rectangle on a root node: X/Y scale multiplies half_extents and the Z rotation is the counter-clockwise angle in radians; enabled defaults true. Exact four-axis SAT against active RigidBody2D dynamic body boxes only (static bodies excluded); touching counts as overlap; root-only transform; same-owner 2D bodies are rejected; validated even when inactive or disabled.",
+            &BoxTrigger2D {
+                half_extents: [0.5, 0.5],
+                enabled: true,
             },
         ),
     ]
@@ -619,7 +632,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 124);
+        assert_eq!(schemas.len(), 125);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -671,6 +684,45 @@ mod tests {
                 entry.schema
             );
         }
+    }
+
+    #[test]
+    fn box_trigger_2d_schema_documents_transform_and_overlap_semantics() {
+        let schema = find_schema("game.box-trigger-2d.v1").expect("2d trigger schema");
+        assert_eq!(schema.category, "physics");
+        for needle in [
+            "half_extents",
+            "enabled",
+            "root",
+            "scale",
+            "Z rotation",
+            "RigidBody2D",
+            "static",
+            "SAT",
+            "touching",
+        ] {
+            assert!(
+                schema.summary.contains(needle),
+                "{needle}: {}",
+                schema.summary
+            );
+        }
+        let sample: BoxTrigger2D =
+            serde_json::from_value(schema.sample.clone()).expect("trigger sample parses");
+        assert!(sample.valid());
+        assert!(sample.enabled);
+        assert_eq!(sample.half_extents, [0.5, 0.5]);
+        assert_eq!(schema.sample, serde_json::to_value(sample).unwrap());
+        let defaulted: BoxTrigger2D =
+            serde_json::from_str(r#"{"half_extents":[1.0,2.0]}"#).expect("enabled default");
+        assert!(defaulted.enabled);
+        assert!(defaulted.valid());
+        let unknown_field = r#"{"half_extents":[1.0,2.0],"extra":true}"#;
+        assert!(serde_json::from_str::<BoxTrigger2D>(unknown_field).is_err());
+        let invalid: BoxTrigger2D = serde_json::from_str(r#"{"half_extents":[0.0,2.0]}"#).unwrap();
+        assert!(!invalid.valid());
+        let text = serde_json::to_string(&schema.sample).unwrap();
+        assert!(text.contains("half_extents") && text.contains("enabled"));
     }
 
     #[test]

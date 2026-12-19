@@ -18,6 +18,11 @@
 //! local-frame rounded-box sweep. Query shapes remain axis-aligned boxes or
 //! circles; 2D has no circle colliders. Axis-aligned targets (`angle == 0`) use
 //! the original AABB paths and tolerance bands unchanged.
+//!
+//! Pose-sampled triggers live in the `triggers` submodule: [`BoxTrigger2D`] is
+//! an oriented rectangle using the same root, scale and Z-rotation
+//! conventions, and [`Scene2dTriggerTracker`] reports enter/exit transitions
+//! against active dynamic [`RigidBody2D`] bodies only.
 use crate::{GameplayError, body_checkpoint};
 use glam::{Quat, Vec3};
 use physics::oriented_2d::{angle_difference, wrap_angle};
@@ -33,6 +38,11 @@ const ANGLE_PUBLISH_TOLERANCE: f64 = 1e-9;
 
 mod queries;
 pub use queries::{Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit};
+mod triggers;
+pub use triggers::{
+    BoxTrigger2D, MAX_TRIGGER_PAIRS_2D, MAX_TRIGGERS_2D, Scene2dTriggerCheckpoint,
+    Scene2dTriggerTracker, validate_box_triggers_2d,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -773,3 +783,5 @@ pub fn body_transform_2d_oriented(center: [f32; 2], angle: f32) -> voxy_scene::T
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod triggers_tests;

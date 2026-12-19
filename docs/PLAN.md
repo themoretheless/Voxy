@@ -1933,6 +1933,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   descendant, linear attack/release envelope, target/descendants gain,
   checkpoint). MCP каталог 124 схемы; подробности —
   [unity-parity-round-49-2026-12-19.md](unity-parity-round-49-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 50: физика 2D —
+  `BoxTrigger2D` + `Scene2dTriggerTracker` (SAT overlap, Enter/Exit,
+  checkpoint pairs, active RigidBody2D only; API-only). MCP каталог 125 схем;
+  подробности —
+  [unity-parity-round-50-2026-12-19.md](unity-parity-round-50-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного
