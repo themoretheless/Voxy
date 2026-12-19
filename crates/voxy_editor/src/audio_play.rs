@@ -746,6 +746,66 @@ mod tests {
         assert!(budget.admit(usize::MAX, 0).is_err());
         assert_eq!(budget, before);
     }
+
+    #[test]
+    fn provider_only_scene_plays_and_roundtrips_without_imported_clips() {
+        use voxy_gameplay::{AudioSampleProviderElement, AudioSampleWaveform};
+        use voxy_scene::ObjectId;
+        let temp = crate::project_prefab_tests::Temp::new();
+        let project = AuthoringProject::new(&temp.0, &crate::InputRecipe::Direct).unwrap();
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Default::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::AudioSource {
+                    asset: String::new(),
+                    spatial: false,
+                    gain: 0.5,
+                    looping: true,
+                    reverb_send: 0.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSampleProviderElement {
+                    waveform: AudioSampleWaveform::Sine,
+                    frequency_hz: 440.0,
+                    duration_seconds: 0.02,
+                    sample_rate_hz: 48_000,
+                    amplitude: 0.5,
+                },
+            )
+            .unwrap();
+        let mut play = AudioPlay::prepare(&scene, &project, None).unwrap().unwrap();
+        play.advance(&scene, 1).unwrap();
+        assert!(play.runtime.source_has_voice(owner));
+        assert_eq!(play.frames, 800);
+        assert!(play.peak > 0.0);
+        let saved = play
+            .checkpoint_playback(
+                |node| (node == owner).then(|| ObjectId("source".into())),
+                1_000_000,
+            )
+            .unwrap();
+        let json = saved.to_json(1_000_000).unwrap();
+        assert!(json.contains("sample_provider"), "{json}");
+        let restored =
+            super::playback_checkpoint::AudioPlaybackCheckpoint::from_json(&json, 1_000_000)
+                .unwrap();
+        let prepared = restored
+            .prepare(&scene, |id| (id.0 == "source").then_some(owner), 1_000_000)
+            .unwrap();
+        assert!(prepared.runtime.source_has_voice(owner));
+        assert_eq!(
+            prepared.runtime.source_time_samples(owner),
+            play.runtime.source_time_samples(owner)
+        );
+        assert_eq!(prepared.runtime.source_clip_frames(owner), Some(960));
+    }
 }
 
 #[path = "audio_clock_checkpoint.rs"]

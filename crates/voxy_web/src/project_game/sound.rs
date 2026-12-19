@@ -36,7 +36,9 @@ impl Sound {
         let clips = load_scene_clips(assets, graph, RATE, |id, limit| package.read(id, limit))
             .map_err(error)?;
         let mut sound = Self {
-            clock_started: !clips.is_empty(),
+            // Procedural provider sources have no imported clip but still need
+            // the audio clock and mixer synchronization to run.
+            clock_started: !clips.is_empty() || graph.components::<AudioSource>().next().is_some(),
             clips,
             runtime: SceneAudioRuntime::new(RATE, 128, 16).map_err(error)?,
             block: Vec::new(),

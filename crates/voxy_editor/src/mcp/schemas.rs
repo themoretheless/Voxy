@@ -11,12 +11,12 @@ use voxy_gameplay::{
     AudioHighPassFilter, AudioHrtfProfileElement, AudioListener, AudioLocalizedClip,
     AudioLowPassFilter, AudioMixerDuckElement, AudioMixerGroupElement, AudioMixerSnapshotElement,
     AudioMixerSnapshotSelector, AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange,
-    AudioReverb, AudioRolloffMode, AudioSource, BoxCollider, BoxTrigger, BoxTrigger2D,
-    CharacterBody, CollisionLayers, FollowCamera, HrtfDirection, KinematicBody, LiquidBody,
-    LiquidMassDistribution, LiquidMassPart, LiquidSource, NavAgentElement, NavAreaElement,
-    NavMeshBakeElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement, NpcDestination,
-    NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind, RigidPointForce,
-    RigidPointLoads, SceneNavigationSettings, UiElement,
+    AudioReverb, AudioRolloffMode, AudioSampleProviderElement, AudioSampleWaveform, AudioSource,
+    BoxCollider, BoxTrigger, BoxTrigger2D, CharacterBody, CollisionLayers, FollowCamera,
+    HrtfDirection, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
+    NavAgentElement, NavAreaElement, NavMeshBakeElement, NavMeshLinkElement, NavObstacleElement,
+    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint,
+    PhysicsJointKind, RigidPointForce, RigidPointLoads, SceneNavigationSettings, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -471,6 +471,18 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.audio-sample-provider.v1",
+            "audio",
+            "Procedural waveform source on a same-owner AudioSource: synthesizes a deterministic stereo clip (identical L/R) that overrides AudioSource.asset, which may be empty (a non-empty asset is validated but ignored; neither asset nor provider stays the legacy game.audio-source.v1 error). waveform sine (default)|square|triangle|saw (sawtooth alias); frequency_hz 1..=20000 default 440; duration_seconds 0.01..=60 default 1.0; sample_rate_hz 8000..=48000 default 48000; amplitude 0..=1 default 1. Sample i has phase p=frac(i*frequency_hz/sample_rate_hz) starting at 0: sine=sin(2*pi*p), square=+1 for p<0.5 else -1 (naive, not band-limited), triangle=4p for p<0.25, 2-4p for p<0.75 else 4p-4, saw=2p-1; output=amplitude*unit. No anti-aliasing or discontinuity smoothing. Frame count is round(sample_rate_hz*duration_seconds) at sample_rate_hz, bounded by the shared 480000-frame clip budget; another mixer rate uses filtered resampling. All descriptors are validated on active and inactive owners and require the same-owner AudioSource; a provider cannot share an owner with game.audio-random-container.v1. Any field change restarts playback like a changed asset publication; normal AudioSource looping, gain, pitch, seek, range, spatial, reverb, priority, playOnAwake and play_source behavior applies, and checkpoints add an optional sample_provider wire (legacy wires omit it).",
+            &AudioSampleProviderElement {
+                waveform: AudioSampleWaveform::Triangle,
+                frequency_hz: 440.0,
+                duration_seconds: 0.5,
+                sample_rate_hz: 48_000,
+                amplitude: 0.5,
+            },
+        ),
+        entry(
             "game.audio-reverb.v1",
             "audio",
             "Scene reverb zone: room size (m), absorption, wet mix, HF damping, wet pre-delay (0..0.25 s) and outside falloff (0..100 m); RT60 is derived with Sabine/Eyring; the listener selects the innermost containing zone or nearest normalized falloff candidate. Optional Unity AudioReverbZone preset (default|generic|padded_cell|room|bathroom|livingroom|stoneroom|auditorium|concerthall|cave|arena|hangar|carpeted_hallway|hallway|stone_corridor|alley|forest|city|mountains|quarry|plain|parking_lot|sewer_pipe|underwater) overrides every raw field and its validation; values are a documented Voxy approximation (default = legacy Voxy descriptor, other presets solve room/absorption from I3DL2-style decay anchors and use 5 m falloff; Arena/Hangar RT60 saturates at 5.09 s). Omit or null preset for legacy raw-field authoring; a preset-only object such as {\"preset\":\"cave\"} is valid.",
@@ -632,7 +644,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 125);
+        assert_eq!(schemas.len(), 126);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -811,6 +823,100 @@ mod tests {
         assert_eq!(snapshot.mixer_ducks[0].source_group, "voice");
         assert_eq!(snapshot.mixer_ducks[0].target_group, "music");
         assert_eq!(snapshot.mixer_ducks[0].amount, 0.5);
+    }
+
+    #[test]
+    fn audio_sample_provider_schema_documents_formulas_defaults_and_bounds() {
+        let schema = find_schema("game.audio-sample-provider.v1").expect("provider schema");
+        assert_eq!(schema.category, "audio");
+        for needle in [
+            "same-owner AudioSource",
+            "waveform",
+            "sine",
+            "square",
+            "triangle",
+            "saw",
+            "frequency_hz",
+            "1..=20000",
+            "duration_seconds",
+            "0.01..=60",
+            "sample_rate_hz",
+            "8000..=48000",
+            "amplitude",
+            "phase",
+            "round(sample_rate_hz*duration_seconds)",
+            "480000",
+            "game.audio-random-container.v1",
+            "sample_provider",
+            "legacy",
+        ] {
+            assert!(
+                schema.summary.contains(needle),
+                "{needle}: {}",
+                schema.summary
+            );
+        }
+        let sample: AudioSampleProviderElement =
+            serde_json::from_value(schema.sample.clone()).expect("provider sample parses");
+        assert_eq!(sample.waveform, AudioSampleWaveform::Triangle);
+        assert_eq!(sample.frequency_hz, 440.0);
+        assert_eq!(sample.duration_seconds, 0.5);
+        assert_eq!(sample.sample_rate_hz, 48_000);
+        assert_eq!(sample.amplitude, 0.5);
+        assert!(sample.valid() && sample.valid_for_clip());
+        assert_eq!(schema.sample, serde_json::to_value(sample).unwrap());
+
+        let defaults: AudioSampleProviderElement =
+            serde_json::from_str("{}").expect("provider serde defaults");
+        assert_eq!(defaults.waveform, AudioSampleWaveform::Sine);
+        assert_eq!(defaults.frequency_hz, 440.0);
+        assert_eq!(defaults.duration_seconds, 1.0);
+        assert_eq!(defaults.sample_rate_hz, 48_000);
+        assert_eq!(defaults.amplitude, 1.0);
+        assert!(defaults.valid() && defaults.valid_for_clip());
+        assert!(
+            serde_json::from_str::<AudioSampleProviderElement>(
+                r#"{"frequency_hz":440.0,"extra":1}"#,
+            )
+            .is_err()
+        );
+        for bad in [
+            r#"{"frequency_hz":0.0}"#,
+            r#"{"frequency_hz":20000.1}"#,
+            r#"{"duration_seconds":0.0}"#,
+            r#"{"duration_seconds":60.1}"#,
+            r#"{"sample_rate_hz":7999}"#,
+            r#"{"sample_rate_hz":48001}"#,
+            r#"{"amplitude":-0.1}"#,
+            r#"{"amplitude":1.1}"#,
+        ] {
+            let value: AudioSampleProviderElement = serde_json::from_str(bad).unwrap();
+            assert!(!value.valid(), "{bad}");
+        }
+        let too_long: AudioSampleProviderElement =
+            serde_json::from_str(r#"{"duration_seconds":60.0}"#).unwrap();
+        assert!(too_long.valid());
+        assert!(!too_long.valid_for_clip());
+
+        // The schema sample is usable on a same-owner AudioSource whose asset
+        // is empty (the provider overrides the asset).
+        let mut scene = voxy_scene::SceneGraph::new(4);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: String::new(),
+                    spatial: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, sample).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&scene, 4).unwrap();
+        assert_eq!(snapshot.sources[0].sample_provider, Some(sample));
+        assert!(snapshot.sources[0].playback_assets.is_empty());
+        assert!(snapshot.import_recipes().unwrap().is_empty());
     }
 
     #[test]

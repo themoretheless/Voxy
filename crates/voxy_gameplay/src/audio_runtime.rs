@@ -345,6 +345,10 @@
 //! flags travel in the optional `mixer_runtime` checkpoint wire (the wire is
 //! emitted for ducks even without runtime overrides; legacy and duck-free
 //! wires stay byte-identical) and are validated on restore.
+//! Procedural `game.audio-sample-provider.v1` sources carry their validated
+//! provider descriptor on the snapshot and synthesize their clip at
+//! synchronization (no host resolver or revision call), then follow the exact
+//! normal clip path; any provider field change restarts like an asset revision.
 use crate::GameplayError;
 use crate::audio_scene::{
     AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPREAD_MAX,
@@ -352,8 +356,8 @@ use crate::audio_scene::{
     rolloff_custom_curve_valid, validate_snapshot_mixer,
 };
 use crate::{
-    AudioCone, AudioListenerSnapshot, AudioSource, AudioSourceSnapshot, AudioVelocityUpdateMode,
-    PinnaCue, SceneAudioSnapshot, compute_doppler_pitch_shift,
+    AudioCone, AudioListenerSnapshot, AudioSampleProviderElement, AudioSource, AudioSourceSnapshot,
+    AudioVelocityUpdateMode, PinnaCue, SceneAudioSnapshot, compute_doppler_pitch_shift,
 };
 use std::collections::{HashMap, HashSet};
 use voxy_audio::{
@@ -390,6 +394,8 @@ mod playback_tests;
 #[cfg(test)]
 mod reverb_zone_flags_tests;
 #[cfg(test)]
+mod sample_provider_tests;
+#[cfg(test)]
 mod variant_tests;
 #[cfg(test)]
 mod voice_stealing_tests;
@@ -397,6 +403,8 @@ mod voice_stealing_tests;
 #[derive(Debug)]
 struct SourceVoice {
     descriptor: AudioSource,
+    /// Validated procedural provider from the snapshot; `None` for asset sources.
+    sample_provider: Option<AudioSampleProviderElement>,
     voice: Option<VoiceId>,
     revision: u64,
     paused_override: bool,
@@ -759,7 +767,10 @@ impl SceneAudioRuntime {
         for (ordinal, source) in snapshot.sources.iter().enumerate() {
             let d = &source.descriptor;
             if !owners.insert(source.owner)
-                || !d.valid()
+                || !d.valid_with_sample_provider(source.sample_provider.is_some())
+                || source.sample_provider.is_some_and(|provider| {
+                    !provider.valid_for_clip() || source.random_container.is_some()
+                })
                 || source.cone.is_some_and(|cone| !cone.valid())
                 || !source.occlusion_gain.is_finite()
                 || !(0.0..=1.0).contains(&source.occlusion_gain)
@@ -785,15 +796,19 @@ impl SceneAudioRuntime {
             let playback_assets = variants::playback_assets_for(source)?;
             let container = source.random_container.as_ref();
             let old_entry = self.sources.get(&source.owner);
-            // A container's playback identity is its asset list and seed (the
-            // authored AudioSource.asset is replaced by variant selection); a
-            // legacy source's identity stays its single authored asset.
+            // A provider's identity is its full descriptor; a container's is
+            // its asset list and seed; a legacy source's stays its single
+            // authored asset (the provider overrides the asset).
             let identity_changed =
-                old_entry.is_some_and(|old| match (old.variants.as_ref(), container) {
-                    (Some(state), Some(container)) => {
-                        state.assets != container.assets || state.seed != container.seed
-                    }
-                    (None, None) => old.descriptor.asset != d.asset,
+                old_entry.is_some_and(|old| match (old.sample_provider, source.sample_provider) {
+                    (Some(old_provider), Some(provider)) => old_provider != provider,
+                    (None, None) => match (old.variants.as_ref(), container) {
+                        (Some(state), Some(container)) => {
+                            state.assets != container.assets || state.seed != container.seed
+                        }
+                        (None, None) => old.descriptor.asset != d.asset,
+                        _ => true,
+                    },
                     _ => true,
                 });
             let curve_cutoff_hz = custom_lowpass_cutoff_hz(
@@ -838,10 +853,12 @@ impl SceneAudioRuntime {
             };
             let doppler_pitch =
                 scale_doppler_pitch(raw_doppler, d.doppler_level, d.spatial_weight());
-            // Container sources aggregate the publication revision of every
-            // variant, so a new publication of any variant restarts playback;
-            // legacy sources keep the exact single-asset revision call.
-            let published_revision = if container.is_some() {
+            // Provider content revisions are descriptor hashes; container
+            // sources aggregate every variant's publication revision; legacy
+            // sources keep the exact single-asset revision call.
+            let published_revision = if let Some(provider) = &source.sample_provider {
+                provider.content_revision()
+            } else if container.is_some() {
                 variants::aggregate_revision(&playback_assets, &mut revision)?
             } else {
                 revision(&d.asset)?
@@ -889,7 +906,9 @@ impl SceneAudioRuntime {
             let next_started = old_entry.is_some_and(|old| old.started) || d.play_on_awake;
             let mut variant_state = None;
             let clip = if reload {
-                if let Some(container) = container {
+                if let Some(provider) = &source.sample_provider {
+                    Some(provider.synthesize_at_rate(self.rate)?)
+                } else if let Some(container) = container {
                     let clips = variants::resolve_clips(&playback_assets, &mut resolve, self.rate)?;
                     let state = match old_entry.and_then(|old| old.variants.as_ref()) {
                         Some(old_state) if !identity_changed => old_state.restarted(
@@ -1179,6 +1198,7 @@ impl SceneAudioRuntime {
                     source.owner,
                     SourceVoice {
                         descriptor: d.clone(),
+                        sample_provider: source.sample_provider,
                         voice,
                         deferred: needs_new && !admitted,
                         admission_order: admission_orders[&source.owner],

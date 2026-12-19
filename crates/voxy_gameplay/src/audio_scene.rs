@@ -157,6 +157,7 @@ mod mixer;
 mod pinna;
 mod random_container;
 mod range;
+pub(crate) mod sample_provider;
 pub use components::{
     AudioBus, AudioCone, AudioListener, AudioReverb, AudioReverbPreset, AudioRolloffMode,
     AudioSource, AudioVelocityUpdateMode, rolloff_custom_curve_valid,
@@ -189,6 +190,7 @@ pub use random_container::{
     AudioRandomContainerElement, AudioRandomPlaybackMode, valid_container_asset_key,
 };
 pub use range::AudioRange;
+pub use sample_provider::*;
 
 /// Gain multiplier applied for each blocking collider surface along the segment.
 const OCCLUSION_GAIN_PER_SURFACE: f32 = 0.5;
@@ -297,7 +299,6 @@ impl VoxelCellKey {
         })
     }
 }
-
 fn voxel_cell_key(scene: &SceneGraph) -> Option<Vec<VoxelCellKey>> {
     let mut cells = Vec::new();
     for (node, _) in scene.components::<VoxelCell>() {
@@ -363,7 +364,6 @@ pub(crate) fn reset_voxel_snapshot_cache() {
         *cache.borrow_mut() = VoxelSnapshotCache::new();
     });
 }
-
 fn scene_voxel_snapshot(scene: &SceneGraph) -> Option<Arc<SceneVoxels>> {
     let key = voxel_cell_key(scene)?;
     let hit = VOXEL_SNAPSHOT_CACHE.with(|cache| {
@@ -506,11 +506,13 @@ pub struct AudioSourceSnapshot {
     /// `game.audio-random-container.v1` carries its authored variant list
     /// (all of which hosts must decode). Selection replaces the descriptor
     /// asset at playback time, so `descriptor.asset` is not necessarily part
-    /// of this list for a container source.
+    /// of this list for a container source; a provider source carries none.
     pub playback_assets: Vec<String>,
     /// Validated snapshot of the same-owner `game.audio-random-container.v1`
     /// descriptor, or `None` for legacy single-asset playback.
     pub random_container: Option<AudioRandomContainerElement>,
+    /// Validated same-owner `game.audio-sample-provider.v1`, which overrides the asset.
+    pub sample_provider: Option<AudioSampleProviderElement>,
     /// Nearest-direction HRTF selection from the active listener's enabled
     /// profile (`game.audio-hrtf-profile.v1`), with the authored (unblended)
     /// per-ear taps; `None` when no listener profile matches. The runtime
@@ -590,6 +592,9 @@ impl SceneAudioSnapshot {
             let descriptor = &source.descriptor;
             if source.output_bus >= 16 {
                 return Err("play audio bus must be below 16".into());
+            }
+            if source.sample_provider.is_some() {
+                continue;
             }
             // Plan every playback variant (random-container assets or the
             // legacy authored asset) so hosts decode all of them up front.
@@ -951,6 +956,7 @@ fn extract_scene_audio_impl(
             .into());
         }
     }
+    let sample_providers = sample_provider::validate_sample_providers(scene)?;
     hrtf::validate_hrtf_descriptors(scene)?;
     filters::validate_filter_descriptors(scene)?;
     validate_listener_descriptors(scene)?;
@@ -1011,7 +1017,8 @@ fn extract_scene_audio_impl(
         if sources.len() >= max_sources {
             return Err("scene audio source capacity exceeded".into());
         }
-        if !descriptor.valid() {
+        let sample_provider = sample_providers.get(&owner).copied();
+        if !descriptor.valid_with_sample_provider(sample_provider.is_some()) {
             return Err(format!("invalid audio source {owner:?} (game.audio-source.v1)").into());
         }
         if descriptor.mixer_group.is_some() && descriptor.bus >= 16 {
@@ -1043,12 +1050,12 @@ fn extract_scene_audio_impl(
         let random_container = scene
             .component::<AudioRandomContainerElement>(owner)?
             .cloned();
-        // Container variants replace the authored (possibly localized) asset at
-        // playback selection; legacy sources expose their single asset here.
-        let playback_assets = match &random_container {
-            Some(container) => container.assets.clone(),
-            None => vec![snapshot_descriptor.asset.clone()],
-        };
+        // Provider clips are synthesized at sync; containers replace the asset at selection.
+        let playback_assets = sample_provider::source_playback_assets(
+            random_container.as_ref(),
+            sample_provider.as_ref(),
+            &snapshot_descriptor.asset,
+        );
         let filters = filters::source_filter_settings(scene, owner)?;
         let position_array = position.to_array();
         let active = scene.active_in_hierarchy(owner)?;
@@ -1091,6 +1098,7 @@ fn extract_scene_audio_impl(
             filters,
             playback_assets,
             random_container,
+            sample_provider,
             hrtf,
         });
     }
@@ -1115,7 +1123,6 @@ fn extract_scene_audio_impl(
         hrtf_profile,
     })
 }
-
 fn occlusion_gain_for(blockers: usize) -> f32 {
     let mut gain = 1.0_f32;
     for _ in 0..blockers.min(MAX_OCCLUSION_SURFACES) {
@@ -1123,7 +1130,6 @@ fn occlusion_gain_for(blockers: usize) -> f32 {
     }
     gain
 }
-
 fn validate_listener_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
     for (owner, descriptor) in scene.components::<AudioListener>() {
         if !descriptor.valid() {
@@ -1134,7 +1140,6 @@ fn validate_listener_descriptors(scene: &SceneGraph) -> Result<(), GameplayError
     }
     Ok(())
 }
-
 fn occlusion_gain(
     queries: &SceneQueries<'_>,
     budget: &mut SupportQueryBudget,
@@ -1190,7 +1195,6 @@ fn occlusion_gain(
     }
     occlusion_gain_for(blockers)
 }
-
 fn apply_occlusion(
     scene: &SceneGraph,
     listener: AudioListenerSnapshot,
@@ -1226,7 +1230,6 @@ fn apply_occlusion(
         );
     }
 }
-
 fn voxel_cell(position: [f32; 3]) -> Option<[i32; 3]> {
     const MIN: f64 = -2_147_483_648.0;
     const MAX: f64 = 2_147_483_647.0;
@@ -1243,7 +1246,6 @@ fn voxel_cell(position: [f32; 3]) -> Option<[i32; 3]> {
     }
     Some(cell)
 }
-
 fn voxel_solid(world: &World, cell: [i32; 3]) -> bool {
     let position = VoxelPos {
         x: i64::from(cell[0]),
@@ -1259,7 +1261,6 @@ fn voxel_solid(world: &World, cell: [i32; 3]) -> bool {
                 .is_some_and(|definition| definition.collision == CollisionShape::FullCube)
     )
 }
-
 fn voxel_occlusion_gain(world: &World, listener: [f32; 3], source: [f32; 3]) -> f32 {
     let (Some(listener_cell), Some(source_cell)) = (voxel_cell(listener), voxel_cell(source))
     else {
@@ -1274,7 +1275,6 @@ fn voxel_occlusion_gain(world: &World, listener: [f32; 3], source: [f32; 3]) -> 
     )
     .unwrap_or(1.0)
 }
-
 fn apply_voxel_occlusion(
     listener: AudioListenerSnapshot,
     world: &World,
@@ -1290,7 +1290,6 @@ fn apply_voxel_occlusion(
         }
     }
 }
-
 fn apply_occlusion_passes(
     scene: &SceneGraph,
     listener: Option<AudioListenerSnapshot>,
@@ -1330,7 +1329,6 @@ fn apply_occlusion_passes(
         }
     }
 }
-
 fn apply_voxel_occlusion_cached(
     listener: AudioListenerSnapshot,
     world: &World,

@@ -152,6 +152,12 @@
 //! omitted when absent, so legacy checkpoint JSON stays byte-identical;
 //! restore resolves every variant clip and validates the saved container
 //! descriptor and selected index before a runtime is returned.
+//! Procedural `game.audio-sample-provider.v1` sources add an optional
+//! per-source `sample_provider` descriptor plus an owner-qualified synthetic
+//! clip key in the existing mixer voice wire. Restore re-synthesizes the
+//! deterministic clip from the saved descriptor at the checkpoint sample rate,
+//! so no host clip lookup is required; legacy and asset-only wires omit the
+//! field and stay byte-identical.
 //! A pending clip sample-frame seek (recorded while a source had no live voice)
 //! travels as the optional per-source `pending_seek_frame`; it is omitted when
 //! absent so legacy JSON stays byte-identical. Restore validates the frame
@@ -284,6 +290,10 @@ struct Source {
     /// single-asset sources so their checkpoint JSON stays byte-identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     container: Option<ContainerWire>,
+    /// Optional procedural provider descriptor for `game.audio-sample-provider.v1`
+    /// sources; omitted for legacy and asset-only sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sample_provider: Option<AudioSampleProviderElement>,
     /// Absolute clip sample-frame pending seek remembered while the source has
     /// no live voice (capacity-deferred, stopped or completed one-shot). Only
     /// serialized when a pending seek exists, so legacy JSON stays byte-
@@ -712,10 +722,32 @@ impl SceneAudioRuntime {
     pub fn checkpoint(
         &self,
         identify: impl Fn(NodeId) -> Option<ObjectId>,
-        identify_clip: impl FnMut(&Clip) -> Option<String>,
+        mut identify_clip: impl FnMut(&Clip) -> Option<String>,
         max_bytes: usize,
     ) -> Result<SceneAudioCheckpoint, GameplayError> {
-        let mut mixer = self.mixer.checkpoint(identify_clip)?;
+        // Provider clips are identified by an owner-qualified synthetic key so
+        // capture never depends on a host asset map; restore derives the same
+        // PCM from the saved descriptor.
+        let mut provider_clips: Vec<(Clip, String)> = Vec::new();
+        for (owner, source) in &self.sources {
+            let Some(provider) = &source.sample_provider else {
+                continue;
+            };
+            let object = identify(*owner).ok_or("unidentified scene audio owner")?;
+            if let Some(clip) = &source.clip {
+                provider_clips.push((
+                    clip.clone(),
+                    crate::audio_scene::sample_provider::checkpoint_clip_key(&object.0, provider),
+                ));
+            }
+        }
+        let mut mixer = self.mixer.checkpoint(|clip| {
+            provider_clips
+                .iter()
+                .find(|(own, _)| own.shares_pcm(clip))
+                .map(|(_, key)| key.clone())
+                .or_else(|| identify_clip(clip))
+        })?;
         let mut base_pitches = HashMap::new();
         for source in self.sources.values() {
             if let Some(voice) = source.voice
@@ -865,6 +897,7 @@ impl SceneAudioRuntime {
                     source.deferred,
                 ),
                 container: source.variants.as_ref().map(VariantState::to_wire),
+                sample_provider: source.sample_provider,
                 pending_seek_frame: source.pending_seek,
             });
         }
@@ -941,6 +974,33 @@ impl SceneAudioCheckpoint {
             return Err("invalid audio mixer snapshot selection".into());
         }
         let wire: MixerCheckpoint = self.mixer.clone().into();
+        // Re-synthesize deterministic provider clips before the mixer wire
+        // resolves the synthetic voice clip keys.
+        let mut provider_clips: HashMap<String, Clip> = HashMap::new();
+        for saved in &self.sources {
+            let Some(provider) = &saved.sample_provider else {
+                continue;
+            };
+            if !provider.valid_for_clip()
+                || saved.container.is_some()
+                || saved.revision != provider.content_revision()
+            {
+                return Err("invalid audio sample provider checkpoint".into());
+            }
+            let clip = provider
+                .synthesize_at_rate(wire.rate)
+                .map_err(|_| "invalid audio sample provider checkpoint")?;
+            provider_clips.insert(
+                crate::audio_scene::sample_provider::checkpoint_clip_key(&saved.owner.0, provider),
+                clip,
+            );
+        }
+        let mut resolve_clip = |key: &str| {
+            provider_clips
+                .get(key)
+                .cloned()
+                .or_else(|| resolve_clip(key))
+        };
         // Borrow (not move) the clip resolver so restored random-container
         // sources can also resolve every variant clip below.
         let mut mixer = wire.prepare(&mut resolve_clip, limits.max_sources, limits.max_buses)?;
@@ -1012,7 +1072,9 @@ impl SceneAudioCheckpoint {
         for saved in &self.sources {
             if saved.owner.0.is_empty()
                 || !ids.insert(saved.owner.clone())
-                || !saved.descriptor.valid()
+                || !saved
+                    .descriptor
+                    .valid_with_sample_provider(saved.sample_provider.is_some())
                 || usize::from(saved.descriptor.bus) >= wire.buses.len()
                 || saved.admission_order == Some(0)
                 || (saved.deferred && saved.voice.is_some())
@@ -1062,7 +1124,20 @@ impl SceneAudioCheckpoint {
             // without another snapshot resolver. Legacy checkpoint restores of
             // voice-less sources remain accepted when the caller did not retain
             // every clip; such a source can play after the next sync supplies it.
-            let legacy_clip = if saved.container.is_none() {
+            let legacy_clip = if let Some(provider) = &saved.sample_provider {
+                let key = crate::audio_scene::sample_provider::checkpoint_clip_key(
+                    &saved.owner.0,
+                    provider,
+                );
+                let clip = provider_clips.get(&key).cloned();
+                if clip
+                    .as_ref()
+                    .is_some_and(|clip| clip.sample_rate() != wire.rate)
+                {
+                    return Err("scene audio clip sample rate mismatch".into());
+                }
+                clip
+            } else if saved.container.is_none() {
                 match resolve_clip(&saved.descriptor.asset) {
                     Some(clip) => {
                         if clip.sample_rate() != wire.rate {
@@ -1352,6 +1427,7 @@ impl SceneAudioCheckpoint {
                     output_bus: u16::try_from(mixer_bus).unwrap_or(u16::MAX),
                     voice_gain_target,
                     variants: restored_container,
+                    sample_provider: saved.sample_provider,
                 },
             );
         }

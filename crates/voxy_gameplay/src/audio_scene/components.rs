@@ -651,11 +651,21 @@ impl Default for AudioSource {
     }
 }
 impl AudioSource {
+    /// Legacy descriptor validity: every field in bounds and a non-empty asset.
     #[must_use]
     pub fn valid(&self) -> bool {
+        self.valid_with_sample_provider(false)
+    }
+
+    /// Descriptor validity when a same-owner `game.audio-sample-provider.v1`
+    /// supplies the clip. `asset` may then be empty (the provider overrides
+    /// it); a non-empty asset is still length/control-validated. Every other
+    /// field rule is exactly [`Self::valid`].
+    #[must_use]
+    pub fn valid_with_sample_provider(&self, has_provider: bool) -> bool {
         self.import_settings.as_ref().is_none_or(|id| {
             !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control)
-        }) && !self.asset.is_empty()
+        }) && (has_provider || !self.asset.is_empty())
             && self.asset.len() <= 1024
             && !self.asset.chars().any(char::is_control)
             && self.gain.is_finite()

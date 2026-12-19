@@ -152,6 +152,11 @@ impl Clip {
     pub fn frame_count(&self) -> usize {
         self.frames.len()
     }
+    /// Immutable stereo PCM frames at [`Self::sample_rate`].
+    #[must_use]
+    pub fn frames(&self) -> &[[f32; 2]] {
+        &self.frames
+    }
 
     /// # Errors
     /// Rejects zero rate, empty clips, and samples outside finite [-1, 1].
