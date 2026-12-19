@@ -53,4 +53,9 @@ MCP-каталог 125 → **126** схем (`game.audio-sample-provider.v1`).
 
 - Temp: gameplay 1990, editor audio_play 9, native audio_ 7; fmt/clippy/wasm/
   depgraph OK.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **8354 passed, 0 failed,
+  433 ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown
+  --lib --tests` — OK.

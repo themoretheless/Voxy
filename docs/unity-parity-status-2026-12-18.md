@@ -1,14 +1,14 @@
-# Unity parity: текущий статус после 50 раундов
+# Unity parity: текущий статус после 51 раунда
 
 Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 43
-([unity-parity-round-50-2026-12-19.md](unity-parity-round-50-2026-12-19.md)).
+([unity-parity-round-51-2026-12-19.md](unity-parity-round-51-2026-12-19.md)).
 Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
-описывает состояние до раундов и во многом устарел; раунды 1–50 закрыли
+описывает состояние до раундов и во многом устарел; раунды 1–51 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **125** схем. Полный test suite: **8339 passed, 0 failed, 433
+- MCP-каталог: **126** схем. Полный test suite: **8354 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
-- Раунды 1–50 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+- Раунды 1–51 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
 
 ## Частицы
@@ -165,3 +165,6 @@ direction, scroll elasticity, etc.
 
 - 50: `BoxTrigger2D` + `Scene2dTriggerTracker` (SAT overlap, Enter/Exit,
   checkpoint; API-only).
+
+- 51: `AudioSampleProviderElement` процедурный waveform (sine/square/triangle/saw)
+  источник с provider override и checkpoint.
