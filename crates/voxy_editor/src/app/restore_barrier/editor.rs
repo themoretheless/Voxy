@@ -827,6 +827,7 @@ mod retirement_tests {
                 playing: None,
                 simulation_time: Instant::now(),
                 triggers: None,
+                triggers_2d: None,
                 simulation: Some(simulation),
                 animations: Default::default(),
                 angular_motion: None,

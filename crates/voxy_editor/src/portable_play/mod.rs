@@ -152,6 +152,10 @@ impl App {
             &self.scene,
             voxy_gameplay::MAX_TRIGGER_PAIRS,
         )?);
+        self.play.triggers_2d = Some(voxy_gameplay::Scene2dTriggerTracker::new(
+            &self.scene,
+            voxy_gameplay::MAX_TRIGGER_PAIRS_2D,
+        )?);
         self.game_ui_input = crate::game_ui_input::GameUiInput::portable_start(&self.scene)?;
         transfer.mix(&self.scene, self.audio.play_mut(), 0)
     }
@@ -616,6 +620,172 @@ mod tests {
         );
         original.stop()?;
         restored.stop()?;
+        Ok(())
+    }
+
+    fn trigger_2d_project() -> Result<(Temp, PathBuf)> {
+        let temp = Temp::new();
+        let project = crate::project::create(&temp.0.join("trigger-2d"), "portable 2D trigger")?;
+        let root = project.parent().ok_or("missing project root")?;
+        std::fs::write(
+            root.join("main.scene.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "version": 1,
+                "objects": [
+                    {
+                        "id": "trigger-2d", "parent": null, "name": "Trigger2D", "active": true,
+                        "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0],
+                        "scale": [1.0, 1.0, 1.0],
+                        "components": {"game.box-trigger-2d.v1": {"half_extents": [0.5, 0.5]}}
+                    },
+                    {
+                        "id": "body-2d", "parent": null, "name": "Body2D", "active": true,
+                        "translation": [0.0, 1.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0],
+                        "scale": [1.0, 1.0, 1.0],
+                        "components": {"game.rigid-body-2d.v1": {
+                            "size": [0.5, 0.5], "mass": 1.0, "restitution": 0.0, "friction": 0.5
+                        }}
+                    }
+                ]
+            }))?,
+        )?;
+        Ok((temp, project))
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "portable 2D trigger slot roundtrip, continuation, legacy absence and tamper rejection share one fixture"
+    )]
+    fn portable_play_persists_2d_trigger_pairs_and_continuation()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use voxy_gameplay::TriggerPhase;
+
+        let (_temp, project) = trigger_2d_project()?;
+        let mut original = HeadlessGame::portable_project(&project, None)?;
+        let trigger = node::<voxy_gameplay::BoxTrigger2D>(&original)?;
+        let body = node::<voxy_gameplay::RigidBody2D>(&original)?;
+        let mut entered = false;
+        for _ in 0..120 {
+            original.advance(1.0 / 60.0)?;
+            let events = &original.app.portable.as_ref().unwrap().events;
+            if events
+                .iter()
+                .any(|event| event.phase == TriggerPhase::Enter)
+            {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "portable 2D body never entered its trigger");
+        let events = &original.app.portable.as_ref().unwrap().events;
+        assert_eq!(
+            events.iter().map(|event| event.phase).collect::<Vec<_>>(),
+            [TriggerPhase::Enter]
+        );
+        assert_eq!((events[0].trigger, events[0].collider), (trigger, body));
+        assert!(
+            original
+                .app
+                .play
+                .triggers_2d
+                .as_ref()
+                .unwrap()
+                .contains(trigger, body)
+        );
+        let checkpoint = original.portable_checkpoint()?;
+        let slot = Slot::decode(&checkpoint)?;
+        let value = serde_json::to_value(&slot)?;
+        assert_eq!(
+            value["triggers_2d"]["pairs"].as_array().map(Vec::len),
+            Some(1),
+            "portable slot must carry the active 2D trigger pair"
+        );
+
+        let mut restored = HeadlessGame::portable_project(&project, Some(&checkpoint))?;
+        let restored_trigger = node::<voxy_gameplay::BoxTrigger2D>(&restored)?;
+        let restored_body = node::<voxy_gameplay::RigidBody2D>(&restored)?;
+        assert!(
+            restored
+                .app
+                .play
+                .triggers_2d
+                .as_ref()
+                .unwrap()
+                .contains(restored_trigger, restored_body)
+        );
+        assert_eq!(restored.app.portable.as_ref().unwrap().events.len(), 1);
+        original.advance(1.0 / 60.0)?;
+        restored.advance(1.0 / 60.0)?;
+        assert_eq!(
+            original.app.portable.as_ref().unwrap().events.len(),
+            1,
+            "duplicate Enter after portable tick"
+        );
+        assert_eq!(
+            restored.app.portable.as_ref().unwrap().events.len(),
+            1,
+            "duplicate Enter after portable restore"
+        );
+        let mut exited = false;
+        for _ in 0..120 {
+            original.advance(1.0 / 60.0)?;
+            restored.advance(1.0 / 60.0)?;
+            let a = original.app.portable.as_ref().unwrap().events.len();
+            let b = restored.app.portable.as_ref().unwrap().events.len();
+            if a == 2 && b == 2 {
+                exited = true;
+                break;
+            }
+        }
+        assert!(exited, "portable 2D body never exited its trigger");
+        let phases = |game: &HeadlessGame| {
+            game.app
+                .portable
+                .as_ref()
+                .unwrap()
+                .events
+                .iter()
+                .map(|event| event.phase)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(phases(&original), [TriggerPhase::Enter, TriggerPhase::Exit]);
+        assert_eq!(phases(&restored), phases(&original));
+        assert_eq!(
+            original.portable_checkpoint()?,
+            restored.portable_checkpoint()?,
+            "continued portable 2D trigger slots must stay bit-identical"
+        );
+
+        // Legacy slot without `triggers_2d`: empty pair state, so the current
+        // overlap enters again on the next update.
+        let mut legacy_value = serde_json::to_value(Slot::decode(&checkpoint)?)?;
+        legacy_value.as_object_mut().unwrap().remove("triggers_2d");
+        let legacy_bytes = serde_json::from_value::<Slot>(legacy_value)?.encode()?;
+        let mut legacy = HeadlessGame::portable_project(&project, Some(&legacy_bytes))?;
+        assert!(legacy.app.play.triggers_2d.as_ref().unwrap().is_empty());
+        legacy.advance(1.0 / 60.0)?;
+        assert_eq!(
+            legacy
+                .app
+                .portable
+                .as_ref()
+                .unwrap()
+                .events
+                .last()
+                .map(|event| event.phase),
+            Some(TriggerPhase::Enter)
+        );
+
+        // Tampered pair identities are rejected before a portable session is admitted.
+        let mut tampered = serde_json::to_value(Slot::decode(&checkpoint)?)?;
+        tampered["triggers_2d"]["pairs"] = serde_json::json!([["ghost", "body-2d"]]);
+        let tampered_bytes = serde_json::from_value::<Slot>(tampered)?.encode()?;
+        assert!(HeadlessGame::portable_project(&project, Some(&tampered_bytes)).is_err());
+
+        original.stop()?;
+        restored.stop()?;
+        legacy.stop()?;
         Ok(())
     }
 }

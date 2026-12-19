@@ -118,6 +118,11 @@ fn capture(runtime: &StandaloneRuntime) -> Result<Slot> {
         liquid,
         input: encode_input_checkpoint(&runtime.input.checkpoint(), LIMIT, 128, 128)?,
         triggers: runtime.triggers.checkpoint(&loaded.checkpoint_view())?,
+        triggers_2d: if runtime.triggers_2d.is_empty() {
+            None
+        } else {
+            Some(runtime.triggers_2d.checkpoint(&view)?)
+        },
         events,
         ui: runtime.ui.checkpoint(id, LIMIT)?,
         activation_keys: runtime.activation_keys,
@@ -183,6 +188,14 @@ fn prepare(
         validate_game_descriptors(graph, 128)?;
     }
     let triggers = TriggerTracker::from_checkpoint(&loaded, &slot.triggers)?;
+    let triggers_2d = {
+        let view = loaded.checkpoint_view();
+        Scene2dTriggerTracker::from_checkpoint(
+            &view,
+            slot.triggers_2d.as_ref(),
+            voxy_gameplay::MAX_TRIGGER_PAIRS_2D,
+        )?
+    };
     let trigger_events = restore_events(&loaded, slot.events)?;
     let ui = slot
         .ui
@@ -283,6 +296,7 @@ fn prepare(
         angular,
         liquid,
         triggers,
+        triggers_2d,
         trigger_events,
         ui,
         activation_keys: slot.activation_keys,

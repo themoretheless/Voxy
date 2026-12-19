@@ -335,24 +335,62 @@ impl App {
                     });
                     let trig_start = Instant::now();
                     let triggers = result.and_then(|()| {
-                        let mut sample = || {
-                            if self.play.triggers.is_none() {
-                                self.play.triggers = Some(voxy_gameplay::TriggerTracker::new(
+                        if self.play.triggers.is_none() {
+                            self.play.triggers = Some(
+                                voxy_gameplay::TriggerTracker::new(
                                     scene,
                                     voxy_gameplay::MAX_TRIGGER_PAIRS,
-                                )?);
-                            }
-                            let tracker = self.play.triggers.as_mut().expect("initialized tracker");
-                            if let Some(physics) = &mut self.play.physics {
-                                tracker.sample_character_tick(scene, physics)
-                            } else {
-                                tracker.sample_tick(scene, None)
-                            }
-                        };
-                        sample().map_err(|error| voxy_scene::SystemFailure {
+                                )
+                                .map_err(|error| {
+                                    voxy_scene::SystemFailure {
+                                        system: "trigger.sample".into(),
+                                        error: voxy_gameplay::GameplayFixedError::Physics(error),
+                                    }
+                                })?,
+                            );
+                        }
+                        let tracker = self.play.triggers.as_mut().expect("initialized tracker");
+                        let events_3d = if let Some(physics) = &mut self.play.physics {
+                            tracker.sample_character_tick(scene, physics)
+                        } else {
+                            tracker.sample_tick(scene, None)
+                        }
+                        .map_err(|error| voxy_scene::SystemFailure {
                             system: "trigger.sample".into(),
                             error: voxy_gameplay::GameplayFixedError::Physics(error),
-                        })
+                        })?;
+                        // The 2D tracker samples the poses published by this
+                        // fixed step's `Scene2dPhysics::step`; both trackers
+                        // are updated once per accepted fixed step.
+                        if self.play.triggers_2d.is_none() {
+                            self.play.triggers_2d = Some(
+                                voxy_gameplay::Scene2dTriggerTracker::new(
+                                    scene,
+                                    voxy_gameplay::MAX_TRIGGER_PAIRS_2D,
+                                )
+                                .map_err(|error| {
+                                    voxy_scene::SystemFailure {
+                                        system: "trigger.sample".into(),
+                                        error: voxy_gameplay::GameplayFixedError::Motion(
+                                            error.to_string(),
+                                        ),
+                                    }
+                                })?,
+                            );
+                        }
+                        let events_2d = self
+                            .play
+                            .triggers_2d
+                            .as_mut()
+                            .expect("initialized 2D trigger tracker")
+                            .update(scene)
+                            .map_err(|error| voxy_scene::SystemFailure {
+                                system: "trigger.sample".into(),
+                                error: voxy_gameplay::GameplayFixedError::Motion(error.to_string()),
+                            })?;
+                        Ok::<_, voxy_scene::SystemFailure<voxy_gameplay::GameplayFixedError>>((
+                            events_3d, events_2d,
+                        ))
                     });
                     sim_triggers_ns = sim_triggers_ns.saturating_add(
                         u64::try_from(trig_start.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -360,7 +398,11 @@ impl App {
                     for (owner, event) in animation_events {
                         behaviors.animation_event(scene, owner, &event.name, event.phase);
                     }
-                    for event in triggers? {
+                    // Deterministic delivery order: the unchanged 3D tracker
+                    // sequence first, then the 2D tracker's exits-before-enters
+                    // `(trigger, collider)` order. Every event is dispatched once.
+                    let (events_3d, events_2d) = triggers?;
+                    for event in events_3d.into_iter().chain(events_2d) {
                         if let Some(transfer) = &mut self.portable
                             && transfer.events.len() < 1024
                         {

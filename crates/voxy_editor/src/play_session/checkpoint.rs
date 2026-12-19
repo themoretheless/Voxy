@@ -61,6 +61,9 @@ pub(crate) struct PlaySessionCheckpoint {
     navigation_followers: Vec<NavigationFollowerCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     physics_2d: Option<Scene2dPhysicsCheckpoint>,
+    /// Active 2D trigger pairs; absent in legacy checkpoints (empty state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    triggers_2d: Option<voxy_gameplay::Scene2dTriggerCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     animation_2d: Option<Scene2dAnimationCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -128,6 +131,7 @@ impl PlaySession {
             playing,
             simulation_time: _,
             triggers,
+            triggers_2d,
             simulation,
             animations,
             angular_motion,
@@ -161,6 +165,11 @@ impl PlaySession {
             _ => return Err("inconsistent Play lifecycle checkpoint".into()),
         };
         let identify = |node| scene.identity(node).cloned();
+        let saved_triggers_2d = triggers_2d
+            .as_ref()
+            .filter(|tracker| !tracker.is_empty())
+            .map(|tracker| tracker.checkpoint(scene))
+            .transpose()?;
         let saved_navigation_followers = if playing.is_some() {
             navigation.checkpoint_followers(identify)?
         } else {
@@ -225,6 +234,7 @@ impl PlaySession {
                 .transpose()?,
             navigation_followers: saved_navigation_followers,
             physics_2d: saved_physics_2d,
+            triggers_2d: saved_triggers_2d,
             animation_2d: saved_animation_2d,
             video: saved_video,
             physics_3d: saved_physics_3d,
@@ -262,6 +272,11 @@ impl PlaySessionCheckpoint {
             || self.compatibility.len() > 1024
             || (self.scene.is_none() && !self.triggers.is_empty())
             || self.triggers.len() > voxy_gameplay::MAX_TRIGGER_PAIRS
+            || (self.scene.is_none() && self.triggers_2d.is_some())
+            || self
+                .triggers_2d
+                .as_ref()
+                .is_some_and(|saved| saved.pairs.len() > voxy_gameplay::MAX_TRIGGER_PAIRS_2D)
             || !self.camera.valid()
             || (self.liquid.is_none() && !self.optics.is_empty())
             || (self.version == 2 && self.decals.is_some())
@@ -407,6 +422,20 @@ impl PlaySessionCheckpoint {
                 &self.triggers,
             )?)
         };
+        // A running session always restores a tracker: an absent (legacy)
+        // 2D checkpoint is the empty pair set, so a currently overlapping
+        // pair enters on the first continued tick. Idle sessions stay tracker-
+        // free because their graph is replaced before the next Play start.
+        let triggers_2d = if self.scene.is_some() {
+            let view = scene.checkpoint_view();
+            Some(voxy_gameplay::Scene2dTriggerTracker::from_checkpoint(
+                &view,
+                self.triggers_2d.as_ref(),
+                voxy_gameplay::MAX_TRIGGER_PAIRS_2D,
+            )?)
+        } else {
+            None
+        };
         let mut player_input = InputMap::new(limits.core.max_actions, limits.core.max_bindings);
         player_input.restore_checkpoint(&voxy_gameplay::decode_input_checkpoint(
             &self.input,
@@ -481,6 +510,7 @@ impl PlaySessionCheckpoint {
                 simulation_time: Instant::now(),
                 simulation,
                 triggers,
+                triggers_2d,
                 animations,
                 angular_motion,
                 simulation_ticks: self.ticks,
@@ -796,6 +826,7 @@ pub(crate) mod tests {
             simulation_time: Instant::now(),
             simulation: Some(simulation),
             triggers: None,
+            triggers_2d: None,
             animations: Default::default(),
             angular_motion: Some(voxy_gameplay::AngularMotionBatch::new(&scene.graph, 8).unwrap()),
             simulation_ticks: 0,
@@ -1054,6 +1085,186 @@ pub(crate) mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "2D trigger checkpoint roundtrip covers continuation, legacy absence and tamper rejection"
+    )]
+    fn play_checkpoint_rebinds_2d_trigger_pairs_without_replaying_enter() {
+        use voxy_gameplay::{
+            BoxTrigger2D, MAX_TRIGGER_PAIRS_2D, RigidBody2D, Scene2dTriggerCheckpoint,
+            Scene2dTriggerTracker, TriggerEvent, TriggerPhase,
+        };
+
+        let (registry, behaviors, ui) = codecs();
+        let (mut original, model) = fixture(&registry);
+        let empty = capture(&original, &model, &registry);
+        assert!(
+            !empty
+                .to_json(limits().core.max_bytes)
+                .unwrap()
+                .contains("triggers_2d"),
+            "empty 2D trigger state must be skipped for legacy byte compatibility"
+        );
+        let a = ObjectId("button".into());
+        let b = ObjectId("animated".into());
+        let trigger = original.scene.resolve(&a).unwrap();
+        let collider = original.scene.resolve(&b).unwrap();
+        let scene = &mut original.scene.graph;
+        let mut local = scene.local(collider).unwrap();
+        local.translation = glam::Vec3::ZERO;
+        scene.set_local(collider, local).unwrap();
+        scene
+            .insert_component(
+                trigger,
+                BoxTrigger2D {
+                    half_extents: [0.5, 0.5],
+                    enabled: true,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                collider,
+                RigidBody2D {
+                    size: [0.5, 0.5],
+                    mass: 1.0,
+                    restitution: 0.0,
+                    friction: 0.5,
+                },
+            )
+            .unwrap();
+        original.play.physics_2d = Some(Scene2dPhysics::build(&original.scene.graph, 256).unwrap());
+        let mut tracker =
+            Scene2dTriggerTracker::new(&original.scene.graph, MAX_TRIGGER_PAIRS_2D).unwrap();
+        let enter_2d = |trigger, collider| TriggerEvent {
+            trigger,
+            collider,
+            phase: TriggerPhase::Enter,
+        };
+        let exit_2d = |trigger, collider| TriggerEvent {
+            trigger,
+            collider,
+            phase: TriggerPhase::Exit,
+        };
+        assert_eq!(
+            tracker.update(&original.scene.graph).unwrap(),
+            [enter_2d(trigger, collider)]
+        );
+        original.play.triggers_2d = Some(tracker);
+
+        let saved = capture(&original, &model, &registry);
+        assert_eq!(
+            saved.triggers_2d.as_ref().unwrap().pairs,
+            vec![[a.clone(), b.clone()]]
+        );
+        let json = saved.to_json(limits().core.max_bytes).unwrap();
+        assert!(json.contains("\"triggers_2d\""), "{json}");
+        let prepare = |saved: &PlaySessionCheckpoint| {
+            saved.prepare(
+                "test/project/resources/adapter-v1",
+                &registry,
+                &behaviors,
+                &ui,
+                |key| (key == "model-v1").then(|| model.clone()),
+                |_| None,
+                limits(),
+            )
+        };
+        let mut resumed = prepare(&saved).unwrap();
+        let trigger = resumed.scene.resolve(&a).unwrap();
+        let collider = resumed.scene.resolve(&b).unwrap();
+        let tracker = resumed.play.triggers_2d.as_mut().unwrap();
+        assert!(tracker.contains(trigger, collider));
+        assert!(tracker.update(&resumed.scene.graph).unwrap().is_empty());
+        // The restored pair exits exactly once when the body moves away...
+        let mut local = resumed.scene.graph.local(collider).unwrap();
+        local.translation = glam::Vec3::new(4., 0., 0.);
+        resumed.scene.graph.set_local(collider, local).unwrap();
+        assert_eq!(
+            tracker.update(&resumed.scene.graph).unwrap(),
+            [exit_2d(trigger, collider)]
+        );
+        assert!(tracker.update(&resumed.scene.graph).unwrap().is_empty());
+        // ...and re-enters exactly once when it returns to the overlap.
+        let mut local = resumed.scene.graph.local(collider).unwrap();
+        local.translation = glam::Vec3::ZERO;
+        resumed.scene.graph.set_local(collider, local).unwrap();
+        assert_eq!(
+            tracker.update(&resumed.scene.graph).unwrap(),
+            [enter_2d(trigger, collider)]
+        );
+
+        // A legacy checkpoint without `triggers_2d` starts from the empty pair
+        // state, so the current overlap enters on the next update.
+        let mut legacy_value = serde_json::to_value(&saved).unwrap();
+        legacy_value.as_object_mut().unwrap().remove("triggers_2d");
+        let legacy: PlaySessionCheckpoint = serde_json::from_value(legacy_value).unwrap();
+        let mut legacy = prepare(&legacy).unwrap();
+        let trigger = legacy.scene.resolve(&a).unwrap();
+        let collider = legacy.scene.resolve(&b).unwrap();
+        let tracker = legacy.play.triggers_2d.as_mut().unwrap();
+        assert!(tracker.is_empty());
+        assert_eq!(
+            tracker.update(&legacy.scene.graph).unwrap(),
+            [enter_2d(trigger, collider)]
+        );
+
+        // A participant removed while its pair is live still produces the
+        // pending Exit with the old durable handle after checkpoint restore.
+        let mut removed = prepare(&saved).unwrap();
+        let removed_collider = removed.scene.resolve(&b).unwrap();
+        removed
+            .scene
+            .graph
+            .remove_subtree(removed_collider)
+            .unwrap();
+        removed.play.physics_2d = None;
+        let retired = capture(&removed, &model, &registry);
+        assert_eq!(
+            retired.triggers_2d.as_ref().unwrap().pairs,
+            vec![[a.clone(), b.clone()]]
+        );
+        let mut retired = prepare(&retired).unwrap();
+        let trigger = retired.scene.resolve(&a).unwrap();
+        let collider = retired.scene.reserved_node(&b).unwrap();
+        assert!(retired.scene.resolve(&b).is_none());
+        let tracker = retired.play.triggers_2d.as_mut().unwrap();
+        assert_eq!(
+            tracker.update(&retired.scene.graph).unwrap(),
+            [exit_2d(trigger, collider)]
+        );
+
+        // Tampered pair data fails either envelope validation (pair capacity)
+        // or the tracker's identity/duplicate/self/version restore checks.
+        let mut tampered = saved.clone();
+        tampered.triggers_2d = Some(Scene2dTriggerCheckpoint {
+            version: 1,
+            pairs: vec![[ObjectId("ghost".into()), b.clone()]],
+        });
+        assert!(prepare(&tampered).is_err());
+        for bad_pairs in [
+            vec![[a.clone(), a.clone()]],
+            vec![[a.clone(), b.clone()], [a.clone(), b.clone()]],
+        ] {
+            let mut tampered = saved.clone();
+            tampered.triggers_2d = Some(Scene2dTriggerCheckpoint {
+                version: 1,
+                pairs: bad_pairs,
+            });
+            assert!(prepare(&tampered).is_err());
+        }
+        let mut tampered = saved.clone();
+        tampered.triggers_2d.as_mut().unwrap().version = 2;
+        assert!(prepare(&tampered).is_err());
+        let mut tampered = saved.clone();
+        tampered.triggers_2d = Some(Scene2dTriggerCheckpoint {
+            version: 1,
+            pairs: vec![[a.clone(), b.clone()]; MAX_TRIGGER_PAIRS_2D + 1],
+        });
+        assert!(tampered.to_json(limits().core.max_bytes).is_err());
+        assert!(prepare(&tampered).is_err());
     }
     #[test]
     #[expect(
@@ -3908,6 +4119,7 @@ pub(crate) mod tests {
             playing: Some(document),
             simulation_time: Instant::now(),
             triggers: None,
+            triggers_2d: None,
             simulation: Some(SceneSimulation::new(
                 &scene.graph,
                 limits().core.simulation,
@@ -4420,6 +4632,7 @@ pub(crate) mod tests {
             playing: Some(document),
             simulation_time: Instant::now(),
             triggers: None,
+            triggers_2d: None,
             simulation: Some(SceneSimulation::new(
                 &scene.graph,
                 limits().core.simulation,

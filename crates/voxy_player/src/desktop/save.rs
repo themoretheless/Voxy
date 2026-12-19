@@ -54,6 +54,9 @@ pub struct Slot<View> {
     pub key_map: Vec<SavedKeyMapping>,
     pub input: String,
     pub triggers: Vec<[ObjectId; 2]>,
+    /// Active 2D trigger pairs; absent in legacy slots (empty state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triggers_2d: Option<Scene2dTriggerCheckpoint>,
     pub events: Vec<(ObjectId, ObjectId, bool)>,
     pub ui: SceneUiCheckpoint,
     #[serde(default)]
@@ -262,6 +265,13 @@ impl<View> Slot<View> {
         }
         if self.activation_keys & !3 != 0 || self.events.len() > 1024 {
             return Err("invalid saved input or trigger state".into());
+        }
+        if self
+            .triggers_2d
+            .as_ref()
+            .is_some_and(|saved| saved.pairs.len() > voxy_gameplay::MAX_TRIGGER_PAIRS_2D)
+        {
+            return Err("invalid saved 2D trigger state".into());
         }
         if let Some(decals) = &self.decals {
             decals

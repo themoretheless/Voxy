@@ -606,6 +606,7 @@ impl App {
             simulation,
             simulation_time: _,
             triggers: _,
+            triggers_2d: _,
             animations: _,
             angular_motion,
             simulation_ticks,

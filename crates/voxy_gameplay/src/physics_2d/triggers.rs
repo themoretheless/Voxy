@@ -24,9 +24,12 @@
 //! overlaps do not emit again. A trigger that is disabled/inactive emits an
 //! exit for its live pairs instead of entering; a removed body, trigger or
 //! component is likewise reported as an exit on the next update using the old
-//! handles. The tracker does not tick from the shared host loops yet: hosts
-//! call [`Scene2dTriggerTracker::update`] after the 2D solver step and dispatch
-//! the returned [`TriggerEvent`]s through their existing trigger path.
+//! handles. Hosts call [`Scene2dTriggerTracker::update`] once per accepted
+//! fixed step after the 2D solver and dispatch the returned [`TriggerEvent`]s
+//! through their existing trigger path. Delivery order is deterministic: the
+//! unchanged 3D tracker sequence first, then the 2D sequence (exits before
+//! enters, each phase ordered by `(trigger, collider)` node identity). Every
+//! event is dispatched once.
 //!
 //! Active pairs are saved by durable [`ObjectId`] in
 //! [`Scene2dTriggerCheckpoint`], including pairs whose participants were

@@ -125,6 +125,10 @@ impl App {
                 .as_ref()
                 .map(|p| p.checkpoint(id))
                 .transpose()?,
+            triggers_2d: match &play.triggers_2d {
+                Some(tracker) if !tracker.is_empty() => Some(tracker.checkpoint(&view)?),
+                _ => None,
+            },
             animation_3d: play.animations.capture_portable(
                 graph,
                 id,

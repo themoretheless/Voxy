@@ -10,6 +10,7 @@ pub(super) struct PlaySession {
     pub(super) playing: Option<SceneDocument>,
     pub(super) simulation_time: Instant,
     pub(super) triggers: Option<voxy_gameplay::TriggerTracker>,
+    pub(super) triggers_2d: Option<voxy_gameplay::Scene2dTriggerTracker>,
     pub(super) simulation: Option<SceneSimulation>,
     pub(super) animations: crate::animation_runtime::AnimationRuntime,
     pub(super) angular_motion: Option<voxy_gameplay::AngularMotionBatch>,
@@ -57,6 +58,7 @@ impl PlaySession {
         self.decals = None;
         self.physics_3d = None;
         self.triggers = None;
+        self.triggers_2d = None;
         self.liquid = None;
         self.liquid_optics.clear();
         self.animations.clear();

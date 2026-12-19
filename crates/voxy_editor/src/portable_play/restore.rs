@@ -218,6 +218,14 @@ impl App {
             None => SceneDecals::build(graph)?,
         });
         self.play.triggers = Some(TriggerTracker::from_checkpoint(&loaded, &slot.triggers)?);
+        {
+            let view = loaded.checkpoint_view();
+            self.play.triggers_2d = Some(voxy_gameplay::Scene2dTriggerTracker::from_checkpoint(
+                &view,
+                slot.triggers_2d.as_ref(),
+                voxy_gameplay::MAX_TRIGGER_PAIRS_2D,
+            )?);
+        }
         self.play.ui_actions = Some(self.ui_action_checkpoints.prepare(
             graph,
             &slot.actions,

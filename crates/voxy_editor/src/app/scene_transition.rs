@@ -326,6 +326,7 @@ impl App {
             },
         )?);
         self.play.triggers = None;
+        self.play.triggers_2d = None;
         self.play.animations.clear();
         self.play.follow_camera = None;
         self.update_follow_camera(0.)?;

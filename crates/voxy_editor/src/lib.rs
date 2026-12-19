@@ -968,6 +968,7 @@ impl App {
                 playing: None,
                 simulation_time: Instant::now(),
                 triggers: None,
+                triggers_2d: None,
                 simulation: None,
                 angular_motion: None,
                 animations: Default::default(),

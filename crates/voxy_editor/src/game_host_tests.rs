@@ -1103,6 +1103,214 @@ fn fixed_step_delivers_both_events_for_a_character_crossing_a_thin_trigger()
 }
 
 #[test]
+fn editor_play_tick_dispatches_2d_trigger_events_for_a_falling_rigid_body()
+-> Result<(), Box<dyn std::error::Error>> {
+    use voxy_gameplay::{BoxTrigger2D, RigidBody2D, TriggerEvent, TriggerPhase};
+
+    #[derive(Debug)]
+    struct Recorder(Arc<Mutex<Vec<TriggerEvent>>>);
+    impl voxy_scene::Behavior for Recorder {
+        fn trigger_event(&mut self, _: &mut SceneGraph, _: NodeId, event: TriggerEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&events);
+    let mut host = GameHost::new(editor_component_registry()?);
+    host.behaviors = Some(BehaviorSetup::new(move |scene, simulation| {
+        let triggers: Vec<_> = scene
+            .components::<BoxTrigger2D>()
+            .map(|(owner, _)| owner)
+            .collect();
+        for owner in triggers {
+            simulation.attach(scene, owner, Recorder(log.clone()))?;
+        }
+        Ok(())
+    }));
+    let temp = Temp::new();
+    let path = project::create(&temp.0.join("source"), "2D trigger")?;
+    let mut editor = app(&path, host)?;
+    editor.edit_key(KeyCode::KeyD)?;
+    editor.edit_key(KeyCode::KeyD)?;
+    let trigger = editor.instances[0];
+    let body = editor.instances[1];
+    editor.scene.set_local(trigger, Transform::default())?;
+    editor.scene.set_local(
+        body,
+        Transform {
+            translation: glam::Vec3::new(0.0, 1.0, 0.0),
+            ..Default::default()
+        },
+    )?;
+    editor.scene.insert_component(
+        trigger,
+        BoxTrigger2D {
+            half_extents: [0.5, 0.5],
+            enabled: true,
+        },
+    )?;
+    editor.scene.insert_component(
+        body,
+        RigidBody2D {
+            size: [0.5, 0.5],
+            mass: 1.0,
+            restitution: 0.0,
+            friction: 0.5,
+        },
+    )?;
+    editor.commit_authoring()?;
+    editor.toggle_play()?;
+    let trigger = editor.instances[0];
+    let body = editor.instances[1];
+    // The rigid body falls through the trigger under the fixed 2D solver's
+    // gravity; one fixed step spans ~0.0027 m at first, so the crossing is
+    // sampled on both sides rather than skipped between frames.
+    for _ in 0..90 {
+        editor.advance_game(1.0 / 60.0)?;
+    }
+    assert_eq!(
+        *events.lock().unwrap(),
+        [TriggerPhase::Enter, TriggerPhase::Exit].map(|phase| TriggerEvent {
+            trigger,
+            collider: body,
+            phase,
+        }),
+    );
+    assert!(
+        editor
+            .play
+            .triggers_2d
+            .as_ref()
+            .is_some_and(voxy_gameplay::Scene2dTriggerTracker::is_empty)
+    );
+    editor.advance_game(1.0 / 60.0)?;
+    assert_eq!(events.lock().unwrap().len(), 2);
+    editor.toggle_play()?;
+    editor.stop_workers()?;
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "orders same-tick 3D and 2D trigger enter/exit delivery through one behavior recorder"
+)]
+fn editor_play_delivers_3d_trigger_events_before_2d_events_in_one_tick()
+-> Result<(), Box<dyn std::error::Error>> {
+    use voxy_gameplay::{
+        BoxCollider, BoxTrigger, BoxTrigger2D, RigidBody2D, TriggerEvent, TriggerPhase,
+    };
+
+    #[derive(Debug)]
+    struct Recorder(Arc<Mutex<Vec<TriggerEvent>>>);
+    impl voxy_scene::Behavior for Recorder {
+        fn trigger_event(&mut self, _: &mut SceneGraph, _: NodeId, event: TriggerEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&events);
+    let mut host = GameHost::new(editor_component_registry()?);
+    host.behaviors = Some(BehaviorSetup::new(move |scene, simulation| {
+        let triggers: Vec<_> = scene
+            .components::<BoxTrigger>()
+            .map(|(owner, _)| owner)
+            .chain(scene.components::<BoxTrigger2D>().map(|(owner, _)| owner))
+            .collect();
+        for owner in triggers {
+            simulation.attach(scene, owner, Recorder(log.clone()))?;
+        }
+        Ok(())
+    }));
+    let temp = Temp::new();
+    let path = project::create(&temp.0.join("source"), "3D and 2D triggers")?;
+    let mut editor = app(&path, host)?;
+    for _ in 0..4 {
+        editor.edit_key(KeyCode::KeyD)?;
+    }
+    editor.scene.insert_component(
+        editor.instances[0],
+        BoxTrigger {
+            half_extents: [0.5; 3],
+        },
+    )?;
+    editor.scene.insert_component(
+        editor.instances[1],
+        BoxCollider {
+            half_extents: [0.5; 3],
+        },
+    )?;
+    editor.scene.insert_component(
+        editor.instances[2],
+        BoxTrigger2D {
+            half_extents: [0.5, 0.5],
+            enabled: true,
+        },
+    )?;
+    editor.scene.insert_component(
+        editor.instances[3],
+        RigidBody2D {
+            size: [0.5, 0.5],
+            mass: 1.0,
+            restitution: 0.0,
+            friction: 0.5,
+        },
+    )?;
+    editor.commit_authoring()?;
+    editor.toggle_play()?;
+    let [trigger_3d, collider_3d, trigger_2d, body_2d] = [
+        editor.instances[0],
+        editor.instances[1],
+        editor.instances[2],
+        editor.instances[3],
+    ];
+    editor.advance_game(1.0 / 60.0)?;
+    let enter_3d = TriggerEvent {
+        trigger: trigger_3d,
+        collider: collider_3d,
+        phase: TriggerPhase::Enter,
+    };
+    let enter_2d = TriggerEvent {
+        trigger: trigger_2d,
+        collider: body_2d,
+        phase: TriggerPhase::Enter,
+    };
+    assert_eq!(*events.lock().unwrap(), [enter_3d, enter_2d]);
+    // Moving both trigger volumes away emits both exits on the same tick; the
+    // existing 3D sequence still precedes the 2D exits.
+    editor.scene.set_local(
+        collider_3d,
+        Transform {
+            translation: glam::Vec3::new(10.0, 0.0, 0.0),
+            ..Default::default()
+        },
+    )?;
+    editor.scene.set_local(
+        trigger_2d,
+        Transform {
+            translation: glam::Vec3::new(10.0, 0.0, 0.0),
+            ..Default::default()
+        },
+    )?;
+    editor.advance_game(1.0 / 60.0)?;
+    let exit_3d = TriggerEvent {
+        phase: TriggerPhase::Exit,
+        ..enter_3d
+    };
+    let exit_2d = TriggerEvent {
+        phase: TriggerPhase::Exit,
+        ..enter_2d
+    };
+    assert_eq!(
+        *events.lock().unwrap(),
+        [enter_3d, enter_2d, exit_3d, exit_2d]
+    );
+    editor.toggle_play()?;
+    editor.stop_workers()?;
+    Ok(())
+}
+
+#[test]
 fn physics_inspector_edits_exact_collision_bits_and_reopens_project()
 -> Result<(), Box<dyn std::error::Error>> {
     let temp = Temp::new();

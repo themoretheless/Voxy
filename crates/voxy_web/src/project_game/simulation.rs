@@ -19,6 +19,7 @@ pub(super) struct Dynamics {
     physics_2d: voxy_gameplay::Scene2dPhysics,
     physics_3d: voxy_gameplay::Scene3dPhysics,
     triggers: voxy_gameplay::TriggerTracker,
+    triggers_2d: voxy_gameplay::Scene2dTriggerTracker,
     liquid: Option<voxy_gameplay::SceneLiquidRuntime>,
     decals: voxy_gameplay::SceneDecals,
     particles: voxy_gameplay::ParticleSystem,
@@ -31,6 +32,11 @@ impl Dynamics {
         let triggers =
             voxy_gameplay::TriggerTracker::new(&loaded.graph, voxy_gameplay::MAX_TRIGGER_PAIRS)
                 .map_err(error)?;
+        let triggers_2d = voxy_gameplay::Scene2dTriggerTracker::new(
+            &loaded.graph,
+            voxy_gameplay::MAX_TRIGGER_PAIRS_2D,
+        )
+        .map_err(error)?;
         let liquid = voxy_gameplay::load_scene_liquid(assets, &loaded.graph, |id, limit| {
             package.read(id, limit)
         })
@@ -77,6 +83,7 @@ impl Dynamics {
             physics_2d,
             physics_3d,
             triggers,
+            triggers_2d,
             liquid,
             decals,
             particles,
@@ -179,7 +186,13 @@ impl Dynamics {
             None => self.triggers.sample_tick(scene, None),
         }
         .map_err(|e| e.to_string())?;
-        for event in events {
+        // `SceneDynamics::step` above already ran this step's 2D solver and
+        // published the body poses sampled here.
+        let events_2d = self.triggers_2d.update(scene).map_err(|e| e.to_string())?;
+        // Deterministic delivery order: the unchanged 3D tracker sequence
+        // first, then the 2D tracker's exits-before-enters `(trigger, collider)`
+        // order. Every event is dispatched once.
+        for event in events.into_iter().chain(events_2d) {
             voxy_gameplay::SceneSwitch::trigger(scene, event).map_err(|e| e.to_string())?;
             behaviors.trigger_event(scene, event);
             let trigger_decal = scene

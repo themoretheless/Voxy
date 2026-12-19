@@ -13,9 +13,9 @@ use voxy_audio_device::OutputConnection;
 use voxy_gameplay::{
     AngularMotionBatch, BoxCollider, CameraShake, CharacterBody, CharacterPhysics, FollowCamera,
     FollowSmoother, NavigationRuntime, NavigationRuntimeStatus, ParticleSystem, PlatformMotion,
-    Scene2dAnimation, Scene2dPhysics, Scene3dPhysics, SceneAudioRuntime, SceneDecals,
-    SceneLiquidRuntime, SceneUiRuntime, SceneUiSnapshot, SupportQueryBudget, TriggerEvent,
-    TriggerTracker, UiActionEvent, UiActionHandlers, extract_scene_audio,
+    Scene2dAnimation, Scene2dPhysics, Scene2dTriggerTracker, Scene3dPhysics, SceneAudioRuntime,
+    SceneDecals, SceneLiquidRuntime, SceneUiRuntime, SceneUiSnapshot, SupportQueryBudget,
+    TriggerEvent, TriggerTracker, UiActionEvent, UiActionHandlers, extract_scene_audio,
     step_kinematic_bodies_with_dynamics, step_scene_physics_joints, validate_and_prepare_routes,
     validate_game_descriptors, validate_game_descriptors_with_liquid_runtime,
 };
@@ -300,6 +300,7 @@ pub struct StandaloneRuntime {
     pub angular: AngularMotionBatch,
     pub liquid: Option<SceneLiquidRuntime>,
     pub triggers: TriggerTracker,
+    pub triggers_2d: Scene2dTriggerTracker,
     pub trigger_events: Vec<TriggerEvent>,
     pub ui: SceneUiRuntime,
     pub activation_keys: u8,
@@ -528,6 +529,9 @@ impl StandaloneRuntime {
             .map_err(|e| e.to_string())?;
         let triggers = TriggerTracker::new(&project.loaded.graph, voxy_gameplay::MAX_TRIGGER_PAIRS)
             .map_err(|e| e.to_string())?;
+        let triggers_2d =
+            Scene2dTriggerTracker::new(&project.loaded.graph, voxy_gameplay::MAX_TRIGGER_PAIRS_2D)
+                .map_err(|e| e.to_string())?;
         let joint_targets = collect_joint_targets(&project.loaded);
         let ui_fonts = load_ui_fonts(&project)?;
         let mut ui_actions = UiActionHandlers::new(&project.loaded.graph, 128, 128, 128);
@@ -573,6 +577,7 @@ impl StandaloneRuntime {
             angular,
             liquid,
             triggers,
+            triggers_2d,
             trigger_events: Vec::new(),
             ui,
             activation_keys: 0,
@@ -1025,6 +1030,7 @@ impl StandaloneRuntime {
         let liquid = &mut self.liquid;
         let input = &mut self.input;
         let triggers = &mut self.triggers;
+        let triggers_2d = &mut self.triggers_2d;
         let trigger_events = &mut self.trigger_events;
 
         let resolve_joint = |id: &voxy_scene::ObjectId| {
@@ -1122,12 +1128,18 @@ impl StandaloneRuntime {
                         triggers.sample_tick(scene, None)
                     }
                     .map_err(|e| e.to_string())?;
+                    // `SceneDynamics::step` above already ran this step's 2D
+                    // solver and published the body poses sampled here.
+                    let sampled_2d = triggers_2d.update(scene).map_err(|e| e.to_string())?;
                     if has_playback {
                         for (owner, event) in animations.take_events() {
                             behaviors.animation_event(scene, owner, &event.name, event.phase);
                         }
                     }
-                    for ev in sampled {
+                    // Deterministic delivery order: the unchanged 3D tracker
+                    // sequence first, then the 2D tracker's exits-before-enters
+                    // `(trigger, collider)` order. Every event is dispatched once.
+                    for ev in sampled.into_iter().chain(sampled_2d) {
                         if trigger_events.len() < 1024 {
                             trigger_events.push(ev);
                         }
@@ -1749,6 +1761,203 @@ mod tests {
             original.save_bytes().unwrap(),
             restored.save_bytes().unwrap()
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "native 2D trigger tick, checkpoint continuation and legacy absence share one fixture"
+    )]
+    fn native_tick_dispatches_2d_trigger_events_and_checkpoint_restores_pairs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use voxy_gameplay::{BoxTrigger2D, RigidBody2D, TriggerEvent, TriggerPhase};
+        use voxy_scene::ObjectId;
+
+        let target =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry()?;
+        let mut project = LoadedPlayerProject::open(&target, &registry)?;
+        let trigger = project.loaded.graph.spawn(
+            None,
+            voxy_scene::Transform {
+                translation: Vec3::new(100., 10., 0.),
+                ..Default::default()
+            },
+        )?;
+        project
+            .loaded
+            .identify(trigger, ObjectId("test-2d-trigger".into()))?;
+        let body = project.loaded.graph.spawn(
+            None,
+            voxy_scene::Transform {
+                translation: Vec3::new(100., 11.5, 0.),
+                ..Default::default()
+            },
+        )?;
+        project
+            .loaded
+            .identify(body, ObjectId("test-2d-body".into()))?;
+        project.loaded.graph.insert_component(
+            trigger,
+            BoxTrigger2D {
+                half_extents: [0.5, 0.5],
+                enabled: true,
+            },
+        )?;
+        project.loaded.graph.insert_component(
+            body,
+            RigidBody2D {
+                size: [0.5, 0.5],
+                mass: 1.0,
+                restitution: 0.0,
+                friction: 0.5,
+            },
+        )?;
+        let mut runtime = StandaloneRuntime::start(registry.clone(), project, true)?;
+        runtime.target = target.clone();
+        let pair_events = |runtime: &StandaloneRuntime, trigger: NodeId, body: NodeId| {
+            runtime
+                .trigger_events
+                .iter()
+                .filter(|event| event.trigger == trigger && event.collider == body)
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let viewport = Vec2::new(960., 540.);
+        let mut entered = false;
+        for _ in 0..120 {
+            runtime.advance(FIXED_DT, viewport, None)?;
+            if pair_events(&runtime, trigger, body)
+                .iter()
+                .any(|event| event.phase == TriggerPhase::Enter)
+            {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "falling 2D body never entered its trigger");
+        assert_eq!(
+            pair_events(&runtime, trigger, body),
+            [TriggerEvent {
+                trigger,
+                collider: body,
+                phase: TriggerPhase::Enter,
+            }]
+        );
+        assert!(runtime.triggers_2d.contains(trigger, body));
+        let bytes = runtime.save_bytes()?;
+
+        // Restore mid-overlap: the checkpointed pair suppresses a duplicate
+        // Enter, and the following exit is delivered exactly once.
+        let mut restored = runtime.reloaded_slot_bytes(&bytes)?;
+        let restored_trigger = restored
+            .project
+            .loaded
+            .resolve(&ObjectId("test-2d-trigger".into()))
+            .ok_or("missing restored 2D trigger")?;
+        let restored_body = restored
+            .project
+            .loaded
+            .resolve(&ObjectId("test-2d-body".into()))
+            .ok_or("missing restored 2D body")?;
+        assert!(
+            restored
+                .triggers_2d
+                .contains(restored_trigger, restored_body)
+        );
+        assert_eq!(
+            pair_events(&restored, restored_trigger, restored_body).len(),
+            1
+        );
+        runtime.advance(FIXED_DT, viewport, None)?;
+        restored.advance(FIXED_DT, viewport, None)?;
+        assert_eq!(
+            pair_events(&runtime, trigger, body).len(),
+            1,
+            "duplicate Enter after tick"
+        );
+        assert_eq!(
+            pair_events(&restored, restored_trigger, restored_body).len(),
+            1,
+            "duplicate Enter after restore"
+        );
+        let mut exited = false;
+        for _ in 0..120 {
+            runtime.advance(FIXED_DT, viewport, None)?;
+            restored.advance(FIXED_DT, viewport, None)?;
+            if pair_events(&runtime, trigger, body).len() == 2
+                && pair_events(&restored, restored_trigger, restored_body).len() == 2
+            {
+                exited = true;
+                break;
+            }
+        }
+        assert!(exited, "2D body never exited the trigger after restore");
+        assert_eq!(
+            pair_events(&runtime, trigger, body),
+            [TriggerPhase::Enter, TriggerPhase::Exit].map(|phase| TriggerEvent {
+                trigger,
+                collider: body,
+                phase,
+            })
+        );
+        assert_eq!(
+            pair_events(&restored, restored_trigger, restored_body)
+                .iter()
+                .map(|event| event.phase)
+                .collect::<Vec<_>>(),
+            pair_events(&runtime, trigger, body)
+                .iter()
+                .map(|event| event.phase)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(runtime.save_bytes()?, restored.save_bytes()?);
+
+        // A legacy slot without `triggers_2d` restores the empty pair set and
+        // reports the still-overlapping body as Enter on the next update.
+        let mut legacy_value = serde_json::to_value(
+            voxy_player::desktop::save::Slot::<OrbitView>::decode(&bytes)?,
+        )?;
+        legacy_value
+            .as_object_mut()
+            .ok_or("slot must be an object")?
+            .remove("triggers_2d");
+        let legacy_bytes =
+            serde_json::from_value::<voxy_player::desktop::save::Slot<OrbitView>>(legacy_value)?
+                .encode()?;
+        let mut legacy = runtime.reloaded_slot_bytes(&legacy_bytes)?;
+        let legacy_trigger = legacy
+            .project
+            .loaded
+            .resolve(&ObjectId("test-2d-trigger".into()))
+            .ok_or("missing legacy 2D trigger")?;
+        let legacy_body = legacy
+            .project
+            .loaded
+            .resolve(&ObjectId("test-2d-body".into()))
+            .ok_or("missing legacy 2D body")?;
+        assert!(legacy.triggers_2d.is_empty());
+        legacy.advance(FIXED_DT, viewport, None)?;
+        assert_eq!(
+            pair_events(&legacy, legacy_trigger, legacy_body).last(),
+            Some(&TriggerEvent {
+                trigger: legacy_trigger,
+                collider: legacy_body,
+                phase: TriggerPhase::Enter,
+            })
+        );
+        assert!(legacy.triggers_2d.contains(legacy_trigger, legacy_body));
+
+        // Tampered pair identities are rejected before publishing a runtime.
+        let mut tampered = serde_json::to_value(
+            voxy_player::desktop::save::Slot::<OrbitView>::decode(&bytes)?,
+        )?;
+        tampered["triggers_2d"]["pairs"] = serde_json::json!([["ghost", "test-2d-body"]]);
+        let tampered_bytes =
+            serde_json::from_value::<voxy_player::desktop::save::Slot<OrbitView>>(tampered)?
+                .encode()?;
+        assert!(runtime.reloaded_slot_bytes(&tampered_bytes).is_err());
+        Ok(())
     }
 
     #[test]
