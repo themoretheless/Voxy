@@ -78,4 +78,9 @@ MCP-каталог 120 → **121** схема (`game.audio-hrtf-profile.v1`).
 
 - Temp: audio 122, gameplay 1908, editor 877, voxy_mcp 6; clippy/fmt/wasm/
   depgraph/boundaries OK.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **8267 passed, 0 failed,
+  433 ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown
+  --lib --tests` — OK.

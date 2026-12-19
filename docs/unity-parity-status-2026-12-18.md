@@ -1,14 +1,14 @@
-# Unity parity: текущий статус после 45 раундов
+# Unity parity: текущий статус после 46 раундов
 
 Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 43
-([unity-parity-round-45-2026-12-19.md](unity-parity-round-45-2026-12-19.md)).
+([unity-parity-round-46-2026-12-19.md](unity-parity-round-46-2026-12-19.md)).
 Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
-описывает состояние до раундов и во многом устарел; раунды 1–45 закрыли
+описывает состояние до раундов и во многом устарел; раунды 1–46 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **120** схем. Полный test suite: **8245 passed, 0 failed, 433
+- MCP-каталог: **121** схем. Полный test suite: **8267 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
-- Раунды 1–45 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+- Раунды 1–46 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
 
 ## Частицы
@@ -37,8 +37,8 @@ low-pass фильтры; AudioRange; RandomContainer; priority stealing; time/
 timeSamples seek; playOnAwake; spatial ITD/head-shadow/pinna/notch/air
 absorption/occlusion.
 
-Остаётся/ограничения: **Microphone**, **WebCam**, **измеренный HRTF / spatializer
-plug-in** (analytic spatializer всегда включён; `spatialize` metadata only);
+Остаётся/ограничения: **Microphone**, **WebCam**; HRTF FIR-profile есть (раунд 46,
+inline direction taps, nearest-direction, без внешнего SOFA/plug-in);
 AudioSampleProvider; Unity-бит-точные пресеты — аппроксимации; часть Unity
 AudioMixer features (effects/ducking) не моделируется.
 
@@ -150,3 +150,6 @@ direction, scroll elasticity, etc.
 
 - 45: world-space NavLinkElement на baked navmesh (snap, cost/area/group, capacity,
   fingerprint/link_count).
+
+- 46: HRTF profile (AudioHrtfProfileElement + per-ear FIR convolution, spatial_blend
+  crossfade, checkpoint, legacy exact).
