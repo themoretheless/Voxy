@@ -234,7 +234,7 @@ def build_baked_material(obj, maps_dir: str, manifest: dict, args, thickness=Non
     w = math("MULTIPLY", sss, args.sss_weight_max - args.sss_weight_min, (300, 250))
     w = math("ADD", w.outputs[0], args.sss_weight_min, (450, 250), clamp=True)
     rs = math("MULTIPLY", sss, args.sss_radius_max - args.sss_radius_min, (300, 100))
-    rs = math("ADD", rs.outputs[0], args.sss_radius_min, (450, 100), clamp=True)
+    rs = math("ADD", rs.outputs[0], args.sss_radius_min, (450, 100))
     w_out, rs_out = w.outputs[0], rs.outputs[0]
 
     # --- pass-103 optional geometric-thickness SSS modulation --------------
