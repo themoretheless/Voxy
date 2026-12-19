@@ -1,0 +1,423 @@
+{
+ "pass_": 103,
+ "baseline": "/private/tmp/voxy-scanthick/docs/photoreal-anatomy-2026-12-16/scan_vulva_pass101_baked4096_close.png",
+ "variant_s1": "/private/tmp/voxy-photoreal/renders/scan_vulva_pass103_thickness_sss_close.png",
+ "metrics_s1_vs_pass101": {
+  "mae_0_255": 0.6563,
+  "rmse_0_255": 1.1922,
+  "psnr_db": 46.604,
+  "ssim_luma": 0.99514,
+  "luma_corr": 0.99934,
+  "mean_signed_diff_rgb": [
+   0.00108,
+   0.00114,
+   0.00095
+  ],
+  "luma_abs_diff_p50": 0.00083,
+  "luma_abs_diff_p95": 0.00953,
+  "frac_pixels_abs_luma_diff_gt_0p02": 0.0052,
+  "stats_a": {
+   "mean_rgb": [
+    0.683,
+    0.4927,
+    0.4123
+   ],
+   "median_rgb": [
+    0.698,
+    0.5059,
+    0.4235
+   ],
+   "luma_mean": 0.5273,
+   "luma_p10": 0.4326,
+   "luma_p50": 0.5405,
+   "luma_p90": 0.6357
+  },
+  "stats_b": {
+   "mean_rgb": [
+    0.6841,
+    0.4938,
+    0.4133
+   ],
+   "median_rgb": [
+    0.698,
+    0.5059,
+    0.4235
+   ],
+   "luma_mean": 0.5285,
+   "luma_p10": 0.435,
+   "luma_p50": 0.5414,
+   "luma_p90": 0.6369
+  },
+  "baseline": "/private/tmp/voxy-scanthick/docs/photoreal-anatomy-2026-12-16/scan_vulva_pass101_baked4096_close.png",
+  "variant": "/private/tmp/voxy-photoreal/renders/scan_vulva_pass103_thickness_sss_close.png"
+ },
+ "variant_s2": "/private/tmp/voxy-photoreal/renders/scan_vulva_pass103_thickness_sss_s2_close.png",
+ "metrics_s2_vs_pass101": {
+  "mae_0_255": 1.1598,
+  "rmse_0_255": 2.0909,
+  "psnr_db": 41.724,
+  "ssim_luma": 0.99169,
+  "luma_corr": 0.99785,
+  "mean_signed_diff_rgb": [
+   0.00225,
+   0.00253,
+   0.00214
+  ],
+  "luma_abs_diff_p50": 0.00309,
+  "luma_abs_diff_p95": 0.01735,
+  "frac_pixels_abs_luma_diff_gt_0p02": 0.0378,
+  "stats_a": {
+   "mean_rgb": [
+    0.683,
+    0.4927,
+    0.4123
+   ],
+   "median_rgb": [
+    0.698,
+    0.5059,
+    0.4235
+   ],
+   "luma_mean": 0.5273,
+   "luma_p10": 0.4326,
+   "luma_p50": 0.5405,
+   "luma_p90": 0.6357
+  },
+  "stats_b": {
+   "mean_rgb": [
+    0.6853,
+    0.4952,
+    0.4145
+   ],
+   "median_rgb": [
+    0.702,
+    0.5098,
+    0.4235
+   ],
+   "luma_mean": 0.5298,
+   "luma_p10": 0.4376,
+   "luma_p50": 0.5422,
+   "luma_p90": 0.6383
+  },
+  "baseline": "/private/tmp/voxy-scanthick/docs/photoreal-anatomy-2026-12-16/scan_vulva_pass101_baked4096_close.png",
+  "variant": "/private/tmp/voxy-photoreal/renders/scan_vulva_pass103_thickness_sss_s2_close.png"
+ },
+ "vs_pass99": {
+  "pass101": {
+   "mae_0_255": 1.4196,
+   "rmse_0_255": 2.6474,
+   "psnr_db": 39.674,
+   "ssim_luma": 0.97866,
+   "luma_corr": 0.99634,
+   "mean_signed_diff_rgb": [
+    -0.00012,
+    -0.00041,
+    -0.00063
+   ],
+   "luma_abs_diff_p50": 0.00392,
+   "luma_abs_diff_p95": 0.01711,
+   "frac_pixels_abs_luma_diff_gt_0p02": 0.0361,
+   "stats_a": {
+    "mean_rgb": [
+     0.6831,
+     0.4931,
+     0.4129
+    ],
+    "median_rgb": [
+     0.698,
+     0.5059,
+     0.4235
+    ],
+    "luma_mean": 0.5277,
+    "luma_p10": 0.4363,
+    "luma_p50": 0.5402,
+    "luma_p90": 0.6349
+   },
+   "stats_b": {
+    "mean_rgb": [
+     0.683,
+     0.4927,
+     0.4123
+    ],
+    "median_rgb": [
+     0.698,
+     0.5059,
+     0.4235
+    ],
+    "luma_mean": 0.5273,
+    "luma_p10": 0.4326,
+    "luma_p50": 0.5405,
+    "luma_p90": 0.6357
+   }
+  },
+  "variant_s1": {
+   "mae_0_255": 1.5613,
+   "rmse_0_255": 2.7684,
+   "psnr_db": 39.286,
+   "ssim_luma": 0.97745,
+   "luma_corr": 0.99591,
+   "mean_signed_diff_rgb": [
+    0.00096,
+    0.00073,
+    0.00032
+   ],
+   "luma_abs_diff_p50": 0.00392,
+   "luma_abs_diff_p95": 0.01877,
+   "frac_pixels_abs_luma_diff_gt_0p02": 0.0419,
+   "stats_a": {
+    "mean_rgb": [
+     0.6831,
+     0.4931,
+     0.4129
+    ],
+    "median_rgb": [
+     0.698,
+     0.5059,
+     0.4235
+    ],
+    "luma_mean": 0.5277,
+    "luma_p10": 0.4363,
+    "luma_p50": 0.5402,
+    "luma_p90": 0.6349
+   },
+   "stats_b": {
+    "mean_rgb": [
+     0.6841,
+     0.4938,
+     0.4133
+    ],
+    "median_rgb": [
+     0.698,
+     0.5059,
+     0.4235
+    ],
+    "luma_mean": 0.5285,
+    "luma_p10": 0.435,
+    "luma_p50": 0.5414,
+    "luma_p90": 0.6369
+   }
+  },
+  "variant_s2": {
+   "mae_0_255": 1.88,
+   "rmse_0_255": 3.1891,
+   "psnr_db": 38.057,
+   "ssim_luma": 0.97502,
+   "luma_corr": 0.99453,
+   "mean_signed_diff_rgb": [
+    0.00213,
+    0.00212,
+    0.00151
+   ],
+   "luma_abs_diff_p50": 0.0042,
+   "luma_abs_diff_p95": 0.02438,
+   "frac_pixels_abs_luma_diff_gt_0p02": 0.0735,
+   "stats_a": {
+    "mean_rgb": [
+     0.6831,
+     0.4931,
+     0.4129
+    ],
+    "median_rgb": [
+     0.698,
+     0.5059,
+     0.4235
+    ],
+    "luma_mean": 0.5277,
+    "luma_p10": 0.4363,
+    "luma_p50": 0.5402,
+    "luma_p90": 0.6349
+   },
+   "stats_b": {
+    "mean_rgb": [
+     0.6853,
+     0.4952,
+     0.4145
+    ],
+    "median_rgb": [
+     0.702,
+     0.5098,
+     0.4235
+    ],
+    "luma_mean": 0.5298,
+    "luma_p10": 0.4376,
+    "luma_p50": 0.5422,
+    "luma_p90": 0.6383
+   }
+  }
+ },
+ "thickness_map": {
+  "files": {
+   "thickness": "vsn_865997_thickness_2048.png",
+   "thickness_norm": "vsn_865997_thickness_norm_2048.png",
+   "thinness": "vsn_865997_thinness_2048.png"
+  },
+  "aux": {
+   "height": "vsn_865997_height_2048.png"
+  },
+  "diag": {
+   "thickness_measured": "vsn_865997_thickness_measured_2048.png"
+  },
+  "stats": {
+   "covered_texels": 2234049,
+   "covered_fraction": 0.532639,
+   "dilated_texels": 2704245,
+   "dilated_fraction": 0.644742,
+   "thickness_mm": {
+    "min": 1.5213,
+    "p01": 2.3545,
+    "p05": 3.7186,
+    "p25": 10.1198,
+    "p50": 25.3696,
+    "p75": 29.9992,
+    "p95": 29.9992,
+    "p99": 29.9992,
+    "max": 29.9992,
+    "mean": 20.5013
+   },
+   "thickness_norm": {
+    "min": 0.051,
+    "p01": 0.0784,
+    "p05": 0.1255,
+    "p25": 0.3373,
+    "p50": 0.8471,
+    "p75": 1.0,
+    "p95": 1.0,
+    "p99": 1.0,
+    "max": 1.0,
+    "mean": 0.6834
+   },
+   "thinness": {
+    "min": 0.0,
+    "p01": 0.0,
+    "p05": 0.0,
+    "p25": 0.0,
+    "p50": 0.1529,
+    "p75": 0.6627,
+    "p95": 0.8745,
+    "p99": 0.9216,
+    "max": 0.949,
+    "mean": 0.3166
+   },
+   "thickness_mm_at_p01_p99": {
+    "p01": 2.354,
+    "p99": 29.999
+   }
+  },
+  "field_stats": {
+   "n_verts": 18312,
+   "smoothing": {
+    "iterations": 2,
+    "lambda_": 0.5,
+    "note": "uniform Laplacian on the mesh 1-ring applied to thickness_m; ray fields (ray_m, hemi_*, fallback) stay raw"
+   },
+   "thickness_mm": {
+    "min": 1.5197,
+    "p01": 2.2238,
+    "p05": 3.4648,
+    "p25": 9.8661,
+    "p50": 25.3283,
+    "p75": 30.0,
+    "p95": 30.0,
+    "p99": 30.0,
+    "max": 30.0,
+    "mean": 20.3954
+   },
+   "thickness_raw_mm_before_smoothing": {
+    "min": 1.1105,
+    "p01": 1.9625,
+    "p05": 3.1489,
+    "p25": 9.3665,
+    "p50": 26.8576,
+    "p75": 30.0,
+    "p95": 30.0,
+    "p99": 30.0,
+    "max": 30.0,
+    "mean": 20.3974
+   },
+   "thinness": {
+    "min": 0.0,
+    "p01": 0.0,
+    "p05": 0.0,
+    "p25": 0.0,
+    "p50": 0.1557,
+    "p75": 0.6711,
+    "p95": 0.8845,
+    "p99": 0.9259,
+    "max": 0.9493,
+    "mean": 0.3202
+   },
+   "fraction_at_fallback_cap": 0.47209,
+   "fraction_at_cap_after_smoothing": 0.35993,
+   "vertex_fraction_thinness_gt_0p5": 0.36282,
+   "straight_ray": {
+    "hits": 1170,
+    "hit_fraction": 0.06389,
+    "hit_mm": {
+     "min": 3.7783,
+     "p01": 4.6617,
+     "p05": 6.7675,
+     "p25": 34.1813,
+     "p50": 39.3786,
+     "p75": 46.4762,
+     "p95": 64.7826,
+     "p99": 78.0464,
+     "max": 93.5149,
+     "mean": 40.1063
+    },
+    "hits_le_maxt": {
+     "count": 178,
+     "fraction": 0.00972
+    },
+    "hits_gt_maxt_cross_patch": {
+     "count": 992,
+     "fraction": 0.05417
+    }
+   },
+   "hemisphere_bundle": {
+    "rays_per_vertex": 32,
+    "vertices_with_any_hit": 9738,
+    "any_hit_fraction": 0.53178,
+    "mean_hits_per_vertex": 2.6709,
+    "min_hit_mm": {
+     "min": 1.1105,
+     "p01": 1.7989,
+     "p05": 2.4757,
+     "p25": 5.7051,
+     "p50": 9.9419,
+     "p75": 17.0038,
+     "p95": 27.4823,
+     "p99": 29.8354,
+     "max": 30.0,
+     "mean": 11.9427
+    },
+    "mean_path_mm": {
+     "min": 12.2496,
+     "p01": 18.8227,
+     "p05": 24.3413,
+     "p25": 28.1649,
+     "p50": 29.8933,
+     "p75": 30.0,
+     "p95": 30.0,
+     "p99": 30.0,
+     "max": 30.0188,
+     "mean": 28.7243
+    }
+   }
+  },
+  "correlations": {
+   "thickness_m_vs_sss_mask": -0.27558,
+   "thickness_m_vs_ao": 0.30457,
+   "thickness_m_vs_wet": -0.22562,
+   "thinness_vs_sss_mask": 0.27557,
+   "thinness_vs_ao": -0.30456,
+   "thickness_m_vs_curv": 0.34247,
+   "thickness_m_vs_height": -0.34955,
+   "_note": "Pearson r over UV-covered texels only (base coverage mask, not dilation). Informational: sss_mask=mucosa, ao=scan AO."
+  },
+  "validation": {
+   "ok": true,
+   "n_pass": 28,
+   "n_checks": 28
+  },
+  "manifest_sha256": "d88927d10d1a3608671d7fd59add7099bfc30b5e231af301d39d1efb9b33c47f"
+ }
+}

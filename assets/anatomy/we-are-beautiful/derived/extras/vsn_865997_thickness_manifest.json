@@ -1,0 +1,531 @@
+{
+ "schema": 1,
+ "pass": 103,
+ "title": "vsn_865997 geometric thickness proxy (BVH inward rays) + optional curvature pseudo-height",
+ "asset": "We Are Beautiful 865997-VSNN-1 (standing vulva surface, CC0 1.0)",
+ "source_mesh": "/private/tmp/voxy-photoreal/mesh/scan_vulva_pass99.json",
+ "source_mesh_sha256": "ad3787ddb001af658eeed8880e2efd6675ca6f5fb3559e1434bef4dcc412f11e",
+ "source_uv": "vsn_865997_uv.npz",
+ "source_uv_sha256": "5829205b556d56b8962e4907fe351fb95243518e52607fd191f85ac588c337d2",
+ "source_uv_checksum_note": "identical to derived/hi4096/vsn_865997_uv.npz (same UV array)",
+ "surface_topology": {
+  "boundary_edges": 1097,
+  "nonmanifold_edges": 0,
+  "open_surface": true
+ },
+ "res": 2048,
+ "dilation_px": 8,
+ "method": {
+  "surface": "open single-boundary mesh (no back side): straight inward ray rarely finds a far-side exit",
+  "straight_ray": {
+   "origin": "p - normal*eps",
+   "direction": "-normal",
+   "max_distance_m": 0.1,
+   "eps_m": 0.0005,
+   "incident_face_hits": "skipped (step past, up to 4 times)"
+  },
+  "hemisphere_bundle": {
+   "directions": "cosine-weighted golden spiral in the inward (-normal) hemisphere",
+   "rays_per_vertex": 32,
+   "max_distance_m": 0.03,
+   "per_vertex_rotation_seed": 9917,
+   "statistic": "min return distance + eps"
+  },
+  "filled_field": "thickness_m = min(ray_m_hit, hemi_min_m_hit, max_thickness); no hit in either → bounded fallback = max_thickness (30 mm); thinness = 1 - thickness_m/max_thickness",
+  "smoothing": "thickness_m is lightly smoothed after the ray query: 2 uniform Laplacian iterations (lambda 0.5) on the mesh 1-ring to remove the 32-ray min-return salt-and-pepper; the raw field is kept as thickness_raw_m in the npz (0 iterations disables smoothing)",
+  "interpolation": "per-vertex field → UV barycentric fill at pixel centres (same rasteriser as pass-100 UV stats)",
+  "dilation": "Chebyshev 8-neighbour dilation of the covered values by dilation_px; outside = thick"
+ },
+ "parameters": {
+  "max_thickness_m": 0.03,
+  "ray_max_m": 0.1,
+  "eps_m": 0.0005,
+  "hemi_rays": 32,
+  "seed": 9917,
+  "dilation_px": 8,
+  "smooth_iterations": 2,
+  "height_curv_clip": 0.1,
+  "height_enabled": true,
+  "encoding_raw": "value = thickness_mm / 100.0 (uint16)",
+  "encoding_norm": "value = clip(thickness_m / max_thickness, 0, 1) (uint8)",
+  "encoding_thinness": "value = 1 - norm (uint8, exact complement)"
+ },
+ "uv": {
+  "uv_file": "vsn_865997_uv.npz",
+  "n_verts": 18312,
+  "n_tris": 35525,
+  "n_loops": 106575,
+  "uv_min": [
+   0.004136,
+   0.004136
+  ],
+  "uv_max": [
+   0.988571,
+   0.995864
+  ],
+  "raster_coverage_texels": 2234049,
+  "raster_coverage_fraction": 0.532639,
+  "raster_coverage_matches_pass100": true
+ },
+ "field_stats": {
+  "n_verts": 18312,
+  "smoothing": {
+   "iterations": 2,
+   "lambda_": 0.5,
+   "note": "uniform Laplacian on the mesh 1-ring applied to thickness_m; ray fields (ray_m, hemi_*, fallback) stay raw"
+  },
+  "thickness_mm": {
+   "min": 1.5197,
+   "p01": 2.2238,
+   "p05": 3.4648,
+   "p25": 9.8661,
+   "p50": 25.3283,
+   "p75": 30.0,
+   "p95": 30.0,
+   "p99": 30.0,
+   "max": 30.0,
+   "mean": 20.3954
+  },
+  "thickness_raw_mm_before_smoothing": {
+   "min": 1.1105,
+   "p01": 1.9625,
+   "p05": 3.1489,
+   "p25": 9.3665,
+   "p50": 26.8576,
+   "p75": 30.0,
+   "p95": 30.0,
+   "p99": 30.0,
+   "max": 30.0,
+   "mean": 20.3974
+  },
+  "thinness": {
+   "min": 0.0,
+   "p01": 0.0,
+   "p05": 0.0,
+   "p25": 0.0,
+   "p50": 0.1557,
+   "p75": 0.6711,
+   "p95": 0.8845,
+   "p99": 0.9259,
+   "max": 0.9493,
+   "mean": 0.3202
+  },
+  "fraction_at_fallback_cap": 0.47209,
+  "fraction_at_cap_after_smoothing": 0.35993,
+  "vertex_fraction_thinness_gt_0p5": 0.36282,
+  "straight_ray": {
+   "hits": 1170,
+   "hit_fraction": 0.06389,
+   "hit_mm": {
+    "min": 3.7783,
+    "p01": 4.6617,
+    "p05": 6.7675,
+    "p25": 34.1813,
+    "p50": 39.3786,
+    "p75": 46.4762,
+    "p95": 64.7826,
+    "p99": 78.0464,
+    "max": 93.5149,
+    "mean": 40.1063
+   },
+   "hits_le_maxt": {
+    "count": 178,
+    "fraction": 0.00972
+   },
+   "hits_gt_maxt_cross_patch": {
+    "count": 992,
+    "fraction": 0.05417
+   }
+  },
+  "hemisphere_bundle": {
+   "rays_per_vertex": 32,
+   "vertices_with_any_hit": 9738,
+   "any_hit_fraction": 0.53178,
+   "mean_hits_per_vertex": 2.6709,
+   "min_hit_mm": {
+    "min": 1.1105,
+    "p01": 1.7989,
+    "p05": 2.4757,
+    "p25": 5.7051,
+    "p50": 9.9419,
+    "p75": 17.0038,
+    "p95": 27.4823,
+    "p99": 29.8354,
+    "max": 30.0,
+    "mean": 11.9427
+   },
+   "mean_path_mm": {
+    "min": 12.2496,
+    "p01": 18.8227,
+    "p05": 24.3413,
+    "p25": 28.1649,
+    "p50": 29.8933,
+    "p75": 30.0,
+    "p95": 30.0,
+    "p99": 30.0,
+    "max": 30.0188,
+    "mean": 28.7243
+   }
+  }
+ },
+ "stats": {
+  "covered_texels": 2234049,
+  "covered_fraction": 0.532639,
+  "dilated_texels": 2704245,
+  "dilated_fraction": 0.644742,
+  "thickness_mm": {
+   "min": 1.5213,
+   "p01": 2.3545,
+   "p05": 3.7186,
+   "p25": 10.1198,
+   "p50": 25.3696,
+   "p75": 29.9992,
+   "p95": 29.9992,
+   "p99": 29.9992,
+   "max": 29.9992,
+   "mean": 20.5013
+  },
+  "thickness_norm": {
+   "min": 0.051,
+   "p01": 0.0784,
+   "p05": 0.1255,
+   "p25": 0.3373,
+   "p50": 0.8471,
+   "p75": 1.0,
+   "p95": 1.0,
+   "p99": 1.0,
+   "max": 1.0,
+   "mean": 0.6834
+  },
+  "thinness": {
+   "min": 0.0,
+   "p01": 0.0,
+   "p05": 0.0,
+   "p25": 0.0,
+   "p50": 0.1529,
+   "p75": 0.6627,
+   "p95": 0.8745,
+   "p99": 0.9216,
+   "max": 0.949,
+   "mean": 0.3166
+  },
+  "thickness_mm_at_p01_p99": {
+   "p01": 2.354,
+   "p99": 29.999
+  }
+ },
+ "maps": [
+  {
+   "name": "thickness",
+   "file": "vsn_865997_thickness_2048.png",
+   "role": "Raw geometric thickness proxy (metres → mm): 16-bit grey, encoding = mm / 100.0 (0..100 mm). thickness_m = min(straight inward normal ray, inward-hemisphere 32-ray min return, 30 mm cap); cap = bounded no-hit fallback. NOT a measured tissue depth: scan is an open surface.",
+   "colorspace": "Non-Color",
+   "bit_depth": 16,
+   "channels": 1,
+   "width": 2048,
+   "height": 2048,
+   "bytes": 1313804,
+   "sha256": "a6bb71c9a72e7253b1628f1b5bd886bf29be20b4e99aee804b9f1ea83d229c4a",
+   "png_filter": "up",
+   "encoding": {
+    "kind": "linear_mm",
+    "scale_mm": 100.0,
+    "background": "max_thickness"
+   },
+   "stats": {
+    "min": 1.5213,
+    "p01": 2.3545,
+    "p05": 3.7186,
+    "p25": 10.1198,
+    "p50": 25.3696,
+    "p75": 29.9992,
+    "p95": 29.9992,
+    "p99": 29.9992,
+    "max": 29.9992,
+    "mean": 20.5013
+   }
+  },
+  {
+   "name": "thickness_norm",
+   "file": "vsn_865997_thickness_norm_2048.png",
+   "role": "Normalised thickness: 8-bit grey, value = clip(thickness_m / max_thickness, 0, 1); 0 = thin (fully measured), 1 = thick (>= 30 mm cap / no-hit fallback). Outside the dilated UV coverage: 1 (thick).",
+   "colorspace": "Non-Color",
+   "bit_depth": 8,
+   "channels": 1,
+   "width": 2048,
+   "height": 2048,
+   "bytes": 381397,
+   "sha256": "5105e8d514aef4af9a2f0d6644634015a2194e6d6bd8a5b0af843cb850f78426",
+   "png_filter": "up",
+   "encoding": {
+    "kind": "unit_interval",
+    "max_thickness_m": 0.03,
+    "background": 1.0
+   },
+   "stats": {
+    "min": 0.051,
+    "p01": 0.0784,
+    "p05": 0.1255,
+    "p25": 0.3373,
+    "p50": 0.8471,
+    "p75": 1.0,
+    "p95": 1.0,
+    "p99": 1.0,
+    "max": 1.0,
+    "mean": 0.6834
+   }
+  },
+  {
+   "name": "thinness",
+   "file": "vsn_865997_thinness_2048.png",
+   "role": "Shader-ready thinness = 1 - thickness_norm: 8-bit grey, 1 = thin → more SSS, 0 = thick/no-hit fallback. Exact 8-bit complement of thickness_norm. Drives the pass-103 thick→SSS variant: SSS Weight/Scale += strength*range*(thinness-mean).",
+   "colorspace": "Non-Color",
+   "bit_depth": 8,
+   "channels": 1,
+   "width": 2048,
+   "height": 2048,
+   "bytes": 381354,
+   "sha256": "72b093577eb66b8ab65d989637b012087877f91519a2d9d6738e4ded38b23402",
+   "png_filter": "up",
+   "encoding": {
+    "kind": "unit_interval",
+    "background": 0.0,
+    "formula": "thinness = 1 - clip(thickness_m / max_thickness, 0, 1)"
+   },
+   "stats": {
+    "min": 0.0,
+    "p01": 0.0,
+    "p05": 0.0,
+    "p25": 0.0,
+    "p50": 0.1529,
+    "p75": 0.6627,
+    "p95": 0.8745,
+    "p99": 0.9216,
+    "max": 0.949,
+    "mean": 0.3166
+   }
+  }
+ ],
+ "auxiliary_maps": [
+  {
+   "name": "height",
+   "file": "vsn_865997_height_2048.png",
+   "role": "Auxiliary curvature pseudo-height (NOT metric): 8-bit grey from sign of the cotan-Laplacian mean curvature; 1 = convex ridge (high), 0 = concave sulcus (low), 0.5 = flat. height01 = clip(0.5 - curv / (2*curv_clip), 0, 1), curv_clip=0.100.",
+   "colorspace": "Non-Color",
+   "bit_depth": 8,
+   "channels": 1,
+   "width": 2048,
+   "height": 2048,
+   "bytes": 523255,
+   "sha256": "7f426932fcbbd1d5f2485357cb03009917a20ead14e474771fc0852eec7919a1",
+   "png_filter": "up",
+   "encoding": {
+    "kind": "unit_interval",
+    "background": 0.5,
+    "curv_clip": 0.1
+   },
+   "stats": {
+    "min": 0.0,
+    "p01": 0.1176,
+    "p05": 0.3451,
+    "p25": 0.4627,
+    "p50": 0.4824,
+    "p75": 0.5098,
+    "p95": 0.702,
+    "p99": 0.9686,
+    "max": 1.0,
+    "mean": 0.4959
+   }
+  }
+ ],
+ "diagnostic_maps": [
+  {
+   "name": "thickness_measured",
+   "file": "vsn_865997_thickness_measured_2048.png",
+   "role": "Diagnostic mask: 1 = thickness measured (a straight/hemisphere ray returned within the 30 mm cap), 0 = no return -> bounded fallback = cap. 8-bit grey, Non-Color. Not for shading; shows the 53.2 % measured footprint.",
+   "colorspace": "Non-Color",
+   "bit_depth": 8,
+   "channels": 1,
+   "width": 2048,
+   "height": 2048,
+   "bytes": 166608,
+   "sha256": "332795ab603c3696ad02153e62ec46b7d61d69429466f26accc4fac2122e3269",
+   "png_filter": "up",
+   "encoding": {
+    "kind": "mask",
+    "background": 0.0
+   },
+   "stats": {
+    "measured_texel_fraction": 0.52641
+   }
+  }
+ ],
+ "correlations": {
+  "thickness_m_vs_sss_mask": -0.27558,
+  "thickness_m_vs_ao": 0.30457,
+  "thickness_m_vs_wet": -0.22562,
+  "thinness_vs_sss_mask": 0.27557,
+  "thinness_vs_ao": -0.30456,
+  "thickness_m_vs_curv": 0.34247,
+  "thickness_m_vs_height": -0.34955,
+  "_note": "Pearson r over UV-covered texels only (base coverage mask, not dilation). Informational: sss_mask=mucosa, ao=scan AO."
+ },
+ "validation": {
+  "ok": true,
+  "n_checks": 28,
+  "n_pass": 28,
+  "checks": [
+   {
+    "name": "uv_tris_match_mesh",
+    "ok": true,
+    "detail": "35525 tris"
+   },
+   {
+    "name": "coverage_matches_pass100_manifest",
+    "ok": true,
+    "detail": "got 2234049 expected 2234049"
+   },
+   {
+    "name": "coverage_fraction_matches_pass100_manifest",
+    "ok": true,
+    "detail": "0.532639 vs 0.532639"
+   },
+   {
+    "name": "png_dims_raw",
+    "ok": true,
+    "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 16, 'color_type': 0}"
+   },
+   {
+    "name": "png_dims_norm",
+    "ok": true,
+    "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+   },
+   {
+    "name": "png_dims_thin",
+    "ok": true,
+    "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+   },
+   {
+    "name": "png_bitdepth_raw16",
+    "ok": true,
+    "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 16, 'color_type': 0}"
+   },
+   {
+    "name": "png_bitdepth_norm8",
+    "ok": true,
+    "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+   },
+   {
+    "name": "png_bitdepth_thin8",
+    "ok": true,
+    "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+   },
+   {
+    "name": "thickness_finite",
+    "ok": true,
+    "detail": "2234049"
+   },
+   {
+    "name": "thickness_within_cap",
+    "ok": true,
+    "detail": "1.521..29.999 mm"
+   },
+   {
+    "name": "thinness_in_0_1",
+    "ok": true,
+    "detail": "0.0000..0.9490"
+   },
+   {
+    "name": "norm_plus_thinness_exact_complement",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "norm_reaches_thick_255",
+    "ok": true,
+    "detail": "13..255"
+   },
+   {
+    "name": "thinness_has_zero_baseline_and_peak",
+    "ok": true,
+    "detail": "0..242"
+   },
+   {
+    "name": "thickness_has_dynamic_range",
+    "ok": true,
+    "detail": "p05=3.72mm p95=30.00mm"
+   },
+   {
+    "name": "thinness_has_dynamic_range",
+    "ok": true,
+    "detail": "p05=0.000 p95=0.875 texel thinness"
+   },
+   {
+    "name": "straight_ray_hits_recorded",
+    "ok": true,
+    "detail": "1170 hits (6.39%)"
+   },
+   {
+    "name": "png_dims_height",
+    "ok": true,
+    "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+   },
+   {
+    "name": "png_dims_measured",
+    "ok": true,
+    "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+   },
+   {
+    "name": "measured_map_matches_rasterized_fallback",
+    "ok": true,
+    "detail": "texel 0.5264 vs rasterised fallback 0.5264 (vertex fraction 0.5279)"
+   },
+   {
+    "name": "reread_raw_pixels_match",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "reread_norm_pixels_match",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "reread_thin_pixels_match",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "corr_finite_thickness_m_vs_sss_mask",
+    "ok": true,
+    "detail": "-0.27558"
+   },
+   {
+    "name": "corr_finite_thickness_m_vs_ao",
+    "ok": true,
+    "detail": "0.30457"
+   },
+   {
+    "name": "corr_finite_thinness_vs_sss_mask",
+    "ok": true,
+    "detail": "0.27557"
+   },
+   {
+    "name": "corr_finite_thinness_vs_ao",
+    "ok": true,
+    "detail": "-0.30456"
+   }
+  ]
+ },
+ "field_file": "vsn_865997_thickness_field.npz",
+ "field_file_sha256": "ef6755aec271800a99d1a934e624b11dd241eaef42d0799380423d811805b785",
+ "field_file_bytes": 344326,
+ "notes": [
+  "vsn_865997 is an OPEN surface (1097 boundary edges, no closed back side). There is no volumetric tissue depth in the scan: the literal straight inward normal ray finds a 'far-side exit' on only 6.39 % of vertices, and 5.42 % of vertices are >30 mm cross-patch traversals (not anatomical thickness).",
+  "thickness_m is therefore a geometric THINNESS PROXY: nearest inward-hemisphere return (distance to the nearest opposing wall) capped at 30 mm; 47.2 % of vertices have no return and get the bounded fallback = cap (after 2 smoothing iterations 36.0 % are still at cap). It is not a measured tissue thickness and not a ground-truth SSS parameter.",
+  "The straight-ray field is kept in the npz (ray_m/ray_hit) for audit; only 178 vertices (0.97 %) hit a wall within the cap.",
+  "Aux height map is a signed-curvature pseudo-height (relief), not a metric height; it is the pass-99 curv field normalised around 0.5.",
+  "Thickness is per-vertex (18312 samples → 10.07 px/mm texel density): fine detail below one mesh edge is interpolation only.",
+  "Maps are 2048² (same UV as the pass-100 2048/4096 map set). They are independent of, and do not modify, the pass-100 manifest or verify_scan_pbr.py."
+ ]
+}

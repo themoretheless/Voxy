@@ -1,0 +1,549 @@
+{
+ "schema": 1,
+ "pass": 103,
+ "title": "pass-103 thickness maps \u2014 validation (manifest.validation + file sha256 + PIL dims)",
+ "ok": true,
+ "n_checks": 76,
+ "n_pass": 76,
+ "sets": {
+  "vsn_865997": {
+   "ok": true,
+   "n_checks": 38,
+   "n_pass": 38,
+   "checks": [
+    {
+     "name": "uv_tris_match_mesh",
+     "ok": true,
+     "detail": "35525 tris"
+    },
+    {
+     "name": "coverage_matches_pass100_manifest",
+     "ok": true,
+     "detail": "got 2234049 expected 2234049"
+    },
+    {
+     "name": "coverage_fraction_matches_pass100_manifest",
+     "ok": true,
+     "detail": "0.532639 vs 0.532639"
+    },
+    {
+     "name": "png_dims_raw",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 16, 'color_type': 0}"
+    },
+    {
+     "name": "png_dims_norm",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "png_dims_thin",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "png_bitdepth_raw16",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 16, 'color_type': 0}"
+    },
+    {
+     "name": "png_bitdepth_norm8",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "png_bitdepth_thin8",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "thickness_finite",
+     "ok": true,
+     "detail": "2234049"
+    },
+    {
+     "name": "thickness_within_cap",
+     "ok": true,
+     "detail": "1.521..29.999 mm"
+    },
+    {
+     "name": "thinness_in_0_1",
+     "ok": true,
+     "detail": "0.0000..0.9490"
+    },
+    {
+     "name": "norm_plus_thinness_exact_complement",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "name": "norm_reaches_thick_255",
+     "ok": true,
+     "detail": "13..255"
+    },
+    {
+     "name": "thinness_has_zero_baseline_and_peak",
+     "ok": true,
+     "detail": "0..242"
+    },
+    {
+     "name": "thickness_has_dynamic_range",
+     "ok": true,
+     "detail": "p05=3.72mm p95=30.00mm"
+    },
+    {
+     "name": "thinness_has_dynamic_range",
+     "ok": true,
+     "detail": "p05=0.000 p95=0.875 texel thinness"
+    },
+    {
+     "name": "straight_ray_hits_recorded",
+     "ok": true,
+     "detail": "1170 hits (6.39%)"
+    },
+    {
+     "name": "png_dims_height",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "png_dims_measured",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "measured_map_matches_rasterized_fallback",
+     "ok": true,
+     "detail": "texel 0.5264 vs rasterised fallback 0.5264 (vertex fraction 0.5279)"
+    },
+    {
+     "name": "reread_raw_pixels_match",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "name": "reread_norm_pixels_match",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "name": "reread_thin_pixels_match",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "name": "corr_finite_thickness_m_vs_sss_mask",
+     "ok": true,
+     "detail": "-0.27558"
+    },
+    {
+     "name": "corr_finite_thickness_m_vs_ao",
+     "ok": true,
+     "detail": "0.30457"
+    },
+    {
+     "name": "corr_finite_thinness_vs_sss_mask",
+     "ok": true,
+     "detail": "0.27557"
+    },
+    {
+     "name": "corr_finite_thinness_vs_ao",
+     "ok": true,
+     "detail": "-0.30456"
+    },
+    {
+     "name": "file_sha256_thickness",
+     "ok": true,
+     "detail": "vsn_865997_thickness_2048.png"
+    },
+    {
+     "name": "file_sha256_thickness_norm",
+     "ok": true,
+     "detail": "vsn_865997_thickness_norm_2048.png"
+    },
+    {
+     "name": "file_sha256_thinness",
+     "ok": true,
+     "detail": "vsn_865997_thinness_2048.png"
+    },
+    {
+     "name": "file_sha256_height",
+     "ok": true,
+     "detail": "vsn_865997_height_2048.png"
+    },
+    {
+     "name": "file_sha256_thickness_measured",
+     "ok": true,
+     "detail": "vsn_865997_thickness_measured_2048.png"
+    },
+    {
+     "name": "pil_dims_thickness",
+     "ok": true,
+     "detail": "(2048, 2048) I;16"
+    },
+    {
+     "name": "pil_dims_thickness_norm",
+     "ok": true,
+     "detail": "(2048, 2048) L"
+    },
+    {
+     "name": "pil_dims_thinness",
+     "ok": true,
+     "detail": "(2048, 2048) L"
+    },
+    {
+     "name": "pil_dims_height",
+     "ok": true,
+     "detail": "(2048, 2048) L"
+    },
+    {
+     "name": "pil_dims_thickness_measured",
+     "ok": true,
+     "detail": "(2048, 2048) L"
+    }
+   ],
+   "manifest": "assets/anatomy/we-are-beautiful/derived/extras/vsn_865997_thickness_manifest.json",
+   "manifest_sha256": "d88927d10d1a3608671d7fd59add7099bfc30b5e231af301d39d1efb9b33c47f",
+   "field_file": "vsn_865997_thickness_field.npz",
+   "field_sha256": "ef6755aec271800a99d1a934e624b11dd241eaef42d0799380423d811805b785",
+   "coverage": {
+    "uv_file": "vsn_865997_uv.npz",
+    "n_verts": 18312,
+    "n_tris": 35525,
+    "n_loops": 106575,
+    "uv_min": [
+     0.004136,
+     0.004136
+    ],
+    "uv_max": [
+     0.988571,
+     0.995864
+    ],
+    "raster_coverage_texels": 2234049,
+    "raster_coverage_fraction": 0.532639,
+    "raster_coverage_matches_pass100": true
+   },
+   "correlations": {
+    "thickness_m_vs_sss_mask": -0.27558,
+    "thickness_m_vs_ao": 0.30457,
+    "thickness_m_vs_wet": -0.22562,
+    "thinness_vs_sss_mask": 0.27557,
+    "thinness_vs_ao": -0.30456,
+    "thickness_m_vs_curv": 0.34247,
+    "thickness_m_vs_height": -0.34955,
+    "_note": "Pearson r over UV-covered texels only (base coverage mask, not dilation). Informational: sss_mask=mucosa, ao=scan AO."
+   },
+   "stats_summary": {
+    "thickness_mm": {
+     "min": 1.5213,
+     "p01": 2.3545,
+     "p05": 3.7186,
+     "p25": 10.1198,
+     "p50": 25.3696,
+     "p75": 29.9992,
+     "p95": 29.9992,
+     "p99": 29.9992,
+     "max": 29.9992,
+     "mean": 20.5013
+    },
+    "thinness": {
+     "min": 0.0,
+     "p01": 0.0,
+     "p05": 0.0,
+     "p25": 0.0,
+     "p50": 0.1529,
+     "p75": 0.6627,
+     "p95": 0.8745,
+     "p99": 0.9216,
+     "max": 0.949,
+     "mean": 0.3166
+    },
+    "field_thickness_mm": {
+     "min": 1.5197,
+     "p01": 2.2238,
+     "p05": 3.4648,
+     "p25": 9.8661,
+     "p50": 25.3283,
+     "p75": 30.0,
+     "p95": 30.0,
+     "p99": 30.0,
+     "max": 30.0,
+     "mean": 20.3954
+    },
+    "raw_fallback_fraction": 0.47209
+   }
+  },
+  "bsn_865997": {
+   "ok": true,
+   "n_checks": 38,
+   "n_pass": 38,
+   "checks": [
+    {
+     "name": "uv_tris_match_mesh",
+     "ok": true,
+     "detail": "96826 tris"
+    },
+    {
+     "name": "coverage_matches_pass100_manifest",
+     "ok": true,
+     "detail": "got 2787689 expected 2787689"
+    },
+    {
+     "name": "coverage_fraction_matches_pass100_manifest",
+     "ok": true,
+     "detail": "0.664637 vs 0.664637"
+    },
+    {
+     "name": "png_dims_raw",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 16, 'color_type': 0}"
+    },
+    {
+     "name": "png_dims_norm",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "png_dims_thin",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "png_bitdepth_raw16",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 16, 'color_type': 0}"
+    },
+    {
+     "name": "png_bitdepth_norm8",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "png_bitdepth_thin8",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "thickness_finite",
+     "ok": true,
+     "detail": "2787689"
+    },
+    {
+     "name": "thickness_within_cap",
+     "ok": true,
+     "detail": "1.422..29.999 mm"
+    },
+    {
+     "name": "thinness_in_0_1",
+     "ok": true,
+     "detail": "0.0000..0.9529"
+    },
+    {
+     "name": "norm_plus_thinness_exact_complement",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "name": "norm_reaches_thick_255",
+     "ok": true,
+     "detail": "12..255"
+    },
+    {
+     "name": "thinness_has_zero_baseline_and_peak",
+     "ok": true,
+     "detail": "0..243"
+    },
+    {
+     "name": "thickness_has_dynamic_range",
+     "ok": true,
+     "detail": "p05=12.00mm p95=30.00mm"
+    },
+    {
+     "name": "thinness_has_dynamic_range",
+     "ok": true,
+     "detail": "p05=0.000 p95=0.600 texel thinness"
+    },
+    {
+     "name": "straight_ray_hits_recorded",
+     "ok": true,
+     "detail": "177 hits (0.36%)"
+    },
+    {
+     "name": "png_dims_height",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "png_dims_measured",
+     "ok": true,
+     "detail": "{'width': 2048, 'height': 2048, 'bit_depth': 8, 'color_type': 0}"
+    },
+    {
+     "name": "measured_map_matches_rasterized_fallback",
+     "ok": true,
+     "detail": "texel 0.3491 vs rasterised fallback 0.3491 (vertex fraction 0.3816)"
+    },
+    {
+     "name": "reread_raw_pixels_match",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "name": "reread_norm_pixels_match",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "name": "reread_thin_pixels_match",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "name": "corr_finite_thickness_m_vs_sss_mask",
+     "ok": true,
+     "detail": "-0.48064"
+    },
+    {
+     "name": "corr_finite_thickness_m_vs_ao",
+     "ok": true,
+     "detail": "0.06839"
+    },
+    {
+     "name": "corr_finite_thinness_vs_sss_mask",
+     "ok": true,
+     "detail": "0.4806"
+    },
+    {
+     "name": "corr_finite_thinness_vs_ao",
+     "ok": true,
+     "detail": "-0.06839"
+    },
+    {
+     "name": "file_sha256_thickness",
+     "ok": true,
+     "detail": "bsn_865997_thickness_2048.png"
+    },
+    {
+     "name": "file_sha256_thickness_norm",
+     "ok": true,
+     "detail": "bsn_865997_thickness_norm_2048.png"
+    },
+    {
+     "name": "file_sha256_thinness",
+     "ok": true,
+     "detail": "bsn_865997_thinness_2048.png"
+    },
+    {
+     "name": "file_sha256_height",
+     "ok": true,
+     "detail": "bsn_865997_height_2048.png"
+    },
+    {
+     "name": "file_sha256_thickness_measured",
+     "ok": true,
+     "detail": "bsn_865997_thickness_measured_2048.png"
+    },
+    {
+     "name": "pil_dims_thickness",
+     "ok": true,
+     "detail": "(2048, 2048) I;16"
+    },
+    {
+     "name": "pil_dims_thickness_norm",
+     "ok": true,
+     "detail": "(2048, 2048) L"
+    },
+    {
+     "name": "pil_dims_thinness",
+     "ok": true,
+     "detail": "(2048, 2048) L"
+    },
+    {
+     "name": "pil_dims_height",
+     "ok": true,
+     "detail": "(2048, 2048) L"
+    },
+    {
+     "name": "pil_dims_thickness_measured",
+     "ok": true,
+     "detail": "(2048, 2048) L"
+    }
+   ],
+   "manifest": "assets/anatomy/we-are-beautiful/derived/extras/bsn_865997_thickness_manifest.json",
+   "manifest_sha256": "123b776b6c6f27c006d9a9e18e6ebd48fc8defc94ab59d629f64a6ca90c13de4",
+   "field_file": "bsn_865997_thickness_field.npz",
+   "field_sha256": "c25df5bffa7ba0c49539e32e549bfa671e446cd507708b8e036cc0e127fe3298",
+   "coverage": {
+    "uv_file": "bsn_865997_uv.npz",
+    "n_verts": 49313,
+    "n_tris": 96826,
+    "n_loops": 290478,
+    "uv_min": [
+     0.003051,
+     0.003066
+    ],
+    "uv_max": [
+     0.993118,
+     0.996953
+    ],
+    "raster_coverage_texels": 2787689,
+    "raster_coverage_fraction": 0.664637,
+    "raster_coverage_matches_pass100": true
+   },
+   "correlations": {
+    "thickness_m_vs_sss_mask": -0.48064,
+    "thickness_m_vs_ao": 0.06839,
+    "thickness_m_vs_wet": -0.48144,
+    "thinness_vs_sss_mask": 0.4806,
+    "thinness_vs_ao": -0.06839,
+    "thickness_m_vs_curv": 0.41837,
+    "thickness_m_vs_height": -0.4751,
+    "_note": "Pearson r over UV-covered texels only (base coverage mask, not dilation). Informational: sss_mask=mucosa, ao=scan AO."
+   },
+   "stats_summary": {
+    "thickness_mm": {
+     "min": 1.4221,
+     "p01": 8.5405,
+     "p05": 12.0012,
+     "p25": 24.7013,
+     "p50": 29.1218,
+     "p75": 29.9977,
+     "p95": 29.9992,
+     "p99": 29.9992,
+     "max": 29.9992,
+     "mean": 26.0535
+    },
+    "thinness": {
+     "min": 0.0,
+     "p01": 0.0,
+     "p05": 0.0,
+     "p25": 0.0,
+     "p50": 0.0275,
+     "p75": 0.1765,
+     "p95": 0.6,
+     "p99": 0.7137,
+     "max": 0.9529,
+     "mean": 0.1315
+    },
+    "field_thickness_mm": {
+     "min": 1.4198,
+     "p01": 3.4351,
+     "p05": 9.4832,
+     "p25": 22.8905,
+     "p50": 28.9182,
+     "p75": 30.0,
+     "p95": 30.0,
+     "p99": 30.0,
+     "max": 30.0,
+     "mean": 25.1157
+    },
+    "raw_fallback_fraction": 0.61842
+   }
+  }
+ },
+ "existing_verify": {
+  "pass100_2048": "VERIFY PASS (124/124 checks)",
+  "pass101_hi4096": "VERIFY PASS (124/124 checks)"
+ },
+ "note": "Per-set: the 28 manifest checks are produced inside bake_scan_thickness.py (coverage==pass-100 texel count, PNG headers, independent verify_scan_pbr.decode_png re-read, complement, correlations); this JSON adds file sha256 and Pillow dims for both VSNN and BSNN."
+}

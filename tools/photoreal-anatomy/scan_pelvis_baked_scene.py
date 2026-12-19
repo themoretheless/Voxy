@@ -115,6 +115,18 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--coat-sss", type=float, default=0.22)
     ap.add_argument("--coat-wet", type=float, default=0.38)
     ap.add_argument("--coat-base", type=float, default=0.035)
+    # pass-103 optional geometric-thickness SSS modulation (off by default ->
+    # the node graph and render are exactly the pass-101 ones)
+    ap.add_argument("--thickness-map", default=None,
+                    help="8-bit thinness map (1 = thin -> more SSS, 0 = thick); "
+                         "enabled only when --thickness-strength != 0")
+    ap.add_argument("--thickness-strength", type=float, default=0.0,
+                    help="pass-103 thickness modulation strength S: SSS Weight += "
+                         "S*0.20*(thinness-mean), Subsurface Scale += S*0.45*(thinness-mean); "
+                         "0 = off (pass-101 node graph unchanged)")
+    ap.add_argument("--thickness-mean", type=float, default=None,
+                    help="mean thinness to centre the modulation (default: read from "
+                         "<prefix>_thickness_manifest.json next to --thickness-map)")
     return ap.parse_args(argv)
 
 
@@ -132,8 +144,13 @@ FORBIDDEN_NODE_TYPES = {
 }
 
 
-def build_baked_material(obj, maps_dir: str, manifest: dict, args):
-    """Build the fully texture-driven Principled material and audit its node tree."""
+def build_baked_material(obj, maps_dir: str, manifest: dict, args, thickness=None):
+    """Build the fully texture-driven Principled material and audit its node tree.
+
+    When `thickness` is given (pass-103 variant), one extra Non-Color thinness
+    map is loaded and the baked SSS weight / radius-scale values get a centred
+    thickness delta: thin (u > mean) -> more SSS, thick (u < mean) -> less SSS.
+    """
     nts = {}
     for m in manifest["maps"]:
         nts[m["name"]] = m
@@ -216,10 +233,43 @@ def build_baked_material(obj, maps_dir: str, manifest: dict, args):
     # --- SSS weight + radius scale driven by the baked mask ---------------
     w = math("MULTIPLY", sss, args.sss_weight_max - args.sss_weight_min, (300, 250))
     w = math("ADD", w.outputs[0], args.sss_weight_min, (450, 250), clamp=True)
-    links.new(w.outputs[0], bsdf.inputs["Subsurface Weight"])
     rs = math("MULTIPLY", sss, args.sss_radius_max - args.sss_radius_min, (300, 100))
     rs = math("ADD", rs.outputs[0], args.sss_radius_min, (450, 100), clamp=True)
-    links.new(rs.outputs[0], bsdf.inputs["Subsurface Scale"])
+    w_out, rs_out = w.outputs[0], rs.outputs[0]
+
+    # --- pass-103 optional geometric-thickness SSS modulation --------------
+    # thinness u (1 = thin) is centred on its covered-texel mean:
+    #   SSS Weight     += S * 0.20 * (u - mean)
+    #   SSS Scale      += S * 0.45 * (u - mean)
+    # With S = 0 no node is added -> the pass-101 node graph is unchanged.
+    # NB: pass-100/101 clamp the mask-driven SSS scale to [0, 1] via Math
+    # use_clamp, so its effective range is 0.85..1.0 (the documented 0.85..1.30
+    # multiplier is capped at 1.0).  The thickness delta is added AFTER that
+    # clamp and is not upper-clamped, so thin mucosa can actually exceed 1.0.
+    if thickness is not None:
+        timg = bpy.data.images.load(thickness["path"], check_existing=True)
+        timg.colorspace_settings.name = "Non-Color"
+        ttn = nodes.new("ShaderNodeTexImage")
+        ttn.name = "TEX_thinness"
+        ttn.label = "thinness (pass 103)"
+        ttn.image = timg
+        ttn.interpolation = "Linear"
+        ttn.extension = "EXTEND"
+        ttn.location = (-1450, 500 - len(REQUIRED_MAPS) * 260)
+        links.new(uvnode.outputs["UV"], ttn.inputs["Vector"])
+        tsep = nodes.new("ShaderNodeSeparateColor")
+        tsep.location = (-1150, 500 - len(REQUIRED_MAPS) * 260)
+        links.new(ttn.outputs["Color"], tsep.inputs["Color"])
+        tu = tsep.outputs["Red"]
+        du = math("SUBTRACT", tu, float(thickness["mean"]), (260, 620))
+        dw = math("MULTIPLY", du.outputs[0], float(thickness["strength"]) * 0.20, (420, 620))
+        w2 = math("ADD", w.outputs[0], dw.outputs[0], (600, 250), clamp=True)
+        ds = math("MULTIPLY", du.outputs[0], float(thickness["strength"]) * 0.45, (420, 760))
+        rs2 = math("ADD", rs.outputs[0], ds.outputs[0], (600, 100))
+        w_out, rs_out = w2.outputs[0], rs2.outputs[0]
+
+    links.new(w_out, bsdf.inputs["Subsurface Weight"])
+    links.new(rs_out, bsdf.inputs["Subsurface Scale"])
     bsdf.inputs["Subsurface Radius"].default_value = (0.0038, 0.00125, 0.00070)
 
     # --- wet coat: 0.035 + 0.22*sss_mask + 0.38*wet ----------------------
@@ -257,6 +307,10 @@ def build_baked_material(obj, maps_dir: str, manifest: dict, args):
         has_bump_node=any(n.type == "BUMP" for n in nodes),
         uv_node_map=uvnode.uv_map,
         material_name=mat.name,
+        thickness_modulation=bool(thickness is not None),
+        thickness_map=(os.path.basename(thickness["path"]) if thickness is not None else None),
+        thickness_strength=(float(thickness["strength"]) if thickness is not None else 0.0),
+        thickness_mean=(float(thickness["mean"]) if thickness is not None else None),
     )
 
     obj.data.materials.append(mat)
@@ -287,6 +341,37 @@ def main() -> int:
                 raise SystemExit(f"sha256 mismatch for {p}: {got} != {maps_by_name[n]['sha256']}")
     print("MAPS_VERIFIED", len(REQUIRED_MAPS), "maps", args.maps_dir, flush=True)
 
+    # --- pass-103 optional thickness SSS modulation (off by default) -------
+    thickness = None
+    if args.thickness_strength != 0.0:
+        if not args.thickness_map:
+            raise SystemExit("--thickness-strength needs --thickness-map <thinness png>")
+        if not os.path.exists(args.thickness_map):
+            raise SystemExit(f"missing thickness map: {args.thickness_map}")
+        tman_path = os.path.join(os.path.dirname(os.path.abspath(args.thickness_map)),
+                                 f"{args.prefix}_thickness_manifest.json")
+        tmean = args.thickness_mean
+        if os.path.exists(tman_path):
+            tman = json.load(open(tman_path))
+            tentry = next((m for m in tman.get("maps", []) if m["name"] == "thinness"), None)
+            if tentry is None:
+                raise SystemExit(f"no 'thinness' map in {tman_path}")
+            if tmean is None:
+                tmean = float(tentry["stats"]["mean"])
+            if not args.no_hash_check and tentry.get("sha256"):
+                got = sha256_file(args.thickness_map)
+                if got != tentry["sha256"]:
+                    raise SystemExit(f"sha256 mismatch for {args.thickness_map}: {got} != {tentry['sha256']}")
+        if tmean is None:
+            raise SystemExit("could not read thinness mean; pass --thickness-mean")
+        thickness = dict(path=args.thickness_map, mean=float(tmean),
+                         strength=float(args.thickness_strength))
+        print("THICKNESS_SSS " + json.dumps({
+            "map": args.thickness_map, "strength": thickness["strength"],
+            "mean": thickness["mean"],
+            "formula": "SSS Weight += S*0.20*(thinness-mean); SSS Scale += S*0.45*(thinness-mean)"}),
+            flush=True)
+
     sp = load_scan_module()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
@@ -315,7 +400,7 @@ def main() -> int:
     print("UV_LOADED", manifest["uv"]["uv_file"], "islands", manifest["uv"].get("islands"),
           "coverage", manifest["uv"].get("uv_area_sum"), flush=True)
 
-    mat, audit = build_baked_material(obj, args.maps_dir, manifest, args)
+    mat, audit = build_baked_material(obj, args.maps_dir, manifest, args, thickness=thickness)
     print("MATERIAL_AUDIT " + json.dumps(audit, sort_keys=True), flush=True)
 
     # --- same stage / camera / render as scan_pelvis_scene.py --view close ---
@@ -339,6 +424,8 @@ def main() -> int:
         "sss_weight": [args.sss_weight_min, args.sss_weight_max],
         "sss_radius_scale": [args.sss_radius_min, args.sss_radius_max],
         "normal_strength": args.normal_strength,
+        "thickness_strength": args.thickness_strength,
+        "thickness_map": args.thickness_map,
         "material_audit": audit,
         "seconds": round(time.time() - t0, 2),
     }), flush=True)
