@@ -1,0 +1,132 @@
+{
+  "variant": "BSNN 865997 breast (pass 100 baked PBR/SSS)",
+  "procedural": "/private/tmp/voxy-photoreal/renders/scan_breast_pass99_macro.png",
+  "baked": "/private/tmp/voxy-photoreal/renders/scan_breast_pass100_baked_macro.png",
+  "macro": {
+    "mae_0_255": 3.837,
+    "rmse_0_255": 7.1409,
+    "psnr_db": 31.056,
+    "ssim_luma": 0.88584,
+    "luma_corr": 0.96687,
+    "mean_signed_diff_rgb": [
+      0.00676,
+      0.00537,
+      0.00505
+    ],
+    "luma_abs_diff_p50": 0.00784,
+    "luma_abs_diff_p95": 0.0535,
+    "frac_pixels_abs_luma_diff_gt_0p02": 0.1965,
+    "stats_a": {
+      "mean_rgb": [
+        0.7281,
+        0.5221,
+        0.4373
+      ],
+      "median_rgb": [
+        0.7294,
+        0.5294,
+        0.4471
+      ],
+      "luma_mean": 0.5598,
+      "luma_p10": 0.4417,
+      "luma_p50": 0.5638,
+      "luma_p90": 0.6915
+    },
+    "stats_b": {
+      "mean_rgb": [
+        0.7348,
+        0.5275,
+        0.4424
+      ],
+      "median_rgb": [
+        0.7333,
+        0.5333,
+        0.451
+      ],
+      "luma_mean": 0.5654,
+      "luma_p10": 0.4487,
+      "luma_p50": 0.5687,
+      "luma_p90": 0.692
+    },
+    "procedural": "/private/tmp/voxy-photoreal/renders/scan_breast_pass99_macro.png",
+    "baked": "/private/tmp/voxy-photoreal/renders/scan_breast_pass100_baked_macro.png"
+  },
+  "map_set": {
+    "res": 2048,
+    "maps": 6,
+    "uv_islands": 378,
+    "uv_coverage": 0.664637,
+    "uv_texels": 2787689,
+    "uv_zero_area": 0,
+    "texel_density_px_per_mm_mean": 5.9435,
+    "texel_density_px_per_mm_p50": 5.962243,
+    "uv_seam_edges": 4068,
+    "normal_repair_texels": 9,
+    "settings": {
+      "res": 2048,
+      "ao_rays": 48,
+      "ao_seed": 9917,
+      "samples_emission": 8,
+      "samples_normal": 4,
+      "bake_margin_px": 8,
+      "uv_angle_deg": 42.0,
+      "uv_margin": 0.01,
+      "uv_pack": {
+        "rotate": true,
+        "rotate_method": "ANY",
+        "margin_method": "SCALED",
+        "margin": 0.005,
+        "shape_method": "CONCAVE"
+      }
+    }
+  },
+  "wide": {
+    "mae_0_255": 1.3636,
+    "rmse_0_255": 2.8708,
+    "psnr_db": 38.971,
+    "ssim_luma": 0.9644,
+    "luma_corr": 0.99908,
+    "mean_signed_diff_rgb": [
+      0.0013,
+      0.00114,
+      0.00107
+    ],
+    "luma_abs_diff_p50": 0.00028,
+    "luma_abs_diff_p95": 0.02353,
+    "frac_pixels_abs_luma_diff_gt_0p02": 0.0693,
+    "stats_a": {
+      "mean_rgb": [
+        0.3925,
+        0.2888,
+        0.2422
+      ],
+      "median_rgb": [
+        0.2078,
+        0.1608,
+        0.1294
+      ],
+      "luma_mean": 0.3075,
+      "luma_p10": 0.049,
+      "luma_p50": 0.1708,
+      "luma_p90": 0.6659
+    },
+    "stats_b": {
+      "mean_rgb": [
+        0.3938,
+        0.2899,
+        0.2432
+      ],
+      "median_rgb": [
+        0.2078,
+        0.1608,
+        0.1294
+      ],
+      "luma_mean": 0.3086,
+      "luma_p10": 0.049,
+      "luma_p50": 0.1708,
+      "luma_p90": 0.6682
+    },
+    "procedural": "/private/tmp/voxy-photoreal/renders/scan_breast_pass99_wide.png",
+    "baked": "/private/tmp/voxy-photoreal/renders/scan_breast_pass100_baked_wide.png"
+  }
+}

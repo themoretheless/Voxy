@@ -1,0 +1,424 @@
+{
+  "schema": 1,
+  "pass": 100,
+  "asset": "We Are Beautiful 865997-BSNN-1 (breast surface, CC0 1.0)",
+  "variant": "breast",
+  "source_stl": "assets/anatomy/we-are-beautiful/865997-BSNN-1_surface.stl",
+  "source_stl_sha256": "1e763e25983c8b7e984081db0dac63a05e52bb7e3dfb7bedb8b532a3f35c27c6",
+  "mesh_json": "/private/tmp/voxy-photoreal/mesh/scan_chest_pass99.json",
+  "mesh_json_sha256": "ac7a19ef5de735f9260087830c7111f65dd365383789aa5cc947a16b3591481b",
+  "mesh_generation": "tools/photoreal-anatomy/bake_scan_chest_pbr.py (upright/centre/apex path of scan_chest_scene.py; upright mesh JSON for verify_scan_pbr.py)",
+  "scan_frame": {
+    "frame": "upright chest frame: X=rawY, Y=-rawZ, Z=-rawX, scale 0.0028; centred on the midpoint of the two refined nipple apexes; camera at -Y",
+    "scale": 0.0028,
+    "centre": [
+      -0.024901578,
+      -0.193632138,
+      0.013491809
+    ],
+    "apex_normal": [
+      -0.064612,
+      0.000412,
+      -0.000981
+    ],
+    "apex_pierced": [
+      0.064612,
+      -0.000412,
+      0.000981
+    ],
+    "apex_seeds": {
+      "normal": [
+        -0.0895,
+        0.0125
+      ],
+      "pierced": [
+        0.0397,
+        0.0145
+      ]
+    },
+    "r_areola_m": 0.0205,
+    "r_nipple_m": 0.0062,
+    "scan_seed": 20261220,
+    "ornament": "The scan ornament on the viewer-right (subject left) nipple is part of the STL: geometry is untouched, there is NO metal mask, it is shaded as skin/scar."
+  },
+  "blender": "5.3.0 Alpha",
+  "uv": {
+    "uv_layer": "UVMap",
+    "n_verts": 49313,
+    "n_tris": 96826,
+    "n_loops": 290478,
+    "uv_min": [
+      0.003051,
+      0.003066
+    ],
+    "uv_max": [
+      0.993118,
+      0.996953
+    ],
+    "uv_in_unit_square": true,
+    "uv_area_sum": 0.664608,
+    "uv_area_min": 8.69e-10,
+    "uv_area_median": 6.858517e-06,
+    "uv_zero_area_count": 0,
+    "uv_degenerate_below_1e_10": 0,
+    "world_area_m2": 0.07891093,
+    "world_zero_area_count": 0,
+    "texel_density_px_per_mm": {
+      "mean": 5.9435,
+      "p05": 5.736496,
+      "p50": 5.962243,
+      "p95": 6.089792,
+      "min": 5.2649,
+      "max": 6.1078
+    },
+    "uv_total_vs_world_area_ratio": 8.4223,
+    "islands": 378,
+    "seam_edges": 4068,
+    "boundary_edges": 1806,
+    "largest_island_tris": 36850,
+    "median_island_tris": 1,
+    "islands_le_5_tris": 293,
+    "angle_limit_deg": 42.0,
+    "island_margin": 0.01,
+    "method": "Smart UV Project angle 42 deg (66 deg folds the areola border on this mesh), margin 1 % + deterministic uv.pack_islands(CONCAVE, SCALED margin 0.5 %) to recover atlas coverage",
+    "pack_islands": true,
+    "pack_margin": 0.005,
+    "uv_file": "bsn_865997_uv.npz",
+    "raster_coverage_texels": 2787689,
+    "raster_coverage_fraction": 0.664637,
+    "overlap_texels": 9,
+    "overlap_extra_hits": 11,
+    "overlap_max_multiplicity": 3,
+    "covered_texels": 2787689,
+    "uv_file_sha256": "0887ed2388a945f62e86cb2a5fa9cde9c459f48343dd6548c691f0470a34f9b7",
+    "uv_file_bytes": 1508670
+  },
+  "mask_formulas": {
+    "areola": "scan_chest_scene.scan_masks: smoothstep areola border from radial XZ distance to each refined apex, R_AREOLA=0.0205 m, angular harmonics 3/5/8/13",
+    "nipple": "scan_chest_scene.scan_masks: smoothstep nipple disc R_NIPPLE=0.0062 m + harmonics",
+    "sss_mask": "clip((0.09*areola + 0.07*nipple)/0.16, 0, 1) -> SSS Weight = 0.125 + 0.16*sss_mask",
+    "wet": "clip((0.075*areola + 0.055*nipple)/0.13, 0, 1) -> Coat Weight = 0.030 + 0.13*wet",
+    "ao": "scan_pelvis_scene.scan_ao(P,F,vn,48 rays,seed 9917): cosine-weighted BVH AO, max_dist 0.022 m, origin + 0.45 mm along outward vertex normal; 1 = open"
+  },
+  "mask_stats": {
+    "areola_gt_0p5": 3917,
+    "nipple_gt_0p5": 570,
+    "areola_vertex_mean": 0.079561,
+    "nipple_vertex_mean": 0.011584,
+    "sss_mask_mean": 0.049821,
+    "sss_mask_gt_0p5": 3437,
+    "sss_mask_max": 1.0,
+    "wet_mean": 0.050802,
+    "wet_gt_0p5": 3466,
+    "wet_max": 1.0,
+    "ao_mean_vertex": 0.978139,
+    "ao_p01_vertex": 0.604167,
+    "ao_p05_vertex": 0.875,
+    "ao_p50_vertex": 1.0,
+    "curvature_crease_gt_0p5": 222,
+    "curvature_ridge_gt_0p5": 114
+  },
+  "settings": {
+    "res": 2048,
+    "ao_rays": 48,
+    "ao_seed": 9917,
+    "seed": 9917,
+    "uv_angle_deg": 42.0,
+    "uv_margin": 0.01,
+    "uv_pack": {
+      "rotate": true,
+      "rotate_method": "ANY",
+      "margin_method": "SCALED",
+      "margin": 0.005,
+      "shape_method": "CONCAVE"
+    },
+    "bake_margin_px": 8,
+    "samples_emission": 8,
+    "samples_normal": 4,
+    "device": "CPU",
+    "normal_space": "TANGENT",
+    "normal_up_axis": "+Y",
+    "normal_bits": 8,
+    "ao_bits": 16
+  },
+  "maps": [
+    {
+      "name": "albedo",
+      "file": "bsn_865997_albedo_2048.png",
+      "role": "Baked Principled Base Color of the pass-99 chest procedural material: skin tone + multi-scale mottling + blush + veins + curvature crease/ridge + warm flush + areola/nipple tones, radial gradient, streak, Montgomery glands and noise-perturbed soft areola border. Emission bake of the Base Color socket.",
+      "colorspace": "sRGB",
+      "bit_depth": 8,
+      "channels": 3,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 2182779,
+      "sha256": "807fb9ce42e0b817b863bdd8a8c862c8b9496b4743c8b99f3dfcdff83ff8828d",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2787689,
+        "covered_fraction": 0.664637,
+        "channels": [
+          {
+            "min": 0.498039,
+            "max": 0.898039,
+            "mean": 0.770573,
+            "p01": 0.592157,
+            "p50": 0.772549,
+            "p99": 0.858824
+          },
+          {
+            "min": 0.270588,
+            "max": 0.654902,
+            "mean": 0.569792,
+            "p01": 0.337255,
+            "p50": 0.576471,
+            "p99": 0.631373
+          },
+          {
+            "min": 0.211765,
+            "max": 0.556863,
+            "mean": 0.489452,
+            "p01": 0.27451,
+            "p50": 0.494118,
+            "p99": 0.541176
+          }
+        ],
+        "mean_rgb": [
+          0.770573,
+          0.569792,
+          0.489452
+        ]
+      },
+      "emission_channel_spread": null,
+      "luma_stats": {
+        "mean": 0.606677,
+        "p10": 0.57807,
+        "p50": 0.612211,
+        "p90": 0.644968
+      }
+    },
+    {
+      "name": "roughness",
+      "file": "bsn_865997_roughness_2048.png",
+      "role": "Baked Principled Roughness (0.43 skin base, 0.36 areola base, 0.32 nipple, + mid/fine noise; same network as pass 99). Emission bake of the Roughness socket.",
+      "colorspace": "Non-Color",
+      "bit_depth": 8,
+      "channels": 1,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 1391723,
+      "sha256": "4df1cb47ade226dba525e400ba453f6f71ffa5bc8aad3131d5e2367a071fdff3",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2787689,
+        "covered_fraction": 0.664637,
+        "min": 0.321569,
+        "max": 0.576471,
+        "mean": 0.527239,
+        "p01": 0.454902,
+        "p50": 0.529412,
+        "p99": 0.552941
+      },
+      "emission_channel_spread": 0.0
+    },
+    {
+      "name": "normal",
+      "file": "bsn_865997_normal_2048.png",
+      "role": "Tangent-space normal (+Y up) including the full pass-99 chest bump chain: wrinkles, pores, cell microrelief, areola fine relief + cobblestone, Montgomery/streak, nipple creases, isotropic grain. Cycles NORMAL bake.",
+      "colorspace": "Non-Color",
+      "bit_depth": 8,
+      "channels": 3,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 7107336,
+      "sha256": "2e5444e833601849ff5d6894b53f7e89c294813c13af77790a122491ce523c00",
+      "png_filter": "none",
+      "stats": {
+        "covered_texels": 2787689,
+        "covered_fraction": 0.664637,
+        "channels": [
+          {
+            "min": 0.12549,
+            "max": 0.886275,
+            "mean": 0.499971,
+            "p01": 0.34902,
+            "p50": 0.498039,
+            "p99": 0.65098
+          },
+          {
+            "min": 0.113725,
+            "max": 0.866667,
+            "mean": 0.499971,
+            "p01": 0.34902,
+            "p50": 0.501961,
+            "p99": 0.65098
+          },
+          {
+            "min": 0.811765,
+            "max": 1.0,
+            "mean": 0.992,
+            "p01": 0.952941,
+            "p50": 0.996078,
+            "p99": 1.0
+          }
+        ],
+        "mean_rgb": [
+          0.499971,
+          0.499971,
+          0.992
+        ]
+      },
+      "emission_channel_spread": null,
+      "normal_stats": {
+        "mean_vector": [
+          -6e-05,
+          -6e-05,
+          0.984
+        ],
+        "mean_length": 1.0002,
+        "length_min": 0.97004,
+        "length_max": 1.00596,
+        "frac_length_outside_0p98_1p02": 0.0,
+        "frac_z_negative": 0.0,
+        "mean_tilt_deg": 8.98,
+        "p50_tilt_deg": 8.178,
+        "p99_tilt_deg": 24.839,
+        "max_tilt_deg": 51.508
+      },
+      "normal_repair": {
+        "texels": 9,
+        "frac_of_covered": 3.23e-06,
+        "texels_yx": [
+          [
+            926,
+            1397
+          ],
+          [
+            927,
+            1397
+          ],
+          [
+            1545,
+            721
+          ],
+          [
+            1546,
+            721
+          ],
+          [
+            1547,
+            721
+          ],
+          [
+            1911,
+            1373
+          ],
+          [
+            2036,
+            985
+          ],
+          [
+            2037,
+            985
+          ],
+          [
+            2038,
+            985
+          ]
+        ],
+        "rule": "covered texels with tangent-space z<=0 set to flat normal (0.5, 0.5, 1.0) before 8-bit quantisation (degenerate tiny UV islands)"
+      }
+    },
+    {
+      "name": "ao",
+      "file": "bsn_865997_ao_2048.png",
+      "role": "Scan-derived ambient occlusion: 48 cosine-weighted BVH rays, 22 mm, outward normals (float point attribute `ao`), emission bake. 1 = open. New for the breast (pass 99 chest had no AO field).",
+      "colorspace": "Non-Color",
+      "bit_depth": 16,
+      "channels": 1,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 1616867,
+      "sha256": "786bd135e0df5841132e4266e5fa4af76708692cdfce6d21c53bf15493a40468",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2787689,
+        "covered_fraction": 0.664637,
+        "min": 0.229923,
+        "max": 1.0,
+        "mean": 0.979559,
+        "p01": 0.609918,
+        "p50": 1.0,
+        "p99": 1.0
+      },
+      "emission_channel_spread": 0.0
+    },
+    {
+      "name": "sss_mask",
+      "file": "bsn_865997_sss_mask_2048.png",
+      "role": "Areola/nipple thin-skin mask: clip((0.09*areola + 0.07*nipple)/0.16, 0, 1), emission bake. Drives SSS Weight = 0.125 + 0.16*mask, so 0.125 skin -> 0.215 areola -> 0.285 nipple (pass 99 values).",
+      "colorspace": "Non-Color",
+      "bit_depth": 8,
+      "channels": 1,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 72119,
+      "sha256": "3facdaf8ccd8a5b655e44cc25bec07b7be6a530c6ac632fa74997b7e65aad907",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2787689,
+        "covered_fraction": 0.664637,
+        "min": 0.0,
+        "max": 1.0,
+        "mean": 0.020034,
+        "p01": 0.0,
+        "p50": 0.0,
+        "p99": 0.560784
+      },
+      "emission_channel_spread": 0.0
+    },
+    {
+      "name": "wet",
+      "file": "bsn_865997_wet_2048.png",
+      "role": "Areola/nipple coat mask: clip((0.075*areola + 0.055*nipple)/0.13, 0, 1), emission bake. Drives Coat Weight = 0.030 + 0.13*wet, so 0.030 skin -> 0.105 areola -> 0.160 nipple (pass 99 values). Not a moisture field.",
+      "colorspace": "Non-Color",
+      "bit_depth": 8,
+      "channels": 1,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 72403,
+      "sha256": "e28843417d85299a4317cf8efd1300e0afa24dd03529186bd4fdf3e6a359b91c",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2787689,
+        "covered_fraction": 0.664637,
+        "min": 0.0,
+        "max": 1.0,
+        "mean": 0.020502,
+        "p01": 0.0,
+        "p50": 0.0,
+        "p99": 0.576471
+      },
+      "emission_channel_spread": 0.0
+    }
+  ],
+  "material_usage": {
+    "albedo": "Principled Base Color, multiplied by AO factor (see baked scene --ao-strength, default 0.15).",
+    "roughness": "Principled Roughness (linear 0..1, Non-Color).",
+    "normal": "Normal Map node, tangent space, strength 1.0, UVMap.",
+    "ao": "subtle cavity multiply on Base Color: lerp(1, ao, --ao-strength), default 0.15.",
+    "sss_mask": "SSS Weight = 0.125 + 0.16*mask (0.125 skin -> 0.215 areola -> 0.285 nipple); Subsurface Scale fixed 1.0; radius (3.2, 1.1, 0.65) mm; IOR 1.42.",
+    "wet": "Coat Weight = 0.030 + 0.13*wet (0.030 -> 0.105 areola -> 0.160 nipple); Coat Roughness 0.30; Coat IOR 1.4. Sheen 0.14 / 0.45 / (1.0, 0.84, 0.70)."
+  },
+  "notes": [
+    "All colour/mask content is derived from the CC0 scan geometry (apex/radial masks, curvature, AO, coordinates) and the pass-99 chest procedural material - no photographs or external textures.",
+    "Emission bakes read linear floats; albedo was baked into an sRGB-colourspace float image (pixels are display-encoded) and written as 8-bit sRGB PNG; data maps were baked into Non-Color float images and written raw (Non-Color PNG).",
+    "The normal map includes the full pass-99 chest shader bump chain; the baked material does not evaluate any procedural noise / attribute node.",
+    "Normal-map sanity repair: a handful of covered texels in 4 tiny 1-4-texel UV islands came out with tangent-space z<=0 (degenerate tangent basis, tilt up to 177 deg); exactly those texels were set to flat (0,0,1) before 8-bit quantisation (see maps[normal].normal_repair). No other baked map was edited.",
+    "AO is a new per-vertex BVH AO field for the breast (48 rays / 22 mm), baked by emission; it was not part of pass 99 and enters the baked material only through --ao-strength (default 0.15).",
+    "sss_mask and wet are geometric areola/nipple masks chosen so the linear remaps reproduce the pass-99 Subsurface Weight and Coat Weight exactly; they are not measured thickness or moisture.",
+    "The scan ornament on the viewer-right nipple is left untouched (no metal mask): it is shaded as skin/scar, exactly like pass 99.",
+    "UV: Smart UV Project angle 42 deg + pack_islands(CONCAVE, SCALED 0.5 %) gives 66.5 % coverage and 9 overlap texels (0.0003 % of covered texels, all in tiny upper-chest folds outside the macro frame; see uv.overlap_texels). The VSNN 66 deg angle folded 155 texels on this mesh, including a visible areola-border patch in the macro, so it was not used.",
+    "Re-run reproducibility: UV, albedo, roughness, AO, sss_mask and wet are byte-identical between runs; Cycles' NORMAL bake can have sub-LSB floating jitter on a handful of 4,194,304 texels (1/255 in one channel). The manifest records the hashes of the committed maps; pass --no-hash-check to the baked scene after a re-bake."
+  ]
+}
