@@ -1928,6 +1928,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   scale 0 отменяет gravity, legacy exact/checkpoint). MCP каталог 123 схемы;
   подробности —
   [unity-parity-round-48-2026-12-19.md](unity-parity-round-48-2026-12-19.md).
+- Сверка 19 декабря 2026 года, Unity parity, раунд 49: аудио —
+  `AudioMixerDuckElement` (sidechain ducking: activity по source group/
+  descendant, linear attack/release envelope, target/descendants gain,
+  checkpoint). MCP каталог 124 схемы; подробности —
+  [unity-parity-round-49-2026-12-19.md](unity-parity-round-49-2026-12-19.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

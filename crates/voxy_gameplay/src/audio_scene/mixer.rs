@@ -25,13 +25,32 @@
 //! `0` = immediate, linear `Mixer::ramp_voice_gain`). Bus routing follows the
 //! group root and is re-applied without restarting voices.
 //!
-//! Validation order: every group/snapshot/selector descriptor is validated
+//! [`AudioMixerDuckElement`] (`game.audio-mixer-duck.v1`) is a sidechain
+//! ducking rule between two distinct active groups. A source group counts as
+//! active while at least one audible voice (live, unpaused, unmuted source
+//! routed to the source group or one of its descendants) exists; the runtime
+//! then multiplies the target group's effective gain by `1 - amount` through a
+//! linear attack, and returns it to `1.0` through a linear release when the
+//! source group falls silent. The factor is combined multiplicatively with
+//! the authored gain, snapshot override and runtime trim, is inherited by the
+//! target group's descendants through the chain product, and never changes
+//! the source group. `amount` is `0..=1` (default `0.5`),
+//! `attack_seconds`/`release_seconds` are `0..=5` (defaults `0.1`/`0.3`), and
+//! `enabled` defaults to `true` (disabled descriptors are validated but not
+//! applied). Names are unique across all `game.audio-mixer-duck.v1`
+//! descriptors (at most [`AUDIO_MIXER_MAX_DUCKS`]), including inactive ones;
+//! source and target must name existing active groups distinct from each other
+//! even for inactive/disabled descriptors. Extraction carries only active,
+//! enabled ducks in [`AudioMixerDuckSnapshot`] order sorted by name; the
+//! envelope is runtime state advanced by elapsed synchronization time.
+//!
+//! Validation order: every group/snapshot/selector/duck descriptor is validated
 //! structurally for all owners (active or not), names are unique across all
 //! descriptors, group parents must exist, cycles and depth are rejected over
-//! the full group graph, then active chains, snapshot override keys and selector
-//! references are checked against the active set. Unknown or inactive groups in
-//! a snapshot or source, inactive ancestors of active groups, unknown snapshots
-//! and duplicate active selectors all fail extraction.
+//! the full group graph, then active chains, snapshot override keys, selector
+//! and duck group references are checked against the active set. Unknown or
+//! inactive groups in a snapshot, duck or source, inactive ancestors of active
+//! groups, unknown snapshots and duplicate active selectors all fail extraction.
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use voxy_scene::{NodeId, SceneGraph};
@@ -50,11 +69,32 @@ pub const AUDIO_MIXER_MAX_GROUP_DEPTH: usize = 16;
 pub const AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS: usize = 32;
 /// Maximum authored snapshot transition duration in seconds.
 pub const AUDIO_MIXER_MAX_TRANSITION_SECONDS: f32 = 5.0;
+/// Maximum authored duck attack/release duration in seconds.
+pub const AUDIO_MIXER_MAX_DUCK_SECONDS: f32 = 5.0;
+/// Maximum number of `game.audio-mixer-duck.v1` descriptors in one scene
+/// (active or inactive).
+pub const AUDIO_MIXER_MAX_DUCKS: usize = 64;
 /// Maximum byte length of a mixer group/snapshot name.
 pub const AUDIO_MIXER_MAX_NAME_LEN: usize = 128;
 
 fn default_mixer_group_gain() -> f32 {
     1.0
+}
+
+fn default_mixer_duck_amount() -> f32 {
+    0.5
+}
+
+fn default_mixer_duck_attack_seconds() -> f32 {
+    0.1
+}
+
+fn default_mixer_duck_release_seconds() -> f32 {
+    0.3
+}
+
+fn default_mixer_duck_enabled() -> bool {
+    true
 }
 
 /// Whether `name` is a legal mixer group/snapshot name.
@@ -173,6 +213,87 @@ impl AudioMixerSnapshotSelector {
     }
 }
 
+/// `game.audio-mixer-duck.v1`: sidechain ducking from one active group to
+/// another.
+///
+/// `name` is unique across all duck descriptors (active or inactive).
+/// `source_group` activity (an audible voice routed to it or one of its
+/// descendants) drives the target's envelope: the target group's effective
+/// gain is multiplied by `1 - amount` through a linear `attack_seconds` ramp
+/// and returns to `1.0` through a linear `release_seconds` ramp. `amount` is
+/// in `0..=1` (default `0.5`), both durations are in `0..=5 s` (defaults
+/// `0.1`/`0.3`; `0` applies immediately), and `enabled` defaults to `true`.
+/// `source_group` and `target_group` must be distinct active group names.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioMixerDuckElement {
+    pub name: String,
+    pub source_group: String,
+    pub target_group: String,
+    #[serde(default = "default_mixer_duck_amount")]
+    pub amount: f32,
+    #[serde(default = "default_mixer_duck_attack_seconds")]
+    pub attack_seconds: f32,
+    #[serde(default = "default_mixer_duck_release_seconds")]
+    pub release_seconds: f32,
+    #[serde(default = "default_mixer_duck_enabled")]
+    pub enabled: bool,
+}
+
+impl Default for AudioMixerDuckElement {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            source_group: String::new(),
+            target_group: String::new(),
+            amount: default_mixer_duck_amount(),
+            attack_seconds: default_mixer_duck_attack_seconds(),
+            release_seconds: default_mixer_duck_release_seconds(),
+            enabled: default_mixer_duck_enabled(),
+        }
+    }
+}
+
+impl AudioMixerDuckElement {
+    /// Whether the descriptor is structurally valid in isolation (names,
+    /// distinct source/target groups and bounded amount/attack/release).
+    /// Group existence/activity and name uniqueness are scene-level checks.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        valid_mixer_name(&self.name)
+            && valid_mixer_name(&self.source_group)
+            && valid_mixer_name(&self.target_group)
+            && self.source_group != self.target_group
+            && self.amount.is_finite()
+            && (0.0..=1.0).contains(&self.amount)
+            && self.attack_seconds.is_finite()
+            && (0.0..=AUDIO_MIXER_MAX_DUCK_SECONDS).contains(&self.attack_seconds)
+            && self.release_seconds.is_finite()
+            && (0.0..=AUDIO_MIXER_MAX_DUCK_SECONDS).contains(&self.release_seconds)
+    }
+}
+
+/// Active, enabled sidechain duck carried by extraction.
+///
+/// The runtime keeps a deterministic linear envelope `level` in `0..=1` per
+/// duck (`0` = no duck, `1` = full `amount`). Its factor is
+/// `1 - amount * level`; the target group's effective gain is multiplied by
+/// the product of all duck factors targeting that group (multiple ducks
+/// combine multiplicatively), and descendants inherit the target's factor
+/// through the ordinary chain product. The source group and its ancestors
+/// are unaffected. `attack_seconds` is the linear time for `level` to reach
+/// `1` from `0` while the source group is active; `release_seconds` is the
+/// linear time to return to `0`; both `0` apply immediately.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioMixerDuckSnapshot {
+    pub name: String,
+    pub source_group: String,
+    pub target_group: String,
+    pub amount: f32,
+    pub attack_seconds: f32,
+    pub release_seconds: f32,
+}
+
 /// Resolved state of one active mixer group carried by extraction.
 ///
 /// `gain` is the authored gain; `effective_gain` is the gain after the selected
@@ -213,6 +334,7 @@ pub(super) struct ResolvedMixer {
     pub(super) groups: Vec<AudioMixerGroupSnapshot>,
     pub(super) snapshots: Vec<AudioMixerSnapshotDefinition>,
     pub(super) selection: Option<AudioMixerSnapshotSelection>,
+    pub(super) ducks: Vec<AudioMixerDuckSnapshot>,
     active_by_name: HashMap<String, (f32, u16)>,
     known_group_names: HashSet<String>,
 }
@@ -416,6 +538,64 @@ pub(super) fn resolve_mixer(scene: &SceneGraph) -> Result<ResolvedMixer, Gamepla
             .group_gains
     });
 
+    let mut raw_ducks: Vec<(NodeId, AudioMixerDuckElement)> = Vec::new();
+    for (owner, descriptor) in scene.components::<AudioMixerDuckElement>() {
+        if !descriptor.valid() {
+            return Err(format!("invalid game.audio-mixer-duck.v1 descriptor on {owner:?}").into());
+        }
+        raw_ducks.push((owner, descriptor.clone()));
+    }
+    if raw_ducks.len() > AUDIO_MIXER_MAX_DUCKS {
+        return Err("audio mixer duck capacity exceeded".into());
+    }
+    let mut duck_names: HashSet<String> = HashSet::new();
+    for (_, descriptor) in &raw_ducks {
+        if !duck_names.insert(descriptor.name.clone()) {
+            return Err(format!("duplicate audio mixer duck name {:?}", descriptor.name).into());
+        }
+    }
+    let mut duck_active = vec![false; raw_ducks.len()];
+    for (index, (owner, _)) in raw_ducks.iter().enumerate() {
+        duck_active[index] = scene.active_in_hierarchy(*owner)?;
+    }
+    // Group references are validated for every descriptor (like snapshots and
+    // sources), including inactive owners and `enabled: false` ducks.
+    for (_, descriptor) in &raw_ducks {
+        for group_name in [&descriptor.source_group, &descriptor.target_group] {
+            match group_index.get(group_name) {
+                None => {
+                    return Err(format!(
+                        "unknown audio mixer group {group_name:?} in audio mixer duck {:?}",
+                        descriptor.name
+                    )
+                    .into());
+                }
+                Some(&group) if !group_active[group] => {
+                    return Err(format!(
+                        "inactive audio mixer group {group_name:?} in audio mixer duck {:?}",
+                        descriptor.name
+                    )
+                    .into());
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    let mut ducks: Vec<AudioMixerDuckSnapshot> = raw_ducks
+        .iter()
+        .enumerate()
+        .filter(|(index, (_, descriptor))| duck_active[*index] && descriptor.enabled)
+        .map(|(_, (_, descriptor))| AudioMixerDuckSnapshot {
+            name: descriptor.name.clone(),
+            source_group: descriptor.source_group.clone(),
+            target_group: descriptor.target_group.clone(),
+            amount: descriptor.amount,
+            attack_seconds: descriptor.attack_seconds,
+            release_seconds: descriptor.release_seconds,
+        })
+        .collect();
+    ducks.sort_by(|left, right| left.name.cmp(&right.name));
+
     let mut effective_gains = vec![0.0_f32; raw_groups.len()];
     let mut chain_gains = vec![0.0_f32; raw_groups.len()];
     let mut root_buses = vec![0_u16; raw_groups.len()];
@@ -492,6 +672,7 @@ pub(super) fn resolve_mixer(scene: &SceneGraph) -> Result<ResolvedMixer, Gamepla
         groups,
         snapshots,
         selection,
+        ducks,
         active_by_name,
         known_group_names,
     })
@@ -509,6 +690,7 @@ pub(super) fn resolve_mixer(scene: &SceneGraph) -> Result<ResolvedMixer, Gamepla
 pub(crate) fn validate_snapshot_mixer(snapshot: &SceneAudioSnapshot) -> Result<(), GameplayError> {
     if snapshot.mixer_groups.len() > AUDIO_MIXER_MAX_GROUPS
         || snapshot.mixer_snapshots.len() > AUDIO_MIXER_MAX_SNAPSHOTS
+        || snapshot.mixer_ducks.len() > AUDIO_MIXER_MAX_DUCKS
     {
         return Err("invalid scene audio mixer state".into());
     }
@@ -545,6 +727,24 @@ pub(crate) fn validate_snapshot_mixer(snapshot: &SceneAudioSnapshot) -> Result<(
                     return Err("invalid scene audio mixer state".into());
                 }
             }
+        }
+    }
+    let mut duck_names: HashSet<&str> = HashSet::new();
+    for duck in &snapshot.mixer_ducks {
+        let structurally_valid = valid_mixer_name(&duck.name)
+            && valid_mixer_name(&duck.source_group)
+            && valid_mixer_name(&duck.target_group)
+            && duck.source_group != duck.target_group
+            && groups.contains_key(duck.source_group.as_str())
+            && groups.contains_key(duck.target_group.as_str())
+            && duck.amount.is_finite()
+            && (0.0..=1.0).contains(&duck.amount)
+            && duck.attack_seconds.is_finite()
+            && (0.0..=AUDIO_MIXER_MAX_DUCK_SECONDS).contains(&duck.attack_seconds)
+            && duck.release_seconds.is_finite()
+            && (0.0..=AUDIO_MIXER_MAX_DUCK_SECONDS).contains(&duck.release_seconds);
+        if !structurally_valid || !duck_names.insert(duck.name.as_str()) {
+            return Err("invalid scene audio mixer state".into());
         }
     }
     let mut snapshots: HashMap<&str, &AudioMixerSnapshotDefinition> = HashMap::new();
@@ -685,6 +885,39 @@ mod tests {
                 .collect(),
             transition_seconds: transition,
         }
+    }
+
+    fn duck(
+        name: &str,
+        source_group: &str,
+        target_group: &str,
+        amount: f32,
+        attack_seconds: f32,
+        release_seconds: f32,
+    ) -> AudioMixerDuckElement {
+        AudioMixerDuckElement {
+            name: name.into(),
+            source_group: source_group.into(),
+            target_group: target_group.into(),
+            amount,
+            attack_seconds,
+            release_seconds,
+            enabled: true,
+        }
+    }
+
+    fn duck_scene() -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(4);
+        let voice = spawn(&mut scene);
+        let music = spawn(&mut scene);
+        let duck_node = spawn(&mut scene);
+        scene
+            .insert_component(voice, group("voice", None, 1.0, Some(0)))
+            .unwrap();
+        scene
+            .insert_component(music, group("music", None, 0.75, Some(1)))
+            .unwrap();
+        (scene, duck_node)
     }
 
     fn source(gain: f32, bus: u16, mixer_group: Option<&str>) -> AudioSource {
@@ -1258,5 +1491,305 @@ mod tests {
             .unwrap()
             .bus = 16;
         assert!(extract_err(&scene, 1).contains("invalid audio source bus"));
+    }
+
+    #[test]
+    fn mixer_duck_descriptor_defaults_bounds_serde_and_sample() {
+        let defaults: AudioMixerDuckElement = serde_json::from_str(
+            r#"{"name":"duck","source_group":"voice","target_group":"music"}"#,
+        )
+        .expect("duck serde defaults");
+        assert_eq!(
+            defaults,
+            AudioMixerDuckElement {
+                name: "duck".into(),
+                source_group: "voice".into(),
+                target_group: "music".into(),
+                amount: 0.5,
+                attack_seconds: 0.1,
+                release_seconds: 0.3,
+                enabled: true,
+            }
+        );
+        assert!(defaults.valid());
+        assert_eq!(AudioMixerDuckElement::default().amount, 0.5);
+        assert_eq!(AudioMixerDuckElement::default().attack_seconds, 0.1);
+        assert_eq!(AudioMixerDuckElement::default().release_seconds, 0.3);
+        assert!(AudioMixerDuckElement::default().enabled);
+        assert!(!AudioMixerDuckElement::default().valid());
+        assert!(
+            !serde_json::from_str::<AudioMixerDuckElement>(
+                r#"{"name":"duck","source_group":"voice","target_group":"music","enabled":false}"#
+            )
+            .unwrap()
+            .enabled
+        );
+        assert!(
+            serde_json::from_str::<AudioMixerDuckElement>(
+                r#"{"name":"duck","source_group":"voice","target_group":"music","extra":1}"#
+            )
+            .is_err()
+        );
+        // Exact schema-sample JSON used by the editor catalog.
+        let decoded: AudioMixerDuckElement = serde_json::from_value(serde_json::json!({
+            "name": "voice-duck-music",
+            "source_group": "voice",
+            "target_group": "music",
+            "amount": 0.5,
+            "attack_seconds": 0.1,
+            "release_seconds": 0.3,
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(duck("voice-duck-music", "voice", "music", 0.5, 0.1, 0.3))
+                .unwrap(),
+            serde_json::to_value(&decoded).unwrap()
+        );
+
+        // Bounds are inclusive.
+        assert!(duck("d", "voice", "music", 0.0, 0.0, 0.0).valid());
+        assert!(duck("d", "voice", "music", 1.0, 5.0, 5.0).valid());
+        assert!(duck("d", "voice", "music", 0.5, 0.1, 0.3).valid());
+        let max_name = "x".repeat(AUDIO_MIXER_MAX_NAME_LEN);
+        assert!(duck(&max_name, "voice", "music", 0.5, 0.1, 0.3).valid());
+
+        for invalid in [
+            duck("d", "voice", "music", -0.01, 0.1, 0.3),
+            duck("d", "voice", "music", 1.01, 0.1, 0.3),
+            duck("d", "voice", "music", f32::NAN, 0.1, 0.3),
+            duck("d", "voice", "music", f32::INFINITY, 0.1, 0.3),
+            duck("d", "voice", "music", 0.5, -0.01, 0.3),
+            duck("d", "voice", "music", 0.5, 5.01, 0.3),
+            duck("d", "voice", "music", 0.5, f32::NAN, 0.3),
+            duck("d", "voice", "music", 0.5, 0.1, -0.01),
+            duck("d", "voice", "music", 0.5, 0.1, 5.01),
+            duck("d", "voice", "music", 0.5, 0.1, f32::INFINITY),
+            duck("d", "voice", "voice", 0.5, 0.1, 0.3),
+            duck("", "voice", "music", 0.5, 0.1, 0.3),
+            duck("bad\nname", "voice", "music", 0.5, 0.1, 0.3),
+            duck(
+                &"x".repeat(AUDIO_MIXER_MAX_NAME_LEN + 1),
+                "voice",
+                "music",
+                0.5,
+                0.1,
+                0.3,
+            ),
+            duck("d", "", "music", 0.5, 0.1, 0.3),
+            duck("d", "voice", "bad\tgroup", 0.5, 0.1, 0.3),
+        ] {
+            assert!(!invalid.valid(), "{invalid:?}");
+        }
+        let mut disabled = duck("d", "voice", "music", 0.5, 0.1, 0.3);
+        disabled.enabled = false;
+        assert!(disabled.valid());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fixture sequence covers duplicate, unknown, inactive, self, capacity and disabled duck rules"
+    )]
+    fn mixer_duck_validation_rejects_duplicates_unknown_inactive_self_capacity_and_disabled() {
+        // Duplicate names across owners (active or not).
+        let (mut scene, duck_node) = duck_scene();
+        let second = spawn(&mut scene);
+        scene
+            .insert_component(duck_node, duck("dup", "voice", "music", 0.5, 0.1, 0.3))
+            .unwrap();
+        scene
+            .insert_component(second, duck("dup", "voice", "music", 0.25, 0.1, 0.3))
+            .unwrap();
+        assert!(extract_err(&scene, 1).contains("duplicate audio mixer duck name"));
+
+        // Unknown source group, unknown target group and inactive group.
+        let (mut scene, duck_node) = duck_scene();
+        scene
+            .insert_component(duck_node, duck("d", "ghost", "music", 0.5, 0.1, 0.3))
+            .unwrap();
+        assert!(extract_err(&scene, 1).contains("unknown audio mixer group"));
+        let (mut scene, duck_node) = duck_scene();
+        scene
+            .insert_component(duck_node, duck("d", "voice", "ghost", 0.5, 0.1, 0.3))
+            .unwrap();
+        assert!(extract_err(&scene, 1).contains("unknown audio mixer group"));
+        let (mut scene, duck_node) = duck_scene();
+        let voice = scene
+            .components::<AudioMixerGroupElement>()
+            .find_map(|(owner, descriptor)| (descriptor.name == "voice").then_some(owner))
+            .unwrap();
+        scene
+            .insert_component(duck_node, duck("d", "voice", "music", 0.5, 0.1, 0.3))
+            .unwrap();
+        scene.set_active(voice, false).unwrap();
+        assert!(extract_err(&scene, 1).contains("inactive audio mixer group"));
+
+        // Self-ducking is structurally invalid, as are out-of-range fields.
+        let (mut scene, duck_node) = duck_scene();
+        scene
+            .insert_component(duck_node, duck("d", "voice", "voice", 0.5, 0.1, 0.3))
+            .unwrap();
+        assert!(extract_err(&scene, 1).contains("game.audio-mixer-duck.v1"));
+        let (mut scene, duck_node) = duck_scene();
+        scene
+            .insert_component(duck_node, duck("d", "voice", "music", 1.5, 0.1, 0.3))
+            .unwrap();
+        assert!(extract_err(&scene, 1).contains("game.audio-mixer-duck.v1"));
+        let (mut scene, duck_node) = duck_scene();
+        scene
+            .insert_component(duck_node, duck("d", "voice", "music", 0.5, 5.5, 0.3))
+            .unwrap();
+        assert!(extract_err(&scene, 1).contains("game.audio-mixer-duck.v1"));
+
+        // Inactive and disabled ducks are validated but not extracted.
+        let (mut scene, duck_node) = duck_scene();
+        let mut disabled = duck("d", "voice", "music", 0.5, 0.1, 0.3);
+        disabled.enabled = false;
+        scene.insert_component(duck_node, disabled).unwrap();
+        assert!(
+            crate::extract_scene_audio(&scene, 1)
+                .unwrap()
+                .mixer_ducks
+                .is_empty()
+        );
+        let (mut scene, duck_node) = duck_scene();
+        scene
+            .insert_component(duck_node, duck("d", "voice", "music", 0.5, 0.1, 0.3))
+            .unwrap();
+        scene.set_active(duck_node, false).unwrap();
+        assert!(
+            crate::extract_scene_audio(&scene, 1)
+                .unwrap()
+                .mixer_ducks
+                .is_empty()
+        );
+        // Disabled descriptors must still name active groups.
+        let (mut scene, duck_node) = duck_scene();
+        let mut disabled = duck("d", "ghost", "music", 0.5, 0.1, 0.3);
+        disabled.enabled = false;
+        scene.insert_component(duck_node, disabled).unwrap();
+        assert!(extract_err(&scene, 1).contains("unknown audio mixer group"));
+
+        // Active ducks are sorted by name and keep their authored fields.
+        let (mut scene, duck_node) = duck_scene();
+        scene
+            .insert_component(duck_node, duck("z-duck", "voice", "music", 0.75, 0.2, 0.4))
+            .unwrap();
+        let second = spawn(&mut scene);
+        scene
+            .insert_component(second, duck("a-duck", "voice", "music", 0.25, 0.05, 0.2))
+            .unwrap();
+        let snapshot = crate::extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(
+            snapshot
+                .mixer_ducks
+                .iter()
+                .map(|duck| duck.name.as_str())
+                .collect::<Vec<_>>(),
+            ["a-duck", "z-duck"]
+        );
+        assert_eq!(
+            snapshot.mixer_ducks[0],
+            AudioMixerDuckSnapshot {
+                name: "a-duck".into(),
+                source_group: "voice".into(),
+                target_group: "music".into(),
+                amount: 0.25,
+                attack_seconds: 0.05,
+                release_seconds: 0.2,
+            }
+        );
+        assert_eq!(snapshot.mixer_ducks[1].name, "z-duck");
+        // Legacy scenes carry no ducks.
+        let mut scene = SceneGraph::new(2);
+        let only = spawn(&mut scene);
+        scene
+            .insert_component(only, group("voice", None, 1.0, Some(0)))
+            .unwrap();
+        assert!(
+            crate::extract_scene_audio(&scene, 1)
+                .unwrap()
+                .mixer_ducks
+                .is_empty()
+        );
+
+        // Capacity: 64 ducks accepted, 65 rejected.
+        let mut scene = SceneGraph::new(70);
+        let voice = spawn(&mut scene);
+        let music = spawn(&mut scene);
+        scene
+            .insert_component(voice, group("voice", None, 1.0, Some(0)))
+            .unwrap();
+        scene
+            .insert_component(music, group("music", None, 1.0, Some(1)))
+            .unwrap();
+        for index in 0..AUDIO_MIXER_MAX_DUCKS {
+            let node = spawn(&mut scene);
+            scene
+                .insert_component(
+                    node,
+                    duck(&format!("d{index}"), "voice", "music", 0.5, 0.1, 0.3),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            crate::extract_scene_audio(&scene, 1)
+                .unwrap()
+                .mixer_ducks
+                .len(),
+            AUDIO_MIXER_MAX_DUCKS
+        );
+        let overflow = spawn(&mut scene);
+        scene
+            .insert_component(overflow, duck("overflow", "voice", "music", 0.5, 0.1, 0.3))
+            .unwrap();
+        assert!(extract_err(&scene, 1).contains("audio mixer duck capacity exceeded"));
+    }
+
+    #[test]
+    fn mixer_duck_snapshot_validation_rejects_tampered_definitions() {
+        let (mut scene, duck_node) = duck_scene();
+        scene
+            .insert_component(duck_node, duck("duck", "voice", "music", 0.5, 0.1, 0.3))
+            .unwrap();
+        let base = crate::extract_scene_audio(&scene, 1).unwrap();
+        assert!(validate_snapshot_mixer(&base).is_ok());
+        let rejected = |snapshot: SceneAudioSnapshot| {
+            assert!(validate_snapshot_mixer(&snapshot).is_err());
+        };
+        let mut tampered = base.clone();
+        tampered.mixer_ducks[0].amount = 1.5;
+        rejected(tampered);
+        let mut tampered = base.clone();
+        tampered.mixer_ducks[0].attack_seconds = 5.5;
+        rejected(tampered);
+        let mut tampered = base.clone();
+        tampered.mixer_ducks[0].release_seconds = -0.1;
+        rejected(tampered);
+        let mut tampered = base.clone();
+        tampered.mixer_ducks[0].name = String::new();
+        rejected(tampered);
+        let mut tampered = base.clone();
+        tampered.mixer_ducks[0].source_group = "ghost".into();
+        rejected(tampered);
+        let mut tampered = base.clone();
+        tampered.mixer_ducks[0].target_group = "voice".into();
+        rejected(tampered);
+        let mut tampered = base.clone();
+        tampered.mixer_ducks.push(tampered.mixer_ducks[0].clone());
+        rejected(tampered);
+        let mut tampered = base.clone();
+        tampered.mixer_ducks = (0..=AUDIO_MIXER_MAX_DUCKS)
+            .map(|index| AudioMixerDuckSnapshot {
+                name: format!("d{index}"),
+                source_group: "voice".into(),
+                target_group: "music".into(),
+                amount: 0.5,
+                attack_seconds: 0.1,
+                release_seconds: 0.3,
+            })
+            .collect();
+        rejected(tampered);
     }
 }

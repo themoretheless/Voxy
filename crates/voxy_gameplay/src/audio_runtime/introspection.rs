@@ -13,7 +13,8 @@ impl SceneAudioRuntime {
 
     /// Effective linear gain of one active source from the latest sync:
     /// authored `gain` × mixer-group chain product (including the selected
-    /// snapshot's overrides). Mute is reported separately by
+    /// snapshot's overrides, runtime trims and duck envelope factors). Mute is
+    /// reported separately by
     /// [`Self::source_muted`] and drives the voice gain to `0` without changing
     /// this value. Legacy ungrouped sources report their authored gain.
     #[must_use]
@@ -24,7 +25,8 @@ impl SceneAudioRuntime {
     }
 
     /// Mixer-group chain product currently applied to one active source (`1.0`
-    /// for legacy ungrouped sources), including the selected snapshot override.
+    /// for legacy ungrouped sources), including the selected snapshot override,
+    /// runtime trims and duck envelope factors.
     #[must_use]
     pub fn source_mixer_gain(&self, owner: NodeId) -> Option<f32> {
         self.sources.get(&owner).map(|entry| entry.mixer_gain)

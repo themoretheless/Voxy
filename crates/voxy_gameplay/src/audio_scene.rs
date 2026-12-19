@@ -49,6 +49,9 @@
 //! definitions, selection and per-source `mixer_gain` / `output_bus`, and the
 //! runtime ramps gain changes over the selected snapshot's bounded
 //! `transition_seconds` while re-applying bus routing without restarting voices.
+//! `game.audio-mixer-duck.v1` adds sidechain ducking between two active groups
+//! (linear attack/release envelopes advanced by elapsed synchronize time);
+//! extraction carries active enabled ducks in `mixer_ducks`.
 //! Authored [`AudioSource`] parity fields (`pitch` 0.01..=3, `mute`,
 //! `rolloff_mode` Legacy/Linear/Logarithmic/Custom, `rolloff_factor` 0.1..=10,
 //! `rolloff_custom_curve` up to 32 anchors, `spatialize` and
@@ -172,9 +175,10 @@ pub use hrtf::{
     source_hrtf_direction_degrees,
 };
 pub use mixer::{
-    AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_GROUPS, AUDIO_MIXER_MAX_NAME_LEN,
-    AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS, AUDIO_MIXER_MAX_SNAPSHOTS,
-    AUDIO_MIXER_MAX_TRANSITION_SECONDS, AudioMixerGroupElement, AudioMixerGroupSnapshot,
+    AUDIO_MIXER_MAX_DUCK_SECONDS, AUDIO_MIXER_MAX_DUCKS, AUDIO_MIXER_MAX_GROUP_DEPTH,
+    AUDIO_MIXER_MAX_GROUPS, AUDIO_MIXER_MAX_NAME_LEN, AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS,
+    AUDIO_MIXER_MAX_SNAPSHOTS, AUDIO_MIXER_MAX_TRANSITION_SECONDS, AudioMixerDuckElement,
+    AudioMixerDuckSnapshot, AudioMixerGroupElement, AudioMixerGroupSnapshot,
     AudioMixerSnapshotDefinition, AudioMixerSnapshotElement, AudioMixerSnapshotSelection,
     AudioMixerSnapshotSelector,
 };
@@ -561,6 +565,9 @@ pub struct SceneAudioSnapshot {
     pub mixer_snapshots: Vec<AudioMixerSnapshotDefinition>,
     /// Active mixer snapshot selection, if any.
     pub mixer_selection: Option<AudioMixerSnapshotSelection>,
+    /// Active, enabled sidechain duck definitions sorted by name (empty for
+    /// legacy scenes without `game.audio-mixer-duck.v1`).
+    pub mixer_ducks: Vec<AudioMixerDuckSnapshot>,
     /// Validated, enabled HRTF profile of the active listener, if any.
     pub hrtf_profile: Option<AudioHrtfProfileElement>,
 }
@@ -1104,6 +1111,7 @@ fn extract_scene_audio_impl(
         mixer_groups: mixer.groups,
         mixer_snapshots: mixer.snapshots,
         mixer_selection: mixer.selection,
+        mixer_ducks: mixer.ducks,
         hrtf_profile,
     })
 }

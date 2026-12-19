@@ -1,24 +1,33 @@
 //! Optional checkpoint wire for runtime mixer overrides.
 //!
 //! Checkpoints only need the last-sync mixer group/snapshot model when a
-//! runtime snapshot override or a group gain trim is active: authored mixer
-//! state is already re-derived from the scene on every sync, so an
-//! override-free checkpoint stays byte-identical to the legacy wire. The
-//! optional `mixer_runtime` field therefore carries the authored model
-//! (groups with their hierarchy, gain and root bus; snapshots with their
-//! absolute group overrides and default transition duration) plus the runtime
-//! snapshot override, the authored selector baseline and the group trims.
+//! runtime snapshot override, a group gain trim or a sidechain duck envelope
+//! is active: authored mixer state is already re-derived from the scene on
+//! every sync, so a duck- and override-free checkpoint stays byte-identical to
+//! the legacy wire. The optional `mixer_runtime` field therefore carries the
+//! authored model (groups with their hierarchy, gain and root bus; snapshots
+//! with their absolute group overrides and default transition duration), the
+//! runtime snapshot override, the authored selector baseline and the group
+//! trims, plus every active duck descriptor with its current envelope level
+//! (`0..=1`) and last source-group activity flag. Envelope time is delta-based
+//! (`synchronize_at` elapsed seconds), so no absolute timestamp is stored: the
+//! saved level and activity continue the attack/release envelope exactly.
 //!
 //! Restore rebuilds the runtime model from the wire, validates every name,
 //! hierarchy link, gain and snapshot reference, recomputes the effective and
 //! chain gains from the snapshot selection and trims, and checks each grouped
 //! source's saved `mixer_gain` against its group's recomputed chain product.
 //! The active `mixer_snapshot` field must equal the runtime override when one
-//! is set, otherwise the authored selector.
+//! is set, otherwise the authored selector. Duck wires are validated against
+//! the wire's active groups (distinct source/target, bounded amount, attack,
+//! release and level, unique names) and their factors are included in the
+//! recomputed chain gains before grouped sources are checked.
+use super::super::ducking::DuckRuntimeState;
 use super::*;
 use crate::audio_scene::{
-    AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_GROUPS, AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS,
-    AUDIO_MIXER_MAX_SNAPSHOTS, AUDIO_MIXER_MAX_TRANSITION_SECONDS, AudioMixerGroupSnapshot,
+    AUDIO_MIXER_MAX_DUCK_SECONDS, AUDIO_MIXER_MAX_DUCKS, AUDIO_MIXER_MAX_GROUP_DEPTH,
+    AUDIO_MIXER_MAX_GROUPS, AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS, AUDIO_MIXER_MAX_SNAPSHOTS,
+    AUDIO_MIXER_MAX_TRANSITION_SECONDS, AudioMixerDuckSnapshot, AudioMixerGroupSnapshot,
     AudioMixerSnapshotDefinition, valid_mixer_name,
 };
 use serde::{Deserialize, Serialize};
@@ -39,6 +48,10 @@ pub(super) struct MixerRuntimeWire {
     /// Runtime multiplicative group gain trims (f32 bits), never `1.0`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     group_overrides: BTreeMap<String, u32>,
+    /// Active sidechain ducks and their envelope state (f32 bits), sorted by
+    /// name. Empty and omitted on legacy and duck-free wires.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ducks: Vec<MixerDuckWire>,
 }
 
 /// One active mixer group from the last-sync model (f32 gain bits).
@@ -63,11 +76,31 @@ struct MixerSnapshotWire {
     transition_seconds: u32,
 }
 
+/// One active sidechain duck and its envelope state from the last sync.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MixerDuckWire {
+    name: String,
+    source_group: String,
+    target_group: String,
+    amount: u32,
+    attack_seconds: u32,
+    release_seconds: u32,
+    /// Normalized envelope level (f32 bits) in `0..=1`.
+    level: u32,
+    /// Source-group activity observed at the last synchronize.
+    active: bool,
+}
+
 /// Builds the optional checkpoint wire. `None` whenever no runtime override is
-/// active, so override-free and legacy checkpoint JSON stays byte-identical.
+/// active and no active mixer duck exists, so override-free, duck-free and
+/// legacy checkpoint JSON stays byte-identical.
 pub(super) fn mixer_runtime_wire(runtime: &SceneAudioRuntime) -> Option<MixerRuntimeWire> {
     let model = &runtime.mixer_runtime;
-    if model.snapshot_override.is_none() && model.group_overrides.is_empty() {
+    if model.snapshot_override.is_none()
+        && model.group_overrides.is_empty()
+        && model.duck_states.is_empty()
+    {
         return None;
     }
     Some(MixerRuntimeWire {
@@ -101,6 +134,20 @@ pub(super) fn mixer_runtime_wire(runtime: &SceneAudioRuntime) -> Option<MixerRun
             .group_overrides
             .iter()
             .map(|(name, gain)| (name.clone(), gain.to_bits()))
+            .collect(),
+        ducks: model
+            .duck_states
+            .iter()
+            .map(|state| MixerDuckWire {
+                name: state.duck.name.clone(),
+                source_group: state.duck.source_group.clone(),
+                target_group: state.duck.target_group.clone(),
+                amount: state.duck.amount.to_bits(),
+                attack_seconds: state.duck.attack_seconds.to_bits(),
+                release_seconds: state.duck.release_seconds.to_bits(),
+                level: state.level.to_bits(),
+                active: state.active,
+            })
             .collect(),
     })
 }
@@ -148,12 +195,56 @@ pub(super) fn restore_mixer_runtime(
         }
         group_overrides.insert(name.clone(), gain);
     }
+    if wire.ducks.len() > AUDIO_MIXER_MAX_DUCKS {
+        return Err("invalid audio mixer runtime state".into());
+    }
+    let mut duck_states: Vec<DuckRuntimeState> = Vec::with_capacity(wire.ducks.len());
+    for saved in &wire.ducks {
+        let amount = f32::from_bits(saved.amount);
+        let attack_seconds = f32::from_bits(saved.attack_seconds);
+        let release_seconds = f32::from_bits(saved.release_seconds);
+        let level = f32::from_bits(saved.level);
+        let valid = valid_mixer_name(&saved.name)
+            && valid_mixer_name(&saved.source_group)
+            && valid_mixer_name(&saved.target_group)
+            && saved.source_group != saved.target_group
+            && groups.iter().any(|group| group.name == saved.source_group)
+            && groups.iter().any(|group| group.name == saved.target_group)
+            && amount.is_finite()
+            && (0.0..=1.0).contains(&amount)
+            && attack_seconds.is_finite()
+            && (0.0..=AUDIO_MIXER_MAX_DUCK_SECONDS).contains(&attack_seconds)
+            && release_seconds.is_finite()
+            && (0.0..=AUDIO_MIXER_MAX_DUCK_SECONDS).contains(&release_seconds)
+            && level.is_finite()
+            && (0.0..=1.0).contains(&level)
+            && duck_states
+                .iter()
+                .all(|existing| existing.duck.name != saved.name);
+        if !valid {
+            return Err("invalid audio mixer runtime state".into());
+        }
+        duck_states.push(DuckRuntimeState {
+            duck: AudioMixerDuckSnapshot {
+                name: saved.name.clone(),
+                source_group: saved.source_group.clone(),
+                target_group: saved.target_group.clone(),
+                amount,
+                attack_seconds,
+                release_seconds,
+            },
+            level,
+            active: saved.active,
+        });
+    }
+    duck_states.sort_by(|left, right| left.duck.name.cmp(&right.duck.name));
     let mut model = MixerRuntimeModel {
         groups,
         snapshots,
         authored_snapshot: wire.authored_snapshot.clone(),
         snapshot_override: wire.snapshot_override.clone(),
         group_overrides,
+        duck_states,
     };
     model.recompute_gains();
     Ok(Some(model))

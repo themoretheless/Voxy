@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
     AudioHighPassFilter, AudioHrtfProfileElement, AudioListener, AudioLocalizedClip,
-    AudioLowPassFilter, AudioMixerGroupElement, AudioMixerSnapshotElement,
+    AudioLowPassFilter, AudioMixerDuckElement, AudioMixerGroupElement, AudioMixerSnapshotElement,
     AudioMixerSnapshotSelector, AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange,
     AudioReverb, AudioRolloffMode, AudioSource, BoxCollider, BoxTrigger, CharacterBody,
     CollisionLayers, FollowCamera, HrtfDirection, KinematicBody, LiquidBody,
@@ -508,6 +508,20 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.audio-mixer-duck.v1",
+            "audio",
+            "Sidechain ducking rule between two distinct active AudioMixer groups: while source_group has at least one audible voice (live, unpaused, unmuted source routed to source_group or a descendant), target_group's effective gain is multiplied by 1-amount through a linear attack; an inactive source group releases the factor linearly back to 1.0. amount 0..=1 (default 0.5), attack_seconds/release_seconds 0..=5 (defaults 0.1/0.3), enabled default true (disabled descriptors are validated but not applied). The factor is multiplied into the target group's effective gain after authored gain, snapshot override and runtime trim and is inherited by target descendants through the chain product (source group/ancestors unaffected); multiple ducks on one target combine multiplicatively; at most 64 unique names; both groups must be active and distinct, even for inactive/disabled descriptors.",
+            &AudioMixerDuckElement {
+                name: "voice-duck-music".into(),
+                source_group: "voice".into(),
+                target_group: "music".into(),
+                amount: 0.5,
+                attack_seconds: 0.1,
+                release_seconds: 0.3,
+                enabled: true,
+            },
+        ),
+        entry(
             "game.audio-random-container.v1",
             "audio",
             "AudioRandomContainer playlist on a same-owner AudioSource: 1..=32 unique nonempty <=1024-byte clip variant asset keys; playback_mode random (default) or sequential, avoid_repeating (default false), start_index (default 0, addresses assets), seed (default 0). Variants replace AudioSource.asset at playback selection; selection happens only at playback start and loop wrap, with wraps following AudioSource.looping.",
@@ -605,7 +619,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 123);
+        assert_eq!(schemas.len(), 124);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -657,6 +671,94 @@ mod tests {
                 entry.schema
             );
         }
+    }
+
+    #[test]
+    fn audio_mixer_duck_schema_exposes_defaults_bounds_and_roundtrips() {
+        let registry = crate::editor_component_registry().unwrap();
+        let schema = find_schema("game.audio-mixer-duck.v1").expect("duck schema");
+        assert_eq!(schema.category, "audio");
+        for needle in [
+            "source_group",
+            "target_group",
+            "amount",
+            "attack_seconds",
+            "release_seconds",
+            "enabled",
+            "64",
+            "multiplicatively",
+        ] {
+            assert!(
+                schema.summary.contains(needle),
+                "{needle}: {}",
+                schema.summary
+            );
+        }
+        let sample: AudioMixerDuckElement =
+            serde_json::from_value(schema.sample.clone()).expect("duck sample parses");
+        assert!(sample.valid());
+        assert_eq!(sample.name, "voice-duck-music");
+        assert_eq!(sample.amount, 0.5);
+        assert_eq!(sample.attack_seconds, 0.1);
+        assert_eq!(sample.release_seconds, 0.3);
+        assert!(sample.enabled);
+        assert_eq!(schema.sample, serde_json::to_value(&sample).unwrap());
+        let defaults: AudioMixerDuckElement = serde_json::from_str(
+            r#"{"name":"duck","source_group":"voice","target_group":"music"}"#,
+        )
+        .expect("duck serde defaults");
+        assert_eq!(defaults.amount, 0.5);
+        assert_eq!(defaults.attack_seconds, 0.1);
+        assert_eq!(defaults.release_seconds, 0.3);
+        assert!(defaults.enabled);
+        assert!(defaults.valid());
+        assert!(
+            serde_json::from_str::<AudioMixerDuckElement>(
+                r#"{"name":"duck","source_group":"voice","target_group":"music","extra":1}"#,
+            )
+            .is_err()
+        );
+        let object = |id: &str, components: BTreeMap<String, Value>| SceneObject {
+            id: ObjectId(id.into()),
+            parent: None,
+            name: id.into(),
+            active: true,
+            translation: [0.0; 3],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            components,
+        };
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![
+                object(
+                    "voice",
+                    BTreeMap::from([(
+                        "game.audio-mixer-group.v1".into(),
+                        json!({"name": "voice", "bus": 0}),
+                    )]),
+                ),
+                object(
+                    "music",
+                    BTreeMap::from([(
+                        "game.audio-mixer-group.v1".into(),
+                        json!({"name": "music", "bus": 1}),
+                    )]),
+                ),
+                object(
+                    "duck",
+                    BTreeMap::from([(schema.schema.into(), schema.sample.clone())]),
+                ),
+            ],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(snapshot.mixer_ducks.len(), 1);
+        assert_eq!(snapshot.mixer_ducks[0].name, "voice-duck-music");
+        assert_eq!(snapshot.mixer_ducks[0].source_group, "voice");
+        assert_eq!(snapshot.mixer_ducks[0].target_group, "music");
+        assert_eq!(snapshot.mixer_ducks[0].amount, 0.5);
     }
 
     #[test]

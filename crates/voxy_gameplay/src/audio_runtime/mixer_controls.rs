@@ -23,6 +23,7 @@
 //! switch. Runtime group trims persist across syncs and snapshot changes, and
 //! are pruned only when their group leaves the active mixer model. Selecting
 //! the authored snapshot is canonicalized to "no snapshot override".
+use super::ducking::DuckRuntimeState;
 use super::*;
 use crate::audio_scene::{
     AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_TRANSITION_SECONDS, AudioMixerGroupSnapshot,
@@ -35,8 +36,9 @@ use std::collections::BTreeMap;
 /// snapshot/group overrides applied on top of the authored selection.
 ///
 /// `groups` carries the authored `gain` plus the *current* `effective_gain`
-/// and `chain_gain` (authored gain, selected snapshot's absolute override and
-/// runtime group trim); `snapshots` are the authored snapshot definitions.
+/// and `chain_gain` (authored gain, selected snapshot's absolute override,
+/// runtime group trim and sidechain duck factor); `snapshots` are the authored
+/// snapshot definitions.
 #[derive(Debug, Default)]
 pub(super) struct MixerRuntimeModel {
     /// Active groups in parent-before-child order (`(depth, name)`).
@@ -50,6 +52,10 @@ pub(super) struct MixerRuntimeModel {
     pub(super) snapshot_override: Option<String>,
     /// Multiplicative runtime group trims (`1.0` entries are never stored).
     pub(super) group_overrides: BTreeMap<String, f32>,
+    /// Active sidechain ducks from the last successful sync with their
+    /// deterministic envelope state, sorted by name. Empty for legacy scenes
+    /// and legacy checkpoint restores.
+    pub(super) duck_states: Vec<DuckRuntimeState>,
 }
 
 impl MixerRuntimeModel {
@@ -68,15 +74,22 @@ impl MixerRuntimeModel {
 
     /// Recomputes `effective_gain` and `chain_gain` for every group from the
     /// authored gains, the selected snapshot's absolute overrides and the
-    /// runtime trims. The multiplication order matches scene extraction
-    /// (the group then its parent chain), so authored-only state is
-    /// bit-identical to the extracted snapshot.
+    /// runtime trims, multiplied by the current per-group duck factors
+    /// (`effective = base * trim * product(duck factors)`). The multiplication
+    /// order matches scene extraction (the group then its parent chain), so
+    /// authored-only state is bit-identical to the extracted snapshot.
     pub(super) fn recompute_gains(&mut self) {
         let selected = self
             .selected_snapshot_name()
             .and_then(|name| self.snapshots.iter().find(|snapshot| snapshot.name == name))
             .cloned();
-        recompute_mixer_gains(&mut self.groups, selected.as_ref(), &self.group_overrides);
+        let duck_factors = self.duck_group_factors();
+        recompute_mixer_gains(
+            &mut self.groups,
+            selected.as_ref(),
+            &self.group_overrides,
+            &duck_factors,
+        );
     }
 
     /// Current mixer-group chain product for a source (`1.0` when ungrouped).
@@ -96,12 +109,17 @@ pub(super) fn recompute_mixer_gains(
     groups: &mut [AudioMixerGroupSnapshot],
     snapshot: Option<&AudioMixerSnapshotDefinition>,
     overrides: &BTreeMap<String, f32>,
+    duck_factors: &BTreeMap<String, f32>,
 ) {
     for group in groups.iter_mut() {
         let base = snapshot
             .and_then(|snapshot| snapshot.group_gains.get(&group.name).copied())
             .unwrap_or(group.gain);
-        group.effective_gain = base * overrides.get(&group.name).copied().unwrap_or(1.0);
+        let mut effective = base * overrides.get(&group.name).copied().unwrap_or(1.0);
+        if let Some(factor) = duck_factors.get(&group.name) {
+            effective *= factor;
+        }
+        group.effective_gain = effective;
     }
     for index in 0..groups.len() {
         let mut chain = 1.0_f32;
@@ -140,12 +158,30 @@ impl SceneAudioRuntime {
         snapshot: &SceneAudioSnapshot,
         authored_snapshot: Option<&str>,
     ) -> MixerRuntimeModel {
+        let duck_states: Vec<DuckRuntimeState> = snapshot
+            .mixer_ducks
+            .iter()
+            .map(|duck| {
+                let mut state = DuckRuntimeState::new(duck.clone());
+                if let Some(previous) = self
+                    .mixer_runtime
+                    .duck_states
+                    .iter()
+                    .find(|previous| previous.duck.name == duck.name)
+                {
+                    state.level = previous.level;
+                    state.active = previous.active;
+                }
+                state
+            })
+            .collect();
         let mut next = MixerRuntimeModel {
             groups: snapshot.mixer_groups.clone(),
             snapshots: snapshot.mixer_snapshots.clone(),
             authored_snapshot: authored_snapshot.map(str::to_owned),
             snapshot_override: self.mixer_runtime.snapshot_override.clone(),
             group_overrides: self.mixer_runtime.group_overrides.clone(),
+            duck_states,
         };
         let authored_changed = self.mixer_initialized
             && authored_snapshot != self.mixer_runtime.authored_snapshot.as_deref();
@@ -409,7 +445,8 @@ impl SceneAudioRuntime {
 
     /// Current effective absolute gain of one active mixer group: the selected
     /// snapshot's absolute override (or the authored gain when unlisted),
-    /// multiplied by the runtime group trim. `None` for an unknown group.
+    /// multiplied by the runtime group trim and the product of the duck
+    /// envelope factors targeting it. `None` for an unknown group.
     /// [`Self::mixer_group_authored_gain`] reports the authored value and
     /// [`Self::mixer_group_chain_gain`] the product up to the root.
     #[must_use]
@@ -433,9 +470,10 @@ impl SceneAudioRuntime {
     }
 
     /// Current chain product of one active mixer group up to and including the
-    /// root (effective group gains with snapshot overrides and runtime trims
-    /// applied), or `None` for an unknown group. This is the value reported by
-    /// [`Self::source_mixer_gain`] for a source routed to that group.
+    /// root (effective group gains with snapshot overrides, runtime trims and
+    /// duck factors applied), or `None` for an unknown group. This is the
+    /// value reported by [`Self::source_mixer_gain`] for a source routed to
+    /// that group.
     #[must_use]
     pub fn mixer_group_chain_gain(&self, name: &str) -> Option<f32> {
         self.mixer_runtime

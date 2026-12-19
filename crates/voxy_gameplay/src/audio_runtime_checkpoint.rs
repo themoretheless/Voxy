@@ -164,6 +164,15 @@
 //! override and group gain trims. It is absent for legacy and override-free
 //! checkpoints (byte-identical JSON), validated and reconstructed on restore,
 //! and the saved active `mixer_snapshot` must agree with the runtime selection.
+//! The same optional wire carries active sidechain duck definitions and their
+//! deterministic envelope state: the saved normalized `level` (`0..=1`), the
+//! last source-group `active` flag and the authored duck fields (source/target
+//! group, amount, attack/release seconds) needed to validate the wire and
+//! recompute ducked chain gains. Envelope advancement is delta-time based
+//! (`synchronize_at` `elapsed_seconds`), so no absolute timestamp is stored;
+//! the level and activity target continue the attack/release envelope exactly.
+//! The wire is emitted for any active duck even without runtime overrides;
+//! duck-free, override-free and legacy checkpoint JSON stays byte-identical.
 use super::playback::{PlaybackState, PlaybackWire, legacy_playback, playback_wire};
 use super::variants::ContainerWire;
 use super::*;
@@ -221,9 +230,11 @@ pub struct SceneAudioCheckpoint {
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     voice_evictions: u64,
     /// Optional runtime mixer overrides with the last-sync group/snapshot
-    /// model needed to validate and continue them. Absent unless a runtime
-    /// snapshot override or group gain trim is active, so legacy and
-    /// override-free checkpoint JSON stays byte-identical.
+    /// model needed to validate and continue them, plus active sidechain duck
+    /// definitions and their envelope levels/activity. Absent unless a runtime
+    /// snapshot override or group gain trim is active or an active duck
+    /// exists, so legacy, override-free and duck-free checkpoint JSON stays
+    /// byte-identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mixer_runtime: Option<MixerRuntimeWire>,
 }

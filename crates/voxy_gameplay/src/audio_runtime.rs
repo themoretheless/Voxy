@@ -320,6 +320,31 @@
 //! `mixer_group_*` / `mixer_snapshot_*` getters; checkpoints carry the model and
 //! active overrides in an optional `mixer_runtime` wire (absent for legacy and
 //! override-free checkpoints, which stay byte-identical).
+//!
+//! Sidechain ducking (`game.audio-mixer-duck.v1`, state in `ducking`) carries
+//! active duck definitions in `SceneAudioSnapshot::mixer_ducks`. On every sync
+//! the runtime derives source-group activity from the post-sync voices: a
+//! source group is active when at least one audible voice (live mixer voice,
+//! not paused by the sync gate, not authored-muted, routed to the source group
+//! or one of its descendants) exists. Each duck has a normalized linear
+//! envelope `level` in `0..=1` advanced by `elapsed_seconds` from
+//! `synchronize_at` / `synchronize_published_at` (the non-elapsed variants use
+//! `dt = 0`): active moves toward `1` at `1 / attack_seconds`, inactive toward
+//! `0` at `1 / release_seconds`, both saturating and both immediate at zero
+//! duration. The factor `1 - amount * level` multiplies the target group's
+//! effective gain after the authored gain, snapshot override and runtime trim
+//! (`effective = base * trim * product(duck factors)`) and is inherited by
+//! the target's descendants through the chain product; multiple ducks on one
+//! target multiply and the source group is untouched. Ducking never restarts
+//! or reroutes a voice and activity is read from the post-sync voice state, so
+//! no ducking feedback loop is possible. Getters: `mixer_duck_names`,
+//! `mixer_duck_factor`, `mixer_duck_active` (last sync's source-group
+//! activity), `mixer_duck_level`, `mixer_duck_group_factor`,
+//! `mixer_duck_source_group`, `mixer_duck_target_group` and
+//! `mixer_duck_amount`. The per-duck definitions, envelope levels and activity
+//! flags travel in the optional `mixer_runtime` checkpoint wire (the wire is
+//! emitted for ducks even without runtime overrides; legacy and duck-free
+//! wires stay byte-identical) and are validated on restore.
 use crate::GameplayError;
 use crate::audio_scene::{
     AUDIO_SOURCE_ROLLOFF_FACTOR_MAX, AUDIO_SOURCE_ROLLOFF_FACTOR_MIN, AUDIO_SOURCE_SPREAD_MAX,
@@ -338,6 +363,7 @@ use voxy_audio::{
 };
 use voxy_scene::NodeId;
 
+mod ducking;
 mod helpers;
 mod introspection;
 mod mixer_controls;
@@ -349,6 +375,8 @@ use mixer_controls::{MixerRuntimeModel, mixer_frames_for_seconds};
 use playback::PlaybackState;
 use variants::VariantState;
 
+#[cfg(test)]
+mod ducking_tests;
 #[cfg(test)]
 mod hrtf_tests;
 #[cfg(test)]
@@ -546,7 +574,8 @@ pub struct SceneAudioRuntime {
     /// authored group gains with no snapshot override).
     active_mixer_snapshot: Option<String>,
     /// Last-sync mixer group/snapshot model plus the runtime snapshot override
-    /// and multiplicative group gain trims (see `mixer_controls`).
+    /// and multiplicative group gain trims (see `mixer_controls`), including
+    /// the sidechain duck definitions and envelope state (see `ducking`).
     mixer_runtime: MixerRuntimeModel,
     /// False until the first successful sync; the first sync applies the
     /// selected snapshot immediately and later selection changes ramp.
@@ -711,7 +740,7 @@ impl SceneAudioRuntime {
             .mixer_selection
             .as_ref()
             .map(|selection| selection.snapshot.clone());
-        let next_mixer = self.next_mixer_runtime_model(snapshot, authored_snapshot.as_deref());
+        let mut next_mixer = self.next_mixer_runtime_model(snapshot, authored_snapshot.as_deref());
         let selected_snapshot = next_mixer.selected_snapshot_name().map(str::to_owned);
         let snapshot_changed = self.mixer_initialized
             && selected_snapshot.as_deref() != self.active_mixer_snapshot.as_deref();
@@ -1025,6 +1054,42 @@ impl SceneAudioRuntime {
             }
         }
         self.next_admission_order = next_admission_order;
+        // Sidechain ducking: evaluate source-group activity from the post-sync
+        // voice state, advance each envelope by the synchronize elapsed time and
+        // recompute the group chain gains with the new duck factors.
+        let active_duck_sources: Vec<Option<&str>> = prepared
+            .iter()
+            .filter_map(|prepared_source| {
+                let source = prepared_source.source;
+                let live = if prepared_source.clip.is_some() {
+                    // `clip.is_some()` is the reload path: the old voice is
+                    // stopped and a new one exists only for admitted owners.
+                    admitted_owners.contains(&source.owner)
+                } else {
+                    self.sources
+                        .get(&source.owner)
+                        .and_then(|entry| entry.voice)
+                        .is_some_and(|voice| self.mixer.voice_time(voice).is_some())
+                };
+                let paused_override = match self.sources.get(&source.owner) {
+                    Some(entry) if prepared_source.clip.is_some() => {
+                        entry.deferred && entry.paused_override
+                    }
+                    Some(entry) => entry.paused_override,
+                    None => false,
+                };
+                let paused = paused_override
+                    || !source.active
+                    || (source.descriptor.spatial_weight() > 0.0 && snapshot.listener.is_none());
+                (live && !paused && !source.descriptor.mute)
+                    .then_some(source.descriptor.mixer_group.as_deref())
+            })
+            .collect();
+        next_mixer.advance_ducks(&active_duck_sources, valid_elapsed.unwrap_or(0.0));
+        for prepared_source in &mut prepared {
+            prepared_source.mixer_gain = next_mixer
+                .source_chain_gain(prepared_source.source.descriptor.mixer_group.as_deref());
+        }
         for PreparedSource {
             source,
             gains,
