@@ -1,14 +1,14 @@
-# Unity parity: текущий статус после 44 раундов
+# Unity parity: текущий статус после 45 раундов
 
 Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 43
-([unity-parity-round-44-2026-12-19.md](unity-parity-round-44-2026-12-19.md)).
+([unity-parity-round-45-2026-12-19.md](unity-parity-round-45-2026-12-19.md)).
 Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
-описывает состояние до раундов и во многом устарел; раунды 1–44 закрыли
+описывает состояние до раундов и во многом устарел; раунды 1–45 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **120** схем. Полный test suite: **8233 passed, 0 failed, 433
+- MCP-каталог: **120** схем. Полный test suite: **8245 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
-- Раунды 1–44 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+- Раунды 1–45 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
 
 ## Частицы
@@ -147,3 +147,6 @@ direction, scroll elasticity, etc.
 
 - 44: ParticleTrail3D `width_over_trail`/`color_over_trail`, `size_affects_width`,
   `size_affects_lifetime`, `inherit_particle_color`; legacy bits exact.
+
+- 45: world-space NavLinkElement на baked navmesh (snap, cost/area/group, capacity,
+  fingerprint/link_count).
