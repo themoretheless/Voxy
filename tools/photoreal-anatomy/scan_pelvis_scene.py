@@ -111,6 +111,10 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--env-rot", type=float, default=120.0)
     ap.add_argument("--hair", action="store_true", help="add sparse scan-field pubic hair")
     ap.add_argument("--hair-count", type=int, default=700)
+    ap.add_argument("--hair-length-scale", type=float, default=1.0)
+    ap.add_argument("--hair-radius-scale", type=float, default=1.0)
+    ap.add_argument("--hair-curl", type=float, default=0.42)
+    ap.add_argument("--hair-segments", type=int, default=5)
     ap.add_argument("--ao-rays", type=int, default=48)
     ap.add_argument("--gpu", action="store_true", help="use Metal GPU (default: Cycles CPU)")
     ap.add_argument("--no-backdrop", action="store_true")
@@ -499,7 +503,7 @@ def build_material(obj, fields):
 # --------------------------------------------------------------------------
 # Scan-field pubic hair (optional; no old hair masks)
 # --------------------------------------------------------------------------
-def add_scan_hair(sc, pos, nrm, tris, mucosa, count=700, seed=9917):
+def add_scan_hair(sc, pos, nrm, tris, mucosa, count=700, seed=9917, length_scale=1.0, radius_scale=1.0, curl_scale=0.42, segments=5):
     rng = np.random.default_rng(seed)
     a, b, c = pos[tris[:, 0]], pos[tris[:, 1]], pos[tris[:, 2]]
     area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
@@ -540,7 +544,7 @@ def add_scan_hair(sc, pos, nrm, tris, mucosa, count=700, seed=9917):
     hb.inputs["Random"].default_value = 0.55
     nt.links.new(hb.outputs["BSDF"], ho.inputs["Surface"])
 
-    segs = 5
+    segs = max(2, int(segments))
     pts_all, radii_all = [], []
     gravity = np.array([0.0, -0.10, -0.30])
     for fi in pick:
@@ -552,15 +556,15 @@ def add_scan_hair(sc, pos, nrm, tris, mucosa, count=700, seed=9917):
         rv = rng.normal(0.0, 1.0, 3); rv /= max(np.linalg.norm(rv), 1e-9)
         d = n * 0.55 + np.array([0.0, -0.26, -0.36]) + rv * 0.42
         d /= max(np.linalg.norm(d), 1e-9)
-        length = 0.0030 + 0.0060 * rng.beta(1.5, 2.2)
-        curl = 0.42
+        length = (0.0030 + 0.0060 * rng.beta(1.5, 2.2)) * length_scale
+        curl = curl_scale
         p = root.copy(); pts = [p.copy()]
         for j in range(segs):
             t = (j + 1) / segs
             c2 = rng.normal(0.0, 1.0, 3) * curl + gravity * (0.35 + t)
             d = d + c2 * 0.55; d /= max(np.linalg.norm(d), 1e-9)
             p = p + d * (length / segs); pts.append(p.copy())
-        br = (0.000055 + 0.000045 * rng.random()) * (0.80 + 0.20 * min(1.0, length / 0.006))
+        br = (0.000055 + 0.000045 * rng.random()) * (0.80 + 0.20 * min(1.0, length / 0.006)) * radius_scale
         for j, pt in enumerate(pts):
             pts_all.append((float(pt[0]), float(pt[1]), float(pt[2])))
             radii_all.append(br * (1.0 - 0.80 * (j / segs)))
@@ -759,7 +763,7 @@ def main() -> int:
         if args.shade == "prep":
             print("HAIR_SKIP --hair needs --shade outward (uses outward normals/winding)", flush=True)
         else:
-            add_scan_hair(sc, pos, nrm, tris, fields["mucosa"], count=args.hair_count, seed=args.seed + 17)
+            add_scan_hair(sc, pos, nrm, tris, fields["mucosa"], count=args.hair_count, seed=args.seed + 17, length_scale=args.hair_length_scale, radius_scale=args.hair_radius_scale, curl_scale=args.hair_curl, segments=args.hair_segments)
     setup_stage(sc, args)
     cam, eye, target, lens, fstop = setup_camera(sc, args)
     setup_render(sc, args)
