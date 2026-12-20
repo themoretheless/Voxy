@@ -30,10 +30,10 @@ struct Output {
  let fringe = abs(coord.y)<0.60;
  let gathered=abs(coord.y)<0.80 && !fringe;
  let undercoat=abs(coord.y)<0.40;
- let fringe_core=select(0.42,1.0,undercoat)*(1.0-smoothstep(0.40,0.91,uv.y));
- let crown=select(0.30,1.09,abs(coord.y)<0.70)*(1.-smoothstep(0.065,0.19,uv.y));
+ let fringe_core=select(0.32,0.88,undercoat)*(1.0-smoothstep(0.40,0.91,uv.y));
+ let crown=select(0.30,0.86,abs(coord.y)<0.70)*(1.-smoothstep(0.050,0.17,uv.y));
  let core=select(select(0.0,crown,gathered),fringe_core,fringe);
- let emerge=select(1.0,0.37+0.63*smoothstep(0.0,0.04,uv.y),gathered);
+ let emerge=select(1.0,0.28+0.72*smoothstep(0.0,0.052,uv.y),gathered);
  let floor_px = (mix(1.08, 0.69, smoothstep(0.60,1.0,uv.y)) + 1.24*core)*emerge;
  let support=diameter*mix(1.0,1.12,core)+mix(0.12,0.19,core);
  let scale = clamp(max(floor_px,support)/max(0.0001,diameter),1.0,21.0);
@@ -61,12 +61,12 @@ struct Output {
 }
 @fragment fn fs_main(in:Output)->@location(0) vec4<f32> {
  let fringe=max(in.fringe,0.0);
- let root_weight=select(1.0,0.40+0.60*smoothstep(0.0,0.023,in.params.x),in.fringe<0.);
+ let root_weight=select(0.46+0.54*smoothstep(0.0,0.048,in.params.x),0.40+0.60*smoothstep(0.0,0.023,in.params.x),in.fringe<0.);
  let radius=in.radial.x;
  let area=clamp(min(2.0*radius,radius+0.5-abs(in.radial.y)),0.0,1.0);
  let front=mix(in.coverage,area,0.15*(1.0-fringe));
  let near_root=1.0-smoothstep(0.065,0.29,in.params.x);
- let alpha=(1.0-(1.0-front)*exp(-(0.79+1.05*fringe+1.68*near_root)*front*(1.0-smoothstep(0.52,0.86,in.params.x))))*root_weight;
+ let alpha=(1.0-(1.0-front)*exp(-(0.79+0.72*fringe+1.45*near_root)*front*(1.0-smoothstep(0.52,0.86,in.params.x))))*root_weight;
  let t=hair_unit(in.tangent);
  let v=hair_unit(in.view);
  let s=hair_unit(cross(t,v));

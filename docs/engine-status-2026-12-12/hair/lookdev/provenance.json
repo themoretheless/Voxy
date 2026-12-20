@@ -1,0 +1,1819 @@
+{
+ "adapter": "Apple M4 Max / \"Metal\"",
+ "binary": {
+  "bytes": 33068704,
+  "path": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_lookdev",
+  "sha256": "390fd09a9abb5931e39b90ed42fb0ea3ad8cdeadcf016507510b84083fa26c37"
+ },
+ "command": [
+  "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_lookdev",
+  "--out-dir",
+  "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev",
+  "--references-png-dir",
+  "/var/folders/jx/ps1h62vx3gdgly_ddwly4mqr0000gn/T/voxy-lookdev-refs-8j_0map6/png"
+ ],
+ "configs": [
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 1.2790088653564453,
+     "eye": [
+      -0.03810170292854309,
+      0.7532320618629456,
+      -1.333774447441101
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.00012927108036819845,
+      0.651282787322998,
+      -0.059408534318208694
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.949999988079071,
+     "eye": [
+      0.30565255880355835,
+      0.6026497483253479,
+      -0.9943139553070068
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.00018704003014136106,
+      0.5577283501625061,
+      -0.09588594734668732
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "bb279be24fa54705919ab2b06c6460b46aa8294457657cf39dd514b6309b4b96",
+   "guides": 9555,
+   "mesh_blake3": "61763f9c4309e0dfa149fd4d605087941ae91aacd5186e51375f30d008b9989a",
+   "mesh_triangles": 2197158,
+   "mesh_vertices": 2048032,
+   "parameters_sha256": "3f18ff92fd3bef7b640b3cfcefc5a6554a5712ee799e3d1093d7733a78b3132b",
+   "preset": "braid"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 1.6141618490219116,
+     "eye": [
+      -0.04875767230987549,
+      0.7670882940292358,
+      -1.574776530265808
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      -0.0005086101591587067,
+      0.6384240984916687,
+      0.033525653183460236
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.949999988079071,
+     "eye": [
+      0.3045925199985504,
+      0.5436034202575684,
+      -0.9023919105529785
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      -0.0008729928522370756,
+      0.49868202209472656,
+      -0.003963892348110676
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "c1a8e1c1dc5e4c79563887adf72082052d65540804e8bcfd5f64366a5e6e8496",
+   "guides": 9975,
+   "mesh_blake3": "2d546021721713d120bad998a5f8187d9314ae6ce62a3265bb6d3d456e40220c",
+   "mesh_triangles": 2273958,
+   "mesh_vertices": 2126752,
+   "parameters_sha256": "d38a65bdd48e03083c0fdb02df14278fa2b8c00416e5f8e8f4f3de522fc9acba",
+   "preset": "soft-waves"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 1.3953379392623901,
+     "eye": [
+      -0.04175490140914917,
+      0.8016660809516907,
+      -1.425682783126831
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      -4.672362410929054e-05,
+      0.69044429063797,
+      -0.03541015833616257
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.949999988079071,
+     "eye": [
+      0.3054739534854889,
+      0.6087263226509094,
+      -0.9609571099281311
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      8.432257345702965e-06,
+      0.5638049244880676,
+      -0.06252910941839218
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "92f86712cd51db6bbf86345b71265cb1e615a840963652d2d6cd950a1c05e9e7",
+   "guides": 10605,
+   "mesh_blake3": "d07d3ec332b0fcc2b23f860ac0ffff5fe36581d33f2806049dc363030a0110f1",
+   "mesh_triangles": 2389158,
+   "mesh_vertices": 2244832,
+   "parameters_sha256": "063094fb43591c4a6b4294ed69e766c7958d383c01a4bd04a402753c4fa09d6d",
+   "preset": "high-ponytail"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 1.1371970176696777,
+     "eye": [
+      -0.03388071805238724,
+      0.8238065838813782,
+      -1.1704621315002441
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0001113450707634911,
+      0.7331610918045044,
+      -0.037393372505903244
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.6793867945671082,
+     "eye": [
+      0.21841415762901306,
+      0.6380577087402344,
+      -0.7116081714630127
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      -3.767668022192083e-05,
+      0.6059324145317078,
+      -0.06910275667905807
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "7fecb7a46158510b233765ca0085de1a8f4eacb1375417451a238f3bae650bc6",
+   "guides": 7791,
+   "mesh_blake3": "73e7fd0bd784764cf3cac6e059c2ea3d6e7b4fe5a367c97e59e1c0caf1737b6d",
+   "mesh_triangles": 1874598,
+   "mesh_vertices": 1717408,
+   "parameters_sha256": "dbcd190c56be10337aa09667bcaccabc0fe90e9337961e3f1fda18f63f986197",
+   "preset": "bubble-ponytail"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 1.1048682928085327,
+     "eye": [
+      -0.03239402547478676,
+      0.8161722421646118,
+      -1.0617095232009888
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0006316972430795431,
+      0.7281036376953125,
+      0.03914792835712433
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.6158083081245422,
+     "eye": [
+      0.1988734006881714,
+      0.6389279365539551,
+      -0.6009683012962341
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0008647585054859519,
+      0.6098090410232544,
+      -0.018589992076158524
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "daa167be162256314d7b3b1b9d62ddbd894aaa05d06fec234a3ca34fa06adc4d",
+   "guides": 10038,
+   "mesh_blake3": "533ece2d3e795395f66f151300ea4b3578c7ecc88625cb6e5faabeb7578a6bbe",
+   "mesh_triangles": 2285478,
+   "mesh_vertices": 2138560,
+   "parameters_sha256": "b77e3214773716a93c93902d958b6dd89ad4b2b731b9e85e8a62a94807123b33",
+   "preset": "wolf-cut"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 0.4293433725833893,
+     "eye": [
+      -0.01257345825433731,
+      0.7483272552490234,
+      -0.4879612326622009
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0002600852167233825,
+      0.7141044735908508,
+      -0.060176439583301544
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.23999999463558197,
+     "eye": [
+      0.07768797874450684,
+      0.6677885055541992,
+      -0.32237353920936584
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.000517741369549185,
+      0.6564399600028992,
+      -0.09540226310491562
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "446eddb7903f36b4576bc619a87ad5e3f102f411421ff802c1e42faec390e678",
+   "guides": 8085,
+   "mesh_blake3": "f13e2839307e856152dea15bc0879d34432692df15225efe5e64b5e136fa4914",
+   "mesh_triangles": 1928358,
+   "mesh_vertices": 1772512,
+   "parameters_sha256": "c4c9243848046504174c7c30a082d7f069835d1980c502170e47115d5387eaa6",
+   "preset": "chignon"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 0.8727809190750122,
+     "eye": [
+      -0.02551145851612091,
+      0.7962574362754822,
+      -0.8313572406768799
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0005769187700934708,
+      0.7266884446144104,
+      0.03825535997748375
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.4479365348815918,
+     "eye": [
+      0.1445736587047577,
+      0.6383223533630371,
+      -0.4202171564102173
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0005429511074908078,
+      0.6171413660049438,
+      0.0034025730565190315
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "55b6bb5dcc74adadaf54f16e6a8ee4a180ee01a7fbd57621c05a4457ec1e497a",
+   "guides": 10752,
+   "mesh_blake3": "0e64405621c79d024e7e02361fe03eba044ccbe7439a910f7c8d37b0001d81bd",
+   "mesh_triangles": 2416038,
+   "mesh_vertices": 2272384,
+   "parameters_sha256": "fcc4f0dc8dbf1a248d4f3fcd46ec2c8a9fd5e487d93af2c4f66eae87f459a276",
+   "preset": "bob"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 1.606281042098999,
+     "eye": [
+      -0.048028089106082916,
+      0.6275017261505127,
+      -1.5618712902069092
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      -1.4592449588235468e-05,
+      0.4994657635688782,
+      0.03857878968119621
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.949999988079071,
+     "eye": [
+      0.3053973317146301,
+      0.4706213176250458,
+      -0.8605351448059082
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      -6.819669943070039e-05,
+      0.425699919462204,
+      0.03789287060499191
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "bae2bd41de4552a731214f0d545dd54ea8a0a5e83bc58f9a468e7929ffe7f46b",
+   "guides": 9051,
+   "mesh_blake3": "f26ca76acbeb9cdb90bc40cf5b0afdc91c0748694f2c14d71d8d3b16ad761a10",
+   "mesh_triangles": 2104998,
+   "mesh_vertices": 1953568,
+   "parameters_sha256": "f97306c69dc9081723052ade9f74ea3f2e4a0fe22061ed1339d91dca73a01089",
+   "preset": "sleek-long"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 0.854600191116333,
+     "eye": [
+      -0.025270992890000343,
+      0.7739235758781433,
+      -0.8149042129516602
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0002739412011578679,
+      0.7058037519454956,
+      0.036593616008758545
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.6344703435897827,
+     "eye": [
+      0.205930694937706,
+      0.6611800193786621,
+      -0.5761924982070923
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0019214185886085033,
+      0.6311786770820618,
+      0.02383483573794365
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "52515114cebe28a904359b46532ceba4a8b1387a73fd3ae0bc7f45d3e5307772",
+   "guides": 10563,
+   "mesh_blake3": "d2010c8c4d7d8689ef3f49e4f5a42625edad8e4f6a6ba55ebe41cf7c4f00a511",
+   "mesh_triangles": 2381478,
+   "mesh_vertices": 2236960,
+   "parameters_sha256": "048183d54d4b6fff061704a859174e271b915420f75f0142445155b75806e3be",
+   "preset": "curly"
+  },
+  {
+   "cameras": {
+    "back": {
+     "distance_m": 1.269818663597107,
+     "eye": [
+      -0.03809705376625061,
+      0.814164400100708,
+      -1.2975555658340454
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      -0.00014078473031986505,
+      0.71294766664505,
+      -0.03234663978219032
+     ]
+    },
+    "closeup": {
+     "distance_m": 0.7200000286102295,
+     "eye": [
+      0.27805206179618835,
+      0.7879623174667358,
+      0.6820287108421326
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7350000143051147,
+      0.019999999552965164
+     ]
+    },
+    "crown": {
+     "distance_m": 0.5,
+     "eye": [
+      0.1199759989976883,
+      1.224918007850647,
+      0.2949479818344116
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.8149999976158142,
+      0.03500000014901161
+     ]
+    },
+    "detail": {
+     "distance_m": 0.8379284143447876,
+     "eye": [
+      0.2696232199668884,
+      0.6238059997558594,
+      -0.8534644842147827
+     ],
+     "fov_deg": 30.0,
+     "target": [
+      0.0001935082400450483,
+      0.5841839909553528,
+      -0.061024103313684464
+     ]
+    },
+    "side": {
+     "distance_m": 0.7799999713897705,
+     "eye": [
+      0.7663280367851257,
+      0.785979688167572,
+      0.15793904662132263
+     ],
+     "fov_deg": 26.0,
+     "target": [
+      0.0,
+      0.7400000095367432,
+      0.019999999552965164
+     ]
+    }
+   },
+   "file_sha256": "06ebe2a9a5fdfc4981c02624583f997ba3f68064a8294d73ca4c646123a69f33",
+   "guides": 9891,
+   "mesh_blake3": "a198dddb08159f8ca7ea48ee6a1166788c3025f8fcde6aad44f560af7a9f4dc7",
+   "mesh_triangles": 2258598,
+   "mesh_vertices": 2111008,
+   "parameters_sha256": "921e40118158c7a5ca8bc70963b1aff062f55255aa6c5f70878de91273c2881e",
+   "preset": "ponytail-wrap"
+  }
+ ],
+ "generated_utc": "2026-12-20T22:51:51Z",
+ "git": {
+  "branch": "main",
+  "dirty": true,
+  "filtered_scope": "anatomy/HDR WIP only: docs/photoreal-anatomy*, tools/photoreal-anatomy*, assets/hdr/hotel_room*, assets/hdr/lythwood*, *lythwood*",
+  "head": "7035da9888c78a98664344b2d050c965c3787e55",
+  "non_hair_external_entries": 24,
+  "staged_diff_bytes": 6113544,
+  "staged_diff_sha256": "2616dc8fb9faa91c08f64a7e5974030e0cdb264b2095cf5d93d11fb2dd908e2a",
+  "status": [
+   " M crates/physics/src/oriented_joints_3d/sleep.rs",
+   " M crates/physics/src/oriented_joints_3d/sleep_tests.rs",
+   "A  crates/voxy_app/examples/hair_lookdev.rs",
+   "A  crates/voxy_app/examples/hair_lookdev/camera.rs",
+   "A  crates/voxy_app/examples/hair_lookdev/metrics.rs",
+   "A  crates/voxy_app/examples/hair_lookdev/post.rs",
+   "A  crates/voxy_app/examples/hair_lookdev/provenance.rs",
+   "A  crates/voxy_app/examples/hair_lookdev/sheet.rs",
+   " M crates/voxy_demos/src/hair_generator_tests.rs",
+   "M  crates/voxy_demos/src/hair_ribbons.rs",
+   "M  crates/voxy_demos/src/hair_ribbons.wgsl",
+   "M  crates/voxy_demos/src/hair_ribbons/curves.rs",
+   "M  crates/voxy_demos/src/hair_ribbons/emit.rs",
+   "M  crates/voxy_demos/src/hair_ribbons/follower.rs",
+   "M  docs/PLAN.md",
+   " M docs/engine-development.md",
+   " M docs/engine-status-2026-12-12/eng09.md",
+   "M  docs/engine-status-2026-12-12/hair/gallery/README.md",
+   "M  docs/engine-status-2026-12-12/hair/gallery/contact-sheet.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/metrics.json",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/contact-sheet.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/afro-puff.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/auburn-highlights.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/beach-waves.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/bob-with-bangs.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/bob-with-curtain-bangs.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/bob.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/braid.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/braided-bun.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/braided-crown.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/braided-half-up.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/brown-to-blonde-ombre.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/bubble-ponytail.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/chignon.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/coily-afro.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/copper-red.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/curly-fringe.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/curly-pixie.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/curly.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/dutch-braid.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/fishtail-braid.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/fishtail-crown.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/french-braid.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/half-up-bun.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/half-up.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/high-ponytail.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/jet-black.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/lob.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/long-curtain-bangs.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/long-layers.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/loose-tendrils.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/low-bun.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/low-twist.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/pixie.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/platinum-blonde.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/platinum-roots.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/ponytail-wrap.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/salt-and-pepper.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/side-swept-bangs.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/silver-gray.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/sleek-long.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/soft-waves.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/space-buns.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/sun-kissed-balayage.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/twin-tails.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/wavy-bob.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/motion/relaxed/strips/wolf-cut.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/provenance.json",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/afro-puff.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/auburn-highlights.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/beach-waves.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/bob-with-bangs.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/bob-with-curtain-bangs.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/bob.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/braid.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/braided-bun.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/braided-crown.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/braided-half-up.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/brown-to-blonde-ombre.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/bubble-ponytail.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/chignon.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/coily-afro.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/copper-red.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/curly-fringe.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/curly-pixie.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/curly.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/dutch-braid.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/fishtail-braid.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/fishtail-crown.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/french-braid.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/half-up-bun.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/half-up.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/high-ponytail.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/jet-black.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/lob.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/long-curtain-bangs.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/long-layers.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/loose-tendrils.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/low-bun.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/low-twist.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/pixie.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/platinum-blonde.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/platinum-roots.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/ponytail-wrap.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/salt-and-pepper.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/side-swept-bangs.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/silver-gray.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/sleek-long.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/soft-waves.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/space-buns.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/sun-kissed-balayage.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/twin-tails.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/wavy-bob.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/sheets/wolf-cut.png",
+   "M  docs/engine-status-2026-12-12/hair/gallery/summary.json",
+   "M  docs/engine-status-2026-12-12/hair/gallery/thumbnails.json",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/README.md",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bob-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bob-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/braid-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/braid-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bubble-ponytail-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bubble-ponytail-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/chignon-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/chignon-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/curly-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/curly-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/high-ponytail-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/high-ponytail-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/ponytail-wrap-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/ponytail-wrap-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/sleek-long-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/sleek-long-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/soft-waves-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/soft-waves-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/wolf-cut-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-flat/wolf-cut-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/ab-sheet.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/contact-sheet.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bob-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bob-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bob-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bob-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bob-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-detail.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-side.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/logs/README.md",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/logs/clippy.log",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/logs/fmt-check.log",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/logs/git-diff-check.log",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/logs/selftest.log",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/logs/test_hair_lookdev.log",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/metrics.json",
+   "AM docs/engine-status-2026-12-12/hair/lookdev/provenance.json",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-braid.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-chignon.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-curly.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-soft-waves.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/references/CREDITS.md",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/references/braid-kelvin-garba-31473242.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/references/curly-pietro-henricky-34244334.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/references/updo-abubakar-mamman-38552575.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/references/waves-alexander-mass-31052908.jpg",
+   "AM docs/engine-status-2026-12-12/hair/lookdev/summary.json",
+   " M docs/engine-status-2026-12-12/vmodel/README.md",
+   "A  docs/hair-photorealism.md",
+   "M  docs/hair-ribbons.md",
+   "M  docs/hair.md",
+   " M docs/unity-parity-audit-2026-12-17.md",
+   " M docs/unity-parity-coverage-2026-12-19.md",
+   " M docs/unity-parity-status-2026-12-18.md",
+   " M docs/voxy-mcp.md",
+   "M  tools/render_hair_gallery.py",
+   "M  tools/render_hair_gallery_sharded.py",
+   "AM tools/render_hair_lookdev.py",
+   " M tools/test_author_routes.py",
+   "M  tools/test_hair_gallery.py",
+   "A  tools/test_hair_lookdev.py",
+   " M tools/test_voxy_mcp.py",
+   " M web/game.html",
+   " M web/tests/project-vmodel.mjs",
+   "?? docs/engine-status-2026-12-12/world-metal-2026-12-17.jsonl",
+   "?? docs/engine-status-2026-12-12/world-metal-edited-2026-12-17.jsonl",
+   "?? docs/engine-status-2026-12-12/world-metal-exploratory-2026-12-17.json",
+   "?? docs/engine-status-2026-12-12/world-metal-repeat-2026-12-17.jsonl",
+   "?? docs/scene-visibility.md",
+   "?? tools/benchmark_world_mcp.py",
+   "?? tools/check_scene_lod_parts.py",
+   "?? tools/check_scene_visibility.py",
+   "?? tools/check_scene_web_lod.py",
+   "?? voxy/"
+  ],
+  "status_entries": 234,
+  "status_filter_prefixes": [
+   "docs/photoreal-anatomy",
+   "tools/photoreal-anatomy",
+   "assets/hdr/hotel_room",
+   "assets/hdr/lythwood"
+  ],
+  "status_filtered_external": 454,
+  "status_scope_note": "status_sha256/tracked_diff_sha256 cover the whole dirty tree at finalize time: 24 non-hair external working-tree entries (other agents: gameplay/editor/audio/native_player/Unity/etc.) plus round-34 hair files (ribbon/lookdev/gallery tools and docs are counted as hair); 454 anatomy/HDR entries filtered, 0 anatomy/HDR remain. The whole-tree snapshot may be stale after concurrent edits \u2014 run tools/render_hair_lookdev.py --refresh-only to refresh; per-file sources/outputs hashes are authoritative for hair staleness.",
+  "status_sha256": "29369ad3e6369d65921f4d467cdc592b0dfc129cdb917504748dfa26c68fcd1a",
+  "tracked_diff_bytes": 80102,
+  "tracked_diff_sha256": "cea401a0ba3ef736413584a5c7f5d55c14ab373c4df71c913d1587c4cc91bf8a"
+ },
+ "inputs": [
+  {
+   "bytes": 1110,
+   "parameters_sha256": "bb279be24fa54705919ab2b06c6460b46aa8294457657cf39dd514b6309b4b96",
+   "path": "assets/characters/hair-presets/braid.json",
+   "sha256": "bb279be24fa54705919ab2b06c6460b46aa8294457657cf39dd514b6309b4b96"
+  },
+  {
+   "bytes": 1116,
+   "parameters_sha256": "c1a8e1c1dc5e4c79563887adf72082052d65540804e8bcfd5f64366a5e6e8496",
+   "path": "assets/characters/hair-presets/soft-waves.json",
+   "sha256": "c1a8e1c1dc5e4c79563887adf72082052d65540804e8bcfd5f64366a5e6e8496"
+  },
+  {
+   "bytes": 1113,
+   "parameters_sha256": "92f86712cd51db6bbf86345b71265cb1e615a840963652d2d6cd950a1c05e9e7",
+   "path": "assets/characters/hair-presets/high-ponytail.json",
+   "sha256": "92f86712cd51db6bbf86345b71265cb1e615a840963652d2d6cd950a1c05e9e7"
+  },
+  {
+   "bytes": 1121,
+   "parameters_sha256": "7fecb7a46158510b233765ca0085de1a8f4eacb1375417451a238f3bae650bc6",
+   "path": "assets/characters/hair-presets/bubble-ponytail.json",
+   "sha256": "7fecb7a46158510b233765ca0085de1a8f4eacb1375417451a238f3bae650bc6"
+  },
+  {
+   "bytes": 1120,
+   "parameters_sha256": "daa167be162256314d7b3b1b9d62ddbd894aaa05d06fec234a3ca34fa06adc4d",
+   "path": "assets/characters/hair-presets/wolf-cut.json",
+   "sha256": "daa167be162256314d7b3b1b9d62ddbd894aaa05d06fec234a3ca34fa06adc4d"
+  },
+  {
+   "bytes": 1113,
+   "parameters_sha256": "446eddb7903f36b4576bc619a87ad5e3f102f411421ff802c1e42faec390e678",
+   "path": "assets/characters/hair-presets/chignon.json",
+   "sha256": "446eddb7903f36b4576bc619a87ad5e3f102f411421ff802c1e42faec390e678"
+  },
+  {
+   "bytes": 1105,
+   "parameters_sha256": "55b6bb5dcc74adadaf54f16e6a8ee4a180ee01a7fbd57621c05a4457ec1e497a",
+   "path": "assets/characters/hair-presets/bob.json",
+   "sha256": "55b6bb5dcc74adadaf54f16e6a8ee4a180ee01a7fbd57621c05a4457ec1e497a"
+  },
+  {
+   "bytes": 1115,
+   "parameters_sha256": "bae2bd41de4552a731214f0d545dd54ea8a0a5e83bc58f9a468e7929ffe7f46b",
+   "path": "assets/characters/hair-presets/sleek-long.json",
+   "sha256": "bae2bd41de4552a731214f0d545dd54ea8a0a5e83bc58f9a468e7929ffe7f46b"
+  },
+  {
+   "bytes": 1102,
+   "parameters_sha256": "52515114cebe28a904359b46532ceba4a8b1387a73fd3ae0bc7f45d3e5307772",
+   "path": "assets/characters/hair-presets/curly.json",
+   "sha256": "52515114cebe28a904359b46532ceba4a8b1387a73fd3ae0bc7f45d3e5307772"
+  },
+  {
+   "bytes": 1119,
+   "parameters_sha256": "06ebe2a9a5fdfc4981c02624583f997ba3f68064a8294d73ca4c646123a69f33",
+   "path": "assets/characters/hair-presets/ponytail-wrap.json",
+   "sha256": "06ebe2a9a5fdfc4981c02624583f997ba3f68064a8294d73ca4c646123a69f33"
+  }
+ ],
+ "msaa": 4,
+ "outputs": [
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/README.md",
+   "bytes": 8629,
+   "sha256": "867f90aa0563f1b13b45c2c170d819d0550278ee053a69edd8d1b554fb910060"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bob-back.jpg",
+   "bytes": 179380,
+   "sha256": "bbefa6b53cae67ef1c0f095a08b0f0fcdf755ae9bca4cba6d5c509ee4eb076cf"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bob-closeup.jpg",
+   "bytes": 231636,
+   "sha256": "a2f737640a5a7be272416614d623fe33c9562bfc8ea8fdd9385e5bf802b49d82"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/braid-back.jpg",
+   "bytes": 91675,
+   "sha256": "b434fab856513a08f36e3090739fb3aaeb230cc10a73a42f6776ea10a12f5c75"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/braid-closeup.jpg",
+   "bytes": 147392,
+   "sha256": "0caedcba4b2317aeada0341b0f31b57f9cf3764c47b34aba303aef103d8d972d"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bubble-ponytail-back.jpg",
+   "bytes": 105373,
+   "sha256": "440624dc0e715333b7fe5342b393e60c448d2401a225360aa71b3da2d8c1899a"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bubble-ponytail-closeup.jpg",
+   "bytes": 169291,
+   "sha256": "bc0385d13d6aa252e6c038d9d9bf1390c22227ab20584ed7ea93a69a4a14a4ef"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/chignon-back.jpg",
+   "bytes": 371507,
+   "sha256": "f865451989fae75ea29ebfa012615ab3c92f8ccd3f39a2d95c8e444a8700f38d"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/chignon-closeup.jpg",
+   "bytes": 172130,
+   "sha256": "3253c9ad6e415debe580952c7d2bd7c20dd59f2e83a8fbacc8f54ac2b6a21fef"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/curly-back.jpg",
+   "bytes": 223582,
+   "sha256": "ecd7c4ae3a0842c944f3f1c891bf527e61a5dec4be64fe12a2b04dc5678a4b31"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/curly-closeup.jpg",
+   "bytes": 304643,
+   "sha256": "d99e0ca3f76b247dfda97b26b565da812ddb0cf9f494bc370e5f0954566cffa5"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/high-ponytail-back.jpg",
+   "bytes": 87215,
+   "sha256": "b328b48d524c031ce8ceb0b4bcb56576ebbec7475783528748fe0972d64e9ef0"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/high-ponytail-closeup.jpg",
+   "bytes": 152626,
+   "sha256": "64fe9161f694fc558ca422e8a55030ee6c016c06361d271c2c9dfcecd2068514"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/ponytail-wrap-back.jpg",
+   "bytes": 90169,
+   "sha256": "9ca6beed1635ee2205190c21047b6bafbf2939bba1a2588082b09f0ba29ceb7a"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/ponytail-wrap-closeup.jpg",
+   "bytes": 156241,
+   "sha256": "a198c64a603ac48b24058493cd06c23d12971e2aac4bca19d2f20b1ca9e100ef"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/sleek-long-back.jpg",
+   "bytes": 120602,
+   "sha256": "5f8f55e0f01d90a0f99bdbc4921a7ef57f47e62984576ca73ba574bbfa6aa488"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/sleek-long-closeup.jpg",
+   "bytes": 182957,
+   "sha256": "142ec2c838fe53deabbd1068a4b82a115ce2347da72123cacf19a8755bc56acf"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/soft-waves-back.jpg",
+   "bytes": 122235,
+   "sha256": "1548c1b265ad42af0df85b76272dc0446faa9838e91e12707852ee83527cbacc"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/soft-waves-closeup.jpg",
+   "bytes": 226848,
+   "sha256": "99073b0a9359f4368146c07406dc738970978a6578509b08c2defb3f370ee6db"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/wolf-cut-back.jpg",
+   "bytes": 190029,
+   "sha256": "1a23f54743489d6df74b0a732e821e6420bebb22654e2ac424b0cd7a1368fafa"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/wolf-cut-closeup.jpg",
+   "bytes": 319347,
+   "sha256": "24a725da1a9dbed3a879f7ed3acd6af26e1924e429a22beeaf09923c1d1cdfd7"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-sheet.jpg",
+   "bytes": 674678,
+   "sha256": "3f9159e5e4c87f794447d2672de0c6bc6d1fe897d100303bc82db458c50d425f"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/contact-sheet.jpg",
+   "bytes": 664304,
+   "sha256": "eed8aed8e30da6d39b8d8a39adadde3c90dbc5a931382bad913e8cec35d24066"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-back.jpg",
+   "bytes": 255184,
+   "sha256": "8625dc050e2363584f9fd0e260817580b3e86219649d725c604d224b32b54d78"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-closeup.jpg",
+   "bytes": 297612,
+   "sha256": "80fb580941a6a88d3463ef8d1261f0181eef5f193d6c4fa9a72172a4e38faaf6"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-crown.jpg",
+   "bytes": 348052,
+   "sha256": "353f82935ef6c21a753d2b996a22e0b79520f58316944ef6e6a8b94b777fda0f"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-detail.jpg",
+   "bytes": 429401,
+   "sha256": "8f6e58cd1d3ffddc5cfccacf6b421060e0dcc85d2f7be239ceff3bdc998ad0a7"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-side.jpg",
+   "bytes": 317059,
+   "sha256": "86f1e2310f38ee2304b982a832f49d60fea23edf5353c9c3a9a30471215e4630"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-back.jpg",
+   "bytes": 172399,
+   "sha256": "4a6baaf3492e593b7a6d8f4931eefb32a1dfa0882d284f3da5d234f201e32393"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-closeup.jpg",
+   "bytes": 220146,
+   "sha256": "db7d83fd24063e2f482e6680bc63f5d3fd8328898de36589c70e75d2f3581b16"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-crown.jpg",
+   "bytes": 309268,
+   "sha256": "ec500c103736d996754dbbb921ac7fae1adcd24991759fbf439a70d801b166ea"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-detail.jpg",
+   "bytes": 191266,
+   "sha256": "8fd49240d659b0d153f8fb2dd843be14c7817eea5d0ccc5eda3ba5d0265fddd6"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-side.jpg",
+   "bytes": 230289,
+   "sha256": "1e912d0a0bdba10eaae52bc6d14de49b7b8f1bf0d554fef7d797b7d79f0340a1"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-back.jpg",
+   "bytes": 184840,
+   "sha256": "b093e8b236036cb0a25543f2f0c47807b3ea1968efcf2942852eea28c341dafb"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-closeup.jpg",
+   "bytes": 240848,
+   "sha256": "b4441fb912676e509044005c3447f7aeea37ef5390c4fc655f6d26e50ef11dc4"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-crown.jpg",
+   "bytes": 353860,
+   "sha256": "84eb2f8f639b51c48431f015e767ab906eecaa5b6b47099ca02857584918f074"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-detail.jpg",
+   "bytes": 222416,
+   "sha256": "8ce1bd8279b5e1c03eca659c08fd4eb55bf855b5be055c4598348e258d30d131"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-side.jpg",
+   "bytes": 268666,
+   "sha256": "84075fdd77ae623601d0f905f6fd102c8b8abda1e3441c4c0cd60b8e9b24c1af"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-back.jpg",
+   "bytes": 440943,
+   "sha256": "be11a19eae6af5bf6972b2e7452474a4bd71da4f55089f0627f6f96d4a36ff84"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-closeup.jpg",
+   "bytes": 244894,
+   "sha256": "c45553556185a569399f142a8d793816c9def7b763e11fe98b2940060ab540e5"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-crown.jpg",
+   "bytes": 326083,
+   "sha256": "99e8138a381710c92ba18989c6427bf4505dedd514b9fb9e679c156700d2b17d"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-detail.jpg",
+   "bytes": 476364,
+   "sha256": "2a80b6f845aba0aac84015b3127890bbf761a82e14c6c72398b012df658689bf"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-side.jpg",
+   "bytes": 264949,
+   "sha256": "6f5b0caef2d3d586807c5f9586fe47e869c80c1b0f1199db9932f12027d4f6c9"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-back.jpg",
+   "bytes": 299664,
+   "sha256": "8973a1001eda0c82e5f60b32c8bf725e3f720c20472c0b771e88b7db9e956893"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-closeup.jpg",
+   "bytes": 371324,
+   "sha256": "5ba7f6ef979210b9b4c3905f15d04c27f6ee32274ca66b4d533b5f9bff688fa0"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-crown.jpg",
+   "bytes": 390485,
+   "sha256": "e062c2b05a1429c07297aae6259e39dd47a5056fc69e151446ef8ceb82e78f17"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-detail.jpg",
+   "bytes": 395543,
+   "sha256": "56c57c159c559d65f594dd370e952868b1209a2c14845fb4675c4b8e5f5888ee"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-side.jpg",
+   "bytes": 406196,
+   "sha256": "e69f254d1b7abe4e2d80b190d42ba77f2566be18535f4fb726de918fe7f84f86"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-back.jpg",
+   "bytes": 168268,
+   "sha256": "5572abaad41c9037dece0b90f311fd6f95281d0bfa67affab6fec382de1e938d"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-closeup.jpg",
+   "bytes": 224998,
+   "sha256": "22b19ac449813219f6a3a6f879dcfc59d42556cff96e54b42d397409cb0c3ec4"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-crown.jpg",
+   "bytes": 313661,
+   "sha256": "ef97f0042de775443ec4ebfb93d392b22cb55f827f8e05b3979e9ac85046ea68"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-detail.jpg",
+   "bytes": 190629,
+   "sha256": "4765076b85546583b9ea3530839f179d51435119a063c380f03a7ff6d7456882"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-side.jpg",
+   "bytes": 250503,
+   "sha256": "5934a6aef4eda0f7aaaed1b2a39900e68426ee905ffffaf5805e7fe91f84d098"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-back.jpg",
+   "bytes": 171224,
+   "sha256": "e955fa656e54d879a9d92f0705282d8843ff005f91664f9afdc95e50b3981ee8"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-closeup.jpg",
+   "bytes": 228946,
+   "sha256": "387a28252c15f9a74a52e2a9a9e9d8b1edc5b22eb6486ce92e189061b39d92b5"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-crown.jpg",
+   "bytes": 320710,
+   "sha256": "86e8646c6c2794902f38a2046af73f63f4d206eac54e488e934e7ca6eff28d18"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-detail.jpg",
+   "bytes": 196179,
+   "sha256": "04db8684a6d2c27e5389dd3fd7e4eb0af512c59b24e42ce6ef0f0d32dd0eefb0"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-side.jpg",
+   "bytes": 256149,
+   "sha256": "58664ddf87d29e65c94fa346e502bec0e4eba673a8d57093bb86581a9a8d355a"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-back.jpg",
+   "bytes": 197240,
+   "sha256": "57249424c10839fdd397244a7176b7df09fdec7242a1a3586e1fbaafde988b21"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-closeup.jpg",
+   "bytes": 251774,
+   "sha256": "e6f7e3679c7ee7691f01dc8dc14041c815e9f4ea3d5496a767c1dfb036fc5881"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-crown.jpg",
+   "bytes": 286865,
+   "sha256": "4d9a53d84bcd179108878639899712e1f07725ca15a9ed5373b35d04557f0007"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-detail.jpg",
+   "bytes": 280154,
+   "sha256": "905c22e77f3b3a9b2a55c0894d19ebadab816e0f010b797dbf4d75ed59e59a00"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-side.jpg",
+   "bytes": 256102,
+   "sha256": "5466a9bc7519ab9a9b595ab4efecc5e965643761b20e33e2f59867827074f3e8"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-back.jpg",
+   "bytes": 203419,
+   "sha256": "688f6c1fd1281fb1dd3a721cde8ccdca8b628a77134ac90638f983fafcf1e3be"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-closeup.jpg",
+   "bytes": 296093,
+   "sha256": "f2250d398f368fde7e413d075f9560862ef94fd4d71a61f1989cfc0a9a3009a3"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-crown.jpg",
+   "bytes": 357464,
+   "sha256": "c34cb600f799b441cedea5511df16cb3766c7a751f5e8e5fd3de860efb61c6b3"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-detail.jpg",
+   "bytes": 311595,
+   "sha256": "02627bcf8454ab62eda19bb05e15f9946bdb602a02e0f9498a144e9323bab7ae"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-side.jpg",
+   "bytes": 293705,
+   "sha256": "578ca910a534870cb7d002b1193564509f5c3874db750daa7a115d7fb0bda20a"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-back.jpg",
+   "bytes": 271228,
+   "sha256": "90f6783e57fad61f797f1d4843ba498179e679597ced136e0bd2311c8033ea0c"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-closeup.jpg",
+   "bytes": 389132,
+   "sha256": "cffffd0d65def3307f9b1c5bd3e4039f3e161a3ebc423d2128c1a5aeae51de48"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-crown.jpg",
+   "bytes": 433493,
+   "sha256": "1a82ff987f65f1e975936108e30ef80ee050f41af779d6fd33d43ef29d9e1430"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-detail.jpg",
+   "bytes": 449230,
+   "sha256": "1a25729a29b4b79945626f50817aeec5d1e5354d6884dfad9ca369a4bce31adf"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-side.jpg",
+   "bytes": 396113,
+   "sha256": "accceb41d2bbbba71dad802fd77bc8f40f04eb4f8915d36e9e7fffdc39e051c5"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/README.md",
+   "bytes": 675,
+   "sha256": "c41488624a40188b7967c4a640d15bea7c8da13a3a8e1b0cf390ff46136996a4"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/clippy.log",
+   "bytes": 250,
+   "sha256": "f2cfae2a36ada6257fff1d9b0c4fb8133792e871f8b7a5389de4165c7a7b8e1e"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/fmt-check.log",
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/git-diff-check.log",
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/selftest.log",
+   "bytes": 61,
+   "sha256": "7e77bf8624106931c7dac9b2e2517b204ce51532c9c2d1481f7a89c0e3dc82e9"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/test_hair_lookdev.log",
+   "bytes": 8825,
+   "sha256": "69a3936a26fdba64db6af8bbf43ae449cbcf660aa6e2dee008a17ad14900876e"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/metrics.json",
+   "bytes": 108395,
+   "sha256": "d22a2cd91e16b80b125c750a85dd5b6092cd9ce442881f15cd13bc031d9509ca"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-braid.jpg",
+   "bytes": 154806,
+   "sha256": "59c27fb1b42604801fff949dfe8d57d9b53d98e35f995cf30e0d65c383d75e62"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-chignon.jpg",
+   "bytes": 189339,
+   "sha256": "df09408dc5bd0edec4b5f0e12ea09051f6d4bf03ae176591711eed03fd5fe447"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-curly.jpg",
+   "bytes": 176803,
+   "sha256": "98ad62f91e104f6309d81f3d0bbf9cd0bab384f7d3074d6244f961ae7e69c8e3"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-soft-waves.jpg",
+   "bytes": 154606,
+   "sha256": "3f5bb94bd59cebdb000dc2ac584d7403312f841c201355df2157ed52f2302fc8"
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/summary.json",
+   "bytes": 6490,
+   "sha256": "997afa512125a270c495657a39db74d4efb06bea5168b3a653c86406cabbb9ca"
+  }
+ ],
+ "post": {
+  "flat_grey_baseline": "untouched render with clear colour (0.11, 0.12, 0.14 linear) and no post",
+  "grain_amplitude_8bit": 2.0,
+  "grain_seed": 1592594996,
+  "studio": "flat-grey render -> image-space backdrop gradient (subject alpha from flat-grey distance) -> gentle filmic tone/contrast/saturation -> soft vignette -> deterministic uniform grain; no sharpening/cloning/texture synthesis/DOF blur"
+ },
+ "references": [
+  {
+   "bytes": 204688,
+   "license": {
+    "author": "Kelvin Garba",
+    "license": "Pexels License (free to use; attribution not required, credited here)",
+    "source_url": "https://www.pexels.com/photo/elegant-braided-hairstyle-with-bead-adornments-31473242/",
+    "title": "Elegant Braided Hairstyle with Bead Adornments",
+    "usage": "third-party reference photograph stored for the honest reference board; not generated by this project"
+   },
+   "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev/references/braid-kelvin-garba-31473242.jpg",
+   "sha256": "d5d5e4b7919a18430be3e2fe2119889b1a8229b76dddf59beee94a692033e5a5"
+  },
+  {
+   "bytes": 237087,
+   "license": {
+    "author": "Alexander Mass",
+    "license": "Pexels License (free to use; attribution not required, credited here)",
+    "source_url": "https://www.pexels.com/photo/elegant-blonde-hair-in-modern-indoor-setting-31052908/",
+    "title": "Elegant Blonde Hair in Modern Indoor Setting",
+    "usage": "third-party reference photograph stored for the honest reference board; not generated by this project"
+   },
+   "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev/references/waves-alexander-mass-31052908.jpg",
+   "sha256": "f71ba8ae7659049f5d27503c12c4ae4118761868282c0315a323baa74fc7cc70"
+  },
+  {
+   "bytes": 290748,
+   "license": {
+    "author": "Pietro Henricky",
+    "license": "Pexels License (free to use; attribution not required, credited here)",
+    "source_url": "https://www.pexels.com/photo/stylish-portrait-of-a-woman-with-curly-hair-34244334/",
+    "title": "Stylish Portrait of a Woman with Curly Hair",
+    "usage": "third-party reference photograph stored for the honest reference board; not generated by this project"
+   },
+   "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev/references/curly-pietro-henricky-34244334.jpg",
+   "sha256": "d3a7d6d3fd22f07b693ea7752069d826ef8ce7a54c69d4d4a3b0e10533195a49"
+  },
+  {
+   "bytes": 157127,
+   "license": {
+    "author": "abubakar mamman",
+    "license": "Pexels License (free to use; attribution not required, credited here)",
+    "source_url": "https://www.pexels.com/fr-fr/photo/vue-de-dessus-d-une-femme-avec-un-chignon-naturel-38552575/",
+    "title": "Top View of a Woman with a Natural Chignon",
+    "usage": "third-party reference photograph stored for the honest reference board; not generated by this project"
+   },
+   "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev/references/updo-abubakar-mamman-38552575.jpg",
+   "sha256": "ff552ef80684703c7131af242201c8226ee4ad3b6bfbf9aa45ed2b980737bdfd"
+  },
+  {
+   "bytes": 4114,
+   "license": {
+    "role": "reference credits and license notes"
+   },
+   "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev/references/CREDITS.md",
+   "sha256": "9dfcbcfc99cc1cdd5aad761d604abfec03c31be7082dbd99a18142613a1467e4"
+  }
+ ],
+ "resolution": [
+  1920,
+  1080
+ ],
+ "schema": "voxy.hair.lookdev.provenance.v1",
+ "sources": [
+  {
+   "bytes": 41871,
+   "path": "crates/voxy_app/examples/hair_lookdev.rs",
+   "sha256": "3eec5a8810467e6441b6ca309929224ce5b65ff764b803524b5539ca47ee5f15"
+  },
+  {
+   "bytes": 12252,
+   "path": "crates/voxy_app/examples/hair_lookdev/post.rs",
+   "sha256": "6dc0f03c7834a770ee6812ad69d4ab49f8a531fbbdebb46258ff1789ba7b809c"
+  },
+  {
+   "bytes": 9201,
+   "path": "crates/voxy_app/examples/hair_lookdev/camera.rs",
+   "sha256": "a5f0b22dd70238d92391b5df5927893b525cf7157b79f9284732bd5cf2bc7ad5"
+  },
+  {
+   "bytes": 9548,
+   "path": "crates/voxy_app/examples/hair_lookdev/metrics.rs",
+   "sha256": "932f60ba0fd7ee4168b842ae072fc82c234a96435af93bf30a9472ddfd2c2a4d"
+  },
+  {
+   "bytes": 22037,
+   "path": "crates/voxy_app/examples/hair_lookdev/sheet.rs",
+   "sha256": "7ab37f9a985129be49279803a8ec09908cf5be2bd962d3a61a1287bda115470a"
+  },
+  {
+   "bytes": 16297,
+   "path": "crates/voxy_app/examples/hair_lookdev/provenance.rs",
+   "sha256": "802314cbf90428b322f9b1729b14e2e13f15aae6e4907f24887393791cbe5005"
+  },
+  {
+   "bytes": 33581,
+   "path": "tools/render_hair_lookdev.py",
+   "sha256": "4fc6fce625f6c599567f5c9fb2e27e20ee5a6b5d18b4ed12d8ccc729f055714e"
+  },
+  {
+   "bytes": 10379,
+   "path": "tools/test_hair_lookdev.py",
+   "sha256": "22175c278bc70de62ea9a36b6cbef1a4ad148f8f44cdde71fb7f39ab87a59fe4"
+  },
+  {
+   "bytes": 22006,
+   "path": "crates/voxy_demos/src/hair_bsdf.wgsl",
+   "sha256": "14c575ddfedb7e99854ee673955a3d68ecdbf9eaa1319d27430242620aee9270"
+  },
+  {
+   "bytes": 34206,
+   "path": "crates/voxy_demos/src/hair_bsdf.rs",
+   "sha256": "d01aede47c01997098792b3ffe4afe4d34f9655d6808107710adcb5e579fcf6b"
+  },
+  {
+   "bytes": 6906,
+   "path": "crates/voxy_demos/src/hair_ribbons.wgsl",
+   "sha256": "eb51ef711f69d4f3f6b80beff74b583fa1aa812dd5d1782ee17e656ef12fd850"
+  },
+  {
+   "bytes": 27354,
+   "path": "crates/voxy_demos/src/hair_ribbons.rs",
+   "sha256": "f7d6eab992ceae4be04e3a4fe55d07f10677618e79cc92d2d4a172342a4b8af6"
+  },
+  {
+   "bytes": 12695,
+   "path": "crates/voxy_demos/src/hair_ribbons/curves.rs",
+   "sha256": "4ff1e45047eeef0ec861d1c112e2fe83267a13813af3b760c7c01e0e9269e494"
+  },
+  {
+   "bytes": 10389,
+   "path": "crates/voxy_demos/src/hair_ribbons/density.rs",
+   "sha256": "eb8da6833d54f3da7002502d5910bb0566fc6eb82cf69d692ddc545f04d37b3d"
+  },
+  {
+   "bytes": 26240,
+   "path": "crates/voxy_demos/src/hair_ribbons/emit.rs",
+   "sha256": "618ccdadbe9fb47222467d296f18e4a242256da9406c905895307ee48a1cc49c"
+  },
+  {
+   "bytes": 19101,
+   "path": "crates/voxy_demos/src/hair_ribbons/follower.rs",
+   "sha256": "3a58e7a15f5f284c9bec18f3dfd721893abb9c238ab2b346ee9b50058c9fcb96"
+  },
+  {
+   "bytes": 17886,
+   "path": "crates/voxy_demos/src/hair_ribbons/locks.rs",
+   "sha256": "2751be37794ff57c3390b1209881a1cdf70227ad3156731583e1a5aa0d48ee70"
+  },
+  {
+   "bytes": 9967,
+   "path": "crates/voxy_demos/src/hair_ribbons/plait.rs",
+   "sha256": "4fd5e9c0ad2d4a29dfb42cb8b29312a04027a38bc0270ba62e0c768fab24d38c"
+  },
+  {
+   "bytes": 11652,
+   "path": "crates/voxy_demos/src/female_scene/ribbon_view.rs",
+   "sha256": "0b0159fca7e007bcbba0039a0a40ac7e06dd2a193fdf0c6c39178c8378c17dbb"
+  },
+  {
+   "bytes": 12296,
+   "path": "crates/voxy_demos/src/hair_colour.rs",
+   "sha256": "0162cbcf8fbaaf112aed952556d902244fdbf20441517baaff89f008eaae5c80"
+  },
+  {
+   "bytes": 50857,
+   "path": "crates/voxy_demos/src/hair_parameters.rs",
+   "sha256": "c05d74b49e8313e0927ba312182e2f93c9eafb07fc7a790a9eca51c5930524d1"
+  },
+  {
+   "bytes": 69671,
+   "path": "crates/voxy_demos/src/hair_generator.rs",
+   "sha256": "18f30811b14a03056d6b550e1f7f858654aecff3eadcd652e24ad648307814bb"
+  },
+  {
+   "bytes": 46920,
+   "path": "crates/voxy_demos/src/hair_generator_tied.rs",
+   "sha256": "8f90f89b6b83e528d6a5336d28216313e90f71f2539c1b6e7998f29ddd058773"
+  },
+  {
+   "bytes": 121664,
+   "path": "crates/voxy_demos/src/female_hair.rs",
+   "sha256": "a875d63b5b711a1c192b40f82e90802899284f49483e5600e88fc24357665491"
+  },
+  {
+   "bytes": 2141,
+   "path": "crates/voxy_demos/src/female_hair_material.wgsl",
+   "sha256": "739aa5336f6fb8306a68f9e6debb7f1de2fdb135db394115569abf59fa212bc3"
+  },
+  {
+   "bytes": 18266,
+   "path": "crates/voxy_demos/src/female_eyes.rs",
+   "sha256": "2d37c39ca682469e507af32f7a74674f815dc0c79c55569d1b749eaf8d91604c"
+  },
+  {
+   "bytes": 41828,
+   "path": "crates/voxy_demos/src/female_complexion.rs",
+   "sha256": "aad170e03f8eeb610d58fc1db7474d0e5506ab5ef1da39b534e5dd291c89e8dd"
+  },
+  {
+   "bytes": 16164,
+   "path": "crates/voxy_app/examples/hair_gallery/sheet.rs",
+   "sha256": "513497aae2f3340a2cbee4f1b9303d20b942cc212bb8dfffb15ab5ba38b84cfa"
+  },
+  {
+   "bytes": 8354,
+   "path": "crates/voxy_render/src/scene/ribbon.rs",
+   "sha256": "76bb27ce1abe653efd1b568b465d81acd41c078ebdb5ce1feb8f335e1bd4183f"
+  },
+  {
+   "bytes": 1049,
+   "path": "crates/voxy_render/src/scene/ribbon.wgsl",
+   "sha256": "ea2e0d41236c5d20974e507790cbc715eaaa5e22b3f7259c046277f2ca845fba"
+  },
+  {
+   "bytes": 10598,
+   "path": "assets/characters/hair-controls.json",
+   "sha256": "582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a"
+  },
+  {
+   "bytes": 17977,
+   "path": "docs/hair-photorealism.md",
+   "sha256": "d95dbd6b7d58a52b8d7c0b4f63a289cec16b0c2482cb05b32200ef5411d5186b"
+  },
+  {
+   "bytes": 38611,
+   "path": "docs/hair-ribbons.md",
+   "sha256": "637bb2f4693207d5fc24e4f077bf0feb1db612803aaa1b11b80164fe9e93f8c6"
+  },
+  {
+   "bytes": 136029,
+   "path": "Cargo.lock",
+   "sha256": "ddfc134321c4e3f53964ccba11fbb59108c5ca83455065ee16c4647fb04bac2b"
+  }
+ ],
+ "status_callout": "Stylised studio look-dev on a synthetic mannequin - NOT photorealistic; no photograph-reference validation; see docs/hair-photorealism.md. Studio post/tone is image-space presentation only and does not change geometry, shading or hair physics.",
+ "hash_refresh_utc": "2026-12-20T23:07:20Z",
+ "refresh_mode": "refresh_only (documentation edited after render; pixels/inputs unchanged)"
+}

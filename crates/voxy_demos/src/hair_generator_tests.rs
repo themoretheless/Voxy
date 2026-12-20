@@ -1492,6 +1492,14 @@ fn ribbon_catalogue_geometry() {
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         assert_eq!(mesh.indices().len(), hair.system.rods().len() * 48 * 40 * 6);
         assert!(
+            mesh.vertices().iter().all(|vertex| {
+                vertex.position.iter().all(|value| value.is_finite())
+                    && (0.15..=1.0).contains(&vertex.color[3])
+            }),
+            "{}: nonfinite ribbon vertex or AO outside bounds",
+            path.display()
+        );
+        assert!(
             mesh.explicit_material_coordinates()
                 .unwrap()
                 .chunks_exact(2)
@@ -1499,6 +1507,7 @@ fn ribbon_catalogue_geometry() {
                     pair[0][0] < 0.0
                         && pair[0][0] == -pair[1][0]
                         && (0.0..=1.0).contains(&pair[0][2])
+                        && pair[0][0].is_finite()
                 }),
             "{}",
             path.display()

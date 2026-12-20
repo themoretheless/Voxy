@@ -269,6 +269,8 @@ def main() -> int:
             "front,side,back,close-up",
             "--layout",
             args.layout,
+            "--rest-sheet-width",
+            str(args.rest_sheet_width),
             "--mode",
             "both",
             "--dynamics-mode",

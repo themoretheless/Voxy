@@ -1,0 +1,218 @@
+{
+ "schema": "voxy.hair.lookdev.summary.v1",
+ "generated_utc": "2026-12-20T23:07:20Z",
+ "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
+ "resolution": [
+  1920,
+  1080
+ ],
+ "msaa": 4,
+ "presets": [
+  "braid",
+  "soft-waves",
+  "high-ponytail",
+  "bubble-ponytail",
+  "wolf-cut",
+  "chignon",
+  "bob",
+  "sleek-long",
+  "curly",
+  "ponytail-wrap"
+ ],
+ "views": [
+  "back",
+  "side",
+  "crown",
+  "detail",
+  "closeup"
+ ],
+ "flat_views": [
+  "back",
+  "closeup"
+ ],
+ "hair_only_views": [
+  "back",
+  "detail"
+ ],
+ "body_included_views": [
+  "closeup",
+  "crown",
+  "side"
+ ],
+ "frames": 50,
+ "ab_flat_pairs": 20,
+ "reference_boards": 4,
+ "total_bytes": 21404663,
+ "total_mib": 20.41,
+ "size_budget_mib": [
+  20.0,
+  35.0
+ ],
+ "aggregate": {
+  "studio_mean_luma": 0.266,
+  "studio_edge_energy": 0.02417,
+  "studio_hf_energy": 0.01738,
+  "studio_local_contrast_8x8": 0.03679,
+  "ab_mean_luma_delta_pct": -0.471,
+  "ab_edge_energy_ratio": 1.1139,
+  "ab_hf_energy_ratio": 1.1018,
+  "ab_note": "studio = same render + image-space backdrop gradient + gentle filmic tone + vignette + uniform 2/255 grain; no geometry/shading/detail added"
+ },
+ "per_preset": {
+  "braid": {
+   "frames": 5,
+   "hair_pixels_mean": 247083,
+   "studio_mean_luma": 0.2446,
+   "studio_edge_energy": 0.02029,
+   "studio_hf_energy": 0.01423,
+   "studio_local_contrast_8x8": 0.03052
+  },
+  "soft-waves": {
+   "frames": 5,
+   "hair_pixels_mean": 458442,
+   "studio_mean_luma": 0.2804,
+   "studio_edge_energy": 0.02305,
+   "studio_hf_energy": 0.01639,
+   "studio_local_contrast_8x8": 0.03317
+  },
+  "high-ponytail": {
+   "frames": 5,
+   "hair_pixels_mean": 257061,
+   "studio_mean_luma": 0.2591,
+   "studio_edge_energy": 0.02211,
+   "studio_hf_energy": 0.01623,
+   "studio_local_contrast_8x8": 0.03227
+  },
+  "bubble-ponytail": {
+   "frames": 5,
+   "hair_pixels_mean": 300429,
+   "studio_mean_luma": 0.2675,
+   "studio_edge_energy": 0.02401,
+   "studio_hf_energy": 0.01779,
+   "studio_local_contrast_8x8": 0.03794
+  },
+  "wolf-cut": {
+   "frames": 5,
+   "hair_pixels_mean": 520457,
+   "studio_mean_luma": 0.3258,
+   "studio_edge_energy": 0.03444,
+   "studio_hf_energy": 0.02337,
+   "studio_local_contrast_8x8": 0.05132
+  },
+  "chignon": {
+   "frames": 5,
+   "hair_pixels_mean": 524259,
+   "studio_mean_luma": 0.2847,
+   "studio_edge_energy": 0.02189,
+   "studio_hf_energy": 0.01518,
+   "studio_local_contrast_8x8": 0.03833
+  },
+  "bob": {
+   "frames": 5,
+   "hair_pixels_mean": 565230,
+   "studio_mean_luma": 0.2346,
+   "studio_edge_energy": 0.02536,
+   "studio_hf_energy": 0.02003,
+   "studio_local_contrast_8x8": 0.03942
+  },
+  "sleek-long": {
+   "frames": 5,
+   "hair_pixels_mean": 468593,
+   "studio_mean_luma": 0.2123,
+   "studio_edge_energy": 0.0171,
+   "studio_hf_energy": 0.01305,
+   "studio_local_contrast_8x8": 0.02995
+  },
+  "curly": {
+   "frames": 5,
+   "hair_pixels_mean": 565646,
+   "studio_mean_luma": 0.274,
+   "studio_edge_energy": 0.03027,
+   "studio_hf_energy": 0.02056,
+   "studio_local_contrast_8x8": 0.04164
+  },
+  "ponytail-wrap": {
+   "frames": 5,
+   "hair_pixels_mean": 267660,
+   "studio_mean_luma": 0.2768,
+   "studio_edge_energy": 0.02315,
+   "studio_hf_energy": 0.01694,
+   "studio_local_contrast_8x8": 0.03338
+  }
+ },
+ "determinism": {
+  "flat_bytes_identical": true,
+  "flat_sha256": "d72e80e2a7238f7f99c4771d9abae0cd9cc9c490e7045adf43655d4f46d2eb81",
+  "frame": "braid-back",
+  "note": "re-render of the first frame at the end of the same process; expected byte-identical after the warm-up pass",
+  "studio_bytes_identical": true,
+  "studio_sha256": "b1f4b6fc78353d6188e5143a225953f94ec5822781e84b7df267482012edd5c1"
+ },
+ "references": [
+  {
+   "style": "braid",
+   "render_key": "braid-detail",
+   "reference_file": "references/braid-kelvin-garba-31473242.jpg",
+   "author": "Kelvin Garba",
+   "source_url": "https://www.pexels.com/photo/elegant-braided-hairstyle-with-bead-adornments-31473242/",
+   "license": "Pexels License (free to use; attribution not required, credited here)",
+   "board": "reference-boards/board-braid.jpg"
+  },
+  {
+   "style": "soft-waves",
+   "render_key": "soft-waves-detail",
+   "reference_file": "references/waves-alexander-mass-31052908.jpg",
+   "author": "Alexander Mass",
+   "source_url": "https://www.pexels.com/photo/elegant-blonde-hair-in-modern-indoor-setting-31052908/",
+   "license": "Pexels License (free to use; attribution not required, credited here)",
+   "board": "reference-boards/board-soft-waves.jpg"
+  },
+  {
+   "style": "curly",
+   "render_key": "curly-closeup",
+   "reference_file": "references/curly-pietro-henricky-34244334.jpg",
+   "author": "Pietro Henricky",
+   "source_url": "https://www.pexels.com/photo/stylish-portrait-of-a-woman-with-curly-hair-34244334/",
+   "license": "Pexels License (free to use; attribution not required, credited here)",
+   "board": "reference-boards/board-curly.jpg"
+  },
+  {
+   "style": "chignon",
+   "render_key": "chignon-crown",
+   "reference_file": "references/updo-abubakar-mamman-38552575.jpg",
+   "author": "abubakar mamman",
+   "source_url": "https://www.pexels.com/fr-fr/photo/vue-de-dessus-d-une-femme-avec-un-chignon-naturel-38552575/",
+   "license": "Pexels License (free to use; attribution not required, credited here)",
+   "board": "reference-boards/board-chignon.jpg"
+  }
+ ],
+ "post": {
+  "adds_detail": false,
+  "adds_geometry_or_shading": false,
+  "description": "backdrop gradient + gentle filmic tone/contrast/saturation + soft vignette + deterministic uniform grain (2/255); no sharpening, cloning, texture synthesis, or depth-of-field blur",
+  "flat_grey_baseline": "untouched render, clear (0.11,0.12,0.14) linear, no post",
+  "image_space_only": true,
+  "name": "studio-v1",
+  "params": {
+   "balance": [
+    1.0199999809265137,
+    1.0,
+    0.9850000143051147
+   ],
+   "contrast": 1.059999942779541,
+   "exposure": 1.100000023841858,
+   "grain_amplitude_8bit": 2.0,
+   "grain_seed": 1592594996,
+   "saturation": 1.0399999618530273,
+   "shoulder": 0.11999999731779099,
+   "vignette": 0.2199999988079071
+  }
+ },
+ "scope": {
+  "anatomy_hdr_filtered": 454,
+  "non_hair_external_entries": 24,
+  "evidence_matches_current_tree": true,
+  "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only"
+ },
+ "honesty": "docs/hair-photorealism.md; studio post does not change geometry/physics and is not photorealism evidence"
+}

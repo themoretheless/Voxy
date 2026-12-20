@@ -322,6 +322,51 @@ impl MovingGuide<'_> {
         }
     }
 
+    fn flyaway(&self, params: &HairParameters, f: Fibre) -> f32 {
+        flyaway_weight(
+            params,
+            self.style.i,
+            f.slot,
+            self.style.band,
+            self.style.baby(self.braid),
+        )
+    }
+
+    /// Round-34 finishing pass: flyaway wisps curve off the coat and every strip
+    /// gets a deterministic split/feathered tip trim. Roots remain pinned.
+    fn finish(&self, params: &HairParameters, f: Fibre, points: &mut [Vec3]) {
+        let w = self.flyaway(params, f);
+        if w > 0.0 {
+            let Style { rod, i, .. } = self.style;
+            let random = |stream| hair_generator::hash_stream(i as u32, stream, f.id);
+            let bind = rod.bind[0];
+            let normal = (Vec3::from_array(bind.map(|v| v as f32)) - Vec3::new(0., 0.72, 0.055))
+                .normalize_or_zero();
+            let up = self.pose.transform_vector3(self.scalp * normal);
+            let side = self.pose.transform_vector3(self.scalp * Vec3::X);
+            let back = self.pose.transform_vector3(self.scalp * Vec3::Z);
+            let dir = (up * (0.40 + 0.60 * random(317))
+                + side * ((random(318) - 0.5) * 1.25)
+                + back * ((random(319) - 0.5) * 0.9))
+                .normalize_or_zero();
+            let amplitude =
+                (0.006 + 0.017 * random(320)) * w * if self.style.short() { 0.72 } else { 1.0 };
+            let release = 0.26 + 0.44 * random(321);
+            flyaway_curl(
+                points,
+                dir,
+                side,
+                amplitude,
+                release,
+                random(322) * std::f32::consts::TAU,
+            );
+        }
+        shorten_tip(
+            points,
+            split_tip_trim(self.style.i, f.id, w, self.style.short()),
+        );
+    }
+
     fn takeoff(&self, f: Fibre, points: &[Vec3]) -> ([Vec3; 9], usize) {
         let Style { rod, woven, i, .. } = self.style;
         let (pose, scalp) = (self.pose, self.scalp);
@@ -383,6 +428,7 @@ impl MovingGuide<'_> {
             ..
         } = self.style;
         let short = self.style.short();
+        let baby = self.style.baby(self.braid);
         let visibility = &self.visibility;
         let Stroke { points, colors } = *stroke;
         let Target {
@@ -391,6 +437,7 @@ impl MovingGuide<'_> {
             params,
             ..
         } = *target;
+        let flyaway = self.flyaway(params, f);
         let steps = (rod.solved.positions().len() - 1) * 2;
         let (takeoff, len) = self.takeoff(f, points);
         for (
@@ -422,7 +469,7 @@ impl MovingGuide<'_> {
             }
             // The normalized root-to-tip coordinate overexposes short
             // fringe ends that are still close to the scalp.
-            if short {
+            if short && !baby {
                 color.w *= 1. - 0.24 * params.ao_strength * ramp(t / 0.35);
             }
             let shadow = params.ao_strength * params.self_shadow_strength;
@@ -444,9 +491,21 @@ impl MovingGuide<'_> {
                             0.32
                         }) * facing);
             color.w = (color.w * (1. - shadow * (1. - vis) * 0.50) * envelope).clamp(0.15, 1.);
+            // Round-34 root feathering: `color.a` is exposure/AO brightness
+            // (higher = more lit), not opacity. The baked root AO stays
+            // physical; the ribbon path lifts the emitted exposure toward 1.0
+            // over the first few percent of arc so the hairline/parting/crown
+            // reads as strands rather than a solid dark cap. Flyaway wisps
+            // carry less exposure (x0.58 at full weight); visible alpha is not
+            // reduced by this factor.
+            let lifted = root_exposure_lift(color.w, t, baby);
+            color.w = (lifted * (1. - 0.42 * flyaway)).clamp(0.15, 1.);
             let tangent = d.try_normalize().unwrap_or(Vec3::Y).to_array();
 
-            let radius = self.width(f, target, t);
+            let radius = self.width(f, target, t)
+                * root_width_feather(t, short, baby)
+                * tip_width_variation(self.style.i, f.id, t)
+                * (1. - 0.58 * flyaway);
             let footprint = self.footprint(f);
             out.destination.put(
                 out.next,
@@ -460,7 +519,8 @@ impl MovingGuide<'_> {
                     profile: [
                         radius,
                         footprint,
-                        1. - shadow * (1. - fill * (0.70 + 0.18 * facing + 0.12 * depth)),
+                        (1. - shadow * (1. - fill * (0.70 + 0.18 * facing + 0.12 * depth)))
+                            * (1. - 0.30 * flyaway),
                     ],
                 },
             );
@@ -483,7 +543,9 @@ impl MovingGuide<'_> {
             self.style.baby(self.braid),
         );
         let lining = f.lining;
-        if short {
+        if baby {
+            if lining { 0.48 } else { 0.68 }
+        } else if short {
             if lining { 0.35 } else { 0.52 }
         } else if compact || (styled && pony) || (draped && !baby && lining && crown > 0.3) {
             if (woven || draped || styled) && lining {
@@ -557,7 +619,7 @@ impl MovingGuide<'_> {
         };
         width
             * if baby {
-                0.18
+                0.30
             } else if short {
                 if lining {
                     1.00 - 0.85 * ramp((t - 0.50) / 0.37)
@@ -668,9 +730,10 @@ impl FemaleHair {
             for strip in 0..detail.strips() {
                 let start = detail.slot(i, strip) * span;
                 let source = row.map(|points| &points[start..start + span]);
-                let f = Fibre::new(style, detail.follower(i, strip));
+                let f = Fibre::new(style, detail.follower(i, strip), strip);
                 guide.trace(self, f, source, &mut points, &mut colors);
                 guide.comb(&self.parameters, f, &mut points);
+                guide.finish(&self.parameters, f, &mut points);
                 guide.emit(
                     &mut out,
                     f,

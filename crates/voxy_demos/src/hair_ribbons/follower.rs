@@ -158,7 +158,7 @@ impl<'a> Style<'a> {
         let mut points = Vec::with_capacity(self.rod.bind.len() * STRIPS);
         for strip in 0..STRIPS {
             let id = RibbonDetail::Full.follower(self.i, strip);
-            let fibre = Fibre::new(self, id);
+            let fibre = Fibre::new(self, id, strip);
             for j in 0..self.rod.bind.len() {
                 points.push(fibre.knot(self, hair, braid, j));
             }
@@ -170,6 +170,8 @@ impl<'a> Style<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Fibre {
     pub id: usize,
+    /// Strip/slot index `0..STRIPS` within the guide.
+    pub slot: usize,
     pub gauge: f32,
     pub family: f32,
     pub lining: bool,
@@ -180,7 +182,7 @@ pub(super) struct Fibre {
     inner: f32,
 }
 impl Fibre {
-    pub fn new(style: Style<'_>, fibre: usize) -> Self {
+    pub fn new(style: Style<'_>, fibre: usize, slot: usize) -> Self {
         let Style {
             i,
             compact,
@@ -218,6 +220,7 @@ impl Fibre {
 
         Self {
             id: fibre,
+            slot,
             family,
             phase,
             gauge,

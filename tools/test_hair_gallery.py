@@ -557,8 +557,9 @@ class OrchestratorHelperTests(unittest.TestCase):
         self.assertEqual(
             calls[1][calls[1].index("--rest-sheet-width") + 1], "1280"
         )
-        # The committed evidence is the default 1280-wide layout; its actual
-        # sheet dimensions are asserted against provenance in the committed test.
+        # `run_rust_gallery` defaults to 1280-wide sheets; the committed round-34
+        # evidence uses the sharded harness default compact 960-wide sheets
+        # (asserted against provenance in the committed-evidence test below).
 
     def test_committed_evidence_is_consistent_when_present(self):
         evidence = ROOT / "docs/engine-status-2026-12-12/hair/gallery"
@@ -703,7 +704,11 @@ class OrchestratorHelperTests(unittest.TestCase):
         self.assertEqual(provenance["framing"], "auto")
         self.assertEqual(provenance["dynamics_mode"], "motion")
         rest_width = provenance.get("rest_sheet_width")
-        self.assertEqual(rest_width, 1280, "round-32 sheets are the 1280x720 default")
+        self.assertEqual(
+            rest_width,
+            960,
+            "round-34 evidence uses the sharded harness default compact 960x540 sheets",
+        )
         self.assertEqual(metrics.get("layout", "sheet"), "sheet")
         for preset_id in ids:
             header = (evidence / "sheets" / f"{preset_id}.png").read_bytes()[:24]

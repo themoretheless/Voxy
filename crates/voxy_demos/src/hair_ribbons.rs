@@ -426,6 +426,265 @@ mod tests {
     }
 
     #[test]
+    fn root_feathering_is_monotone_and_bounded() {
+        for (short, baby) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut prev = 0.0f32;
+            for step in 0..=20 {
+                let t = step as f32 / 20.0;
+                let width = root_width_feather(t, short, baby);
+                assert!(width.is_finite());
+                assert!((0.0..=1.0).contains(&width), "width {width}");
+                assert!(width >= prev - 1e-6, "width not monotone at t={t}");
+                prev = width;
+            }
+            assert!((root_width_feather(1.0, short, baby) - 1.0).abs() < 1e-6);
+            let root_width = root_width_feather(0.0, short, baby);
+            if baby {
+                assert!(root_width > 0.7);
+            } else {
+                assert!(root_width <= 0.4, "root width {root_width} too blunt");
+            }
+        }
+        // Exposure lift: color.a is exposure (higher = brighter), so the root
+        // must be *brighter* than the baked AO, never darker. Regular ribbons
+        // get a 30% lift at t=0, baby wisps only 10%; both decay monotonically
+        // back to the unmodified exposure and are exact at t=1.
+        let base = 0.50f32;
+        let regular_lift = root_exposure_lift(base, 0.0, false);
+        let baby_lift = root_exposure_lift(base, 0.0, true);
+        assert!(
+            regular_lift > base + 0.10,
+            "root exposure not lifted: {base} -> {regular_lift}"
+        );
+        assert!(
+            baby_lift > base && baby_lift < regular_lift,
+            "baby lift must be positive but smaller: {baby_lift} vs {regular_lift}"
+        );
+        assert!((regular_lift - 0.65).abs() < 1e-5);
+        for baby in [false, true] {
+            let mut prev = root_exposure_lift(base, 0.0, baby);
+            for step in 1..=20 {
+                let t = step as f32 / 20.0;
+                let lifted = root_exposure_lift(base, t, baby);
+                assert!(lifted.is_finite() && (0.15..=1.0).contains(&lifted));
+                assert!(lifted <= prev + 1e-6, "lift not decaying at t={t}");
+                assert!(lifted >= base - 1e-6, "lift dropped below base at t={t}");
+                prev = lifted;
+            }
+            assert!(
+                (root_exposure_lift(base, 1.0, baby) - base).abs() < 1e-6,
+                "t=1 must be unchanged"
+            );
+            // Clamp bounds: a dark 0.15 root is lifted toward 1.0 (0.405 regular,
+            // 0.235 baby), full exposure stays exactly 1.0, and out-of-range
+            // input is clamped to at least 0.15.
+            let low = root_exposure_lift(0.15, 0.0, baby);
+            assert!(low > 0.15 && low <= 1.0, "low-exposure lift {low}");
+            assert!((root_exposure_lift(1.0, 0.0, baby) - 1.0).abs() < 1e-6);
+            assert!(root_exposure_lift(0.0, 0.0, baby) >= 0.15);
+            assert!(root_exposure_lift(-1.0, 0.0, baby) >= 0.15);
+        }
+        // At/after the fade window the exposure is exact and untouched.
+        for t in [0.075f32, 0.10, 0.5, 1.0] {
+            assert_eq!(root_exposure_lift(0.42, t, false), 0.42);
+        }
+        for t in [0.035f32, 0.10, 1.0] {
+            assert_eq!(root_exposure_lift(0.42, t, true), 0.42);
+        }
+    }
+
+    #[test]
+    fn flyaway_weights_are_disabled_at_zero_and_bounded() {
+        use crate::hair_parameters::HairParameters;
+        let neutral = HairParameters::default();
+        for guide in 0..40 {
+            for strip in 0..48 {
+                assert_eq!(flyaway_weight(&neutral, guide, strip, false, false), 0.0);
+            }
+        }
+        let active = neutral
+            .patched(&serde_json::json!({"flyaways": 1.0, "frizz": 1.0}))
+            .unwrap();
+        let mut selected = 0usize;
+        let mut total = 0usize;
+        for guide in 0..80 {
+            let mut per_guide = 0usize;
+            for strip in 0..48 {
+                let w = flyaway_weight(&active, guide, strip, false, false);
+                assert!(w.is_finite() && (0.0..=1.0).contains(&w));
+                assert_eq!(w, flyaway_weight(&active, guide, strip, false, false));
+                if w > 0.0 {
+                    per_guide += 1;
+                    selected += 1;
+                }
+                total += 1;
+            }
+            assert_eq!(
+                per_guide,
+                flyaway_count(&active),
+                "guide {guide}: flyaway count {per_guide}"
+            );
+        }
+        assert!(selected > 0, "flyaways never selected at full strength");
+        assert!(
+            selected * 100 <= total * 8,
+            "flyaway share {selected}/{total} exceeds 8%"
+        );
+        // Wraps and baby hairs are never reclassified as flyaways.
+        assert_eq!(flyaway_weight(&active, 3, 4, true, false), 0.0);
+        assert_eq!(flyaway_weight(&active, 3, 4, false, true), 0.0);
+        // A gentle preset selects fewer wisps than the maximum.
+        let gentle = neutral
+            .patched(&serde_json::json!({"flyaways": 0.12, "frizz": 0.0}))
+            .unwrap();
+        assert_eq!(flyaway_count(&gentle), 0);
+        let mut gentle_count = 0usize;
+        for guide in 0..80 {
+            for strip in 0..48 {
+                if flyaway_weight(&gentle, guide, strip, false, false) > 0.0 {
+                    gentle_count += 1;
+                }
+            }
+        }
+        assert_eq!(gentle_count, 0);
+    }
+
+    #[test]
+    fn split_tips_shorten_distal_curve_and_keep_the_root() {
+        let mut line: Vec<_> = (0..=20).map(|i| Vec3::Y * i as f32).collect();
+        let before = line[20];
+        let trim = split_tip_trim(7, 13, 0.0, false);
+        assert!((0.020..=0.18).contains(&trim));
+        assert!(
+            split_tip_trim(7, 13, 0.8, false) > trim,
+            "flyaway trim should be longer"
+        );
+        shorten_tip(&mut line, trim);
+        assert_eq!(line[0], Vec3::ZERO, "root must stay pinned");
+        assert!(line.iter().all(|p| p.is_finite()));
+        // Distal part shrinks; early nodes stay on the original line.
+        assert_eq!(line[10], Vec3::Y * 10.);
+        assert!(line[20].y < before.y);
+        assert!(line.windows(2).all(|p| p[0].y <= p[1].y));
+        // Flyaway curl is pinned at the root, finite and bounded by amplitude.
+        let mut strand: Vec<_> = (0..=20).map(|i| Vec3::Y * (i as f32 * 0.01)).collect();
+        flyaway_curl(&mut strand, Vec3::X, Vec3::Z, 0.02, 0.3, 1.2);
+        assert_eq!(strand[0], Vec3::ZERO);
+        assert!(strand.iter().all(|p| p.is_finite()));
+        let max_x = strand.iter().map(|p| p.x.abs()).fold(0.0f32, f32::max);
+        assert!(max_x > 0.002 && max_x <= 0.03, "flyaway excursion {max_x}");
+    }
+
+    #[test]
+    fn ribbon_mesh_feathers_roots_varies_tips_and_bounds_flyaways() {
+        use crate::hair_parameters::HairParameters;
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let guides = hair.system.rods().len();
+        let span = 82usize;
+        let strips = 48usize;
+        assert_eq!(mesh.vertices().len(), guides * strips * span);
+        let coords = mesh.explicit_material_coordinates().unwrap();
+        let pos: Vec<Vec3> = mesh
+            .vertices()
+            .iter()
+            .map(|v| Vec3::from_array(v.position))
+            .collect();
+        assert!(
+            pos.iter().all(|p| p.is_finite()),
+            "nonfinite ribbon position"
+        );
+        assert!(coords.iter().all(|c| {
+            c[0].is_finite() && c[2].is_finite() && (0.0..=1.0).contains(&c[2]) && c[0].abs() > 0.0
+        }));
+        // Hairline/root feathering: root radius is much smaller than mid-arc
+        // radius for sampled guides/strips, and root alpha is not a dark cap.
+        for guide in [0usize, 11, 120, 300, guides - 1] {
+            let alpha_root = mesh.vertices()[(guide * strips) * span].color[3];
+            assert!((0.15..=1.0).contains(&alpha_root));
+            for strip in [0usize, 7, 23, 47] {
+                let base = (guide * strips + strip) * span;
+                let root_radius = coords[base][0].abs();
+                let mid_radius = coords[base + 40][0].abs();
+                assert!(mid_radius > 0.0);
+                assert!(
+                    root_radius < 0.80 * mid_radius,
+                    "guide {guide} strip {strip}: root radius {root_radius} vs mid {mid_radius}"
+                );
+            }
+        }
+        // Split/feathered tips: within one guide the distal endpoints vary in
+        // length across followers (staggered tips rather than a blunt edge).
+        let tip_distance = |guide: usize, strip: usize| {
+            let base = (guide * strips + strip) * span;
+            pos[base + span - 1].distance(pos[base])
+        };
+        let tips: Vec<f32> = (0..strips).map(|s| tip_distance(0, s)).collect();
+        let min_tip = tips.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_tip = tips.iter().copied().fold(0.0f32, f32::max);
+        assert!(
+            max_tip - min_tip > 0.004,
+            "tip lengths not varied: {min_tip}..{max_tip}"
+        );
+        // Flyaway controls: zero controls select none; active controls select a
+        // bounded minority and extend some ends beyond the zero-control reach.
+        let active = HairParameters::default()
+            .patched(&serde_json::json!({"flyaways": 1.0, "frizz": 1.0}))
+            .unwrap();
+        let fly_hair = FemaleHair::new_parameterized_with_groom_and_hair_parameters(
+            asset.mesh.vertices(),
+            asset.mesh.indices(),
+            Default::default(),
+            false,
+            active.clone(),
+        )
+        .unwrap();
+        let fly_mesh = fly_hair.ribbons(Mat4::IDENTITY).unwrap();
+        let fly_pos: Vec<Vec3> = fly_mesh
+            .vertices()
+            .iter()
+            .map(|v| Vec3::from_array(v.position))
+            .collect();
+        assert!(fly_pos.iter().all(|p| p.is_finite()));
+        let fly_guides = fly_hair.system.rods().len();
+        assert_eq!(fly_pos.len(), fly_guides * strips * span);
+        let mut selected = 0usize;
+        let mut max_fly_reach = 0.0f32;
+        for guide in 0..fly_guides.min(60) {
+            for strip in 0..strips {
+                if flyaway_weight(&active, guide, strip, false, false) > 0.0 {
+                    selected += 1;
+                    let base = (guide * strips + strip) * span;
+                    max_fly_reach =
+                        max_fly_reach.max(fly_pos[base + span - 1].distance(fly_pos[base]));
+                }
+            }
+        }
+        assert!(
+            selected > 0,
+            "no flyaway strips emitted under active controls"
+        );
+        assert!(
+            selected <= 60 * strips / 12,
+            "too many flyaway strips: {selected}"
+        );
+        // Canonical zero-control mesh emits no flyaways.
+        let zero_selected = (0..guides.min(60))
+            .flat_map(|guide| (0..strips).map(move |strip| (guide, strip)))
+            .filter(|&(guide, strip)| {
+                flyaway_weight(&HairParameters::default(), guide, strip, false, false) > 0.0
+            })
+            .count();
+        assert_eq!(zero_selected, 0);
+        assert!(max_fly_reach.is_finite() && max_fly_reach > 0.0);
+    }
+
+    #[test]
     fn cubic_stations_preserve_knots_and_straight_midpoints() {
         let p = [Vec3::ZERO, Vec3::X, 2. * Vec3::X];
         for k in 0..=4 {

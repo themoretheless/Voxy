@@ -205,6 +205,134 @@ pub(super) fn fair_wrap(points: &mut [Vec3]) {
 // Restoring part of the curvature lost to 20-station resampling keeps
 // the outer arc of each crossing convex. Project onto the normal plane
 // so unequal segment lengths do not slide hairs along the strand.
+// ---------------------------------------------------------------------------
+// Round-34 root feathering, flyaway wisps and split-tip variation.
+// ---------------------------------------------------------------------------
+
+/// Width multiplier over the first few percent of arc. Roots taper into the
+/// scalp instead of starting as full-width slats; baby wisps stay visible and
+/// only fade slightly.
+pub(super) fn root_width_feather(t: f32, short: bool, baby: bool) -> f32 {
+    if baby {
+        0.76 + 0.24 * ramp(t / 0.030)
+    } else if short {
+        0.36 + 0.64 * ramp(t / 0.060)
+    } else {
+        0.28 + 0.72 * ramp(t / 0.055)
+    }
+}
+
+/// Lift the emitted exposure `color.a` toward `1.0` over the first few percent
+/// of arc. `color.a` is exposure/AO brightness (higher = more lit), not
+/// opacity: the baked root AO makes the first samples dark, and the ribbon path
+/// adds part of the missing light back (`exposure + (1 - exposure) * weight`)
+/// so the hairline/parting/crown reads as individual strands instead of a
+/// solid dark cap. Weight `0.30 * (1 - smoothstep(t / 0.075))` at the root for
+/// regular ribbons (`0.10` over `t / 0.035` for baby wisps); at `t >= 0.075`
+/// (0.035) the exposure is returned unchanged, and the result is clamped to
+/// `0.15..=1.0`. Physical AO (root, layer, self-shadow) is unchanged.
+pub(super) fn root_exposure_lift(exposure: f32, t: f32, baby: bool) -> f32 {
+    let fade = 1.0 - ramp(t / if baby { 0.035 } else { 0.075 });
+    if fade <= 0.0 {
+        return exposure.clamp(0.15, 1.0);
+    }
+    let weight = (if baby { 0.10 } else { 0.30 }) * fade;
+    (exposure + (1.0 - exposure) * weight).clamp(0.15, 1.0)
+}
+
+/// Number of flyaway strips per guide: `round(strength · 3)` (0..=3 of 48,
+/// i.e. at most 6.25% — inside the 2–6% target band for typical presets).
+pub(super) fn flyaway_count(parameters: &HairParameters) -> usize {
+    let strength = (parameters.flyaways.clamp(0.0, 1.0) + 0.35 * parameters.frizz.clamp(0.0, 1.0))
+        .clamp(0.0, 1.0);
+    ((strength * 3.0).round() as usize).min(3)
+}
+
+/// Deterministic flyaway weight in `0..=1` for one `(guide, strip)` ribbon.
+/// Driven by the existing `flyaways` and `frizz` follower controls: zero when
+/// both are zero (legacy look preserved), and exactly `flyaway_count` strips
+/// per guide are selected (rotated across guides so the wisps do not line up).
+/// Wraps and baby-hair guides are never reclassified.
+pub(super) fn flyaway_weight(
+    parameters: &HairParameters,
+    guide: usize,
+    slot: usize,
+    band: bool,
+    baby: bool,
+) -> f32 {
+    if band || baby {
+        return 0.0;
+    }
+    let count = flyaway_count(parameters);
+    if count == 0 {
+        return 0.0;
+    }
+    let strength = (parameters.flyaways.clamp(0.0, 1.0) + 0.35 * parameters.frizz.clamp(0.0, 1.0))
+        .clamp(0.0, 1.0);
+    if (slot + guide * 5) % STRIPS < count {
+        0.35 + 0.65 * strength
+    } else {
+        0.0
+    }
+}
+
+/// Fraction of the distal curve removed for a split/feathered tip. Deterministic
+/// per follower; flyaway wisps are trimmed more so they read as broken ends.
+pub(super) fn split_tip_trim(guide: usize, fibre: usize, flyaway: f32, short: bool) -> f32 {
+    let r = hair_generator::hash_stream(guide as u32, 0x12F, fibre);
+    let base = if short {
+        0.012 + 0.085 * r
+    } else {
+        0.020 + 0.155 * r
+    };
+    (base * (1.0 + 0.9 * flyaway)).min(0.34)
+}
+
+/// Per-follower tip width variation (`1 ± 31%` near the tip) so adjacent strips
+/// end in uneven, tapered points instead of a blunt edge.
+pub(super) fn tip_width_variation(guide: usize, fibre: usize, t: f32) -> f32 {
+    let r = hair_generator::hash_stream(guide as u32, 0x131, fibre);
+    1.0 + (r - 0.5) * 0.62 * ramp((t - 0.68) / 0.32)
+}
+
+/// Shorten the distal part of a strand along its existing curve (root pinned).
+pub(super) fn shorten_tip(points: &mut [Vec3], trim: f32) {
+    if trim <= 0.0 || points.len() < 3 {
+        return;
+    }
+    let root = points[0];
+    let n = (points.len() - 1) as f32;
+    for (j, p) in points.iter_mut().enumerate().skip(1) {
+        let t = j as f32 / n;
+        let u = ramp((t - 0.62) / 0.38);
+        *p = root + (*p - root) * (1.0 - trim * u);
+    }
+}
+
+/// Bend a flyaway strip away from the coat towards the tip: an outward lift in
+/// `dir` with a small S-curve, released after `release` along the arc. Root
+/// stays pinned; amplitude is bounded by the caller.
+pub(super) fn flyaway_curl(
+    points: &mut [Vec3],
+    dir: Vec3,
+    side: Vec3,
+    amplitude: f32,
+    release: f32,
+    phase: f32,
+) {
+    if amplitude <= 0.0 || points.len() < 3 {
+        return;
+    }
+    let n = (points.len() - 1) as f32;
+    let release = release.clamp(0.0, 0.9);
+    for (j, p) in points.iter_mut().enumerate().skip(1) {
+        let t = j as f32 / n;
+        let u = ramp(((t - release) / (1.0 - release)).clamp(0.0, 1.0));
+        let bend = u * u * (1.0 + 0.38 * (u * 5.0 + phase).sin());
+        *p += dir * (amplitude * bend) + side * (0.28 * amplitude * u * (u * 4.0 + phase).sin());
+    }
+}
+
 pub(super) fn crossing_lift(points: &[Vec3], j: usize) -> Vec3 {
     if j == 0 || j + 1 == points.len() {
         return Vec3::ZERO;

@@ -1,5 +1,11 @@
 # Hair mechanics
 
+> **Photorealism rubric (round 34):** [`hair-photorealism.md`](hair-photorealism.md) —
+> 8-criterion acceptance rubric (currently **0/8 met**, explicitly **not photorealistic**),
+> reference board with licensed Pexels photographs and credits, and descriptive
+> diagnostics without a perceptual score. Studio look-dev frames:
+> [`docs/engine-status-2026-12-12/hair/lookdev/`](engine-status-2026-12-12/hair/lookdev/README.md).
+>
 > **Look-dev status (2026-12-21):** the current character hair rendering path uses
 > camera-facing ribbons generated from the same physics guides; it is documented in
 > [`hair-ribbons.md`](hair-ribbons.md). The result is a stylised look-dev on a CC0

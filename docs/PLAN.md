@@ -320,7 +320,21 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026): не достигнут.** Текущий результат —
+**Статус фотореализма (21 декабря 2026, раунд 34): не достигнут — 0 из 8 критериев
+приёмки.** Введена честная рубрика `docs/hair-photorealism.md` (детализация волос,
+линия роста/пробор/скальп, flyaways/силуэт, тени/пропускание/multiple scattering,
+цвет/материал, голова/кожа/глаза, композиция/свет/DOF, совпадение с эталоном):
+0/8 выполнено, 5 частичных с крупными пробелами; студийная презентация (фон-градиент,
+filmic tone, виньетка, зерно) — только image-space, геометрию/физику не меняет; четыре
+лицензированных Pexels-фото (credited, `lookdev/references/CREDITS.md`) — качественные
+подсказки, не калиброванное сравнение. Текущий результат — стилизованный look-dev:
+ribbon-волосы с cubic Hermite-сэмплированием, root feathering, thin flyaway wisps,
+split/tapered tips, линия роста/чёлка/пробор, коса/движение, брови/ресницы и
+генеративные глаза; но кожа/тело — упрощённый манекен, фон студийный процедурный,
+нет HDRI/DOF/tonemap-фотометрии, path-traced/strand-level теней и фотоэталонной
+валидации.
+
+**Ранее (21 декабря 2026, раунд 33): не достигнут.** Текущий результат —
 стилизованный look-dev на CC0-манекене: процедурные причёски + ribbon-рендер
 волос (отдельные ленты с cubic Hermite-сэмплингом, alpha/MSAA, subpixel-шириной
 и 96³ density-grid пропусканием), линия роста/чёлка/пробор, 3-прядная коса с
@@ -2035,6 +2049,55 @@ multiple scattering, калибровка по фотоэталонам (см. `
   hair-optics/index.html` — локальные артефакты, не в коммите; evidence/rendering,
   prelit/gpu-resident — снапшот 17 декабря до ribbon-пути и требует
   перегенерации); фотореализм не заявлен. Остатки — см. раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 34 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм по-прежнему НЕ достигнут, введена
+  честная рубрика 0/8): (1) ribbon-детализация: root/hairline feathering (ширина
+  0.28→1 за первые 5.5% дуги; fringe 0.36→1/6%; baby 0.76→1/3%; exposure-lift
+  `e+(1−e)·0.30·fade` (fade=1−smoothstep(t/0.075), baby 0.10/0.035) после
+  физического AO; смягчены root footprint/alpha/
+  fringe boost/near-root AO в шейдере), детерминированные **flyaway wisps** из
+  `flyaways`+0.35·`frizz` (0–3 из 48 полос/направляющую, ≤6.25%; rotated selection;
+  ноль при обоих 0; изгиб 6–23 мм, radius ×0.42, exposure ×0.58 (видимая alpha не
+  меняется), visibility ×0.70;
+  wraps/baby исключены), **split/tapered tips** (трим short 1.2–9.7% / long
+  2.0–17.5% дистальных 38%, flyaway до 1.9× → max 33.25%, cap 0.34 не достигается;
+  все полосы включая baby; ±31% ширины кончика на последних 32%); топология 48/60 и
+  3936 вершин/guide сохранены, физика/legacy не тронуты, новых контролов нет;
+  (2) **студийный look-dev** `hair_lookdev` (10 пресетов × 5 видов = 50 кадров
+  1920×1080 4×MSAA Metal; back/detail — hair-only, side/crown/closeup — с головой;
+  image-space post: backdrop gradient, filmic tone, виньетка, зерно 2/255; без
+  sharpening/клонирования/DOF; 20 flat A/B пар; A/B: mean luma −0.47% (range
+  −4.02..+2.18%), edge ratio 1.114, HF ratio 1.102 — структура не добавляется); (3) **фотореализм-рубрика**:
+  `docs/hair-photorealism.md` — 8 критериев, **0/8 met**, конкретные дефекты
+  (ribbon-трубки/полосы вместо волокон; после root-lift тёмный cap устранён, но в
+  crown-видах chignon/bubble-ponytail/sleek-long видны светлые гладкие «розовые»
+  пробелы скальпа и резкий геометрический шов пробора без фолликулов; редкие flyaways;
+  бледные forked-кончики; пластиковая кожа/глаза; нет DOF/HDRI, нет калиброванного
+  сравнения), 4 лицензированных Pexels-референса с кредитами и mismatch-нотами,
+  описательные диагностики без perceptual-score; (4) галерея перегенерирована на
+  исправленном ribbon-дереве: 46 пресетов rest+relaxed, validation PASS, 0 флагов,
+  компактные rest-листы 960×540, determinism 6-пресетный sample verified (исправлен
+  forwarding `--rest-sheet-width` в sharded harness), измеренные минимумы 0.2812
+  (braided-crown/fishtail-crown) / 0.2815 (chignon/low-twist), пороги
+  0.24/0.24/0.25 (margins +0.0412/+0.0412/+0.0315), evidence 35.7 MiB; lookdev
+  evidence 20.41 MiB (21 404 663 B)/91 файл, 34 sources/85 outputs (50 кадров,
+  20 A/B, 4 boards, references/CREDITS, metrics/summary/provenance, selfcheck
+  0 mismatches); тесты: lookdev 190/190,
+  ribbon 12/0, `voxy_demos` lib 318/0/181 ignored, gallery 41 + presets 14 + constructor
+  33 Python OK, `ribbon_catalogue_geometry` (46 пресетов) passed; (5) честный статус:
+  текущий вид — look-dev на манекене; ссылки `docs/hair-photorealism.md` +
+  `lookdev/` добавлены в `docs/hair.md`; внешние leftover-изменения других сессий
+  (Unity/anatomy/world-metal/web/`voxy/` untracked ~1.7 GB/`physics` sleep и др.)
+  в коммит не входят и staged не были. Верификатор раунда 34 нашёл инверсию
+  `root_exposure_lighten`: `color.a` — это exposure/AO (яркость), а не opacity,
+  поэтому умножение на 0.70–1.0 **темнило** корни вместо осветления; исправлено
+  на `root_exposure_lift(e,t)=e+(1−e)·0.30·fade` (baby 0.10; fade=1−smoothstep),
+  тесты/доки исправлены (flyaway — exposure ×0.58, не opacity; trim short
+  1.2–9.7%, long 2.0–17.5%, cap 33.25%; все полосы включая baby), gallery/lookdev
+  evidence перегенерированы на исправленном дереве; также исправлены
+  lookdev README/CREDITS (JPEG q93, hash hair-ribbons, EXIF-заметка, non-hair
+  external=24) и gallery README round-32→round-34 формулировки. Остатки: см.
+  рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

@@ -1,0 +1,4078 @@
+{
+  "determinism": {
+    "flat_bytes_identical": true,
+    "flat_sha256": "d72e80e2a7238f7f99c4771d9abae0cd9cc9c490e7045adf43655d4f46d2eb81",
+    "frame": "braid-back",
+    "note": "re-render of the first frame at the end of the same process; expected byte-identical after the warm-up pass",
+    "studio_bytes_identical": true,
+    "studio_sha256": "b1f4b6fc78353d6188e5143a225953f94ec5822781e84b7df267482012edd5c1"
+  },
+  "first_frame": "braid-back",
+  "flat_views": [
+    "back",
+    "closeup"
+  ],
+  "frames": [
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.0749,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02055,
+          "edge_pixels": 2464,
+          "hf_energy": 0.01409,
+          "local_contrast_8x8": 0.03294,
+          "max_channel": 142,
+          "mean_luma": 0.233,
+          "mean_rgb": [
+            74.1636,
+            56.3996,
+            45.9943
+          ],
+          "mean_saturation": 0.4062,
+          "p05_luma": 0.1203,
+          "p50_luma": 0.2309,
+          "p95_luma": 0.3586,
+          "pixels": 90146
+        },
+        "hf_energy_ratio": 1.0774,
+        "mean_luma_delta_pct": -0.8155,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02209,
+          "edge_pixels": 2464,
+          "hf_energy": 0.01518,
+          "local_contrast_8x8": 0.03404,
+          "max_channel": 149,
+          "mean_luma": 0.2311,
+          "mean_rgb": [
+            74.7611,
+            55.6956,
+            44.1923
+          ],
+          "mean_saturation": 0.4303,
+          "p05_luma": 0.1166,
+          "p50_luma": 0.2292,
+          "p95_luma": 0.3603,
+          "pixels": 90146
+        }
+      },
+      "camera": {
+        "distance_m": 1.2790088653564453,
+        "eye": [
+          -0.03810170292854309,
+          0.7532320618629456,
+          -1.333774447441101
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.00012927108036819845,
+          0.651282787322998,
+          -0.059408534318208694
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 90146,
+      "key": "braid-back",
+      "preset": "braid",
+      "render_ms": 256,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02209,
+        "edge_pixels": 2464,
+        "hf_energy": 0.01518,
+        "local_contrast_8x8": 0.03404,
+        "max_channel": 149,
+        "mean_luma": 0.2311,
+        "mean_rgb": [
+          74.7611,
+          55.6956,
+          44.1923
+        ],
+        "mean_saturation": 0.4303,
+        "p05_luma": 0.1166,
+        "p50_luma": 0.2292,
+        "p95_luma": 0.3603,
+        "pixels": 90146
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00449,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00311,
+        "local_contrast_8x8": 0.00474,
+        "max_channel": 149,
+        "mean_luma": 0.2047,
+        "mean_rgb": [
+          56.0496,
+          51.4958,
+          47.655
+        ],
+        "mean_saturation": 0.1436,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.214,
+        "p95_luma": 0.2694,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 246344,
+      "key": "braid-side",
+      "preset": "braid",
+      "render_ms": 236,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.0181,
+        "edge_pixels": 9300,
+        "hf_energy": 0.01352,
+        "local_contrast_8x8": 0.02629,
+        "max_channel": 191,
+        "mean_luma": 0.174,
+        "mean_rgb": [
+          59.7512,
+          41.2523,
+          29.8797
+        ],
+        "mean_saturation": 0.5307,
+        "p05_luma": 0.0836,
+        "p50_luma": 0.162,
+        "p95_luma": 0.3107,
+        "pixels": 246344
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00584,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00415,
+        "local_contrast_8x8": 0.00743,
+        "max_channel": 242,
+        "mean_luma": 0.2311,
+        "mean_rgb": [
+          66.2165,
+          57.4949,
+          51.5616
+        ],
+        "mean_saturation": 0.2009,
+        "p05_luma": 0.1069,
+        "p50_luma": 0.2179,
+        "p95_luma": 0.4675,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 466192,
+      "key": "braid-crown",
+      "preset": "braid",
+      "render_ms": 400,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02364,
+        "edge_pixels": 23015,
+        "hf_energy": 0.01633,
+        "local_contrast_8x8": 0.03432,
+        "max_channel": 194,
+        "mean_luma": 0.2178,
+        "mean_rgb": [
+          71.4693,
+          52.2559,
+          41.1602
+        ],
+        "mean_saturation": 0.4527,
+        "p05_luma": 0.1069,
+        "p50_luma": 0.1995,
+        "p95_luma": 0.378,
+        "pixels": 466192
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00875,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00604,
+        "local_contrast_8x8": 0.01171,
+        "max_channel": 205,
+        "mean_luma": 0.2329,
+        "mean_rgb": [
+          67.1223,
+          57.8668,
+          51.5896
+        ],
+        "mean_saturation": 0.2165,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2213,
+        "p95_luma": 0.4647,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.949999988079071,
+        "eye": [
+          0.30565255880355835,
+          0.6026497483253479,
+          -0.9943139553070068
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.00018704003014136106,
+          0.5577283501625061,
+          -0.09588594734668732
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 144838,
+      "key": "braid-detail",
+      "preset": "braid",
+      "render_ms": 256,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02225,
+        "edge_pixels": 4163,
+        "hf_energy": 0.01522,
+        "local_contrast_8x8": 0.03228,
+        "max_channel": 147,
+        "mean_luma": 0.2232,
+        "mean_rgb": [
+          73.3516,
+          53.5979,
+          41.4017
+        ],
+        "mean_saturation": 0.4571,
+        "p05_luma": 0.1135,
+        "p50_luma": 0.2236,
+        "p95_luma": 0.3337,
+        "pixels": 144838
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.005,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00346,
+        "local_contrast_8x8": 0.00544,
+        "max_channel": 147,
+        "mean_luma": 0.2032,
+        "mean_rgb": [
+          56.0006,
+          51.0448,
+          46.9892
+        ],
+        "mean_saturation": 0.1529,
+        "p05_luma": 0.1109,
+        "p50_luma": 0.2109,
+        "p95_luma": 0.2694,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1464,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01339,
+          "edge_pixels": 6381,
+          "hf_energy": 0.00965,
+          "local_contrast_8x8": 0.02424,
+          "max_channel": 213,
+          "mean_luma": 0.3691,
+          "mean_rgb": [
+            115.0054,
+            89.7177,
+            76.3416
+          ],
+          "mean_saturation": 0.3809,
+          "p05_luma": 0.0965,
+          "p50_luma": 0.3998,
+          "p95_luma": 0.6462,
+          "pixels": 287895
+        },
+        "hf_energy_ratio": 1.1306,
+        "mean_luma_delta_pct": 2.1674,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01535,
+          "edge_pixels": 6381,
+          "hf_energy": 0.01091,
+          "local_contrast_8x8": 0.02565,
+          "max_channel": 224,
+          "mean_luma": 0.3771,
+          "mean_rgb": [
+            118.3283,
+            91.5215,
+            76.7887
+          ],
+          "mean_saturation": 0.4018,
+          "p05_luma": 0.0915,
+          "p50_luma": 0.4104,
+          "p95_luma": 0.6711,
+          "pixels": 287895
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 287895,
+      "key": "braid-closeup",
+      "preset": "braid",
+      "render_ms": 290,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01535,
+        "edge_pixels": 6381,
+        "hf_energy": 0.01091,
+        "local_contrast_8x8": 0.02565,
+        "max_channel": 224,
+        "mean_luma": 0.3771,
+        "mean_rgb": [
+          118.3283,
+          91.5215,
+          76.7887
+        ],
+        "mean_saturation": 0.4018,
+        "p05_luma": 0.0915,
+        "p50_luma": 0.4104,
+        "p95_luma": 0.6711,
+        "pixels": 287895
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00569,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00397,
+        "local_contrast_8x8": 0.00779,
+        "max_channel": 228,
+        "mean_luma": 0.2546,
+        "mean_rgb": [
+          73.0771,
+          63.3061,
+          57.0736
+        ],
+        "mean_saturation": 0.1844,
+        "p05_luma": 0.1075,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.6022,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1532,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01906,
+          "edge_pixels": 6055,
+          "hf_energy": 0.0134,
+          "local_contrast_8x8": 0.02832,
+          "max_channel": 145,
+          "mean_luma": 0.277,
+          "mean_rgb": [
+            84.5069,
+            67.5964,
+            60.0495
+          ],
+          "mean_saturation": 0.3085,
+          "p05_luma": 0.1797,
+          "p50_luma": 0.2794,
+          "p95_luma": 0.3653,
+          "pixels": 180190
+        },
+        "hf_energy_ratio": 1.1478,
+        "mean_luma_delta_pct": -2.4188,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02198,
+          "edge_pixels": 6055,
+          "hf_energy": 0.01538,
+          "local_contrast_8x8": 0.03161,
+          "max_channel": 151,
+          "mean_luma": 0.2703,
+          "mean_rgb": [
+            84.0484,
+            65.6488,
+            56.8691
+          ],
+          "mean_saturation": 0.3265,
+          "p05_luma": 0.172,
+          "p50_luma": 0.2741,
+          "p95_luma": 0.3637,
+          "pixels": 180190
+        }
+      },
+      "camera": {
+        "distance_m": 1.6141618490219116,
+        "eye": [
+          -0.04875767230987549,
+          0.7670882940292358,
+          -1.574776530265808
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          -0.0005086101591587067,
+          0.6384240984916687,
+          0.033525653183460236
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 180190,
+      "key": "soft-waves-back",
+      "preset": "soft-waves",
+      "render_ms": 354,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02198,
+        "edge_pixels": 6055,
+        "hf_energy": 0.01538,
+        "local_contrast_8x8": 0.03161,
+        "max_channel": 151,
+        "mean_luma": 0.2703,
+        "mean_rgb": [
+          84.0484,
+          65.6488,
+          56.8691
+        ],
+        "mean_saturation": 0.3265,
+        "p05_luma": 0.172,
+        "p50_luma": 0.2741,
+        "p95_luma": 0.3637,
+        "pixels": 180190
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00533,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00372,
+        "local_contrast_8x8": 0.00594,
+        "max_channel": 151,
+        "mean_luma": 0.2092,
+        "mean_rgb": [
+          57.712,
+          52.5407,
+          48.5767
+        ],
+        "mean_saturation": 0.148,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2179,
+        "p95_luma": 0.2742,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 476094,
+      "key": "soft-waves-side",
+      "preset": "soft-waves",
+      "render_ms": 333,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02094,
+        "edge_pixels": 5791,
+        "hf_energy": 0.01551,
+        "local_contrast_8x8": 0.03071,
+        "max_channel": 209,
+        "mean_luma": 0.2364,
+        "mean_rgb": [
+          79.3454,
+          56.4397,
+          42.2661
+        ],
+        "mean_saturation": 0.4903,
+        "p05_luma": 0.1307,
+        "p50_luma": 0.2189,
+        "p95_luma": 0.4102,
+        "pixels": 476094
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00786,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00569,
+        "local_contrast_8x8": 0.01038,
+        "max_channel": 242,
+        "mean_luma": 0.2217,
+        "mean_rgb": [
+          64.2722,
+          55.0215,
+          48.6003
+        ],
+        "mean_saturation": 0.2205,
+        "p05_luma": 0.112,
+        "p50_luma": 0.2179,
+        "p95_luma": 0.3684,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 589175,
+      "key": "soft-waves-crown",
+      "preset": "soft-waves",
+      "render_ms": 342,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.0272,
+        "edge_pixels": 7507,
+        "hf_energy": 0.01901,
+        "local_contrast_8x8": 0.04017,
+        "max_channel": 196,
+        "mean_luma": 0.2513,
+        "mean_rgb": [
+          82.7165,
+          60.2456,
+          47.2999
+        ],
+        "mean_saturation": 0.455,
+        "p05_luma": 0.1256,
+        "p50_luma": 0.2401,
+        "p95_luma": 0.4001,
+        "pixels": 589175
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01053,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00736,
+        "local_contrast_8x8": 0.01432,
+        "max_channel": 196,
+        "mean_luma": 0.2268,
+        "mean_rgb": [
+          65.9653,
+          56.2272,
+          49.6695
+        ],
+        "mean_saturation": 0.228,
+        "p05_luma": 0.1148,
+        "p50_luma": 0.2249,
+        "p95_luma": 0.3564,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.949999988079071,
+        "eye": [
+          0.3045925199985504,
+          0.5436034202575684,
+          -0.9023919105529785
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          -0.0008729928522370756,
+          0.49868202209472656,
+          -0.003963892348110676
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 472660,
+      "key": "soft-waves-detail",
+      "preset": "soft-waves",
+      "render_ms": 544,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02455,
+        "edge_pixels": 20255,
+        "hf_energy": 0.01725,
+        "local_contrast_8x8": 0.03127,
+        "max_channel": 146,
+        "mean_luma": 0.2655,
+        "mean_rgb": [
+          83.2363,
+          64.3314,
+          55.248
+        ],
+        "mean_saturation": 0.3409,
+        "p05_luma": 0.1703,
+        "p50_luma": 0.2693,
+        "p95_luma": 0.3533,
+        "pixels": 472660
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00872,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00613,
+        "local_contrast_8x8": 0.01016,
+        "max_channel": 146,
+        "mean_luma": 0.211,
+        "mean_rgb": [
+          59.8142,
+          52.6195,
+          48.0001
+        ],
+        "mean_saturation": 0.1777,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2148,
+        "p95_luma": 0.3105,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1234,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01831,
+          "edge_pixels": 10537,
+          "hf_energy": 0.01327,
+          "local_contrast_8x8": 0.02992,
+          "max_channel": 222,
+          "mean_luma": 0.3747,
+          "mean_rgb": [
+            117.0535,
+            91.013,
+            77.0176
+          ],
+          "mean_saturation": 0.3663,
+          "p05_luma": 0.1617,
+          "p50_luma": 0.3494,
+          "p95_luma": 0.6254,
+          "pixels": 574093
+        },
+        "hf_energy_ratio": 1.1161,
+        "mean_luma_delta_pct": 1.0141,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02057,
+          "edge_pixels": 10537,
+          "hf_energy": 0.01481,
+          "local_contrast_8x8": 0.03207,
+          "max_channel": 228,
+          "mean_luma": 0.3785,
+          "mean_rgb": [
+            119.2476,
+            91.7779,
+            76.5545
+          ],
+          "mean_saturation": 0.3852,
+          "p05_luma": 0.1536,
+          "p50_luma": 0.348,
+          "p95_luma": 0.6459,
+          "pixels": 574093
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 574093,
+      "key": "soft-waves-closeup",
+      "preset": "soft-waves",
+      "render_ms": 462,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02057,
+        "edge_pixels": 10537,
+        "hf_energy": 0.01481,
+        "local_contrast_8x8": 0.03207,
+        "max_channel": 228,
+        "mean_luma": 0.3785,
+        "mean_rgb": [
+          119.2476,
+          91.7779,
+          76.5545
+        ],
+        "mean_saturation": 0.3852,
+        "p05_luma": 0.1536,
+        "p50_luma": 0.348,
+        "p95_luma": 0.6459,
+        "pixels": 574093
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00853,
+        "edge_pixels": 5996,
+        "hf_energy": 0.0061,
+        "local_contrast_8x8": 0.01164,
+        "max_channel": 228,
+        "mean_luma": 0.2537,
+        "mean_rgb": [
+          73.5189,
+          62.9417,
+          56.112
+        ],
+        "mean_saturation": 0.2029,
+        "p05_luma": 0.1143,
+        "p50_luma": 0.2266,
+        "p95_luma": 0.572,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.112,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01884,
+          "edge_pixels": 4696,
+          "hf_energy": 0.01539,
+          "local_contrast_8x8": 0.02965,
+          "max_channel": 179,
+          "mean_luma": 0.2381,
+          "mean_rgb": [
+            70.4243,
+            58.6788,
+            52.4265
+          ],
+          "mean_saturation": 0.3013,
+          "p05_luma": 0.1268,
+          "p50_luma": 0.2378,
+          "p95_luma": 0.3524,
+          "pixels": 86780
+        },
+        "hf_energy_ratio": 1.0955,
+        "mean_luma_delta_pct": -3.6959,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02095,
+          "edge_pixels": 4696,
+          "hf_energy": 0.01686,
+          "local_contrast_8x8": 0.03175,
+          "max_channel": 186,
+          "mean_luma": 0.2293,
+          "mean_rgb": [
+            69.2553,
+            56.2329,
+            48.7215
+          ],
+          "mean_saturation": 0.3186,
+          "p05_luma": 0.1233,
+          "p50_luma": 0.2316,
+          "p95_luma": 0.3226,
+          "pixels": 86780
+        }
+      },
+      "camera": {
+        "distance_m": 1.3953379392623901,
+        "eye": [
+          -0.04175490140914917,
+          0.8016660809516907,
+          -1.425682783126831
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          -0.00004672362410929054,
+          0.69044429063797,
+          -0.03541015833616257
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 86780,
+      "key": "high-ponytail-back",
+      "preset": "high-ponytail",
+      "render_ms": 437,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02095,
+        "edge_pixels": 4696,
+        "hf_energy": 0.01686,
+        "local_contrast_8x8": 0.03175,
+        "max_channel": 186,
+        "mean_luma": 0.2293,
+        "mean_rgb": [
+          69.2553,
+          56.2329,
+          48.7215
+        ],
+        "mean_saturation": 0.3186,
+        "p05_luma": 0.1233,
+        "p50_luma": 0.2316,
+        "p95_luma": 0.3226,
+        "pixels": 86780
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00444,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00319,
+        "local_contrast_8x8": 0.00462,
+        "max_channel": 186,
+        "mean_luma": 0.2053,
+        "mean_rgb": [
+          55.9902,
+          51.6952,
+          48.013
+        ],
+        "mean_saturation": 0.1386,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2143,
+        "p95_luma": 0.2694,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 268105,
+      "key": "high-ponytail-side",
+      "preset": "high-ponytail",
+      "render_ms": 625,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02426,
+        "edge_pixels": 12207,
+        "hf_energy": 0.01674,
+        "local_contrast_8x8": 0.03229,
+        "max_channel": 202,
+        "mean_luma": 0.2263,
+        "mean_rgb": [
+          71.7811,
+          54.9975,
+          43.0623
+        ],
+        "mean_saturation": 0.426,
+        "p05_luma": 0.1097,
+        "p50_luma": 0.2125,
+        "p95_luma": 0.3826,
+        "pixels": 268105
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00674,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00466,
+        "local_contrast_8x8": 0.00848,
+        "max_channel": 242,
+        "mean_luma": 0.2392,
+        "mean_rgb": [
+          68.3995,
+          59.566,
+          53.3873
+        ],
+        "mean_saturation": 0.193,
+        "p05_luma": 0.1109,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.4703,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 470164,
+      "key": "high-ponytail-crown",
+      "preset": "high-ponytail",
+      "render_ms": 567,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02803,
+        "edge_pixels": 11625,
+        "hf_energy": 0.01941,
+        "local_contrast_8x8": 0.04325,
+        "max_channel": 196,
+        "mean_luma": 0.2317,
+        "mean_rgb": [
+          71.8662,
+          56.578,
+          46.3905
+        ],
+        "mean_saturation": 0.3978,
+        "p05_luma": 0.1158,
+        "p50_luma": 0.2018,
+        "p95_luma": 0.4343,
+        "pixels": 470164
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00965,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00668,
+        "local_contrast_8x8": 0.01369,
+        "max_channel": 207,
+        "mean_luma": 0.2366,
+        "mean_rgb": [
+          67.4494,
+          58.9856,
+          52.8773
+        ],
+        "mean_saturation": 0.2048,
+        "p05_luma": 0.1143,
+        "p50_luma": 0.2218,
+        "p95_luma": 0.5174,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.949999988079071,
+        "eye": [
+          0.3054739534854889,
+          0.6087263226509094,
+          -0.9609571099281311
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          8.432257345702965e-6,
+          0.5638049244880676,
+          -0.06252910941839218
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 171115,
+      "key": "high-ponytail-detail",
+      "preset": "high-ponytail",
+      "render_ms": 802,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02116,
+        "edge_pixels": 10440,
+        "hf_energy": 0.01751,
+        "local_contrast_8x8": 0.02979,
+        "max_channel": 122,
+        "mean_luma": 0.2325,
+        "mean_rgb": [
+          69.5254,
+          57.1389,
+          50.5611
+        ],
+        "mean_saturation": 0.3079,
+        "p05_luma": 0.1105,
+        "p50_luma": 0.2395,
+        "p95_luma": 0.3343,
+        "pixels": 171115
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00521,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00388,
+        "local_contrast_8x8": 0.00571,
+        "max_channel": 122,
+        "mean_luma": 0.2041,
+        "mean_rgb": [
+          55.8951,
+          51.3418,
+          47.6373
+        ],
+        "mean_saturation": 0.1448,
+        "p05_luma": 0.1109,
+        "p50_luma": 0.2134,
+        "p95_luma": 0.2703,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1366,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.0142,
+          "edge_pixels": 11968,
+          "hf_energy": 0.00937,
+          "local_contrast_8x8": 0.02292,
+          "max_channel": 208,
+          "mean_luma": 0.3691,
+          "mean_rgb": [
+            113.9306,
+            89.9526,
+            77.0635
+          ],
+          "mean_saturation": 0.3542,
+          "p05_luma": 0.1158,
+          "p50_luma": 0.4166,
+          "p95_luma": 0.6462,
+          "pixels": 289140
+        },
+        "hf_energy_ratio": 1.1345,
+        "mean_luma_delta_pct": 1.7339,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01614,
+          "edge_pixels": 11968,
+          "hf_energy": 0.01063,
+          "local_contrast_8x8": 0.02425,
+          "max_channel": 219,
+          "mean_luma": 0.3755,
+          "mean_rgb": [
+            116.7819,
+            91.3668,
+            77.1998
+          ],
+          "mean_saturation": 0.3742,
+          "p05_luma": 0.1094,
+          "p50_luma": 0.4229,
+          "p95_luma": 0.6711,
+          "pixels": 289140
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 289140,
+      "key": "high-ponytail-closeup",
+      "preset": "high-ponytail",
+      "render_ms": 852,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01614,
+        "edge_pixels": 11968,
+        "hf_energy": 0.01063,
+        "local_contrast_8x8": 0.02425,
+        "max_channel": 219,
+        "mean_luma": 0.3755,
+        "mean_rgb": [
+          116.7819,
+          91.3668,
+          77.1998
+        ],
+        "mean_saturation": 0.3742,
+        "p05_luma": 0.1094,
+        "p50_luma": 0.4229,
+        "p95_luma": 0.6711,
+        "pixels": 289140
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00599,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00406,
+        "local_contrast_8x8": 0.00806,
+        "max_channel": 228,
+        "mean_luma": 0.2563,
+        "mean_rgb": [
+          73.4505,
+          63.7322,
+          57.5209
+        ],
+        "mean_saturation": 0.1811,
+        "p05_luma": 0.1109,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.6027,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.0752,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.0254,
+          "edge_pixels": 5741,
+          "hf_energy": 0.02087,
+          "local_contrast_8x8": 0.03743,
+          "max_channel": 171,
+          "mean_luma": 0.2296,
+          "mean_rgb": [
+            73.5117,
+            55.5094,
+            44.4184
+          ],
+          "mean_saturation": 0.4218,
+          "p05_luma": 0.1256,
+          "p50_luma": 0.2102,
+          "p95_luma": 0.3748,
+          "pixels": 110331
+        },
+        "hf_energy_ratio": 1.0556,
+        "mean_luma_delta_pct": -1.3502,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02731,
+          "edge_pixels": 5741,
+          "hf_energy": 0.02203,
+          "local_contrast_8x8": 0.03904,
+          "max_channel": 180,
+          "mean_luma": 0.2265,
+          "mean_rgb": [
+            73.8547,
+            54.5529,
+            42.22
+          ],
+          "mean_saturation": 0.447,
+          "p05_luma": 0.1217,
+          "p50_luma": 0.2084,
+          "p95_luma": 0.382,
+          "pixels": 110331
+        }
+      },
+      "camera": {
+        "distance_m": 1.1371970176696777,
+        "eye": [
+          -0.03388071805238724,
+          0.8238065838813782,
+          -1.1704621315002441
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0001113450707634911,
+          0.7331610918045044,
+          -0.037393372505903244
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 110331,
+      "key": "bubble-ponytail-back",
+      "preset": "bubble-ponytail",
+      "render_ms": 305,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02731,
+        "edge_pixels": 5741,
+        "hf_energy": 0.02203,
+        "local_contrast_8x8": 0.03904,
+        "max_channel": 180,
+        "mean_luma": 0.2265,
+        "mean_rgb": [
+          73.8547,
+          54.5529,
+          42.22
+        ],
+        "mean_saturation": 0.447,
+        "p05_luma": 0.1217,
+        "p50_luma": 0.2084,
+        "p95_luma": 0.382,
+        "pixels": 110331
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.005,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00365,
+        "local_contrast_8x8": 0.00538,
+        "max_channel": 180,
+        "mean_luma": 0.2048,
+        "mean_rgb": [
+          56.2274,
+          51.5051,
+          47.5353
+        ],
+        "mean_saturation": 0.1475,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.214,
+        "p95_luma": 0.2703,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 279787,
+      "key": "bubble-ponytail-side",
+      "preset": "bubble-ponytail",
+      "render_ms": 482,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02539,
+        "edge_pixels": 13914,
+        "hf_energy": 0.01831,
+        "local_contrast_8x8": 0.03853,
+        "max_channel": 195,
+        "mean_luma": 0.2431,
+        "mean_rgb": [
+          78.4483,
+          58.7617,
+          45.5234
+        ],
+        "mean_saturation": 0.4361,
+        "p05_luma": 0.1373,
+        "p50_luma": 0.2284,
+        "p95_luma": 0.397,
+        "pixels": 279787
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.0071,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00504,
+        "local_contrast_8x8": 0.00964,
+        "max_channel": 242,
+        "mean_luma": 0.2416,
+        "mean_rgb": [
+          69.4661,
+          60.0855,
+          53.6579
+        ],
+        "mean_saturation": 0.1965,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.4715,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 560704,
+      "key": "bubble-ponytail-crown",
+      "preset": "bubble-ponytail",
+      "render_ms": 425,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02646,
+        "edge_pixels": 18992,
+        "hf_energy": 0.01807,
+        "local_contrast_8x8": 0.04766,
+        "max_channel": 200,
+        "mean_luma": 0.2793,
+        "mean_rgb": [
+          87.309,
+          68.0049,
+          55.7842
+        ],
+        "mean_saturation": 0.393,
+        "p05_luma": 0.1556,
+        "p50_luma": 0.241,
+        "p95_luma": 0.5007,
+        "pixels": 560704
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01044,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00717,
+        "local_contrast_8x8": 0.01727,
+        "max_channel": 211,
+        "mean_luma": 0.2485,
+        "mean_rgb": [
+          71.7069,
+          61.7577,
+          54.8761
+        ],
+        "mean_saturation": 0.2143,
+        "p05_luma": 0.1187,
+        "p50_luma": 0.2257,
+        "p95_luma": 0.5474,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.6793867945671082,
+        "eye": [
+          0.21841415762901306,
+          0.6380577087402344,
+          -0.7116081714630127
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          -0.00003767668022192083,
+          0.6059324145317078,
+          -0.06910275667905807
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 240060,
+      "key": "bubble-ponytail-detail",
+      "preset": "bubble-ponytail",
+      "render_ms": 272,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02343,
+        "edge_pixels": 11978,
+        "hf_energy": 0.01952,
+        "local_contrast_8x8": 0.03689,
+        "max_channel": 136,
+        "mean_luma": 0.2055,
+        "mean_rgb": [
+          67.354,
+          49.2811,
+          39.2744
+        ],
+        "mean_saturation": 0.4437,
+        "p05_luma": 0.1147,
+        "p50_luma": 0.1956,
+        "p95_luma": 0.3189,
+        "pixels": 240060
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00607,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00462,
+        "local_contrast_8x8": 0.00745,
+        "max_channel": 136,
+        "mean_luma": 0.1998,
+        "mean_rgb": [
+          55.5379,
+          50.0965,
+          45.9496
+        ],
+        "mean_saturation": 0.1658,
+        "p05_luma": 0.1109,
+        "p50_luma": 0.207,
+        "p95_luma": 0.2691,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1309,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01543,
+          "edge_pixels": 12915,
+          "hf_energy": 0.00973,
+          "local_contrast_8x8": 0.02602,
+          "max_channel": 209,
+          "mean_luma": 0.376,
+          "mean_rgb": [
+            116.363,
+            91.6049,
+            78.01
+          ],
+          "mean_saturation": 0.3514,
+          "p05_luma": 0.1603,
+          "p50_luma": 0.3819,
+          "p95_luma": 0.6456,
+          "pixels": 311262
+        },
+        "hf_energy_ratio": 1.1336,
+        "mean_luma_delta_pct": 1.8351,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01745,
+          "edge_pixels": 12915,
+          "hf_energy": 0.01103,
+          "local_contrast_8x8": 0.02757,
+          "max_channel": 219,
+          "mean_luma": 0.3829,
+          "mean_rgb": [
+            119.4344,
+            93.1142,
+            78.2081
+          ],
+          "mean_saturation": 0.3701,
+          "p05_luma": 0.1548,
+          "p50_luma": 0.3838,
+          "p95_luma": 0.6697,
+          "pixels": 311262
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 311262,
+      "key": "bubble-ponytail-closeup",
+      "preset": "bubble-ponytail",
+      "render_ms": 337,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01745,
+        "edge_pixels": 12915,
+        "hf_energy": 0.01103,
+        "local_contrast_8x8": 0.02757,
+        "max_channel": 219,
+        "mean_luma": 0.3829,
+        "mean_rgb": [
+          119.4344,
+          93.1142,
+          78.2081
+        ],
+        "mean_saturation": 0.3701,
+        "p05_luma": 0.1548,
+        "p50_luma": 0.3838,
+        "p95_luma": 0.6697,
+        "pixels": 311262
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00636,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00424,
+        "local_contrast_8x8": 0.00895,
+        "max_channel": 228,
+        "mean_luma": 0.2594,
+        "mean_rgb": [
+          74.6229,
+          64.4545,
+          57.9867
+        ],
+        "mean_saturation": 0.1835,
+        "p05_luma": 0.112,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.6068,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1061,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.03715,
+          "edge_pixels": 12395,
+          "hf_energy": 0.02479,
+          "local_contrast_8x8": 0.04675,
+          "max_channel": 197,
+          "mean_luma": 0.3112,
+          "mean_rgb": [
+            97.5897,
+            75.6247,
+            62.6461
+          ],
+          "mean_saturation": 0.3665,
+          "p05_luma": 0.2093,
+          "p50_luma": 0.3069,
+          "p95_luma": 0.4342,
+          "pixels": 237632
+        },
+        "hf_energy_ratio": 1.1089,
+        "mean_luma_delta_pct": -0.6105,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.04109,
+          "edge_pixels": 12395,
+          "hf_energy": 0.02749,
+          "local_contrast_8x8": 0.05189,
+          "max_channel": 206,
+          "mean_luma": 0.3093,
+          "mean_rgb": [
+            98.548,
+            74.8836,
+            60.4368
+          ],
+          "mean_saturation": 0.3864,
+          "p05_luma": 0.2018,
+          "p50_luma": 0.302,
+          "p95_luma": 0.4488,
+          "pixels": 237632
+        }
+      },
+      "camera": {
+        "distance_m": 1.1048682928085327,
+        "eye": [
+          -0.03239402547478676,
+          0.8161722421646118,
+          -1.0617095232009888
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0006316972430795431,
+          0.7281036376953125,
+          0.03914792835712433
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 237632,
+      "key": "wolf-cut-back",
+      "preset": "wolf-cut",
+      "render_ms": 296,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.04109,
+        "edge_pixels": 12395,
+        "hf_energy": 0.02749,
+        "local_contrast_8x8": 0.05189,
+        "max_channel": 206,
+        "mean_luma": 0.3093,
+        "mean_rgb": [
+          98.548,
+          74.8836,
+          60.4368
+        ],
+        "mean_saturation": 0.3864,
+        "p05_luma": 0.2018,
+        "p50_luma": 0.302,
+        "p95_luma": 0.4488,
+        "pixels": 237632
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00823,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00565,
+        "local_contrast_8x8": 0.00944,
+        "max_channel": 206,
+        "mean_luma": 0.2154,
+        "mean_rgb": [
+          60.1291,
+          53.9466,
+          49.1843
+        ],
+        "mean_saturation": 0.1605,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2215,
+        "p95_luma": 0.3124,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 504283,
+      "key": "wolf-cut-side",
+      "preset": "wolf-cut",
+      "render_ms": 258,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.03594,
+        "edge_pixels": 17429,
+        "hf_energy": 0.02554,
+        "local_contrast_8x8": 0.05598,
+        "max_channel": 203,
+        "mean_luma": 0.3172,
+        "mean_rgb": [
+          102.8623,
+          76.7208,
+          57.4051
+        ],
+        "mean_saturation": 0.4538,
+        "p05_luma": 0.1729,
+        "p50_luma": 0.3062,
+        "p95_luma": 0.4814,
+        "pixels": 504283
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01209,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00862,
+        "local_contrast_8x8": 0.01776,
+        "max_channel": 242,
+        "mean_luma": 0.2394,
+        "mean_rgb": [
+          69.6672,
+          59.4425,
+          51.6951
+        ],
+        "mean_saturation": 0.2159,
+        "p05_luma": 0.112,
+        "p50_luma": 0.2266,
+        "p95_luma": 0.4485,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 639191,
+      "key": "wolf-cut-crown",
+      "preset": "wolf-cut",
+      "render_ms": 248,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.03234,
+        "edge_pixels": 14022,
+        "hf_energy": 0.02187,
+        "local_contrast_8x8": 0.05621,
+        "max_channel": 190,
+        "mean_luma": 0.3126,
+        "mean_rgb": [
+          101.9311,
+          75.2269,
+          58.6197
+        ],
+        "mean_saturation": 0.4469,
+        "p05_luma": 0.1723,
+        "p50_luma": 0.2967,
+        "p95_luma": 0.5048,
+        "pixels": 639191
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01293,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00885,
+        "local_contrast_8x8": 0.02089,
+        "max_channel": 190,
+        "mean_luma": 0.2445,
+        "mean_rgb": [
+          71.887,
+          60.4995,
+          52.6549
+        ],
+        "mean_saturation": 0.2328,
+        "p05_luma": 0.1187,
+        "p50_luma": 0.2344,
+        "p95_luma": 0.4385,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.6158083081245422,
+        "eye": [
+          0.1988734006881714,
+          0.6389279365539551,
+          -0.6009683012962341
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0008647585054859519,
+          0.6098090410232544,
+          -0.018589992076158524
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 596998,
+      "key": "wolf-cut-detail",
+      "preset": "wolf-cut",
+      "render_ms": 268,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.03419,
+        "edge_pixels": 33903,
+        "hf_energy": 0.02284,
+        "local_contrast_8x8": 0.04765,
+        "max_channel": 201,
+        "mean_luma": 0.2937,
+        "mean_rgb": [
+          94.8881,
+          70.8248,
+          56.49
+        ],
+        "mean_saturation": 0.4069,
+        "p05_luma": 0.1962,
+        "p50_luma": 0.2902,
+        "p95_luma": 0.4079,
+        "pixels": 596998
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01317,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00901,
+        "local_contrast_8x8": 0.01746,
+        "max_channel": 201,
+        "mean_luma": 0.2185,
+        "mean_rgb": [
+          63.6389,
+          54.1683,
+          47.8245
+        ],
+        "mean_saturation": 0.208,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2176,
+        "p95_luma": 0.351,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.0907,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02625,
+          "edge_pixels": 23183,
+          "hf_energy": 0.01757,
+          "local_contrast_8x8": 0.04225,
+          "max_channel": 222,
+          "mean_luma": 0.3917,
+          "mean_rgb": [
+            123.3951,
+            95.0378,
+            78.588
+          ],
+          "mean_saturation": 0.3825,
+          "p05_luma": 0.2174,
+          "p50_luma": 0.3654,
+          "p95_luma": 0.6216,
+          "pixels": 624183
+        },
+        "hf_energy_ratio": 1.0888,
+        "mean_luma_delta_pct": 1.1488,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02863,
+          "edge_pixels": 23183,
+          "hf_energy": 0.01913,
+          "local_contrast_8x8": 0.04486,
+          "max_channel": 228,
+          "mean_luma": 0.3962,
+          "mean_rgb": [
+            125.8936,
+            95.9631,
+            78.0915
+          ],
+          "mean_saturation": 0.4007,
+          "p05_luma": 0.2124,
+          "p50_luma": 0.3668,
+          "p95_luma": 0.6414,
+          "pixels": 624183
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 624183,
+      "key": "wolf-cut-closeup",
+      "preset": "wolf-cut",
+      "render_ms": 475,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02863,
+        "edge_pixels": 23183,
+        "hf_energy": 0.01913,
+        "local_contrast_8x8": 0.04486,
+        "max_channel": 228,
+        "mean_luma": 0.3962,
+        "mean_rgb": [
+          125.8936,
+          95.9631,
+          78.0915
+        ],
+        "mean_saturation": 0.4007,
+        "p05_luma": 0.2124,
+        "p50_luma": 0.3668,
+        "p95_luma": 0.6414,
+        "pixels": 624183
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.0117,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00799,
+        "local_contrast_8x8": 0.01702,
+        "max_channel": 228,
+        "mean_luma": 0.2626,
+        "mean_rgb": [
+          76.9001,
+          65.0072,
+          57.0955
+        ],
+        "mean_saturation": 0.214,
+        "p05_luma": 0.1148,
+        "p50_luma": 0.2344,
+        "p95_luma": 0.5624,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.0683,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02941,
+          "edge_pixels": 16040,
+          "hf_energy": 0.02042,
+          "local_contrast_8x8": 0.0525,
+          "max_channel": 200,
+          "mean_luma": 0.3081,
+          "mean_rgb": [
+            98.0333,
+            74.9581,
+            56.8608
+          ],
+          "mean_saturation": 0.443,
+          "p05_luma": 0.1525,
+          "p50_luma": 0.3009,
+          "p95_luma": 0.4999,
+          "pixels": 629385
+        },
+        "hf_energy_ratio": 1.0573,
+        "mean_luma_delta_pct": 0.2921,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.03142,
+          "edge_pixels": 16040,
+          "hf_energy": 0.02159,
+          "local_contrast_8x8": 0.05475,
+          "max_channel": 209,
+          "mean_luma": 0.309,
+          "mean_rgb": [
+            99.5113,
+            75.0106,
+            55.4541
+          ],
+          "mean_saturation": 0.4673,
+          "p05_luma": 0.1466,
+          "p50_luma": 0.2996,
+          "p95_luma": 0.5119,
+          "pixels": 629385
+        }
+      },
+      "camera": {
+        "distance_m": 0.4293433725833893,
+        "eye": [
+          -0.01257345825433731,
+          0.7483272552490234,
+          -0.4879612326622009
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0002600852167233825,
+          0.7141044735908508,
+          -0.060176439583301544
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 629385,
+      "key": "chignon-back",
+      "preset": "chignon",
+      "render_ms": 400,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.03142,
+        "edge_pixels": 16040,
+        "hf_energy": 0.02159,
+        "local_contrast_8x8": 0.05475,
+        "max_channel": 209,
+        "mean_luma": 0.309,
+        "mean_rgb": [
+          99.5113,
+          75.0106,
+          55.4541
+        ],
+        "mean_saturation": 0.4673,
+        "p05_luma": 0.1466,
+        "p50_luma": 0.2996,
+        "p95_luma": 0.5119,
+        "pixels": 629385
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01262,
+        "edge_pixels": 5996,
+        "hf_energy": 0.0088,
+        "local_contrast_8x8": 0.02028,
+        "max_channel": 209,
+        "mean_luma": 0.2272,
+        "mean_rgb": [
+          66.4047,
+          56.4123,
+          48.2351
+        ],
+        "mean_saturation": 0.2318,
+        "p05_luma": 0.1109,
+        "p50_luma": 0.2148,
+        "p95_luma": 0.4301,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 285355,
+      "key": "chignon-side",
+      "preset": "chignon",
+      "render_ms": 334,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02327,
+        "edge_pixels": 12063,
+        "hf_energy": 0.01698,
+        "local_contrast_8x8": 0.03514,
+        "max_channel": 202,
+        "mean_luma": 0.2407,
+        "mean_rgb": [
+          79.984,
+          57.7071,
+          42.9709
+        ],
+        "mean_saturation": 0.4873,
+        "p05_luma": 0.1287,
+        "p50_luma": 0.2255,
+        "p95_luma": 0.4194,
+        "pixels": 285355
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00691,
+        "edge_pixels": 5996,
+        "hf_energy": 0.0049,
+        "local_contrast_8x8": 0.00926,
+        "max_channel": 242,
+        "mean_luma": 0.2397,
+        "mean_rgb": [
+          69.2181,
+          59.5391,
+          52.9363
+        ],
+        "mean_saturation": 0.2037,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2218,
+        "p95_luma": 0.4709,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 581346,
+      "key": "chignon-crown",
+      "preset": "chignon",
+      "render_ms": 255,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01844,
+        "edge_pixels": 21670,
+        "hf_energy": 0.01243,
+        "local_contrast_8x8": 0.0321,
+        "max_channel": 199,
+        "mean_luma": 0.2512,
+        "mean_rgb": [
+          82.3209,
+          60.2912,
+          47.5804
+        ],
+        "mean_saturation": 0.4443,
+        "p05_luma": 0.1511,
+        "p50_luma": 0.2278,
+        "p95_luma": 0.4329,
+        "pixels": 581346
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00845,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00576,
+        "local_contrast_8x8": 0.01317,
+        "max_channel": 212,
+        "mean_luma": 0.2385,
+        "mean_rgb": [
+          69.6832,
+          59.0674,
+          52.0751
+        ],
+        "mean_saturation": 0.2302,
+        "p05_luma": 0.1187,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.4824,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.23999999463558197,
+        "eye": [
+          0.07768797874450684,
+          0.6677885055541992,
+          -0.32237353920936584
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.000517741369549185,
+          0.6564399600028992,
+          -0.09540226310491562
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 810075,
+      "key": "chignon-detail",
+      "preset": "chignon",
+      "render_ms": 451,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01885,
+        "edge_pixels": 25390,
+        "hf_energy": 0.01308,
+        "local_contrast_8x8": 0.04004,
+        "max_channel": 193,
+        "mean_luma": 0.2327,
+        "mean_rgb": [
+          80.8736,
+          55.2546,
+          36.2742
+        ],
+        "mean_saturation": 0.5697,
+        "p05_luma": 0.1242,
+        "p50_luma": 0.2149,
+        "p95_luma": 0.3914,
+        "pixels": 810075
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01026,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00724,
+        "local_contrast_8x8": 0.01952,
+        "max_channel": 193,
+        "mean_luma": 0.1994,
+        "mean_rgb": [
+          60.9775,
+          48.9448,
+          39.7961
+        ],
+        "mean_saturation": 0.2986,
+        "p05_luma": 0.1073,
+        "p50_luma": 0.1955,
+        "p95_luma": 0.3361,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1507,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.0152,
+          "edge_pixels": 9449,
+          "hf_energy": 0.0103,
+          "local_contrast_8x8": 0.02732,
+          "max_channel": 213,
+          "mean_luma": 0.3814,
+          "mean_rgb": [
+            118.7133,
+            92.8431,
+            77.8736
+          ],
+          "mean_saturation": 0.3729,
+          "p05_luma": 0.1584,
+          "p50_luma": 0.3583,
+          "p95_luma": 0.6453,
+          "pixels": 315134
+        },
+        "hf_energy_ratio": 1.1466,
+        "mean_luma_delta_pct": 2.1762,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01749,
+          "edge_pixels": 9449,
+          "hf_energy": 0.01181,
+          "local_contrast_8x8": 0.02961,
+          "max_channel": 223,
+          "mean_luma": 0.3897,
+          "mean_rgb": [
+            122.265,
+            94.7037,
+            78.3075
+          ],
+          "mean_saturation": 0.3922,
+          "p05_luma": 0.153,
+          "p50_luma": 0.3615,
+          "p95_luma": 0.67,
+          "pixels": 315134
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 315134,
+      "key": "chignon-closeup",
+      "preset": "chignon",
+      "render_ms": 575,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01749,
+        "edge_pixels": 9449,
+        "hf_energy": 0.01181,
+        "local_contrast_8x8": 0.02961,
+        "max_channel": 223,
+        "mean_luma": 0.3897,
+        "mean_rgb": [
+          122.265,
+          94.7037,
+          78.3075
+        ],
+        "mean_saturation": 0.3922,
+        "p05_luma": 0.153,
+        "p50_luma": 0.3615,
+        "p95_luma": 0.67,
+        "pixels": 315134
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00641,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00442,
+        "local_contrast_8x8": 0.00923,
+        "max_channel": 228,
+        "mean_luma": 0.2594,
+        "mean_rgb": [
+          74.8086,
+          64.4334,
+          57.7324
+        ],
+        "mean_saturation": 0.1879,
+        "p05_luma": 0.112,
+        "p50_luma": 0.2254,
+        "p95_luma": 0.6044,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.091,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02549,
+          "edge_pixels": 16129,
+          "hf_energy": 0.02119,
+          "local_contrast_8x8": 0.03759,
+          "max_channel": 180,
+          "mean_luma": 0.2288,
+          "mean_rgb": [
+            69.2982,
+            56.015,
+            49.0314
+          ],
+          "mean_saturation": 0.338,
+          "p05_luma": 0.1164,
+          "p50_luma": 0.2176,
+          "p95_luma": 0.3642,
+          "pixels": 319587
+        },
+        "hf_energy_ratio": 1.068,
+        "mean_luma_delta_pct": -3.5839,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02781,
+          "edge_pixels": 16129,
+          "hf_energy": 0.02263,
+          "local_contrast_8x8": 0.04006,
+          "max_channel": 189,
+          "mean_luma": 0.2206,
+          "mean_rgb": [
+            68.1929,
+            53.7535,
+            45.7081
+          ],
+          "mean_saturation": 0.3584,
+          "p05_luma": 0.1108,
+          "p50_luma": 0.2102,
+          "p95_luma": 0.3623,
+          "pixels": 319587
+        }
+      },
+      "camera": {
+        "distance_m": 0.8727809190750122,
+        "eye": [
+          -0.02551145851612091,
+          0.7962574362754822,
+          -0.8313572406768799
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0005769187700934708,
+          0.7266884446144104,
+          0.03825535997748375
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 319587,
+      "key": "bob-back",
+      "preset": "bob",
+      "render_ms": 857,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02781,
+        "edge_pixels": 16129,
+        "hf_energy": 0.02263,
+        "local_contrast_8x8": 0.04006,
+        "max_channel": 189,
+        "mean_luma": 0.2206,
+        "mean_rgb": [
+          68.1929,
+          53.7535,
+          45.7081
+        ],
+        "mean_saturation": 0.3584,
+        "p05_luma": 0.1108,
+        "p50_luma": 0.2102,
+        "p95_luma": 0.3623,
+        "pixels": 319587
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00765,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00589,
+        "local_contrast_8x8": 0.00948,
+        "max_channel": 189,
+        "mean_luma": 0.2052,
+        "mean_rgb": [
+          56.996,
+          51.46,
+          47.2625
+        ],
+        "mean_saturation": 0.1664,
+        "p05_luma": 0.1104,
+        "p50_luma": 0.2134,
+        "p95_luma": 0.2733,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 514875,
+      "key": "bob-side",
+      "preset": "bob",
+      "render_ms": 387,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02443,
+        "edge_pixels": 10094,
+        "hf_energy": 0.01868,
+        "local_contrast_8x8": 0.0372,
+        "max_channel": 211,
+        "mean_luma": 0.2018,
+        "mean_rgb": [
+          66.1172,
+          48.5573,
+          36.9334
+        ],
+        "mean_saturation": 0.4723,
+        "p05_luma": 0.0968,
+        "p50_luma": 0.1766,
+        "p95_luma": 0.3861,
+        "pixels": 514875
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.0091,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00676,
+        "local_contrast_8x8": 0.01254,
+        "max_channel": 242,
+        "mean_luma": 0.2095,
+        "mean_rgb": [
+          60.1398,
+          52.1554,
+          46.3322
+        ],
+        "mean_saturation": 0.2207,
+        "p05_luma": 0.1041,
+        "p50_luma": 0.21,
+        "p95_luma": 0.3074,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 611552,
+      "key": "bob-crown",
+      "preset": "bob",
+      "render_ms": 426,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02621,
+        "edge_pixels": 8332,
+        "hf_energy": 0.01946,
+        "local_contrast_8x8": 0.0415,
+        "max_channel": 194,
+        "mean_luma": 0.2102,
+        "mean_rgb": [
+          67.5455,
+          50.7891,
+          40.4096
+        ],
+        "mean_saturation": 0.4369,
+        "p05_luma": 0.1066,
+        "p50_luma": 0.1911,
+        "p95_luma": 0.3671,
+        "pixels": 611552
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01054,
+        "edge_pixels": 5996,
+        "hf_energy": 0.0077,
+        "local_contrast_8x8": 0.01523,
+        "max_channel": 196,
+        "mean_luma": 0.2136,
+        "mean_rgb": [
+          61.3256,
+          53.1427,
+          47.2884
+        ],
+        "mean_saturation": 0.2258,
+        "p05_luma": 0.1097,
+        "p50_luma": 0.214,
+        "p95_luma": 0.3262,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.4479365348815918,
+        "eye": [
+          0.1445736587047577,
+          0.6383223533630371,
+          -0.4202171564102173
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0005429511074908078,
+          0.6171413660049438,
+          0.0034025730565190315
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 807523,
+      "key": "bob-detail",
+      "preset": "bob",
+      "render_ms": 620,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02723,
+        "edge_pixels": 60270,
+        "hf_energy": 0.02311,
+        "local_contrast_8x8": 0.0435,
+        "max_channel": 159,
+        "mean_luma": 0.2046,
+        "mean_rgb": [
+          62.8659,
+          49.9022,
+          43.2011
+        ],
+        "mean_saturation": 0.3479,
+        "p05_luma": 0.0971,
+        "p50_luma": 0.2029,
+        "p95_luma": 0.3137,
+        "pixels": 807523
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01371,
+        "edge_pixels": 5996,
+        "hf_energy": 0.0114,
+        "local_contrast_8x8": 0.02066,
+        "max_channel": 159,
+        "mean_luma": 0.1894,
+        "mean_rgb": [
+          54.2128,
+          47.0982,
+          42.7169
+        ],
+        "mean_saturation": 0.2122,
+        "p05_luma": 0.1031,
+        "p50_luma": 0.1938,
+        "p95_luma": 0.2888,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1005,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.0192,
+          "edge_pixels": 18656,
+          "hf_energy": 0.01513,
+          "local_contrast_8x8": 0.03331,
+          "max_channel": 222,
+          "mean_luma": 0.3335,
+          "mean_rgb": [
+            103.4785,
+            81.1674,
+            69.1205
+          ],
+          "mean_saturation": 0.3624,
+          "p05_luma": 0.1287,
+          "p50_luma": 0.2881,
+          "p95_luma": 0.626,
+          "pixels": 572613
+        },
+        "hf_energy_ratio": 1.076,
+        "mean_luma_delta_pct": 0.6897,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02113,
+          "edge_pixels": 18656,
+          "hf_energy": 0.01628,
+          "local_contrast_8x8": 0.03483,
+          "max_channel": 228,
+          "mean_luma": 0.3358,
+          "mean_rgb": [
+            105.1315,
+            81.5644,
+            68.3862
+          ],
+          "mean_saturation": 0.3829,
+          "p05_luma": 0.1214,
+          "p50_luma": 0.2821,
+          "p95_luma": 0.6467,
+          "pixels": 572613
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 572613,
+      "key": "bob-closeup",
+      "preset": "bob",
+      "render_ms": 765,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02113,
+        "edge_pixels": 18656,
+        "hf_energy": 0.01628,
+        "local_contrast_8x8": 0.03483,
+        "max_channel": 228,
+        "mean_luma": 0.3358,
+        "mean_rgb": [
+          105.1315,
+          81.5644,
+          68.3862
+        ],
+        "mean_saturation": 0.3829,
+        "p05_luma": 0.1214,
+        "p50_luma": 0.2821,
+        "p95_luma": 0.6467,
+        "pixels": 572613
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00873,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00655,
+        "local_contrast_8x8": 0.01259,
+        "max_channel": 228,
+        "mean_luma": 0.2453,
+        "mean_rgb": [
+          70.7658,
+          60.9106,
+          54.4633
+        ],
+        "mean_saturation": 0.2049,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2215,
+        "p95_luma": 0.561,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1275,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01577,
+          "edge_pixels": 6929,
+          "hf_energy": 0.01365,
+          "local_contrast_8x8": 0.02716,
+          "max_channel": 158,
+          "mean_luma": 0.194,
+          "mean_rgb": [
+            59.6504,
+            47.312,
+            40.8461
+          ],
+          "mean_saturation": 0.3777,
+          "p05_luma": 0.0965,
+          "p50_luma": 0.17,
+          "p95_luma": 0.3457,
+          "pixels": 224500
+        },
+        "hf_energy_ratio": 1.0769,
+        "mean_luma_delta_pct": -4.0206,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01778,
+          "edge_pixels": 6929,
+          "hf_energy": 0.0147,
+          "local_contrast_8x8": 0.02872,
+          "max_channel": 164,
+          "mean_luma": 0.1862,
+          "mean_rgb": [
+            58.4233,
+            45.1942,
+            37.7948
+          ],
+          "mean_saturation": 0.4026,
+          "p05_luma": 0.0917,
+          "p50_luma": 0.1648,
+          "p95_luma": 0.3223,
+          "pixels": 224500
+        }
+      },
+      "camera": {
+        "distance_m": 1.606281042098999,
+        "eye": [
+          -0.048028089106082916,
+          0.6275017261505127,
+          -1.5618712902069092
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          -0.000014592449588235468,
+          0.4994657635688782,
+          0.03857878968119621
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 224500,
+      "key": "sleek-long-back",
+      "preset": "sleek-long",
+      "render_ms": 570,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01778,
+        "edge_pixels": 6929,
+        "hf_energy": 0.0147,
+        "local_contrast_8x8": 0.02872,
+        "max_channel": 164,
+        "mean_luma": 0.1862,
+        "mean_rgb": [
+          58.4233,
+          45.1942,
+          37.7948
+        ],
+        "mean_saturation": 0.4026,
+        "p05_luma": 0.0917,
+        "p50_luma": 0.1648,
+        "p95_luma": 0.3223,
+        "pixels": 224500
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00528,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00394,
+        "local_contrast_8x8": 0.00624,
+        "max_channel": 164,
+        "mean_luma": 0.2001,
+        "mean_rgb": [
+          55.1429,
+          50.2574,
+          46.3702
+        ],
+        "mean_saturation": 0.16,
+        "p05_luma": 0.107,
+        "p50_luma": 0.21,
+        "p95_luma": 0.2691,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 493689,
+      "key": "sleek-long-side",
+      "preset": "sleek-long",
+      "render_ms": 402,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01517,
+        "edge_pixels": 6015,
+        "hf_energy": 0.01142,
+        "local_contrast_8x8": 0.02835,
+        "max_channel": 208,
+        "mean_luma": 0.1737,
+        "mean_rgb": [
+          58.0805,
+          41.595,
+          30.315
+        ],
+        "mean_saturation": 0.544,
+        "p05_luma": 0.0738,
+        "p50_luma": 0.1287,
+        "p95_luma": 0.4262,
+        "pixels": 493689
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00656,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00476,
+        "local_contrast_8x8": 0.00968,
+        "max_channel": 210,
+        "mean_luma": 0.1991,
+        "mean_rgb": [
+          56.7705,
+          49.6447,
+          44.1792
+        ],
+        "mean_saturation": 0.2311,
+        "p05_luma": 0.0926,
+        "p50_luma": 0.2061,
+        "p95_luma": 0.277,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 542226,
+      "key": "sleek-long-crown",
+      "preset": "sleek-long",
+      "render_ms": 379,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01946,
+        "edge_pixels": 6182,
+        "hf_energy": 0.01325,
+        "local_contrast_8x8": 0.03476,
+        "max_channel": 207,
+        "mean_luma": 0.2452,
+        "mean_rgb": [
+          77.0782,
+          59.6031,
+          48.628
+        ],
+        "mean_saturation": 0.4314,
+        "p05_luma": 0.0965,
+        "p50_luma": 0.1898,
+        "p95_luma": 0.5605,
+        "pixels": 542226
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00796,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00546,
+        "local_contrast_8x8": 0.01224,
+        "max_channel": 207,
+        "mean_luma": 0.2276,
+        "mean_rgb": [
+          64.9827,
+          56.7184,
+          50.7605
+        ],
+        "mean_saturation": 0.2158,
+        "p05_luma": 0.1055,
+        "p50_luma": 0.2179,
+        "p95_luma": 0.4745,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.949999988079071,
+        "eye": [
+          0.3053973317146301,
+          0.4706213176250458,
+          -0.8605351448059082
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          -0.00006819669943070039,
+          0.425699919462204,
+          0.03789287060499191
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 565797,
+      "key": "sleek-long-detail",
+      "preset": "sleek-long",
+      "render_ms": 359,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01743,
+        "edge_pixels": 17092,
+        "hf_energy": 0.01459,
+        "local_contrast_8x8": 0.02783,
+        "max_channel": 200,
+        "mean_luma": 0.1779,
+        "mean_rgb": [
+          57.0155,
+          42.9585,
+          34.7269
+        ],
+        "mean_saturation": 0.4456,
+        "p05_luma": 0.0831,
+        "p50_luma": 0.1654,
+        "p95_luma": 0.3092,
+        "pixels": 565797
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00772,
+        "edge_pixels": 5996,
+        "hf_energy": 0.0061,
+        "local_contrast_8x8": 0.01034,
+        "max_channel": 200,
+        "mean_luma": 0.1913,
+        "mean_rgb": [
+          54.2918,
+          47.7097,
+          43.0318
+        ],
+        "mean_saturation": 0.2164,
+        "p05_luma": 0.0962,
+        "p50_luma": 0.2016,
+        "p95_luma": 0.2655,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1609,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01349,
+          "edge_pixels": 6389,
+          "hf_energy": 0.01018,
+          "local_contrast_8x8": 0.02883,
+          "max_channel": 222,
+          "mean_luma": 0.2779,
+          "mean_rgb": [
+            87.7961,
+            67.3827,
+            55.5933
+          ],
+          "mean_saturation": 0.4271,
+          "p05_luma": 0.1049,
+          "p50_luma": 0.1792,
+          "p95_luma": 0.626,
+          "pixels": 516752
+        },
+        "hf_energy_ratio": 1.11,
+        "mean_luma_delta_pct": 0.2879,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01566,
+          "edge_pixels": 6389,
+          "hf_energy": 0.0113,
+          "local_contrast_8x8": 0.03011,
+          "max_channel": 228,
+          "mean_luma": 0.2787,
+          "mean_rgb": [
+            88.8207,
+            67.4577,
+            54.6588
+          ],
+          "mean_saturation": 0.4545,
+          "p05_luma": 0.0993,
+          "p50_luma": 0.1738,
+          "p95_luma": 0.6467,
+          "pixels": 516752
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 516752,
+      "key": "sleek-long-closeup",
+      "preset": "sleek-long",
+      "render_ms": 486,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01566,
+        "edge_pixels": 6389,
+        "hf_energy": 0.0113,
+        "local_contrast_8x8": 0.03011,
+        "max_channel": 228,
+        "mean_luma": 0.2787,
+        "mean_rgb": [
+          88.8207,
+          67.4577,
+          54.6588
+        ],
+        "mean_saturation": 0.4545,
+        "p05_luma": 0.0993,
+        "p50_luma": 0.1738,
+        "p95_luma": 0.6467,
+        "pixels": 516752
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.0068,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00484,
+        "local_contrast_8x8": 0.01032,
+        "max_channel": 228,
+        "mean_luma": 0.224,
+        "mean_rgb": [
+          64.2007,
+          55.7523,
+          49.8444
+        ],
+        "mean_saturation": 0.2133,
+        "p05_luma": 0.1064,
+        "p50_luma": 0.2109,
+        "p95_luma": 0.5149,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.0899,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02546,
+          "edge_pixels": 17283,
+          "hf_energy": 0.01688,
+          "local_contrast_8x8": 0.03254,
+          "max_channel": 159,
+          "mean_luma": 0.2381,
+          "mean_rgb": [
+            77.6805,
+            56.9634,
+            48.0332
+          ],
+          "mean_saturation": 0.406,
+          "p05_luma": 0.1466,
+          "p50_luma": 0.2348,
+          "p95_luma": 0.3482,
+          "pixels": 369026
+        },
+        "hf_energy_ratio": 1.0924,
+        "mean_luma_delta_pct": -3.0659,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02775,
+          "edge_pixels": 17283,
+          "hf_energy": 0.01844,
+          "local_contrast_8x8": 0.03535,
+          "max_channel": 166,
+          "mean_luma": 0.2308,
+          "mean_rgb": [
+            77.0261,
+            54.8867,
+            44.8016
+          ],
+          "mean_saturation": 0.4271,
+          "p05_luma": 0.1421,
+          "p50_luma": 0.2304,
+          "p95_luma": 0.3187,
+          "pixels": 369026
+        }
+      },
+      "camera": {
+        "distance_m": 0.854600191116333,
+        "eye": [
+          -0.025270992890000343,
+          0.7739235758781433,
+          -0.8149042129516602
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0002739412011578679,
+          0.7058037519454956,
+          0.036593616008758545
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 369026,
+      "key": "curly-back",
+      "preset": "curly",
+      "render_ms": 624,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02775,
+        "edge_pixels": 17283,
+        "hf_energy": 0.01844,
+        "local_contrast_8x8": 0.03535,
+        "max_channel": 166,
+        "mean_luma": 0.2308,
+        "mean_rgb": [
+          77.0261,
+          54.8867,
+          44.8016
+        ],
+        "mean_saturation": 0.4271,
+        "p05_luma": 0.1421,
+        "p50_luma": 0.2304,
+        "p95_luma": 0.3187,
+        "pixels": 369026
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00832,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00567,
+        "local_contrast_8x8": 0.00953,
+        "max_channel": 166,
+        "mean_luma": 0.205,
+        "mean_rgb": [
+          58.201,
+          51.0968,
+          46.4922
+        ],
+        "mean_saturation": 0.1834,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.214,
+        "p95_luma": 0.2707,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 563286,
+      "key": "curly-side",
+      "preset": "curly",
+      "render_ms": 287,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.03862,
+        "edge_pixels": 11225,
+        "hf_energy": 0.02607,
+        "local_contrast_8x8": 0.05143,
+        "max_channel": 208,
+        "mean_luma": 0.2876,
+        "mean_rgb": [
+          93.6368,
+          69.2967,
+          53.6199
+        ],
+        "mean_saturation": 0.437,
+        "p05_luma": 0.1576,
+        "p50_luma": 0.2872,
+        "p95_luma": 0.4199,
+        "pixels": 563286
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01343,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00914,
+        "local_contrast_8x8": 0.01708,
+        "max_channel": 210,
+        "mean_luma": 0.2274,
+        "mean_rgb": [
+          66.0836,
+          56.4245,
+          49.5391
+        ],
+        "mean_saturation": 0.216,
+        "p05_luma": 0.1117,
+        "p50_luma": 0.2258,
+        "p95_luma": 0.3659,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 678102,
+      "key": "curly-crown",
+      "preset": "curly",
+      "render_ms": 444,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02781,
+        "edge_pixels": 14675,
+        "hf_energy": 0.01979,
+        "local_contrast_8x8": 0.04389,
+        "max_channel": 190,
+        "mean_luma": 0.267,
+        "mean_rgb": [
+          89.0171,
+          63.6679,
+          50.3189
+        ],
+        "mean_saturation": 0.4679,
+        "p05_luma": 0.141,
+        "p50_luma": 0.2452,
+        "p95_luma": 0.4486,
+        "pixels": 678102
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.0118,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00836,
+        "local_contrast_8x8": 0.01722,
+        "max_channel": 200,
+        "mean_luma": 0.2303,
+        "mean_rgb": [
+          68.1419,
+          56.8218,
+          49.8395
+        ],
+        "mean_saturation": 0.2454,
+        "p05_luma": 0.1182,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.3956,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.6344703435897827,
+        "eye": [
+          0.205930694937706,
+          0.6611800193786621,
+          -0.5761924982070923
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0019214185886085033,
+          0.6311786770820618,
+          0.02383483573794365
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 573961,
+      "key": "curly-detail",
+      "preset": "curly",
+      "render_ms": 290,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02899,
+        "edge_pixels": 29035,
+        "hf_energy": 0.01932,
+        "local_contrast_8x8": 0.03721,
+        "max_channel": 167,
+        "mean_luma": 0.2211,
+        "mean_rgb": [
+          75.0751,
+          52.3125,
+          41.7993
+        ],
+        "mean_saturation": 0.457,
+        "p05_luma": 0.1329,
+        "p50_luma": 0.2189,
+        "p95_luma": 0.3154,
+        "pixels": 573961
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01115,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00756,
+        "local_contrast_8x8": 0.01343,
+        "max_channel": 167,
+        "mean_luma": 0.197,
+        "mean_rgb": [
+          57.5915,
+          48.7181,
+          43.5664
+        ],
+        "mean_saturation": 0.2186,
+        "p05_luma": 0.1109,
+        "p50_luma": 0.2022,
+        "p95_luma": 0.2771,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.0855,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02595,
+          "edge_pixels": 23011,
+          "hf_energy": 0.01766,
+          "local_contrast_8x8": 0.038,
+          "max_channel": 222,
+          "mean_luma": 0.3612,
+          "mean_rgb": [
+            114.5596,
+            87.3694,
+            72.9451
+          ],
+          "mean_saturation": 0.3912,
+          "p05_luma": 0.1653,
+          "p50_luma": 0.3281,
+          "p95_luma": 0.6313,
+          "pixels": 643854
+        },
+        "hf_energy_ratio": 1.0855,
+        "mean_luma_delta_pct": 0.6921,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02817,
+          "edge_pixels": 23011,
+          "hf_energy": 0.01917,
+          "local_contrast_8x8": 0.04032,
+          "max_channel": 228,
+          "mean_luma": 0.3637,
+          "mean_rgb": [
+            116.4392,
+            87.78,
+            72.0844
+          ],
+          "mean_saturation": 0.4104,
+          "p05_luma": 0.1583,
+          "p50_luma": 0.3246,
+          "p95_luma": 0.6526,
+          "pixels": 643854
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 643854,
+      "key": "curly-closeup",
+      "preset": "curly",
+      "render_ms": 526,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02817,
+        "edge_pixels": 23011,
+        "hf_energy": 0.01917,
+        "local_contrast_8x8": 0.04032,
+        "max_channel": 228,
+        "mean_luma": 0.3637,
+        "mean_rgb": [
+          116.4392,
+          87.78,
+          72.0844
+        ],
+        "mean_saturation": 0.4104,
+        "p05_luma": 0.1583,
+        "p50_luma": 0.3246,
+        "p95_luma": 0.6526,
+        "pixels": 643854
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01153,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00792,
+        "local_contrast_8x8": 0.01553,
+        "max_channel": 228,
+        "mean_luma": 0.2574,
+        "mean_rgb": [
+          75.6624,
+          63.6055,
+          56.0832
+        ],
+        "mean_saturation": 0.2218,
+        "p05_luma": 0.1148,
+        "p50_luma": 0.2302,
+        "p95_luma": 0.5767,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1178,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01902,
+          "edge_pixels": 5495,
+          "hf_energy": 0.01544,
+          "local_contrast_8x8": 0.02827,
+          "max_channel": 162,
+          "mean_luma": 0.2543,
+          "mean_rgb": [
+            74.4679,
+            62.8984,
+            55.8977
+          ],
+          "mean_saturation": 0.2883,
+          "p05_luma": 0.136,
+          "p50_luma": 0.2565,
+          "p95_luma": 0.3601,
+          "pixels": 96924
+        },
+        "hf_energy_ratio": 1.0984,
+        "mean_luma_delta_pct": -3.6178,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.02126,
+          "edge_pixels": 5495,
+          "hf_energy": 0.01696,
+          "local_contrast_8x8": 0.03076,
+          "max_channel": 168,
+          "mean_luma": 0.2451,
+          "mean_rgb": [
+            73.2649,
+            60.3504,
+            51.9781
+          ],
+          "mean_saturation": 0.3056,
+          "p05_luma": 0.1323,
+          "p50_luma": 0.249,
+          "p95_luma": 0.3453,
+          "pixels": 96924
+        }
+      },
+      "camera": {
+        "distance_m": 1.269818663597107,
+        "eye": [
+          -0.03809705376625061,
+          0.814164400100708,
+          -1.2975555658340454
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          -0.00014078473031986505,
+          0.71294766664505,
+          -0.03234663978219032
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 96924,
+      "key": "ponytail-wrap-back",
+      "preset": "ponytail-wrap",
+      "render_ms": 353,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02126,
+        "edge_pixels": 5495,
+        "hf_energy": 0.01696,
+        "local_contrast_8x8": 0.03076,
+        "max_channel": 168,
+        "mean_luma": 0.2451,
+        "mean_rgb": [
+          73.2649,
+          60.3504,
+          51.9781
+        ],
+        "mean_saturation": 0.3056,
+        "p05_luma": 0.1323,
+        "p50_luma": 0.249,
+        "p95_luma": 0.3453,
+        "pixels": 96924
+      },
+      "view": "back",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00455,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00327,
+        "local_contrast_8x8": 0.00472,
+        "max_channel": 168,
+        "mean_luma": 0.206,
+        "mean_rgb": [
+          56.2233,
+          51.8893,
+          48.1486
+        ],
+        "mean_saturation": 0.139,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2148,
+        "p95_luma": 0.2703,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.7799999713897705,
+        "eye": [
+          0.7663280367851257,
+          0.785979688167572,
+          0.15793904662132263
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7400000095367432,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 277829,
+      "key": "ponytail-wrap-side",
+      "preset": "ponytail-wrap",
+      "render_ms": 443,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02607,
+        "edge_pixels": 12353,
+        "hf_energy": 0.01792,
+        "local_contrast_8x8": 0.03458,
+        "max_channel": 207,
+        "mean_luma": 0.2529,
+        "mean_rgb": [
+          78.3768,
+          61.8771,
+          49.6301
+        ],
+        "mean_saturation": 0.3833,
+        "p05_luma": 0.1307,
+        "p50_luma": 0.2352,
+        "p95_luma": 0.427,
+        "pixels": 277829
+      },
+      "view": "side",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00706,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00488,
+        "local_contrast_8x8": 0.00891,
+        "max_channel": 242,
+        "mean_luma": 0.2423,
+        "mean_rgb": [
+          69.1444,
+          60.3609,
+          54.1386
+        ],
+        "mean_saturation": 0.188,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2252,
+        "p95_luma": 0.4715,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.5,
+        "eye": [
+          0.1199759989976883,
+          1.224918007850647,
+          0.2949479818344116
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.8149999976158142,
+          0.03500000014901161
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 471826,
+      "key": "ponytail-wrap-crown",
+      "preset": "ponytail-wrap",
+      "render_ms": 344,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.03019,
+        "edge_pixels": 13868,
+        "hf_energy": 0.02107,
+        "local_contrast_8x8": 0.04595,
+        "max_channel": 194,
+        "mean_luma": 0.2503,
+        "mean_rgb": [
+          76.004,
+          61.4468,
+          51.3961
+        ],
+        "mean_saturation": 0.3634,
+        "p05_luma": 0.129,
+        "p50_luma": 0.2144,
+        "p95_luma": 0.4702,
+        "pixels": 471826
+      },
+      "view": "crown",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.0102,
+        "edge_pixels": 5996,
+        "hf_energy": 0.0071,
+        "local_contrast_8x8": 0.01445,
+        "max_channel": 205,
+        "mean_luma": 0.2409,
+        "mean_rgb": [
+          68.4294,
+          60.1114,
+          54.0236
+        ],
+        "mean_saturation": 0.1973,
+        "p05_luma": 0.1182,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.5311,
+        "pixels": 2073600
+      }
+    },
+    {
+      "camera": {
+        "distance_m": 0.8379284143447876,
+        "eye": [
+          0.2696232199668884,
+          0.6238059997558594,
+          -0.8534644842147827
+        ],
+        "fov_deg": 30.0,
+        "target": [
+          0.0001935082400450483,
+          0.5841839909553528,
+          -0.061024103313684464
+        ]
+      },
+      "hair_only_render": true,
+      "hair_pixels": 195592,
+      "key": "ponytail-wrap-detail",
+      "preset": "ponytail-wrap",
+      "render_ms": 354,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.02073,
+        "edge_pixels": 11693,
+        "hf_energy": 0.01706,
+        "local_contrast_8x8": 0.0291,
+        "max_channel": 116,
+        "mean_luma": 0.2497,
+        "mean_rgb": [
+          73.5557,
+          61.6284,
+          54.7656
+        ],
+        "mean_saturation": 0.2861,
+        "p05_luma": 0.1209,
+        "p50_luma": 0.2652,
+        "p95_luma": 0.3461,
+        "pixels": 195592
+      },
+      "view": "detail",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00539,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00402,
+        "local_contrast_8x8": 0.00597,
+        "max_channel": 116,
+        "mean_luma": 0.2054,
+        "mean_rgb": [
+          56.2589,
+          51.6642,
+          47.9137
+        ],
+        "mean_saturation": 0.1447,
+        "p05_luma": 0.1109,
+        "p50_luma": 0.214,
+        "p95_luma": 0.2742,
+        "pixels": 2073600
+      }
+    },
+    {
+      "ab_flat": {
+        "edge_energy_ratio": 1.1365,
+        "flat": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01539,
+          "edge_pixels": 11961,
+          "hf_energy": 0.01028,
+          "local_contrast_8x8": 0.02492,
+          "max_channel": 212,
+          "mean_luma": 0.3795,
+          "mean_rgb": [
+            116.2747,
+            92.6736,
+            79.8183
+          ],
+          "mean_saturation": 0.3342,
+          "p05_luma": 0.1291,
+          "p50_luma": 0.4272,
+          "p95_luma": 0.645,
+          "pixels": 296129
+        },
+        "hf_energy_ratio": 1.1352,
+        "mean_luma_delta_pct": 1.7128,
+        "note": "studio = same render after image-space presentation (backdrop mask/tone/vignette/2/255 grain); no sharpening or texture synthesis",
+        "studio": {
+          "clipped_fraction": 0.0,
+          "edge_energy": 0.01749,
+          "edge_pixels": 11961,
+          "hf_energy": 0.01167,
+          "local_contrast_8x8": 0.02653,
+          "max_channel": 220,
+          "mean_luma": 0.386,
+          "mean_rgb": [
+            119.2034,
+            94.1127,
+            79.9755
+          ],
+          "mean_saturation": 0.3529,
+          "p05_luma": 0.1242,
+          "p50_luma": 0.4348,
+          "p95_luma": 0.67,
+          "pixels": 296129
+        }
+      },
+      "camera": {
+        "distance_m": 0.7200000286102295,
+        "eye": [
+          0.27805206179618835,
+          0.7879623174667358,
+          0.6820287108421326
+        ],
+        "fov_deg": 26.0,
+        "target": [
+          0.0,
+          0.7350000143051147,
+          0.019999999552965164
+        ]
+      },
+      "hair_only_render": false,
+      "hair_pixels": 296129,
+      "key": "ponytail-wrap-closeup",
+      "preset": "ponytail-wrap",
+      "render_ms": 401,
+      "studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.01749,
+        "edge_pixels": 11961,
+        "hf_energy": 0.01167,
+        "local_contrast_8x8": 0.02653,
+        "max_channel": 220,
+        "mean_luma": 0.386,
+        "mean_rgb": [
+          119.2034,
+          94.1127,
+          79.9755
+        ],
+        "mean_saturation": 0.3529,
+        "p05_luma": 0.1242,
+        "p50_luma": 0.4348,
+        "p95_luma": 0.67,
+        "pixels": 296129
+      },
+      "view": "closeup",
+      "whole_frame_studio": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00621,
+        "edge_pixels": 5996,
+        "hf_energy": 0.00423,
+        "local_contrast_8x8": 0.00842,
+        "max_channel": 228,
+        "mean_luma": 0.2578,
+        "mean_rgb": [
+          73.8098,
+          64.1205,
+          57.9015
+        ],
+        "mean_saturation": 0.1786,
+        "p05_luma": 0.1112,
+        "p50_luma": 0.2226,
+        "p95_luma": 0.6034,
+        "pixels": 2073600
+      }
+    }
+  ],
+  "jpeg_quality": 93,
+  "msaa": 4,
+  "notes": [
+    "Objective diagnostics are display-referred statistics (luma 0..1, Rec.709; edge/hf energy in luma units); they are NOT perceptual scores.",
+    "Hair mask comes from a hair-only render vs the flat clear colour; studio vs flat A/B is computed on that mask.",
+    "Reference diagnostics are whole-image statistics and are not directly comparable to hair-mask render stats (different framing, face, background, lighting, colour and post).",
+    "Studio post changes presentation only; it does not change hair geometry, BSDF, AO/self-shadow or physics."
+  ],
+  "post": {
+    "adds_detail": false,
+    "adds_geometry_or_shading": false,
+    "description": "backdrop gradient + gentle filmic tone/contrast/saturation + soft vignette + deterministic uniform grain (2/255); no sharpening, cloning, texture synthesis, or depth-of-field blur",
+    "flat_grey_baseline": "untouched render, clear (0.11,0.12,0.14) linear, no post",
+    "image_space_only": true,
+    "name": "studio-v1",
+    "params": {
+      "balance": [
+        1.0199999809265137,
+        1.0,
+        0.9850000143051147
+      ],
+      "contrast": 1.059999942779541,
+      "exposure": 1.100000023841858,
+      "grain_amplitude_8bit": 2.0,
+      "grain_seed": 1592594996,
+      "saturation": 1.0399999618530273,
+      "shoulder": 0.11999999731779099,
+      "vignette": 0.2199999988079071
+    }
+  },
+  "presets": [
+    "braid",
+    "soft-waves",
+    "high-ponytail",
+    "bubble-ponytail",
+    "wolf-cut",
+    "chignon",
+    "bob",
+    "sleek-long",
+    "curly",
+    "ponytail-wrap"
+  ],
+  "references": [
+    {
+      "author": "Kelvin Garba",
+      "board": "reference-boards/board-braid.jpg",
+      "caveat": "whole-image descriptive image statistics (reference includes face/background/model; render includes synthetic mannequin/backdrop); different framing, lighting, pose, colour and processing. NOT a perceptual similarity score and NOT evidence of photorealism.",
+      "license": "Pexels License (free to use; attribution not required, credited here)",
+      "note": "MISMATCH: BOX BRAIDS WITH BEADS IN AN UPDO VS SINGLE LOW ROPE BRAID IN A HAIR-ONLY DETAIL CROP; DIFFERENT POSE, LIGHT, LENS AND BLUR. NOT A CALIBRATED MATCH.",
+      "reference_file": "references/braid-kelvin-garba-31473242.jpg",
+      "reference_whole_image_stats": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00425,
+        "edge_pixels": 5328,
+        "hf_energy": 0.00184,
+        "local_contrast_8x8": 0.01299,
+        "max_channel": 225,
+        "mean_luma": 0.3267,
+        "mean_rgb": [
+          101.2425,
+          79.9059,
+          64.1927
+        ],
+        "mean_saturation": 0.3879,
+        "p05_luma": 0.0266,
+        "p50_luma": 0.3849,
+        "p95_luma": 0.6449,
+        "pixels": 1705600
+      },
+      "render_key": "braid-detail",
+      "source_url": "https://www.pexels.com/photo/elegant-braided-hairstyle-with-bead-adornments-31473242/",
+      "style": "braid",
+      "title": "Elegant Braided Hairstyle with Bead Adornments"
+    },
+    {
+      "author": "Alexander Mass",
+      "board": "reference-boards/board-soft-waves.jpg",
+      "caveat": "whole-image descriptive image statistics (reference includes face/background/model; render includes synthetic mannequin/backdrop); different framing, lighting, pose, colour and processing. NOT a perceptual similarity score and NOT evidence of photorealism.",
+      "license": "Pexels License (free to use; attribution not required, credited here)",
+      "note": "MISMATCH: LONG BLONDE WAVES IN A BRIGHT INTERIOR VS SHORT BRUNET WAVES IN A HAIR-ONLY DETAIL CROP; POSE, LIGHT, COLOUR AND BACKGROUND DIFFER. NOT A CALIBRATED MATCH.",
+      "reference_file": "references/waves-alexander-mass-31052908.jpg",
+      "reference_whole_image_stats": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00563,
+        "edge_pixels": 5328,
+        "hf_energy": 0.00311,
+        "local_contrast_8x8": 0.01296,
+        "max_channel": 241,
+        "mean_luma": 0.5873,
+        "mean_rgb": [
+          161.4927,
+          147.5662,
+          136.9704
+        ],
+        "mean_saturation": 0.2099,
+        "p05_luma": 0.0801,
+        "p50_luma": 0.6803,
+        "p95_luma": 0.86,
+        "pixels": 1705600
+      },
+      "render_key": "soft-waves-detail",
+      "source_url": "https://www.pexels.com/photo/elegant-blonde-hair-in-modern-indoor-setting-31052908/",
+      "style": "soft-waves",
+      "title": "Elegant Blonde Hair in Modern Indoor Setting"
+    },
+    {
+      "author": "Pietro Henricky",
+      "board": "reference-boards/board-curly.jpg",
+      "caveat": "whole-image descriptive image statistics (reference includes face/background/model; render includes synthetic mannequin/backdrop); different framing, lighting, pose, colour and processing. NOT a perceptual similarity score and NOT evidence of photorealism.",
+      "license": "Pexels License (free to use; attribution not required, credited here)",
+      "note": "MISMATCH: PHOTOGRAPHED MODEL WITH FACE, MAKEUP, STUDIO LIGHT AND DENSE HIGHLIGHTED CURLS VS SYNTHETIC MANNEQUIN; POSE, LIGHT AND HAIR COLOUR DIFFER. NOT A CALIBRATED MATCH.",
+      "reference_file": "references/curly-pietro-henricky-34244334.jpg",
+      "reference_whole_image_stats": {
+        "clipped_fraction": 0.00014,
+        "edge_energy": 0.00836,
+        "edge_pixels": 5328,
+        "hf_energy": 0.00463,
+        "local_contrast_8x8": 0.01835,
+        "max_channel": 255,
+        "mean_luma": 0.4313,
+        "mean_rgb": [
+          115.4719,
+          108.5713,
+          107.9054
+        ],
+        "mean_saturation": 0.1437,
+        "p05_luma": 0.0664,
+        "p50_luma": 0.5302,
+        "p95_luma": 0.6986,
+        "pixels": 1705600
+      },
+      "render_key": "curly-closeup",
+      "source_url": "https://www.pexels.com/photo/stylish-portrait-of-a-woman-with-curly-hair-34244334/",
+      "style": "curly",
+      "title": "Stylish Portrait of a Woman with Curly Hair"
+    },
+    {
+      "author": "abubakar mamman",
+      "board": "reference-boards/board-chignon.jpg",
+      "caveat": "whole-image descriptive image statistics (reference includes face/background/model; render includes synthetic mannequin/backdrop); different framing, lighting, pose, colour and processing. NOT a perceptual similarity score and NOT evidence of photorealism.",
+      "license": "Pexels License (free to use; attribution not required, credited here)",
+      "note": "MISMATCH: TOP-DOWN NATURAL TEXTURED AFRO CHIGNON IN DAYLIGHT VS SMOOTH LOW CHIGNON IN STUDIO LIGHT; TEXTURE, POSE, LIGHT AND COLOUR DIFFER. NOT A CALIBRATED MATCH.",
+      "reference_file": "references/updo-abubakar-mamman-38552575.jpg",
+      "reference_whole_image_stats": {
+        "clipped_fraction": 0.0,
+        "edge_energy": 0.00664,
+        "edge_pixels": 5596,
+        "hf_energy": 0.00394,
+        "local_contrast_8x8": 0.01302,
+        "max_channel": 215,
+        "mean_luma": 0.1962,
+        "mean_rgb": [
+          66.8441,
+          45.7039,
+          43.3837
+        ],
+        "mean_saturation": 0.3578,
+        "p05_luma": 0.0118,
+        "p50_luma": 0.1727,
+        "p95_luma": 0.4246,
+        "pixels": 1920000
+      },
+      "render_key": "chignon-crown",
+      "source_url": "https://www.pexels.com/fr-fr/photo/vue-de-dessus-d-une-femme-avec-un-chignon-naturel-38552575/",
+      "style": "chignon",
+      "title": "Top View of a Woman with a Natural Chignon"
+    }
+  ],
+  "resolution": [
+    1920,
+    1080
+  ],
+  "schema": "voxy.hair.lookdev.metrics.v1",
+  "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
+  "views": [
+    "back",
+    "side",
+    "crown",
+    "detail",
+    "closeup"
+  ]
+}
