@@ -1,9 +1,11 @@
 # Hair mechanics
 
-> **Photorealism rubric (round 34):** [`hair-photorealism.md`](hair-photorealism.md) —
-> 8-criterion acceptance rubric (currently **0/8 met**, explicitly **not photorealistic**),
-> reference board with licensed Pexels photographs and credits, and descriptive
-> diagnostics without a perceptual score. Studio look-dev frames:
+> **Photorealism rubric (round 35):** [`hair-photorealism.md`](hair-photorealism.md) —
+> 8-criterion acceptance rubric (currently **0/8 met**, explicitly **not photorealistic**;
+> strand detail is Partial after the round-35 multi-filament shading), reference board
+> with licensed Pexels photographs and credits, and descriptive diagnostics without a
+> perceptual score. Round-35 studio v2 adds background-only DOF, hair-weighted
+> bloom/halation and generated eyes/complexion (image-space post only). Studio look-dev frames:
 > [`docs/engine-status-2026-12-12/hair/lookdev/`](engine-status-2026-12-12/hair/lookdev/README.md).
 >
 > **Look-dev status (2026-12-21):** the current character hair rendering path uses

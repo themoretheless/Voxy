@@ -25,6 +25,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use voxy_demos::female_complexion;
 use voxy_demos::female_demo::FemaleDemo;
+use voxy_demos::female_eye_surface::FemaleEyeSurface;
 use voxy_demos::female_eyes;
 use voxy_demos::full_model_worker::partition_hair;
 use voxy_demos::hair_parameters::{HairParameters, HairSurfaceMaterial};
@@ -96,7 +97,7 @@ const REFERENCES: [Reference; 4] = [
         title: "Elegant Braided Hairstyle with Bead Adornments",
         url: "https://www.pexels.com/photo/elegant-braided-hairstyle-with-bead-adornments-31473242/",
         license: "Pexels License (free to use; attribution not required, credited here)",
-        render_caption: "RENDER: BRAID / DETAIL - STUDIO POST",
+        render_caption: "RENDER: BRAID / DETAIL - STUDIO POST V2",
         ref_caption: "REFERENCE: KELVIN GARBA / PEXELS 31473242",
         note: "MISMATCH: BOX BRAIDS WITH BEADS IN AN UPDO VS SINGLE LOW ROPE BRAID IN A HAIR-ONLY DETAIL CROP; DIFFERENT POSE, LIGHT, LENS AND BLUR. NOT A CALIBRATED MATCH.",
     },
@@ -109,7 +110,7 @@ const REFERENCES: [Reference; 4] = [
         title: "Elegant Blonde Hair in Modern Indoor Setting",
         url: "https://www.pexels.com/photo/elegant-blonde-hair-in-modern-indoor-setting-31052908/",
         license: "Pexels License (free to use; attribution not required, credited here)",
-        render_caption: "RENDER: SOFT-WAVES / DETAIL - STUDIO POST",
+        render_caption: "RENDER: SOFT-WAVES / DETAIL - STUDIO POST V2",
         ref_caption: "REFERENCE: ALEXANDER MASS / PEXELS 31052908",
         note: "MISMATCH: LONG BLONDE WAVES IN A BRIGHT INTERIOR VS SHORT BRUNET WAVES IN A HAIR-ONLY DETAIL CROP; POSE, LIGHT, COLOUR AND BACKGROUND DIFFER. NOT A CALIBRATED MATCH.",
     },
@@ -122,7 +123,7 @@ const REFERENCES: [Reference; 4] = [
         title: "Stylish Portrait of a Woman with Curly Hair",
         url: "https://www.pexels.com/photo/stylish-portrait-of-a-woman-with-curly-hair-34244334/",
         license: "Pexels License (free to use; attribution not required, credited here)",
-        render_caption: "RENDER: CURLY / CLOSEUP - STUDIO POST",
+        render_caption: "RENDER: CURLY / CLOSEUP - STUDIO POST V2",
         ref_caption: "REFERENCE: PIETRO HENRICKY / PEXELS 34244334",
         note: "MISMATCH: PHOTOGRAPHED MODEL WITH FACE, MAKEUP, STUDIO LIGHT AND DENSE HIGHLIGHTED CURLS VS SYNTHETIC MANNEQUIN; POSE, LIGHT AND HAIR COLOUR DIFFER. NOT A CALIBRATED MATCH.",
     },
@@ -135,7 +136,7 @@ const REFERENCES: [Reference; 4] = [
         title: "Top View of a Woman with a Natural Chignon",
         url: "https://www.pexels.com/fr-fr/photo/vue-de-dessus-d-une-femme-avec-un-chignon-naturel-38552575/",
         license: "Pexels License (free to use; attribution not required, credited here)",
-        render_caption: "RENDER: CHIGNON / CROWN - STUDIO POST",
+        render_caption: "RENDER: CHIGNON / CROWN - STUDIO POST V2",
         ref_caption: "REFERENCE: ABUBAKAR MAMMAN / PEXELS 38552575",
         note: "MISMATCH: TOP-DOWN NATURAL TEXTURED AFRO CHIGNON IN DAYLIGHT VS SMOOTH LOW CHIGNON IN STUDIO LIGHT; TEXTURE, POSE, LIGHT AND COLOUR DIFFER. NOT A CALIBRATED MATCH.",
     },
@@ -310,7 +311,12 @@ fn multisample_target(
 }
 
 impl Gpu {
-    fn new(width: u32, height: u32, samples: u32) -> Result<Self, Box<dyn std::error::Error>> {
+    fn new(
+        width: u32,
+        height: u32,
+        samples: u32,
+        complexion: &[u8],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let instance = GraphicsOptions::default().create_instance();
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
@@ -328,7 +334,7 @@ impl Gpu {
             &queue,
             female_complexion::WIDTH,
             female_complexion::SIZE,
-            female_complexion::atlas(),
+            complexion,
             TextureSampling {
                 min_filter: TextureFilter::Linear,
                 mag_filter: TextureFilter::Linear,
@@ -405,8 +411,9 @@ impl Gpu {
         transform: Option<&SceneTransform>,
         body: Option<&SceneGeometry>,
         hair: Option<&SceneGeometry>,
+        eye: Option<&FemaleEyeSurface>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut draws = Vec::with_capacity(2);
+        let mut draws = Vec::with_capacity(6);
         if let (Some(transform), Some(body)) = (transform, body) {
             draws.push(SceneDraw {
                 geometry: body,
@@ -422,6 +429,12 @@ impl Gpu {
                 transform,
                 overlay: false,
             });
+        }
+        // Best available face path: generated eyes replace the legacy globes
+        // (removed before upload); their draws use the generated sclera/iris
+        // textures and the generated eye-surface shader.
+        if let (Some(transform), Some(eye)) = (transform, eye) {
+            eye.append_draws(transform, &mut draws);
         }
         let color_view = self
             .color
@@ -494,13 +507,14 @@ impl Gpu {
         transform: &SceneTransform,
         body: Option<&SceneGeometry>,
         hair: &SceneGeometry,
+        eye: Option<&FemaleEyeSurface>,
     ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        self.submit_draws(Some(transform), body, Some(hair))?;
+        self.submit_draws(Some(transform), body, Some(hair), eye)?;
         self.read_color()
     }
 
     fn probe_background(&self) -> Result<[u8; 3], Box<dyn std::error::Error>> {
-        self.submit_draws(None, None, None)?;
+        self.submit_draws(None, None, None, None)?;
         let pixels = self.read_color()?;
         Ok([pixels[0], pixels[1], pixels[2]])
     }
@@ -511,6 +525,7 @@ impl Gpu {
         hair: &SceneGeometry,
         camera: &voxy_render::SceneCamera,
         include_body: bool,
+        eye: Option<&FemaleEyeSurface>,
     ) -> Result<(Vec<u8>, Vec<u8>), Box<dyn std::error::Error>> {
         let transform = self
             .renderer
@@ -523,12 +538,15 @@ impl Gpu {
             [0.0, 0.0, 1.0, 0.0],
         )?;
         let body_draw = include_body.then_some(body);
+        // Eyes are only drawn in the head-inclusive views; hair-only views keep
+        // the generated eye draws out of the passes.
+        let eye_draw = if include_body { eye } else { None };
         // The first combined draw after a pipeline upload can differ from later
         // draws on a handful of pixels (gallery observation); discard one
         // warm-up pass with the same draw set so frames are byte-reproducible.
-        let _warm_up = self.render(&transform, body_draw, hair)?;
-        let normal = self.render(&transform, body_draw, hair)?;
-        let hair_only = self.render(&transform, None, hair)?;
+        let _warm_up = self.render(&transform, body_draw, hair, eye_draw)?;
+        let normal = self.render(&transform, body_draw, hair, eye_draw)?;
+        let hair_only = self.render(&transform, None, hair, None)?;
         Ok((normal, hair_only))
     }
 }
@@ -607,8 +625,8 @@ fn upload_preset(
     Ok((body, hair))
 }
 
-fn look_config() -> post::StudioLook {
-    post::StudioLook::default()
+fn look_config() -> post::PortraitLook {
+    post::PortraitLook::default()
 }
 
 #[expect(
@@ -619,6 +637,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse().map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
     if args.self_test {
         post::self_test().map_err(|e| format!("post self-test: {e}"))?;
+        post::self_test_v2().map_err(|e| format!("post v2 self-test: {e}"))?;
         camera::self_test().map_err(|e| format!("camera self-test: {e}"))?;
         metrics::self_test().map_err(|e| format!("metrics self-test: {e}"))?;
         println!("HAIR LOOKDEV SELF-TEST PASS: post/camera/metrics pure checks");
@@ -626,7 +645,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let started = Instant::now();
     let presets = load_presets(&args)?;
-    let gpu = Gpu::new(args.width, args.height, args.samples)?;
+    // Best available face path: parameter-aware complexion atlas; generated eyes
+    // are created per preset below; brows/lashes are part of the ribbon mesh.
+    let mut demo = FemaleDemo::new()?;
+    demo.animation_only = true;
+    demo.simulate_hair = false;
+    demo.show_hair = true;
+    demo.show_complexion = true;
+    demo.show_skin = false;
+    let complexion = female_complexion::atlas_for_parameters(&demo.face_parameters);
+    let gpu = Gpu::new(args.width, args.height, args.samples, &complexion)?;
     let background = gpu.probe_background()?;
     if background != post::BG_SRGB {
         return Err(format!(
@@ -637,7 +665,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let aspect = args.width as f32 / args.height as f32;
     println!(
-        "HAIR LOOKDEV: adapter={} backend={} target={}x{} samples={} presets={} views={} flat_views={} post=studio-v1 quality={}",
+        "HAIR LOOKDEV: adapter={} backend={} target={}x{} samples={} presets={} views={} flat_views={} post=studio-v2-portrait (v1 round-34 kept for before/after) quality={}",
         gpu.adapter,
         gpu.backend,
         args.width,
@@ -650,21 +678,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     std::fs::create_dir_all(args.out_dir.join("frames"))?;
     std::fs::create_dir_all(args.out_dir.join("ab-flat"))?;
+    std::fs::create_dir_all(args.out_dir.join("v1"))?;
     std::fs::create_dir_all(args.out_dir.join("reference-boards"))?;
-    let mut demo = FemaleDemo::new()?;
-    demo.animation_only = true;
-    demo.simulate_hair = false;
-    demo.show_hair = true;
     let look = look_config();
+    let v1look = post::StudioLook::default();
+    let backdrop = post::backdrop_portrait(args.width, args.height, &look);
     let cell_w = (CONTACT_WIDTH / args.views.len() as u32) & !1;
     let cell_h = (cell_w * args.height / args.width).max(1) & !1;
     let ab_cols: Vec<String> =
         if args.flat_views.len() == 2 && args.flat_views.iter().all(|v| args.views.contains(v)) {
             vec![
                 format!("flat {}", args.flat_views[0]),
-                format!("studio {}", args.flat_views[0]),
+                format!("studio v2 {}", args.flat_views[0]),
                 format!("flat {}", args.flat_views[1]),
-                format!("studio {}", args.flat_views[1]),
+                format!("studio v2 {}", args.flat_views[1]),
             ]
         } else {
             Vec::new()
@@ -679,13 +706,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         (ab_cell_w * args.height / args.width).max(1) & !1
     };
+    let v1v2_cols: Vec<String> =
+        if args.flat_views.len() == 2 && args.flat_views.iter().all(|v| args.views.contains(v)) {
+            vec![
+                format!("v1 {}", args.flat_views[0]),
+                format!("v2 {}", args.flat_views[0]),
+                format!("v1 {}", args.flat_views[1]),
+                format!("v2 {}", args.flat_views[1]),
+            ]
+        } else {
+            Vec::new()
+        };
+    let v1v2_cell_w = if v1v2_cols.is_empty() {
+        0
+    } else {
+        (CONTACT_WIDTH / v1v2_cols.len() as u32) & !1
+    };
+    let v1v2_cell_h = if v1v2_cols.is_empty() {
+        0
+    } else {
+        (v1v2_cell_w * args.height / args.width).max(1) & !1
+    };
     let mut contact_rows: Vec<sheet::ContactRow> = Vec::new();
     let mut ab_rows: Vec<sheet::ContactRow> = Vec::new();
+    let mut v1v2_rows: Vec<sheet::ContactRow> = Vec::new();
     let mut frame_metrics: Vec<serde_json::Value> = Vec::new();
     let mut reference_metrics: Vec<serde_json::Value> = Vec::new();
     let mut full_frames: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut configs: Vec<serde_json::Value> = Vec::new();
-    let mut first_render: Option<(String, Vec<u8>, Vec<u8>)> = None;
+    let mut first_render: Option<(String, Vec<u8>, Vec<u8>, Vec<u8>)> = None;
     for (preset_index, preset) in presets.iter().enumerate() {
         let parameters = HairParameters::from_json(&preset.text)
             .map_err(|e| format!("preset {}: {e}", preset.id))?;
@@ -702,19 +751,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if guides.is_empty() {
             return Err(format!("preset {}: no guides", preset.id).into());
         }
+        // Generated eyes: generated meshes + sclera/iris mip textures with
+        // directional studio reflections; offline occlusion trace against the
+        // groom/face mesh; legacy globe geometry removed before upload.
+        let eye_frame = demo.eye_frame();
+        let mut eye =
+            FemaleEyeSurface::new(&gpu.renderer, &gpu.device, &gpu.queue, &eye_frame, true)?;
+        eye.update(&gpu.queue, &eye_frame, &mesh)?;
+        let mesh = female_eyes::partition_globes(&mesh)?.0;
         let (body, hair) = upload_preset(&gpu, &mesh, &material)?;
         let mut thumbs: Vec<Vec<u8>> = Vec::new();
         let mut ab_thumbs: Vec<Vec<u8>> = Vec::new();
+        let mut v1v2_thumbs: Vec<Vec<u8>> = Vec::new();
         let mut cameras: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
         for view in &args.views {
             let cam = camera::look_camera(view, aspect, &guides)?;
             let frame_started = Instant::now();
-            let (normal, hair_only) =
-                gpu.render_view(&body, &hair, &cam.camera, camera::includes_body(view))?;
+            let (normal, hair_only) = gpu.render_view(
+                &body,
+                &hair,
+                &cam.camera,
+                camera::includes_body(view),
+                Some(&eye),
+            )?;
             let hair_mask = post::hair_mask(&hair_only, args.width, args.height, post::BG_SRGB);
-            let studio = post::studio(&normal, args.width, args.height, &look);
+            let alpha = post::subject_alpha(&normal, args.width, args.height, post::BG_SRGB);
+            let background_mask: Vec<bool> = alpha.iter().map(|a| *a < 0.05).collect();
+            let (studio, pstats) = post::studio_v2(
+                &normal,
+                args.width,
+                args.height,
+                &look,
+                &backdrop,
+                &hair_mask,
+            );
             let studio_rgb = rgba_to_rgb(&studio);
             let flat_rgb = rgba_to_rgb(&normal);
+            // Round-34 studio post (v1) is reproduced for the 20 flat-view
+            // before/after pairs only; the main frames are v2.
+            let v1 = post::studio(&normal, args.width, args.height, &v1look);
+            let v1_rgb = rgba_to_rgb(&v1);
             let key = format!("{}-{}", preset.id, view);
             let frame_path = args.out_dir.join(format!("frames/{key}.jpg"));
             sheet::write_jpeg_rgb(
@@ -736,7 +812,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "fov_deg": cam.fov_deg,
                 },
                 "hair_pixels": hair_mask.iter().filter(|m| **m).count(),
+                "background_pixels": pstats.background_pixels,
                 "studio": metrics::region_stats(&studio, args.width, args.height, &hair_mask),
+                "portrait_stats": {
+                    "highlight_pixels": pstats.highlight_pixels,
+                    "bloom_added_mean_8bit": metrics::round_to(f64::from(pstats.bloom_added_mean_8bit), 3),
+                    "bloom_added_max_8bit": metrics::round_to(f64::from(pstats.bloom_added_max_8bit), 3),
+                    "halation_added_mean_8bit": metrics::round_to(f64::from(pstats.halation_added_mean_8bit), 3),
+                },
             });
             if args.flat_views.contains(view) {
                 let flat_path = args.out_dir.join(format!("ab-flat/{key}.jpg"));
@@ -747,15 +830,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     args.height,
                     args.jpeg_quality,
                 )?;
+                let v1_path = args.out_dir.join(format!("v1/{key}.jpg"));
+                sheet::write_jpeg_rgb(
+                    &v1_path,
+                    &v1_rgb,
+                    args.width,
+                    args.height,
+                    args.jpeg_quality,
+                )?;
                 entry["ab_flat"] =
                     metrics::ab_compare(&normal, &studio, args.width, args.height, &hair_mask);
+                entry["v1"] = metrics::region_stats(&v1, args.width, args.height, &hair_mask);
+                entry["v2_vs_v1"] = metrics::version_compare(
+                    &v1,
+                    &studio,
+                    args.width,
+                    args.height,
+                    &hair_mask,
+                    &background_mask,
+                );
             }
             entry["whole_frame_studio"] = metrics::image_stats(&studio, args.width, args.height);
             entry["render_ms"] = serde_json::json!(frame_started.elapsed().as_millis());
             frame_metrics.push(entry);
             cameras.insert(view.clone(), serde_json::json!({"eye": cam.eye, "target": cam.target, "distance_m": cam.distance_m, "fov_deg": cam.fov_deg}));
             if first_render.is_none() {
-                first_render = Some((key.clone(), studio.clone(), normal.clone()));
+                first_render = Some((key.clone(), studio.clone(), normal.clone(), v1.clone()));
             }
             if REFERENCES.iter().any(|r| r.key == key) {
                 full_frames.insert(key.clone(), studio_rgb.clone());
@@ -784,6 +884,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         ab_cell_h,
                     ));
                 }
+                if !v1v2_cols.is_empty() && v1v2_cols.iter().any(|c| c.ends_with(view.as_str())) {
+                    v1v2_thumbs.push(sheet::scale_rgb(
+                        &v1_rgb,
+                        args.width,
+                        args.height,
+                        v1v2_cell_w,
+                        v1v2_cell_h,
+                    ));
+                    v1v2_thumbs.push(sheet::scale_rgb(
+                        &studio_rgb,
+                        args.width,
+                        args.height,
+                        v1v2_cell_w,
+                        v1v2_cell_h,
+                    ));
+                }
             }
             eprintln!(
                 "  [{}/{}] {} {} ({:.0} ms)",
@@ -803,6 +919,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ab_rows.push(sheet::ContactRow {
                     label: preset.id.clone(),
                     thumbs: ab_thumbs,
+                });
+            }
+            if !v1v2_cols.is_empty() && v1v2_thumbs.len() == v1v2_cols.len() {
+                v1v2_rows.push(sheet::ContactRow {
+                    label: preset.id.clone(),
+                    thumbs: v1v2_thumbs,
                 });
             }
         }
@@ -830,7 +952,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Determinism: re-render the first frame at the end of the run and compare
     // against the first capture (both flat and studio post bytes).
     let mut determinism = serde_json::Value::Null;
-    if let Some((key, studio_first, flat_first)) = &first_render {
+    if let Some((key, studio_first, flat_first, v1_first)) = &first_render {
         let (preset_id, view) = key.split_once('-').ok_or("bad key")?;
         let preset = presets
             .iter()
@@ -846,22 +968,48 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .map(|f| Vec3::from_array([f.position_arc[0], f.position_arc[1], f.position_arc[2]]))
             .filter(|p| p.is_finite())
             .collect();
+        let eye_frame = demo.eye_frame();
+        let mut eye =
+            FemaleEyeSurface::new(&gpu.renderer, &gpu.device, &gpu.queue, &eye_frame, true)?;
+        eye.update(&gpu.queue, &eye_frame, &mesh)?;
+        let mesh = female_eyes::partition_globes(&mesh)?.0;
         let (body, hair) = upload_preset(&gpu, &mesh, &material)?;
         let cam = camera::look_camera(view, aspect, &guides)?;
-        let (normal2, _) =
-            gpu.render_view(&body, &hair, &cam.camera, camera::includes_body(view))?;
-        let studio2 = post::studio(&normal2, args.width, args.height, &look);
+        let (normal2, hair_only2) = gpu.render_view(
+            &body,
+            &hair,
+            &cam.camera,
+            camera::includes_body(view),
+            Some(&eye),
+        )?;
+        let determinism_hair_mask =
+            post::hair_mask(&hair_only2, args.width, args.height, post::BG_SRGB);
+        let (studio2, _) = post::studio_v2(
+            &normal2,
+            args.width,
+            args.height,
+            &look,
+            &backdrop,
+            &determinism_hair_mask,
+        );
+        let v1_2 = post::studio(&normal2, args.width, args.height, &v1look);
         let flat_same = normal2 == *flat_first;
         let studio_same = studio2 == *studio_first;
+        let v1_same = v1_2 == *v1_first;
         determinism = serde_json::json!({
             "frame": key,
             "flat_bytes_identical": flat_same,
+            "v1_bytes_identical": v1_same,
             "studio_bytes_identical": studio_same,
+            "studio_post": "studio-v2-portrait",
             "flat_sha256": provenance::sha256_hex(&normal2),
+            "v1_sha256": provenance::sha256_hex(&v1_2),
             "studio_sha256": provenance::sha256_hex(&studio2),
-            "note": "re-render of the first frame at the end of the same process; expected byte-identical after the warm-up pass",
+            "note": "re-render of the first frame at the end of the same process (generated eyes active); expected byte-identical for flat, round-34 v1 and round-35 v2 post after the warm-up pass",
         });
-        eprintln!("determinism: {key} flat_identical={flat_same} studio_identical={studio_same}");
+        eprintln!(
+            "determinism: {key} flat_identical={flat_same} v1_identical={v1_same} studio_v2_identical={studio_same}"
+        );
     }
 
     if !args.no_sheets && !contact_rows.is_empty() {
@@ -876,6 +1024,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 sheet::compose_ab_sheet(&ab_rows, &cols, CONTACT_WIDTH, CONTACT_HEIGHT);
             sheet::write_jpeg_rgb(&args.out_dir.join("ab-sheet.jpg"), &rgb, w, h, 92)?;
             eprintln!("A/B sheet {w}x{h}");
+        }
+        if !v1v2_rows.is_empty() && v1v2_rows.len() == contact_rows.len() {
+            let cols: Vec<String> = v1v2_cols.iter().map(|c| c.to_uppercase()).collect();
+            let (rgb, w, h) =
+                sheet::compose_v1v2_sheet(&v1v2_rows, &cols, CONTACT_WIDTH, CONTACT_HEIGHT);
+            sheet::write_jpeg_rgb(&args.out_dir.join("v1-v2-sheet.jpg"), &rgb, w, h, 92)?;
+            eprintln!("v1->v2 sheet {w}x{h}");
         }
     }
 
@@ -942,8 +1097,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let dof_diag = post::dof_diagnostics(args.width, args.height, &look);
     let mut metrics_doc = serde_json::json!({
-        "schema": "voxy.hair.lookdev.metrics.v1",
+        "schema": "voxy.hair.lookdev.metrics.v2",
         "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
         "resolution": [args.width, args.height],
         "msaa": args.samples,
@@ -952,11 +1108,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "flat_views": args.flat_views,
         "presets": configs.iter().map(|c| c["preset"].clone()).collect::<Vec<_>>(),
         "post": {
-            "name": "studio-v1",
+            "name": "studio-v2-portrait",
+            "version": 2,
+            "round": 35,
             "image_space_only": true,
             "adds_geometry_or_shading": false,
             "adds_detail": false,
-            "description": "backdrop gradient + gentle filmic tone/contrast/saturation + soft vignette + deterministic uniform grain (2/255); no sharpening, cloning, texture synthesis, or depth-of-field blur",
+            "description": "flat-grey render -> linear-light highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a new procedural studio backdrop (warm key pool, cool rim falloff, soft floor/horizon, out-of-focus practical orbs) that is Gaussian-blurred as a BACKGROUND LAYER ONLY -> soft lens vignette -> deterministic uniform grain. No sharpening, cloning, texture synthesis, AI detail, subject-side DOF blur or depth-buffer readback.",
             "params": {
                 "exposure": look.exposure,
                 "contrast": look.contrast,
@@ -966,22 +1124,84 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "vignette": look.vignette,
                 "grain_amplitude_8bit": look.grain,
                 "grain_seed": look.seed,
+                "bloom_threshold": look.bloom_threshold,
+                "bloom_knee": look.bloom_knee,
+                "off_hair_bloom_threshold": look.off_hair_bloom_threshold,
+                "off_hair_bloom_knee": look.off_hair_bloom_knee,
+                "bloom_sigma": look.bloom_sigma,
+                "bloom_strength": look.bloom_strength,
+                "halation_threshold": look.halation_threshold,
+                "off_hair_halation_threshold": look.off_hair_halation_threshold,
+                "halation_sigma": look.halation_sigma,
+                "halation_strength": look.halation_strength,
+                "halation_tint": look.halation_tint,
+                "max_added": look.max_added,
+                "dof_sigma": look.dof_sigma,
+            },
+            "dof": {
+                "target": "background layer only: procedural backdrop + floor + out-of-focus orbs",
+                "blur": "Gaussian sigma 7 px at 1920x1080 (full-res equivalent), performed on the half-res background layer then bilinearly upsampled",
+                "subject_blur_sigma": 0.0,
+                "subject_pixels_spatially_filtered": false,
+                "note": "the renderer depth buffer is not read back; there is no depth-based subject DOF/bokeh. Hair and face pixels are never convolved by the DOF pass; they only receive the global tone, additive bloom/halation, vignette and grain. Before/after edge+high-frequency ratios on the hair mask are recorded in v2_vs_v1.",
+            },
+            "bloom": {
+                "space": "linear light (Rec.709 luminance threshold), hair-weighted: hair-partition highlights use the lower threshold; non-hair subject highlights (skin/eyes) use the higher off-hair threshold so the face does not wash out; backdrop never contributes",
+                "threshold": look.bloom_threshold,
+                "knee": look.bloom_knee,
+                "off_hair_threshold": look.off_hair_bloom_threshold,
+                "off_hair_knee": look.off_hair_bloom_knee,
+                "sigma_px": look.bloom_sigma,
+                "strength": look.bloom_strength,
+                "bounded_by": "per-channel linear max_added, then filmic shoulder and clamp",
+            },
+            "halation": {
+                "space": "linear light threshold on luminance (hair-weighted like bloom); warm tint applied to blurred highlight energy",
+                "threshold": look.halation_threshold,
+                "off_hair_threshold": look.off_hair_halation_threshold,
+                "sigma_px": look.halation_sigma,
+                "strength": look.halation_strength,
+                "tint": look.halation_tint,
+            },
+            "dof_proof": dof_diag,
+            "v1_round34": {
+                "name": "studio-v1",
+                "params": {
+                    "exposure": v1look.exposure,
+                    "contrast": v1look.contrast,
+                    "saturation": v1look.saturation,
+                    "shoulder": v1look.shoulder,
+                    "balance": v1look.balance,
+                    "vignette": v1look.vignette,
+                    "grain_amplitude_8bit": v1look.grain,
+                    "grain_seed": v1look.seed,
+                },
+                "note": "round-34 studio post kept unchanged for the 20 flat-view before/after pairs (v1/) and v1-v2-sheet.jpg; not the main frames",
             },
             "flat_grey_baseline": "untouched render, clear (0.11,0.12,0.14) linear, no post",
+        },
+        "best_face_path": {
+            "generated_eyes": "active: FemaleEyeSurface::new(..., directional=true) with generated meshes, generated sclera/iris mip textures and directional studio reflections; OFFLINE occlusion trace against the groom/face; legacy eye globes removed via partition_globes",
+            "complexion": "active: female_complexion::atlas_for_parameters(&face_parameters) (parameter-aware atlas, same as interactive scene)",
+            "brows_lashes": "active: FaceFeatures brow/lash geometry is part of mesh_with_hair_ribbons() (already present in round-34 gallery/lookdev; unchanged)",
+            "skin": "female_material.wgsl with show_complexion=true, show_skin=false, surface_diffusion_enabled default; static rest-pose mesh path (same family as hair_gallery, plus generated eyes)",
+            "note": "round-34 lookdev used legacy globe material + the static complexion atlas; round-35 wires generated eyes (FemaleEyeSurface) + the parameter-aware atlas into hair_lookdev. Hair-only views (back/detail) do not draw eyes by design; side/crown/closeup do. The v1/ frames are the round-34 studio post applied to the current flat render (generated eyes + task-198 ribbons), so v1-v2 isolates the post change only; the actual round-34 evidence used legacy eyes and task-196 ribbons.",
         },
         "frames": frame_metrics,
         "references": reference_metrics,
         "determinism": determinism,
         "notes": [
             "Objective diagnostics are display-referred statistics (luma 0..1, Rec.709; edge/hf energy in luma units); they are NOT perceptual scores.",
-            "Hair mask comes from a hair-only render vs the flat clear colour; studio vs flat A/B is computed on that mask.",
+            "Hair mask comes from a hair-only render vs the flat clear colour; flat->v2 A/B and v1->v2 comparisons are computed on that mask. Background stats use the complement (flat-grey coverage alpha < 0.05).",
+            "v2_vs_v1 hair-mask edge/high-frequency ratios stay near 1: the DOF blur is background-only and hair pixels are not spatially filtered (bloom adds low-frequency glow, not sharpness). Background edge/high-frequency ratios describe the new blurred backdrop, not an image-quality score.",
+            "Bloom/halation are additive, thresholded, blurred linear-light light-scatter approximations bounded by max_added; they cannot add hair strands or real detail.",
+            "Studio post changes presentation only; it does not change hair geometry, BSDF, AO/self-shadow or physics. The render/lighting rig is unchanged from round 34.",
             "Reference diagnostics are whole-image statistics and are not directly comparable to hair-mask render stats (different framing, face, background, lighting, colour and post).",
-            "Studio post changes presentation only; it does not change hair geometry, BSDF, AO/self-shadow or physics.",
         ],
     });
     if first_render.is_some() {
         metrics_doc["first_frame"] =
-            serde_json::json!(first_render.as_ref().map(|(k, _, _)| k.clone()));
+            serde_json::json!(first_render.as_ref().map(|(k, _, _, _)| k.clone()));
     }
     std::fs::write(
         args.out_dir.join("metrics.json"),

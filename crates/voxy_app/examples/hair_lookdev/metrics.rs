@@ -171,6 +171,11 @@ pub fn region_stats(rgba: &[u8], width: u32, height: u32, mask: &[bool]) -> Valu
     })
 }
 
+pub fn round_to(v: f64, digits: i32) -> f64 {
+    let scale = 10f64.powi(digits);
+    (v * scale).round() / scale
+}
+
 fn round4(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
 }
@@ -255,4 +260,70 @@ pub fn self_test() -> Result<(), String> {
         return Err("ab delta".into());
     }
     Ok(())
+}
+
+/// Compares round-34 studio post (v1) with round-35 portrait post (v2) on the
+/// same flat render: hair-mask detail preservation (must stay ~1: no subject
+/// blur) and background-layer change (DOF blur lowers background structure).
+pub fn version_compare(
+    v1: &[u8],
+    v2: &[u8],
+    width: u32,
+    height: u32,
+    hair_mask: &[bool],
+    background_mask: &[bool],
+) -> Value {
+    let hair_v1 = region_stats(v1, width, height, hair_mask);
+    let hair_v2 = region_stats(v2, width, height, hair_mask);
+    let bg_v1 = region_stats(v1, width, height, background_mask);
+    let bg_v2 = region_stats(v2, width, height, background_mask);
+    let h1 = hair_v1["mean_luma"].as_f64().unwrap_or(0.0);
+    let h2 = hair_v2["mean_luma"].as_f64().unwrap_or(0.0);
+    let he1 = hair_v1["edge_energy"].as_f64().unwrap_or(0.0);
+    let he2 = hair_v2["edge_energy"].as_f64().unwrap_or(0.0);
+    let hf1 = hair_v1["hf_energy"].as_f64().unwrap_or(0.0);
+    let hf2 = hair_v2["hf_energy"].as_f64().unwrap_or(0.0);
+    let bge1 = bg_v1["edge_energy"].as_f64().unwrap_or(0.0);
+    let bge2 = bg_v2["edge_energy"].as_f64().unwrap_or(0.0);
+    let bgf1 = bg_v1["hf_energy"].as_f64().unwrap_or(0.0);
+    let bgf2 = bg_v2["hf_energy"].as_f64().unwrap_or(0.0);
+    // Mean absolute per-channel difference on the hair mask and on background.
+    let mut hair_abs = 0.0_f64;
+    let mut hair_n = 0usize;
+    let mut bg_abs = 0.0_f64;
+    let mut bg_n = 0usize;
+    for i in 0..(width * height) as usize {
+        let b = i * 4;
+        let d = (0..3)
+            .map(|c| (i32::from(v1[b + c]) - i32::from(v2[b + c])).abs() as f64)
+            .sum::<f64>()
+            / 3.0;
+        if hair_mask[i] {
+            hair_abs += d;
+            hair_n += 1;
+        }
+        if background_mask[i] {
+            bg_abs += d;
+            bg_n += 1;
+        }
+    }
+    json!({
+        "hair": {
+            "v1": hair_v1,
+            "v2": hair_v2,
+            "mean_luma_delta_pct": round4(if h1.abs() > 1e-9 { 100.0 * (h2 - h1) / h1 } else { 0.0 }),
+            "edge_energy_ratio": round4(if he1 > 1e-9 { he2 / he1 } else { 0.0 }),
+            "hf_energy_ratio": round4(if hf1 > 1e-9 { hf2 / hf1 } else { 0.0 }),
+            "mean_abs_diff_8bit": round4(if hair_n > 0 { hair_abs / hair_n as f64 } else { 0.0 }),
+            "note": "v1->v2 on the hair mask: tone/bloom change only; the DOF blur is never applied to these pixels, so edge/hf ratios stay near 1 (bloom may add a little low-frequency glow, not sharpness)",
+        },
+        "background": {
+            "v1": bg_v1,
+            "v2": bg_v2,
+            "edge_energy_ratio": round4(if bge1 > 1e-9 { bge2 / bge1 } else { 0.0 }),
+            "hf_energy_ratio": round4(if bgf1 > 1e-9 { bgf2 / bgf1 } else { 0.0 }),
+            "mean_abs_diff_8bit": round4(if bg_n > 0 { bg_abs / bg_n as f64 } else { 0.0 }),
+            "note": "v1->v2 on background-only pixels (flat-grey coverage alpha < 0.05): new blurred backdrop/floor/orbs; edge/hf ratios depend on the new backdrop design and DOF",
+        },
+    })
 }

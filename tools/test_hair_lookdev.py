@@ -74,24 +74,30 @@ def test_manifest(out: Path) -> None:
     check(metrics["views"] == rl.VIEWS, "5 hair-focused views in order")
     check(len(metrics["frames"]) == 50, f"50 studio frames ({len(metrics['frames'])})")
     check(len([f for f in metrics["frames"] if "ab_flat" in f]) == 20, "20 flat/studio A/B pairs")
+    check(len([f for f in metrics["frames"] if "v2_vs_v1" in f]) == 20, "20 v1/v2 before/after pairs")
+    check(len([f for f in metrics["frames"] if "v1" in f]) == 20, "20 round-34 v1 frames recorded")
     check(len(metrics["references"]) == 4, "4 reference boards + diagnostics")
     check(metrics["determinism"].get("flat_bytes_identical") is True, "flat determinism identical")
-    check(metrics["determinism"].get("studio_bytes_identical") is True, "studio determinism identical")
+    check(metrics["determinism"].get("v1_bytes_identical") is True, "round-34 v1 determinism identical")
+    check(metrics["determinism"].get("studio_bytes_identical") is True, "v2 studio determinism identical")
     for preset in rl.PRESETS:
         check((out / "frames" / f"{preset}-closeup.jpg").is_file(), f"frame {preset}-closeup.jpg")
         check((out / "ab-flat" / f"{preset}-back.jpg").is_file(), f"flat A/B {preset}-back.jpg")
+        check((out / "v1" / f"{preset}-back.jpg").is_file(), f"round-34 v1 frame {preset}-back.jpg")
+    for sheet in ("contact-sheet.jpg", "ab-sheet.jpg", "v1-v2-sheet.jpg"):
+        check((out / sheet).is_file() and (out / sheet).stat().st_size > 30000, f"sheet {sheet}")
     for style, _, _, _ in rl.REFERENCES:
         board = out / "reference-boards" / f"board-{style}.jpg"
         check(board.is_file() and board.stat().st_size > 30000, f"reference board {style} ({board.stat().st_size if board.exists() else 0} B)")
     mib = rl.tree_bytes(out) / 1048576
-    check(20.0 <= mib <= 35.0, f"evidence size {mib:.2f} MiB in 20-35 MiB budget")
+    check(20.0 <= mib <= 30.0, f"evidence size {mib:.2f} MiB in 20-30 MiB budget")
     g = prov["git"]
     check("anatomy/HDR" in g.get("filtered_scope", ""), "filtered_scope names anatomy/HDR only")
     check(g.get("status_filtered_external", 0) > 0, f"anatomy/HDR filtered entries recorded ({g.get('status_filtered_external')})")
     check(isinstance(g.get("non_hair_external_entries"), int), f"non_hair_external_entries recorded ({g.get('non_hair_external_entries')})")
     check(not any(("photoreal-anatomy" in l or "hotel_room" in l or "lythwood" in l) for l in g.get("status", [])), "no anatomy/HDR entry in kept status")
-    check(len(prov["outputs"]) >= 50 + 20 + 2 + 4 + 2, f"provenance lists {len(prov['outputs'])} outputs")
-    check(prov.get("refresh_mode", "").startswith("full") or prov.get("refresh_mode") == "refresh_only (documentation edited after render; pixels/inputs unchanged)", f"provenance refresh mode: {prov.get('refresh_mode')}")
+    check(len(prov["outputs"]) >= 50 + 20 + 20 + 3 + 4 + 2, f"provenance lists {len(prov['outputs'])} outputs")
+    check(prov.get("refresh_mode", "").startswith("full") or prov.get("refresh_mode", "").startswith("refresh_only"), f"provenance refresh mode: {prov.get('refresh_mode')}")
     check("NOT photorealistic" in prov.get("status_callout", ""), "provenance carries NOT-photorealistic callout")
     # A/B: no added structure; modest luma change
     worst_edge = max(f["ab_flat"]["edge_energy_ratio"] for f in metrics["frames"] if "ab_flat" in f)
@@ -99,6 +105,26 @@ def test_manifest(out: Path) -> None:
     deltas = [f["ab_flat"]["mean_luma_delta_pct"] for f in metrics["frames"] if "ab_flat" in f]
     check(0.7 <= worst_edge <= 1.4 and 0.7 <= worst_hf <= 1.6, f"A/B edge/hf ratios bounded (max edge {worst_edge:.3f}, max hf {worst_hf:.3f})")
     check(all(abs(d) < 25 for d in deltas), f"A/B mean-luma deltas modest ({min(deltas):+.2f}%..{max(deltas):+.2f}%)")
+    # v1 -> v2: hair detail preserved (no subject blur), background changed, DOF proof
+    v1v2 = [f["v2_vs_v1"] for f in metrics["frames"] if "v2_vs_v1" in f]
+    hair_edge = [v["hair"]["edge_energy_ratio"] for v in v1v2]
+    hair_hf = [v["hair"]["hf_energy_ratio"] for v in v1v2]
+    bg_diff = [v["background"]["mean_abs_diff_8bit"] for v in v1v2]
+    check(all(0.85 <= r <= 1.35 for r in hair_edge), f"v1->v2 hair edge ratio near 1 (DOF never filters hair): {min(hair_edge):.3f}..{max(hair_edge):.3f}")
+    check(all(0.85 <= r <= 1.35 for r in hair_hf), f"v1->v2 hair HF ratio near 1: {min(hair_hf):.3f}..{max(hair_hf):.3f}")
+    check(all(d > 0.5 for d in bg_diff), f"v1->v2 background changed (mean abs diff {min(bg_diff):.2f}..{max(bg_diff):.2f}/255)")
+    dof = metrics["post"]["dof_proof"]
+    check(dof["subject_blur_sigma_px"] == 0.0 and dof["dof_sigma_px"] > 0.0, "DOF metadata: background blur only, subject sigma 0")
+    check(0.05 <= dof["hf_energy_ratio"] <= 0.9, f"DOF proof: backdrop HF ratio {dof['hf_energy_ratio']:.3f} (<1, blurred)")
+    check(dof["sharp_backdrop"]["hf_energy"] > 0.0, "DOF proof: sharp backdrop has HF energy")
+    pstats = [f["portrait_stats"] for f in metrics["frames"]]
+    check(sum(p["highlight_pixels"] for p in pstats) > 0, "bloom/halation: highlights fed on some frames")
+    check(max(p["bloom_added_max_8bit"] for p in pstats) <= 255.0 * 0.41, f"bloom bounded (max added {max(p['bloom_added_max_8bit'] for p in pstats):.1f}/255)")
+    check(any(p["highlight_pixels"] > 0 for p in pstats), "bloom stats present")
+    face = metrics["best_face_path"]
+    check("FemaleEyeSurface" in face["generated_eyes"] and face["generated_eyes"].startswith("active"), "generated eyes path active")
+    check("atlas_for_parameters" in face["complexion"], "parameter-aware complexion atlas active")
+    check("brows" in face["brows_lashes"].lower() or "FaceFeatures" in face["brows_lashes"], "brows/lashes path recorded")
     # Hair-only views declared and A/B only for flat views
     hair_only = {f["view"] for f in metrics["frames"] if f.get("hair_only_render")}
     check(hair_only == rl.HAIR_ONLY_VIEWS, f"hair-only views = {sorted(hair_only)}")
@@ -130,6 +156,11 @@ def test_docs(out: Path) -> None:
         check(criterion in low, f"rubric covers '{criterion}'")
     check("perceptual" in low and ("not" in low or "no " in low), "rubric disclaims perceptual scores")
     check("hair-photorealism.md" in readme.read_text(), "README links docs/hair-photorealism.md")
+    readme_text = readme.read_text().lower()
+    for term in ("portrait", "dof", "bloom", "halation", "generated eyes", "background-only", "not photorealistic"):
+        check(term in readme_text, f"README documents '{term}'")
+    for term in ("v2", "portrait post", "depth of field", "dof", "bloom", "halation", "background", "generated eyes"):
+        check(term in low, f"rubric documents '{term}'")
     check("lookdev" in text.lower(), "rubric references the lookdev evidence")
     cr = credits.read_text()
     for style, jpeg, author, _ in rl.REFERENCES:
@@ -144,7 +175,7 @@ def test_docs(out: Path) -> None:
 
 
 def test_determinism_rerun(binary: Path) -> None:
-    print("Determinism: two separate 480x270 processes (braid,curly x back,closeup)")
+    print("Determinism: two separate 480x270 processes (braid,curly x back,closeup; v2+flat+v1)")
     if not binary.exists():
         check(False, f"binary missing for rerun: {binary}")
         return
@@ -155,13 +186,15 @@ def test_determinism_rerun(binary: Path) -> None:
                  "--width", "480", "--height", "270", "--no-references", "--no-sheets"])
         check(r.returncode == 0, f"rerun {attempt} exits 0")
         hashes = {}
-        for p in sorted((tmp / "frames").glob("*.jpg")) + sorted((tmp / "ab-flat").glob("*.jpg")):
+        for p in sorted((tmp / "frames").glob("*.jpg")) + sorted((tmp / "ab-flat").glob("*.jpg")) + sorted((tmp / "v1").glob("*.jpg")):
             hashes[p.relative_to(tmp).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
         digests.append(hashes)
         metrics = json.loads((tmp / "metrics.json").read_text())
-        check(metrics["determinism"].get("flat_bytes_identical") is True and metrics["determinism"].get("studio_bytes_identical") is True,
-              f"rerun {attempt} in-process determinism true")
-    check(len(digests[0]) == 8 and digests[0] == digests[1], f"byte-identical across processes ({len(digests[0])} frames)")
+        check(metrics["determinism"].get("flat_bytes_identical") is True
+              and metrics["determinism"].get("v1_bytes_identical") is True
+              and metrics["determinism"].get("studio_bytes_identical") is True,
+              f"rerun {attempt} in-process determinism true (flat/v1/v2)")
+    check(len(digests[0]) == 12 and digests[0] == digests[1], f"byte-identical across processes ({len(digests[0])} files: 4 v2 + 4 flat + 4 v1)")
     if digests[0] != digests[1]:
         for k in sorted(set(digests[0]) | set(digests[1])):
             if digests[0].get(k) != digests[1].get(k):

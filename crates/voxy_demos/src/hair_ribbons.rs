@@ -494,6 +494,286 @@ mod tests {
     }
 
     #[test]
+    fn subfilament_breakup_and_rootlet_stipple_are_bounded_and_deterministic() {
+        assert_eq!(subfilament_count(0.0), 3);
+        assert_eq!(subfilament_count(1.0), 2);
+        assert_eq!(subfilament_count(-1.0), 4);
+        for fringe in [0.0f32, 0.55, -1.0] {
+            let count = subfilament_count(fringe);
+            assert!((2..=4).contains(&count));
+            // Rootlet envelope: 1 at the follicle, exact 0 from the end of the
+            // window onward, monotone decay in between.
+            assert!((rootlet_envelope(0.0) - 1.0).abs() < 1e-6);
+            assert_eq!(rootlet_envelope(SUBFILAMENT_ROOT_END), 0.0);
+            assert_eq!(rootlet_envelope(0.2), 0.0);
+            let mut prev = 1.0f32;
+            for step in 1..=20 {
+                let t = step as f32 * 0.01;
+                let e = rootlet_envelope(t);
+                assert!((0.0..=1.0).contains(&e));
+                assert!(e <= prev + 1e-6, "rootlet envelope not monotone at {t}");
+                prev = e;
+            }
+            // Lobe/gap mask: finite, bounded, deterministic, has lobes and gaps.
+            for seed in [0.0f32, 0.17, 0.5, 0.93, 1.0] {
+                for rootlet in [0.0f32, 1.0] {
+                    let mut min = 1.0f32;
+                    let mut max = 0.0f32;
+                    for i in 0..=200 {
+                        let lat = -1.0 + 2.0 * i as f32 / 200.0;
+                        let (mask, k, f) = subfilament_mask(lat, seed, count, rootlet);
+                        assert!(mask.is_finite() && (0.0..=1.0).contains(&mask), "{mask}");
+                        assert!(k.is_finite() && k >= 0.0 && k < count as f32);
+                        assert!((0.0..=1.0).contains(&f));
+                        assert_eq!(mask, subfilament_mask(lat, seed, count, rootlet).0);
+                        min = min.min(mask);
+                        max = max.max(mask);
+                    }
+                    assert!(
+                        max > 0.7,
+                        "no lobe: seed {seed} rootlet {rootlet} max {max}"
+                    );
+                    assert!(
+                        min < 0.30,
+                        "no gap: seed {seed} rootlet {rootlet} min {min}"
+                    );
+                    if rootlet > 0.9 {
+                        assert!(min < 0.08, "root gaps not deep enough: {min}");
+                    }
+                }
+            }
+            // Rootlets are thinner on average than mid-strand sub-fibres.
+            let average = |rootlet: f32| {
+                (0..=200)
+                    .map(|i| {
+                        let lat = -1.0 + 2.0 * i as f32 / 200.0;
+                        subfilament_mask(lat, 0.37, count, rootlet).0
+                    })
+                    .sum::<f32>()
+                    / 201.0
+            };
+            assert!(
+                average(1.0) < average(0.0) * 0.92,
+                "rootlets not narrower: {} vs {}",
+                average(1.0),
+                average(0.0)
+            );
+            // Follicle stipple: bounded, deterministic, zero outside the root
+            // window, and present at the root in the gaps.
+            let mut stipple_max = 0.0f32;
+            for i in 0..=40 {
+                let lat = -1.0 + 2.0 * i as f32 / 40.0;
+                let s = rootlet_stipple(lat, 0.37, 0.0, 0.10);
+                assert!(s.is_finite() && (0.0..=1.0).contains(&s));
+                assert_eq!(s, rootlet_stipple(lat, 0.37, 0.0, 0.10));
+                stipple_max = stipple_max.max(s);
+                assert_eq!(rootlet_stipple(lat, 0.37, 0.2, 0.10), 0.0);
+            }
+            assert!(stipple_max > 0.2, "root stipple absent: {stipple_max}");
+        }
+        // Rest-derived seed: finite, bounded, deterministic (no time input).
+        let rgb = [0.21, 0.12, 0.07];
+        let seed = subfilament_seed(rgb);
+        assert!(seed.is_finite() && (0.0..=1.0).contains(&seed));
+        assert_eq!(seed, subfilament_seed(rgb));
+        assert_ne!(seed, subfilament_seed([0.9, 0.8, 0.7]));
+        // Per-filament exposure: bounded; rootlets are up to ~18% darker,
+        // never undoing the root exposure lift.
+        for fh in [0.0f32, 0.5, 1.0] {
+            let mid = subfilament_exposure(fh, 0.0);
+            let root = subfilament_exposure(fh, 1.0);
+            assert!((0.84..=1.10).contains(&mid), "mid exposure {mid}");
+            assert!(root < mid && root >= 0.68, "root exposure {root}");
+        }
+    }
+
+    #[test]
+    fn root_stubble_boost_is_root_only_and_handles_wraps_and_baby() {
+        // Raw boosts are ADDITIVE (not multipliers): +2.20 seam for long strips,
+        // +1.10 crown for gathered styles, +0.30 seam for short fringe; they
+        // decay to zero by 7%/6% of arc and are capped by `capped_root_width`.
+        let seam = root_stubble_boost(1.0, 0.0, 0.0, RootKind::Long);
+        assert!(
+            (seam - 2.20).abs() < 1e-5,
+            "seam boost not additive 2.20: {seam}"
+        );
+        assert_eq!(root_stubble_boost(1.0, 0.0, 0.070, RootKind::Long), 0.0);
+        assert_eq!(root_stubble_boost(1.0, 0.0, 0.5, RootKind::Long), 0.0);
+        let crown = root_stubble_boost(0.0, 1.0, 0.0, RootKind::Gathered);
+        assert!(
+            (crown - 1.10).abs() < 1e-5,
+            "crown boost not additive 1.10: {crown}"
+        );
+        assert_eq!(root_stubble_boost(0.0, 1.0, 0.060, RootKind::Gathered), 0.0);
+        // Wraps and baby wisps are excluded; non-gathered long strips get no
+        // crown term; short fringe only gets the smaller seam term.
+        assert_eq!(root_stubble_boost(1.0, 1.0, 0.0, RootKind::Wrap), 0.0);
+        assert_eq!(root_stubble_boost(1.0, 1.0, 0.0, RootKind::Baby), 0.0);
+        let long_crown = root_stubble_boost(0.0, 1.0, 0.0, RootKind::Long);
+        assert_eq!(long_crown, 0.0);
+        let fringe = root_stubble_boost(1.0, 0.0, 0.0, RootKind::Short);
+        assert!(
+            (fringe - 0.30).abs() < 1e-5,
+            "fringe boost not additive 0.30: {fringe}"
+        );
+        assert!(root_stubble_boost(0.5, 0.5, 0.0, RootKind::Gathered).is_finite());
+    }
+
+    #[test]
+    fn subfilament_seed_is_rest_only_and_matches_wgsl_exactly() {
+        // Exact WGSL formula: fract(sin(dot(rgb*K + C, K2))*43758.5453) with
+        // K=(127.1,311.7,74.7), C=(0.0,3.73,7.17), K2=(12.9898,78.233,37.719)
+        // and WGSL fract = x - floor(x). There is no visibility/time argument.
+        for rgb in [
+            [0.0f32, 0.0, 0.0],
+            [0.21, 0.12, 0.07],
+            [0.35, 0.20, 0.11],
+            [0.9, 0.8, 0.7],
+            [0.02, 0.015, 0.01],
+        ] {
+            let d = (rgb[0] * 127.1 + 0.0) * 12.9898
+                + (rgb[1] * 311.7 + 3.73) * 78.233
+                + (rgb[2] * 74.7 + 7.17) * 37.719;
+            let raw = d.sin() * 43758.5453;
+            let expected = raw - raw.floor();
+            let got = subfilament_seed(rgb);
+            assert_eq!(
+                got, expected,
+                "seed mirror differs from WGSL formula for {rgb:?}"
+            );
+            assert!(got.is_finite() && (0.0..=1.0).contains(&got));
+            assert_eq!(got, subfilament_seed(rgb), "seed not deterministic");
+        }
+        // WGSL fract semantics for negative inputs (Rust f32::fract would give -0.25).
+        assert!((wgsl_fract(-0.25) - 0.75).abs() < 1e-6);
+        assert!((wgsl_fract(1.25) - 0.25).abs() < 1e-6);
+        assert_eq!(wgsl_fract(0.0), 0.0);
+        // Different rest pigment gives a different seed (the only seed input).
+        assert_ne!(
+            subfilament_seed([0.21, 0.12, 0.07]),
+            subfilament_seed([0.9, 0.8, 0.7])
+        );
+    }
+
+    #[test]
+    fn subfilament_mask_and_stipple_mirrors_match_wgsl_fract_semantics() {
+        // Recompute the WGSL lane/gap and stipple expressions in the test with
+        // floor-based fract; the CPU mirrors must match exactly.
+        for &(lat, seed, count, rootlet, t, sub_mask) in &[
+            (-0.93f32, 0.17f32, 3usize, 0.0f32, 0.30f32, 0.41f32),
+            (-0.40, 0.50, 4, 1.0, 0.02, 0.10),
+            (0.0, 0.93, 3, 0.5, 0.05, 0.55),
+            (0.37, 0.0, 2, 0.0, 0.20, 0.80),
+            (0.86, 1.0, 4, 1.0, 0.01, 0.03),
+        ] {
+            let nf = count as f32;
+            let band = ((lat * 0.5 + 0.5) * nf + (seed - 0.5) * 0.62).clamp(0.0, nf - 0.0001);
+            let k = band.floor();
+            let f = band - k;
+            let inner = 0.13 + 0.11 * rootlet;
+            let sstep = |e0: f32, e1: f32, x: f32| {
+                let u = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+                u * u * (3.0 - 2.0 * u)
+            };
+            let lobe =
+                sstep(inner * 0.30, inner, f) * (1.0 - sstep(1.0 - inner, 1.0 - inner * 0.30, f));
+            let gap_depth = 0.55 + 0.42 * rootlet;
+            let sub = 1.0 + (lobe - 1.0) * gap_depth;
+            let edge = 1.0 - sstep(0.82 + 0.12 * seed, 1.0, lat.abs()) * (0.72 + 0.22 * rootlet);
+            let (mirror_mask, mirror_k, mirror_f) = subfilament_mask(lat, seed, count, rootlet);
+            assert_eq!(mirror_mask, sub * edge, "mask mirror differs");
+            assert_eq!(mirror_k, k);
+            assert_eq!(mirror_f, f);
+            // Stipple: pore = fract(sin((lat*2.7+seed*11.7 + t*61*0.37)*12.9898
+            // + t*61*78.233)*43758.5453); smoothstep(0.48,0.84,pore)*rootlet*(1-sub*0.65).
+            let pore_v = t * 61.0;
+            let pore_u = lat * 2.7 + seed * 11.7;
+            let raw = ((pore_u + pore_v * 0.37) * 12.9898 + pore_v * 78.233).sin() * 43758.5453;
+            let pore = raw - raw.floor();
+            let expected =
+                sstep(0.48, 0.84, pore) * (1.0 - sstep(0.010, 0.085, t)) * (1.0 - sub_mask * 0.65);
+            let mirror = rootlet_stipple(lat, seed, t, sub_mask);
+            assert_eq!(mirror, expected, "stipple mirror differs");
+            assert!((0.0..=1.0).contains(&mirror));
+            assert_eq!(mirror, rootlet_stipple(lat, seed, t, sub_mask));
+            // Negative pre-sin values use floor-based fract in both places.
+            let neg = wgsl_fract(-3.7);
+            assert!((0.0..1.0).contains(&neg));
+        }
+    }
+
+    #[test]
+    fn root_width_cap_bounds_seam_and_crown_boost() {
+        // Additive boost + total cap at 1.0 (mid-strand half-width factor).
+        assert_eq!(capped_root_width(0.62, 2.20), 1.0); // long seam: 0.62→1.00 (+61%)
+        assert_eq!(capped_root_width(0.008, 1.10), 1.0); // gathered/woven crown: 0.008→1.00
+        assert_eq!(capped_root_width(0.008, 3.30), 1.0); // seam+crown: 3.308→1.00
+        assert_eq!(capped_root_width(1.12, 0.30), 1.0); // short fringe seam: 1.42→1.00
+        assert!((capped_root_width(0.62, 2.20) / 0.62 - 1.61).abs() < 0.01);
+        // Strips without a boost keep their base root width unchanged.
+        assert_eq!(capped_root_width(0.62, 0.0), 0.62);
+        assert_eq!(capped_root_width(0.008, 0.0), 0.008);
+        assert_eq!(capped_root_width(1.12, 0.0), 1.12);
+        assert_eq!(capped_root_width(0.30, 0.0), 0.30);
+        // Boosted roots never exceed 1.0 regardless of base or boost size.
+        for base in [0.0f32, 0.008, 0.3, 0.62, 1.12, 2.0] {
+            for boost in [0.01f32, 0.3, 1.1, 2.2, 3.3, 10.0] {
+                let capped = capped_root_width(base, boost);
+                assert!(capped.is_finite() && capped <= 1.0 && capped >= 0.0);
+                assert!(capped >= base.min(1.0) - 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn pigment_and_seed_are_identical_across_two_poses() {
+        // The seed hashes only `color.rgb` (rest pigment). A ribbon rebuilt in
+        // a different pose must expose identical pigment, hence an identical
+        // multi-filament pattern: no re-randomisation in motion/frames.
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let rest = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let pose =
+            Mat4::from_rotation_y(0.35) * Mat4::from_translation(Vec3::new(0.03, 0.01, -0.02));
+        let moved = hair.ribbons(pose).unwrap();
+        assert_eq!(rest.vertices().len(), moved.vertices().len());
+        assert!(
+            rest.vertices()
+                .iter()
+                .zip(moved.vertices())
+                .all(|(a, b)| a.color[..3] == b.color[..3])
+        );
+        let displaced = rest
+            .vertices()
+            .iter()
+            .zip(moved.vertices())
+            .filter(|(a, b)| {
+                Vec3::from_array(a.position).distance(Vec3::from_array(b.position)) > 1e-4
+            })
+            .count();
+        assert!(
+            displaced > rest.vertices().len() / 2,
+            "pose did not move ribbons"
+        );
+        // Same seed for identical pigment at every sampled station, and the
+        // seed is a function of pigment only (signature has no visibility arg).
+        let mut checked = 0usize;
+        for a in rest.vertices().iter().step_by(37) {
+            let rgb = [a.color[0], a.color[1], a.color[2]];
+            let s1 = subfilament_seed(rgb);
+            let s2 = subfilament_seed(rgb);
+            assert_eq!(s1, s2);
+            assert!((0.0..=1.0).contains(&s1));
+            checked += 1;
+        }
+        assert!(checked > 1000);
+    }
+
+    #[test]
     fn flyaway_weights_are_disabled_at_zero_and_bounded() {
         use crate::hair_parameters::HairParameters;
         let neutral = HairParameters::default();

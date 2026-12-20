@@ -764,3 +764,21 @@ pub(super) fn compose_reference_board(
     );
     (sheet, width, height)
 }
+
+/// Before/after sheet: round-34 studio post (v1) vs round-35 portrait post (v2)
+/// for the same frames (back, closeup) and presets.
+pub(super) fn compose_v1v2_sheet(
+    rows: &[ContactRow],
+    columns: &[String],
+    width: u32,
+    height: u32,
+) -> (Vec<u8>, u32, u32) {
+    compose_contact_sheet_labelled(
+        rows,
+        columns,
+        width,
+        height,
+        "STUDIO LOOK-DEV V1 -> V2",
+        "ROUND 34 POST / ROUND 35 PORTRAIT POST PAIRS",
+    )
+}

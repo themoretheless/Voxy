@@ -333,6 +333,151 @@ pub(super) fn flyaway_curl(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Round-35 multi-filament ribbon breakup and root-only stubble.
+// These helpers mirror the WGSL fragment math so the bounds, count and
+// determinism can be tested on the CPU without a GPU. All inputs are rest /
+// anatomy derived (pigment, visibility, lateral coordinate, arc); there is no
+// time or frame term, so the pattern is stable in motion.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+pub(super) const SUBFILAMENT_ROOT_START: f32 = 0.010;
+#[cfg(test)]
+pub(super) const SUBFILAMENT_ROOT_END: f32 = 0.085;
+
+/// 2 sub-fibres for short fringe, 4 for gathered braid/tie bundles, 3 otherwise.
+#[cfg(test)]
+pub(super) fn subfilament_count(fringe: f32) -> usize {
+    if fringe > 0.5 {
+        2
+    } else if fringe < 0.0 {
+        4
+    } else {
+        3
+    }
+}
+
+/// Rootlet/stubble weight over arc: 1 at the follicle, 0 from the end of the
+/// root window onward (`smoothstep(0.010, 0.085, t)`).
+#[cfg(test)]
+pub(super) fn rootlet_envelope(t: f32) -> f32 {
+    1.0 - ramp((t - SUBFILAMENT_ROOT_START) / (SUBFILAMENT_ROOT_END - SUBFILAMENT_ROOT_START))
+}
+
+#[cfg(test)]
+fn fade(x: f32) -> f32 {
+    ramp(x)
+}
+
+/// WGSL `fract(x)` semantics: `x - floor(x)` (Rust `f32::fract` truncates
+/// toward zero for negative inputs and is not the same function).
+#[cfg(test)]
+pub(super) fn wgsl_fract(x: f32) -> f32 {
+    x - x.floor()
+}
+
+/// Per-ribbon seed, mirrored exactly from the WGSL:
+/// `fract(sin(dot(pigment * K + offset, K2)) * 43758.5453)` with
+/// K=(127.1,311.7,74.7), offset=(0.0,3.73,7.17), K2=(12.9898,78.233,37.719).
+/// ONLY rest pigment is hashed — no visibility (`params.z`), time or pose.
+#[cfg(test)]
+pub(super) fn subfilament_seed(rgb: [f32; 3]) -> f32 {
+    let d = (rgb[0] * 127.1 + 0.0) * 12.9898
+        + (rgb[1] * 311.7 + 3.73) * 78.233
+        + (rgb[2] * 74.7 + 7.17) * 37.719;
+    wgsl_fract(d.sin() * 43758.5453)
+}
+
+/// Sub-filament alpha mask across the clamp-space lateral coordinate
+/// `lat = radial.y / radius` in `-1..=1`: narrow lobes (rootlets at the root)
+/// with gaps whose depth grows from 0.55 mid-strand to 0.97 at the root.
+#[cfg(test)]
+pub(super) fn subfilament_mask(lat: f32, seed: f32, count: usize, rootlet: f32) -> (f32, f32, f32) {
+    let nf = count as f32;
+    let band = ((lat * 0.5 + 0.5) * nf + (seed - 0.5) * 0.62).clamp(0.0, nf - 0.0001);
+    let k = band.floor();
+    let f = band - k;
+    let inner = 0.13 + 0.11 * rootlet;
+    // Match WGSL smoothstep edges exactly: span = edge1 - edge0.
+    let span = inner - inner * 0.30;
+    let lobe = ramp((f - inner * 0.30) / span) * (1.0 - ramp((f - (1.0 - inner)) / span));
+    let gap_depth = 0.55 + 0.42 * rootlet;
+    let sub_mask = 1.0 + (lobe - 1.0) * gap_depth;
+    let edge_fade = 1.0
+        - ramp((lat.abs() - (0.82 + 0.12 * seed)) / (1.0 - (0.82 + 0.12 * seed)))
+            * (0.72 + 0.22 * rootlet);
+    (sub_mask * edge_fade, k, f)
+}
+
+/// Per-filament exposure multiplier (0.84–1.10), darkened in the rootlet
+/// window (multiplier 0.82–0.96, up to ~18% darker) so rootlets read as dark stubble without
+/// undoing the root exposure lift.
+#[cfg(test)]
+pub(super) fn subfilament_exposure(fh: f32, rootlet: f32) -> f32 {
+    // Exact WGSL mix() forms: mix(0.84,1.10,fh) * mix(1.0,0.82+0.14*fh,rootlet*0.75).
+    let mid = 0.84 * (1.0 - fh) + 1.10 * fh;
+    let t = rootlet * 0.75;
+    let root = 1.0 * (1.0 - t) + (0.82 + 0.14 * fh) * t;
+    mid * root
+}
+
+/// Deterministic root follicle stipple density (0..1) in the gaps between
+/// rootlets: `smoothstep(0.48, 0.84, pore) * rootlet * (1 - sub_mask*0.65)`.
+#[cfg(test)]
+pub(super) fn rootlet_stipple(lat: f32, seed: f32, t: f32, sub_mask: f32) -> f32 {
+    let rootlet = rootlet_envelope(t);
+    let pore_v = t * 61.0;
+    let pore_u = lat * 2.7 + seed * 11.7;
+    let pore =
+        wgsl_fract(((pore_u + pore_v * 0.37) * 12.9898 + pore_v * 78.233).sin() * 43758.5453);
+    fade((pore - 0.48) / (0.84 - 0.48)) * rootlet * (1.0 - sub_mask * 0.65)
+}
+
+/// Strip category for the round-35 root-only width boost.
+#[derive(Clone, Copy)]
+pub(super) enum RootKind {
+    Short,
+    Baby,
+    Wrap,
+    Gathered,
+    Long,
+}
+
+/// Root-only ADDITIVE width boost from the parting seam and (for gathered
+/// styles) the crown/tie: +2.20·seam for normal strips (+0.30·seam short
+/// fringe) and +1.10·crown for styled/woven guides. The caller adds this to
+/// the base root-width factor and caps the total at 1.0 (`capped_root_width`),
+/// so it is not a multiplier: long seam 0.62→1.00 (+61%), woven crown
+/// 0.008→1.00. Fades to exact zero by 6-7% of arc; wraps, baby wisps and
+/// non-gathered long strips get no crown term. This lets the shader rootlet
+/// lobes + follicle stipple cover the parting gap without widening the visible
+/// strand above the root.
+pub(super) fn root_stubble_boost(seam: f32, crown: f32, t: f32, kind: RootKind) -> f32 {
+    match kind {
+        RootKind::Baby | RootKind::Wrap => 0.0,
+        RootKind::Short => seam * 0.30 * (1.0 - ramp(t / 0.070)),
+        RootKind::Gathered => {
+            seam * 2.20 * (1.0 - ramp(t / 0.070)) + crown * 1.10 * (1.0 - ramp(t / 0.060))
+        }
+        RootKind::Long => seam * 2.20 * (1.0 - ramp(t / 0.070)),
+    }
+}
+
+/// Add the round-35 root-only boost to the base root-width factor and cap the
+/// total at `1.0` (the mid-strand half-width factor): long seam 0.62 + 2.20 ->
+/// 1.00 (+61% over the 0.62 base), gathered/woven crown 0.008 + 1.10 -> 1.00,
+/// seam+crown 0.008 + 3.30 -> 1.00, short fringe seam 1.12 + 0.30 -> 1.00.
+/// Strips without a boost keep their base root width unchanged (including
+/// short fringe roots > 1.0). The boost is additive, not a multiplier.
+pub(super) fn capped_root_width(root_width: f32, boost: f32) -> f32 {
+    if boost > 0.0 {
+        (root_width + boost).min(1.0)
+    } else {
+        root_width
+    }
+}
+
 pub(super) fn crossing_lift(points: &[Vec3], j: usize) -> Vec3 {
     if j == 0 || j + 1 == points.len() {
         return Vec3::ZERO;

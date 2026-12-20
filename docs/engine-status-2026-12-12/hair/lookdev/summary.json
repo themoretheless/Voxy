@@ -1,6 +1,6 @@
 {
- "schema": "voxy.hair.lookdev.summary.v1",
- "generated_utc": "2026-12-20T23:07:20Z",
+ "schema": "voxy.hair.lookdev.summary.v2",
+ "generated_utc": "2026-12-20T23:51:22Z",
  "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
  "resolution": [
   1920,
@@ -41,112 +41,169 @@
  ],
  "frames": 50,
  "ab_flat_pairs": 20,
+ "v1_frames": 20,
+ "v1_v2_pairs": 20,
  "reference_boards": 4,
- "total_bytes": 21404663,
- "total_mib": 20.41,
+ "total_bytes": 30757505,
+ "total_mib": 29.33,
  "size_budget_mib": [
   20.0,
-  35.0
+  30.0
  ],
+ "post_versions": {
+  "flat_grey": "untouched render; clear (0.11,0.12,0.14) linear; no post",
+  "v1_round34": "round-34 studio post (saved in v1/ for the 20 flat views + v1-v2-sheet.jpg only)",
+  "v2_round35": "current frames/ = portrait post: background-only DOF blur + hair-weighted linear bloom/halation + new procedural backdrop (pool/floor/bokeh discs) + refined filmic tone + vignette + grain"
+ },
  "aggregate": {
-  "studio_mean_luma": 0.266,
-  "studio_edge_energy": 0.02417,
-  "studio_hf_energy": 0.01738,
-  "studio_local_contrast_8x8": 0.03679,
-  "ab_mean_luma_delta_pct": -0.471,
-  "ab_edge_energy_ratio": 1.1139,
-  "ab_hf_energy_ratio": 1.1018,
-  "ab_note": "studio = same render + image-space backdrop gradient + gentle filmic tone + vignette + uniform 2/255 grain; no geometry/shading/detail added"
+  "studio_mean_luma": 0.2702,
+  "studio_edge_energy": 0.03891,
+  "studio_hf_energy": 0.02741,
+  "studio_local_contrast_8x8": 0.0442,
+  "ab_mean_luma_delta_pct": 0.144,
+  "ab_edge_energy_ratio": 1.0772,
+  "ab_hf_energy_ratio": 1.0736,
+  "ab_note": "flat -> v2 portrait post on the hair mask; v2 = same render + image-space poster; no geometry/shading/detail added",
+  "v1_v2_hair_mean_luma_delta_pct": 1.2644,
+  "v1_v2_hair_edge_energy_ratio": 1.0051,
+  "v1_v2_hair_hf_energy_ratio": 1.004,
+  "v1_v2_background_mean_abs_diff_8bit": 4.658,
+  "v1_v2_background_edge_energy_ratio": 1.0016,
+  "v1_v2_background_hf_energy_ratio": 1.0,
+  "v1_mean_luma": 0.3095,
+  "v1_edge_energy": 0.03498,
+  "v1_hf_energy": 0.02463,
+  "v1_v2_note": "v1 -> v2 over the 20 flat views: hair-mask edge/hf ratios stay near 1 (DOF never filters subject pixels; only tone/bloom change), while background pixels get the new blurred backdrop/floor/bokeh discs (mean abs diff > 0)",
+  "bloom_highlight_pixels_sum": 2627277,
+  "bloom_highlight_pixels_frames_with_any": 50,
+  "bloom_added_mean_8bit_mean": 0.8039,
+  "bloom_added_max_8bit_max": 42.62
+ },
+ "dof_proof": {
+  "blurred_backdrop": {
+   "edge_energy": 0.000144,
+   "hf_energy": 2e-06
+  },
+  "dof_sigma_px": 7.0,
+  "edge_energy_ratio": 0.9794,
+  "hf_energy_ratio": 0.2209,
+  "note": "sharp vs blurred of the SAME synthetic backdrop layer; the ratio shows the background defocus. It is not an image-quality or realism score.",
+  "scope": "background layer only (procedural backdrop: gradient + pool + floor + practical bokeh discs); never applied to subject/hair pixels",
+  "sharp_backdrop": {
+   "edge_energy": 0.000147,
+   "hf_energy": 8e-06
+  },
+  "subject_blur_sigma_px": 0.0
+ },
+ "best_face_path": {
+  "brows_lashes": "active: FaceFeatures brow/lash geometry is part of mesh_with_hair_ribbons() (already present in round-34 gallery/lookdev; unchanged)",
+  "complexion": "active: female_complexion::atlas_for_parameters(&face_parameters) (parameter-aware atlas, same as interactive scene)",
+  "generated_eyes": "active: FemaleEyeSurface::new(..., directional=true) with generated meshes, generated sclera/iris mip textures and directional studio reflections; OFFLINE occlusion trace against the groom/face; legacy eye globes removed via partition_globes",
+  "note": "round-34 lookdev used legacy globe material + the static complexion atlas; round-35 wires generated eyes (FemaleEyeSurface) + the parameter-aware atlas into hair_lookdev. Hair-only views (back/detail) do not draw eyes by design; side/crown/closeup do. The v1/ frames are the round-34 studio post applied to the current flat render (generated eyes + task-198 ribbons), so v1-v2 isolates the post change only; the actual round-34 evidence used legacy eyes and task-196 ribbons.",
+  "skin": "female_material.wgsl with show_complexion=true, show_skin=false, surface_diffusion_enabled default; static rest-pose mesh path (same family as hair_gallery, plus generated eyes)"
  },
  "per_preset": {
   "braid": {
    "frames": 5,
-   "hair_pixels_mean": 247083,
-   "studio_mean_luma": 0.2446,
-   "studio_edge_energy": 0.02029,
-   "studio_hf_energy": 0.01423,
-   "studio_local_contrast_8x8": 0.03052
+   "hair_pixels_mean": 240130,
+   "studio_mean_luma": 0.2519,
+   "studio_edge_energy": 0.03307,
+   "studio_hf_energy": 0.0231,
+   "studio_local_contrast_8x8": 0.03704,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 1.572
   },
   "soft-waves": {
    "frames": 5,
-   "hair_pixels_mean": 458442,
-   "studio_mean_luma": 0.2804,
-   "studio_edge_energy": 0.02305,
-   "studio_hf_energy": 0.01639,
-   "studio_local_contrast_8x8": 0.03317
+   "hair_pixels_mean": 448075,
+   "studio_mean_luma": 0.2858,
+   "studio_edge_energy": 0.03671,
+   "studio_hf_energy": 0.02585,
+   "studio_local_contrast_8x8": 0.04105,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 1.124
   },
   "high-ponytail": {
    "frames": 5,
-   "hair_pixels_mean": 257061,
-   "studio_mean_luma": 0.2591,
-   "studio_edge_energy": 0.02211,
-   "studio_hf_energy": 0.01623,
-   "studio_local_contrast_8x8": 0.03227
+   "hair_pixels_mean": 247957,
+   "studio_mean_luma": 0.2632,
+   "studio_edge_energy": 0.0374,
+   "studio_hf_energy": 0.02649,
+   "studio_local_contrast_8x8": 0.04024,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 1.126
   },
   "bubble-ponytail": {
    "frames": 5,
-   "hair_pixels_mean": 300429,
-   "studio_mean_luma": 0.2675,
-   "studio_edge_energy": 0.02401,
-   "studio_hf_energy": 0.01779,
-   "studio_local_contrast_8x8": 0.03794
+   "hair_pixels_mean": 296720,
+   "studio_mean_luma": 0.2725,
+   "studio_edge_energy": 0.04212,
+   "studio_hf_energy": 0.02925,
+   "studio_local_contrast_8x8": 0.04573,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 1.255
   },
   "wolf-cut": {
    "frames": 5,
-   "hair_pixels_mean": 520457,
-   "studio_mean_luma": 0.3258,
-   "studio_edge_energy": 0.03444,
-   "studio_hf_energy": 0.02337,
-   "studio_local_contrast_8x8": 0.05132
+   "hair_pixels_mean": 514983,
+   "studio_mean_luma": 0.3256,
+   "studio_edge_energy": 0.04509,
+   "studio_hf_energy": 0.03014,
+   "studio_local_contrast_8x8": 0.05249,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 1.361
   },
   "chignon": {
    "frames": 5,
-   "hair_pixels_mean": 524259,
-   "studio_mean_luma": 0.2847,
-   "studio_edge_energy": 0.02189,
-   "studio_hf_energy": 0.01518,
-   "studio_local_contrast_8x8": 0.03833
+   "hair_pixels_mean": 521092,
+   "studio_mean_luma": 0.2825,
+   "studio_edge_energy": 0.03769,
+   "studio_hf_energy": 0.02539,
+   "studio_local_contrast_8x8": 0.04408,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 2.192
   },
   "bob": {
    "frames": 5,
-   "hair_pixels_mean": 565230,
-   "studio_mean_luma": 0.2346,
-   "studio_edge_energy": 0.02536,
-   "studio_hf_energy": 0.02003,
-   "studio_local_contrast_8x8": 0.03942
+   "hair_pixels_mean": 551303,
+   "studio_mean_luma": 0.2427,
+   "studio_edge_energy": 0.04088,
+   "studio_hf_energy": 0.03104,
+   "studio_local_contrast_8x8": 0.04946,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 1.107
   },
   "sleek-long": {
    "frames": 5,
-   "hair_pixels_mean": 468593,
-   "studio_mean_luma": 0.2123,
-   "studio_edge_energy": 0.0171,
-   "studio_hf_energy": 0.01305,
-   "studio_local_contrast_8x8": 0.02995
+   "hair_pixels_mean": 464725,
+   "studio_mean_luma": 0.2211,
+   "studio_edge_energy": 0.03172,
+   "studio_hf_energy": 0.02457,
+   "studio_local_contrast_8x8": 0.04128,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 0.907
   },
   "curly": {
    "frames": 5,
-   "hair_pixels_mean": 565646,
-   "studio_mean_luma": 0.274,
-   "studio_edge_energy": 0.03027,
-   "studio_hf_energy": 0.02056,
-   "studio_local_contrast_8x8": 0.04164
+   "hair_pixels_mean": 550881,
+   "studio_mean_luma": 0.2771,
+   "studio_edge_energy": 0.04339,
+   "studio_hf_energy": 0.0297,
+   "studio_local_contrast_8x8": 0.04851,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 0.868
   },
   "ponytail-wrap": {
    "frames": 5,
-   "hair_pixels_mean": 267660,
-   "studio_mean_luma": 0.2768,
-   "studio_edge_energy": 0.02315,
-   "studio_hf_energy": 0.01694,
-   "studio_local_contrast_8x8": 0.03338
+   "hair_pixels_mean": 257392,
+   "studio_mean_luma": 0.2793,
+   "studio_edge_energy": 0.04101,
+   "studio_hf_energy": 0.02855,
+   "studio_local_contrast_8x8": 0.04212,
+   "v2_vs_v1_hair_luma_delta_pct_mean": 1.131
   }
  },
  "determinism": {
   "flat_bytes_identical": true,
-  "flat_sha256": "d72e80e2a7238f7f99c4771d9abae0cd9cc9c490e7045adf43655d4f46d2eb81",
+  "flat_sha256": "b500bb006661ce20ab6e1f9b33c9036ee15b7dda36fbe6c8181b9ff5b26baf4b",
   "frame": "braid-back",
-  "note": "re-render of the first frame at the end of the same process; expected byte-identical after the warm-up pass",
+  "note": "re-render of the first frame at the end of the same process (generated eyes active); expected byte-identical for flat, round-34 v1 and round-35 v2 post after the warm-up pass",
   "studio_bytes_identical": true,
-  "studio_sha256": "b1f4b6fc78353d6188e5143a225953f94ec5822781e84b7df267482012edd5c1"
+  "studio_post": "studio-v2-portrait",
+  "studio_sha256": "837dbc4f6b6c8ca0737d42c35bd6bbadbf295b79d4798edeca01b06411303fcd",
+  "v1_bytes_identical": true,
+  "v1_sha256": "4310c179e486a0b6037b0892ad153780346dec74916261c92a7cff0ee9ec79df"
  },
  "references": [
   {
@@ -189,30 +246,112 @@
  "post": {
   "adds_detail": false,
   "adds_geometry_or_shading": false,
-  "description": "backdrop gradient + gentle filmic tone/contrast/saturation + soft vignette + deterministic uniform grain (2/255); no sharpening, cloning, texture synthesis, or depth-of-field blur",
+  "bloom": {
+   "bounded_by": "per-channel linear max_added, then filmic shoulder and clamp",
+   "knee": 0.11999999731779099,
+   "off_hair_knee": 0.30000001192092896,
+   "off_hair_threshold": 0.6000000238418579,
+   "sigma_px": 5.0,
+   "space": "linear light (Rec.709 luminance threshold), hair-weighted: hair-partition highlights use the lower threshold; non-hair subject highlights (skin/eyes) use the higher off-hair threshold so the face does not wash out; backdrop never contributes",
+   "strength": 0.4000000059604645,
+   "threshold": 0.14000000059604645
+  },
+  "description": "flat-grey render -> linear-light highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a new procedural studio backdrop (warm key pool, cool rim falloff, soft floor/horizon, out-of-focus practical orbs) that is Gaussian-blurred as a BACKGROUND LAYER ONLY -> soft lens vignette -> deterministic uniform grain. No sharpening, cloning, texture synthesis, AI detail, subject-side DOF blur or depth-buffer readback.",
+  "dof": {
+   "blur": "Gaussian sigma 7 px at 1920x1080 (full-res equivalent), performed on the half-res background layer then bilinearly upsampled",
+   "note": "the renderer depth buffer is not read back; there is no depth-based subject DOF/bokeh. Hair and face pixels are never convolved by the DOF pass; they only receive the global tone, additive bloom/halation, vignette and grain. Before/after edge+high-frequency ratios on the hair mask are recorded in v2_vs_v1.",
+   "subject_blur_sigma": 0.0,
+   "subject_pixels_spatially_filtered": false,
+   "target": "background layer only: procedural backdrop + floor + out-of-focus orbs"
+  },
+  "dof_proof": {
+   "blurred_backdrop": {
+    "edge_energy": 0.000144,
+    "hf_energy": 2e-06
+   },
+   "dof_sigma_px": 7.0,
+   "edge_energy_ratio": 0.9794,
+   "hf_energy_ratio": 0.2209,
+   "note": "sharp vs blurred of the SAME synthetic backdrop layer; the ratio shows the background defocus. It is not an image-quality or realism score.",
+   "scope": "background layer only (procedural backdrop: gradient + pool + floor + practical bokeh discs); never applied to subject/hair pixels",
+   "sharp_backdrop": {
+    "edge_energy": 0.000147,
+    "hf_energy": 8e-06
+   },
+   "subject_blur_sigma_px": 0.0
+  },
   "flat_grey_baseline": "untouched render, clear (0.11,0.12,0.14) linear, no post",
+  "halation": {
+   "off_hair_threshold": 0.41999998688697815,
+   "sigma_px": 12.0,
+   "space": "linear light threshold on luminance (hair-weighted like bloom); warm tint applied to blurred highlight energy",
+   "strength": 0.05999999865889549,
+   "threshold": 0.10999999940395355,
+   "tint": [
+    1.0,
+    0.699999988079071,
+    0.5199999809265137
+   ]
+  },
   "image_space_only": true,
-  "name": "studio-v1",
+  "name": "studio-v2-portrait",
   "params": {
    "balance": [
     1.0199999809265137,
     1.0,
     0.9850000143051147
    ],
-   "contrast": 1.059999942779541,
+   "bloom_knee": 0.11999999731779099,
+   "bloom_sigma": 5.0,
+   "bloom_strength": 0.4000000059604645,
+   "bloom_threshold": 0.14000000059604645,
+   "contrast": 1.0700000524520874,
+   "dof_sigma": 7.0,
    "exposure": 1.100000023841858,
    "grain_amplitude_8bit": 2.0,
    "grain_seed": 1592594996,
-   "saturation": 1.0399999618530273,
-   "shoulder": 0.11999999731779099,
-   "vignette": 0.2199999988079071
-  }
+   "halation_sigma": 12.0,
+   "halation_strength": 0.05999999865889549,
+   "halation_threshold": 0.10999999940395355,
+   "halation_tint": [
+    1.0,
+    0.699999988079071,
+    0.5199999809265137
+   ],
+   "max_added": 0.4000000059604645,
+   "off_hair_bloom_knee": 0.30000001192092896,
+   "off_hair_bloom_threshold": 0.6000000238418579,
+   "off_hair_halation_threshold": 0.41999998688697815,
+   "saturation": 1.0499999523162842,
+   "shoulder": 0.10999999940395355,
+   "vignette": 0.27000001072883606
+  },
+  "round": 35,
+  "v1_round34": {
+   "name": "studio-v1",
+   "note": "round-34 studio post kept unchanged for the 20 flat-view before/after pairs (v1/) and v1-v2-sheet.jpg; not the main frames",
+   "params": {
+    "balance": [
+     1.0199999809265137,
+     1.0,
+     0.9850000143051147
+    ],
+    "contrast": 1.059999942779541,
+    "exposure": 1.100000023841858,
+    "grain_amplitude_8bit": 2.0,
+    "grain_seed": 1592594996,
+    "saturation": 1.0399999618530273,
+    "shoulder": 0.11999999731779099,
+    "vignette": 0.2199999988079071
+   }
+  },
+  "version": 2
  },
  "scope": {
   "anatomy_hdr_filtered": 454,
   "non_hair_external_entries": 24,
   "evidence_matches_current_tree": true,
-  "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only"
+  "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only; the snapshot may go stale after concurrent edits (use --refresh-only)"
  },
- "honesty": "docs/hair-photorealism.md; studio post does not change geometry/physics and is not photorealism evidence"
+ "honesty": "docs/hair-photorealism.md; studio v2 post does not change geometry/physics and is not photorealism evidence"
 }

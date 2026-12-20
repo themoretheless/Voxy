@@ -46,7 +46,7 @@ REFERENCES = [
     ("curly", "curly-pietro-henricky-34244334.jpg", "Pietro Henricky", "Pexels 34244334"),
     ("chignon", "updo-abubakar-mamman-38552575.jpg", "abubakar mamman", "Pexels 38552575"),
 ]
-SIZE_BUDGET_MIB = (20.0, 35.0)
+SIZE_BUDGET_MIB = (20.0, 30.0)
 TOP = "docs/engine-status-2026-12-12/hair/lookdev"
 
 
@@ -125,11 +125,15 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
     frames = metrics["frames"]
     studio = [f["studio"] for f in frames]
     ab = [f["ab_flat"] for f in frames if "ab_flat" in f]
+    v1v2 = [f["v2_vs_v1"] for f in frames if "v2_vs_v1" in f]
+    v1frames = [f["v1"] for f in frames if "v1" in f]
+    portrait = [f["portrait_stats"] for f in frames]
     per_preset = {}
     for preset in metrics["presets"]:
         rows = [f for f in frames if f["preset"] == preset]
         if not rows:
             continue
+        h1 = [f["v2_vs_v1"]["hair"]["mean_luma_delta_pct"] for f in rows if "v2_vs_v1" in f]
         per_preset[preset] = {
             "frames": len(rows),
             "hair_pixels_mean": round(average([r["hair_pixels"] for r in rows])),
@@ -137,10 +141,11 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
             "studio_edge_energy": round(average([r["studio"]["edge_energy"] for r in rows]), 5),
             "studio_hf_energy": round(average([r["studio"]["hf_energy"] for r in rows]), 5),
             "studio_local_contrast_8x8": round(average([r["studio"]["local_contrast_8x8"] for r in rows]), 5),
+            "v2_vs_v1_hair_luma_delta_pct_mean": round(average(h1), 3) if h1 else None,
         }
     total = tree_bytes(out)
     summary = {
-        "schema": "voxy.hair.lookdev.summary.v1",
+        "schema": "voxy.hair.lookdev.summary.v2",
         "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
         "resolution": metrics["resolution"],
@@ -152,10 +157,17 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
         "body_included_views": sorted(BODY_VIEWS),
         "frames": len(frames),
         "ab_flat_pairs": len(ab),
+        "v1_frames": len(v1frames),
+        "v1_v2_pairs": len(v1v2),
         "reference_boards": len(metrics["references"]),
         "total_bytes": total,
         "total_mib": round(total / 1048576, 2),
         "size_budget_mib": list(SIZE_BUDGET_MIB),
+        "post_versions": {
+            "flat_grey": "untouched render; clear (0.11,0.12,0.14) linear; no post",
+            "v1_round34": "round-34 studio post (saved in v1/ for the 20 flat views + v1-v2-sheet.jpg only)",
+            "v2_round35": "current frames/ = portrait post: background-only DOF blur + hair-weighted linear bloom/halation + new procedural backdrop (pool/floor/bokeh discs) + refined filmic tone + vignette + grain",
+        },
         "aggregate": {
             "studio_mean_luma": round(average([s["mean_luma"] for s in studio]), 4),
             "studio_edge_energy": round(average([s["edge_energy"] for s in studio]), 5),
@@ -164,8 +176,24 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
             "ab_mean_luma_delta_pct": round(average([a["mean_luma_delta_pct"] for a in ab]), 3),
             "ab_edge_energy_ratio": round(average([a["edge_energy_ratio"] for a in ab]), 4),
             "ab_hf_energy_ratio": round(average([a["hf_energy_ratio"] for a in ab]), 4),
-            "ab_note": "studio = same render + image-space backdrop gradient + gentle filmic tone + vignette + uniform 2/255 grain; no geometry/shading/detail added",
+            "ab_note": "flat -> v2 portrait post on the hair mask; v2 = same render + image-space poster; no geometry/shading/detail added",
+            "v1_v2_hair_mean_luma_delta_pct": round(average([v["hair"]["mean_luma_delta_pct"] for v in v1v2]), 4),
+            "v1_v2_hair_edge_energy_ratio": round(average([v["hair"]["edge_energy_ratio"] for v in v1v2]), 4),
+            "v1_v2_hair_hf_energy_ratio": round(average([v["hair"]["hf_energy_ratio"] for v in v1v2]), 4),
+            "v1_v2_background_mean_abs_diff_8bit": round(average([v["background"]["mean_abs_diff_8bit"] for v in v1v2]), 3),
+            "v1_v2_background_edge_energy_ratio": round(average([v["background"]["edge_energy_ratio"] for v in v1v2]), 4),
+            "v1_v2_background_hf_energy_ratio": round(average([v["background"]["hf_energy_ratio"] for v in v1v2]), 4),
+            "v1_mean_luma": round(average([s["mean_luma"] for s in v1frames]), 4),
+            "v1_edge_energy": round(average([s["edge_energy"] for s in v1frames]), 5),
+            "v1_hf_energy": round(average([s["hf_energy"] for s in v1frames]), 5),
+            "v1_v2_note": "v1 -> v2 over the 20 flat views: hair-mask edge/hf ratios stay near 1 (DOF never filters subject pixels; only tone/bloom change), while background pixels get the new blurred backdrop/floor/bokeh discs (mean abs diff > 0)",
+            "bloom_highlight_pixels_sum": sum(int(p["highlight_pixels"]) for p in portrait),
+            "bloom_highlight_pixels_frames_with_any": sum(1 for p in portrait if p["highlight_pixels"] > 0),
+            "bloom_added_mean_8bit_mean": round(average([p["bloom_added_mean_8bit"] for p in portrait]), 4),
+            "bloom_added_max_8bit_max": round(max(p["bloom_added_max_8bit"] for p in portrait), 3),
         },
+        "dof_proof": metrics["post"]["dof_proof"],
+        "best_face_path": metrics["best_face_path"],
         "per_preset": per_preset,
         "determinism": metrics["determinism"],
         "references": [
@@ -178,9 +206,9 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
             "anatomy_hdr_filtered": provenance["git"]["status_filtered_external"],
             "non_hair_external_entries": provenance["git"]["non_hair_external_entries"],
             "evidence_matches_current_tree": True,
-            "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only",
+            "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only; the snapshot may go stale after concurrent edits (use --refresh-only)",
         },
-        "honesty": "docs/hair-photorealism.md; studio post does not change geometry/physics and is not photorealism evidence",
+        "honesty": "docs/hair-photorealism.md; studio v2 post does not change geometry/physics and is not photorealism evidence",
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
     return summary
@@ -204,21 +232,16 @@ def update_provenance(out: Path, refresh_only: bool) -> dict:
         p = ROOT / r["path"] if not Path(r["path"]).is_absolute() else Path(r["path"])
         r["bytes"] = p.stat().st_size
         r["sha256"] = sha256(p)
-    # Outputs: every generated file under out except provenance/README/summary/references.
-    old = {o["path"] for o in prov["outputs"]}
     files = evidence_files(out)
-    paths = [Path(TOP) / name for name in sorted(files | old)]
     outputs = []
     for path in sorted(files):
         full = out / path
         outputs.append({"path": f"{TOP}/{path}", "bytes": full.stat().st_size, "sha256": sha256(full)})
-    # README.md / summary.json are added by write_docs before this call.
     for extra in ("README.md", "summary.json"):
         full = out / extra
         if full.exists():
             outputs.append({"path": f"{TOP}/{extra}", "bytes": full.stat().st_size, "sha256": sha256(full)})
     prov["outputs"] = sorted(outputs, key=lambda o: o["path"])
-    # Git snapshot (whole tree; anatomy/HDR filtered only).
     from_scope = prov["git"].get("filtered_scope")
     def git(*args: str) -> str:
         r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
@@ -266,16 +289,15 @@ def update_provenance(out: Path, refresh_only: bool) -> dict:
     })
     g["status_scope_note"] = (
         f"status_sha256/tracked_diff_sha256 cover the whole dirty tree at finalize time: {non_hair} non-hair external "
-        f"working-tree entries (other agents: gameplay/editor/audio/native_player/Unity/etc.) plus round-34 hair files "
-        f"(ribbon/lookdev/gallery tools and docs are counted as hair); {filtered} anatomy/HDR entries filtered, "
+        f"working-tree entries (other agents: gameplay/editor/audio/native_player/Unity/etc.) plus round-34/35 hair "
+        f"files (ribbon/lookdev/gallery tools and docs are counted as hair); {filtered} anatomy/HDR entries filtered, "
         "0 anatomy/HDR remain. The whole-tree snapshot may be stale after concurrent edits — run "
         "tools/render_hair_lookdev.py --refresh-only to refresh; per-file sources/outputs hashes are authoritative "
         "for hair staleness.")
-    prov["git"] = g
     if from_scope:
         g["filtered_scope"] = from_scope
     prov["hash_refresh_utc"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    prov["refresh_mode"] = "refresh_only (documentation edited after render; pixels/inputs unchanged)" if refresh_only else "full render"
+    prov["refresh_mode"] = "refresh_only (docs/formatting edits after render; pixels/inputs unchanged; rebuilt binary would be byte-different but semantically identical)" if refresh_only else "full render"
     prov_path.write_text(json.dumps(prov, indent=1) + "\n")
     return prov
 
@@ -285,7 +307,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
     prov = json.loads((out / "provenance.json").read_text())
     metrics = read_metrics(out)
     summary = json.loads((out / "summary.json").read_text())
-    # 1) sources match current tree (lookdev is built on FROZEN task-196 sources)
+    # 1) sources match current tree (lookdev built on FROZEN task-198 ribbons)
     stale = [s["path"] for s in prov["sources"] if not (ROOT / s["path"]).exists() or sha256(ROOT / s["path"]) != s["sha256"]]
     if stale:
         errors.append(f"sources stale vs current tree: {stale}")
@@ -327,25 +349,26 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         errors.append(f"frame count {len(frames)} != {len(presets)}*{len(views)}")
     for p in presets:
         for v in views:
-            key = f"{p}-{v}"
-            if not (out / "frames" / f"{key}.jpg").is_file():
-                errors.append(f"missing frame {key}")
+            if not (out / "frames" / f"{p}-{v}.jpg").is_file():
+                errors.append(f"missing frame {p}-{v}")
         for v in FLAT_VIEWS:
             if not (out / "ab-flat" / f"{p}-{v}.jpg").is_file():
                 errors.append(f"missing flat A/B frame {p}-{v}")
-    if not (out / "contact-sheet.jpg").is_file():
-        errors.append("missing contact-sheet.jpg")
-    if not (out / "ab-sheet.jpg").is_file():
-        errors.append("missing ab-sheet.jpg")
+            if not (out / "v1" / f"{p}-{v}.jpg").is_file():
+                errors.append(f"missing round-34 v1 frame {p}-{v}")
+    for sheet in ("contact-sheet.jpg", "ab-sheet.jpg", "v1-v2-sheet.jpg"):
+        if not (out / sheet).is_file():
+            errors.append(f"missing {sheet}")
     if len(metrics["references"]) != len(REFERENCES):
         errors.append(f"reference boards {len(metrics['references'])} != {len(REFERENCES)}")
     for style, _, _, _ in REFERENCES:
         if not (out / "reference-boards" / f"board-{style}.jpg").is_file():
             errors.append(f"missing reference board {style}")
-    # 5) determinism + A/B sanity
+    # 5) determinism + A/B + v1->v2 sanity
     det = metrics.get("determinism") or {}
-    if not (det.get("flat_bytes_identical") and det.get("studio_bytes_identical")):
-        errors.append(f"determinism check failed: {det}")
+    for key in ("flat_bytes_identical", "v1_bytes_identical", "studio_bytes_identical"):
+        if det.get(key) is not True:
+            errors.append(f"determinism check failed: {key} in {det}")
     ab = [f["ab_flat"] for f in frames if "ab_flat" in f]
     if len(ab) != len(presets) * len(FLAT_VIEWS):
         errors.append(f"ab pairs {len(ab)} != {len(presets)*len(FLAT_VIEWS)}")
@@ -354,6 +377,35 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             errors.append(f"unexpected A/B luma shift {row['mean_luma_delta_pct']}")
         if not (0.7 <= row["edge_energy_ratio"] <= 1.4 and 0.7 <= row["hf_energy_ratio"] <= 1.6):
             errors.append(f"post unexpectedly changes detail energies: edge={row['edge_energy_ratio']} hf={row['hf_energy_ratio']}")
+    v1v2 = [f["v2_vs_v1"] for f in frames if "v2_vs_v1" in f]
+    if len(v1v2) != len(presets) * len(FLAT_VIEWS):
+        errors.append(f"v1->v2 pairs {len(v1v2)} != {len(presets)*len(FLAT_VIEWS)}")
+    for v in v1v2:
+        h = v["hair"]
+        if abs(h["mean_luma_delta_pct"]) > 15.0:
+            errors.append(f"v1->v2 hair luma shift too large: {h['mean_luma_delta_pct']}")
+        if not (0.85 <= h["edge_energy_ratio"] <= 1.35 and 0.85 <= h["hf_energy_ratio"] <= 1.35):
+            errors.append(f"DOF/bloom changed hair detail too much: edge={h['edge_energy_ratio']} hf={h['hf_energy_ratio']}")
+        if v["background"]["mean_abs_diff_8bit"] <= 0.5:
+            errors.append("new backdrop did not change background pixels")
+    dof = metrics["post"].get("dof_proof", {})
+    if dof.get("subject_blur_sigma_px") != 0.0:
+        errors.append("DOF subject blur must be 0")
+    if not (0.05 <= dof.get("hf_energy_ratio", 1.0) <= 0.9):
+        errors.append(f"DOF proof did not show background HF reduction: {dof.get('hf_energy_ratio')}")
+    if dof.get("sharp_backdrop", {}).get("hf_energy", 0.0) <= 0.0:
+        errors.append("DOF proof sharp backdrop has no HF energy")
+    # bloom: present on at least some frames, bounded, deterministic stats present
+    pstats = [f["portrait_stats"] for f in frames]
+    if sum(p["highlight_pixels"] for p in pstats) <= 0:
+        errors.append("no highlights fed bloom on any frame")
+    if max(p["bloom_added_max_8bit"] for p in pstats) > 255.0 * 0.41:
+        errors.append("bloom added exceeds max_added bound")
+    face = metrics.get("best_face_path", {})
+    if "FemaleEyeSurface" not in face.get("generated_eyes", "") or not face.get("generated_eyes", "").startswith("active"):
+        errors.append("generated eyes path not recorded active")
+    if "atlas_for_parameters" not in face.get("complexion", ""):
+        errors.append("best complexion path not recorded")
     # 6) scope fields & honesty
     g = prov["git"]
     if g.get("status_filtered_external", 0) <= 0 or "anatomy" not in g.get("filtered_scope", ""):
@@ -385,6 +437,8 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         "presets": len(presets),
         "views": len(views),
         "ab_pairs": len(ab),
+        "v1_frames": len([f for f in frames if "v1" in f]),
+        "v1_v2_pairs": len(v1v2),
         "reference_boards": len(metrics["references"]),
         "total_bytes": total,
         "total_mib": round(mib, 2),
@@ -405,36 +459,94 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     g = prov["git"]
     det = metrics.get("determinism") or {}
     agg = summary["aggregate"]
+    post = metrics["post"]
+    pp = post["params"]
+    dof = post["dof_proof"]
+    face = metrics["best_face_path"]
     refs = metrics["references"]
+    total = summary["total_bytes"]
     lines = []
     a = lines.append
-    a("# Hair studio look-dev closeups + honest reference board (task-195, round 34)")
+
+    def src_hash(path: str) -> str:
+        for src in prov["sources"]:
+            if src["path"] == path:
+                return src["sha256"][:8]
+        return "?"
+
+    ribbon_doc_hash = sha256(ROOT / "docs/hair-ribbons.md")[:8]
+    a("# Hair studio portrait look-dev v2 + honest reference board (task-199, round 35)")
     a("")
     a("> **Status: stylised studio look-dev on a synthetic mannequin — NOT photorealistic.**")
-    a("> These images are an artist-directed hair-shader look-dev exercise. They are not a")
-    a("> photoreal human-hair result, there is no photograph-reference validation, and the")
-    a("> studio backdrop/tone/vignette/grain is image-space presentation only: it does not")
-    a("> change hair geometry, shading, AO/self-shadow or physics and adds no detail.")
-    a("> The acceptance rubric, per-criterion status and observed defects are in")
-    a("> [`docs/hair-photorealism.md`](../../../hair-photorealism.md).")
+    a("> These images are an artist-directed hair-shader look-dev exercise, not a photoreal")
+    a("> human-hair result; there is no photograph-reference validation and no perceptual")
+    a("> score. Round-35 adds **image-space** portrait presentation only (background-only")
+    a("> DOF blur, hair-weighted linear bloom/halation, a new procedural backdrop, refined")
+    a("> filmic tone/vignette/grain). It does not change hair geometry, BSDF, lighting,")
+    a("> AO/self-shadow or physics and adds no hair detail. Acceptance rubric and")
+    a("> per-criterion status: [`docs/hair-photorealism.md`](../../../hair-photorealism.md).")
+    a("")
+    a("## What is new in v2 (round 35)")
+    a("")
+    a("- **Background-only portrait DOF**: the new procedural backdrop (warm key pool,")
+    a("  cool rim falloff, soft floor/horizon, out-of-focus studio practical discs) is")
+    a("  Gaussian-blurred (sigma 7 px at 1920x1080) as a *background layer only*, then")
+    a("  bilinearly upsampled. Subject/hair pixels are **never** spatially filtered —")
+    a("  the flat-grey coverage mask composites the sharp subject over the blurred")
+    a("  background. The renderer depth buffer is not read back, so there is no")
+    a("  subject-side DOF/bokeh (no fake blur of hair detail).")
+    a(f"  DOF proof (same backdrop layer, sharp vs blurred): HF energy ratio **{dof['hf_energy_ratio']:.3f}**")
+    a(f"  (sharp {dof['sharp_backdrop']['hf_energy']:.6f} → blurred {dof['blurred_backdrop']['hf_energy']:.6f}),")
+    a(f"  edge ratio {dof['edge_energy_ratio']:.3f} (gradient-dominated); subject blur sigma = 0.0.")
+    a("- **Bloom + halation** (linear light, hair-weighted): hair-partition highlights feed a")
+    a(f"  soft-knee threshold at {pp['bloom_threshold']:.2f} linear (knee {pp['bloom_knee']:.2f}, sigma {pp['bloom_sigma']:.1f} px,")
+    a(f"  strength {pp['bloom_strength']:.2f}); non-hair subject highlights (skin/eyes) use the higher")
+    a(f"  {pp['off_hair_bloom_threshold']:.2f} threshold so the face does not wash out. A wider warm")
+    a(f"  halation blur (sigma {pp['halation_sigma']:.1f} px, threshold {pp['halation_threshold']:.2f}, tint")
+    a(f"  {pp['halation_tint'][0]:.2f}/{pp['halation_tint'][1]:.2f}/{pp['halation_tint'][2]:.2f}, strength {pp['halation_strength']:.2f}) is added.")
+    a(f"  Both are additive and bounded per channel by `max_added` = {pp['max_added']:.2f} linear, then the filmic")
+    a("  shoulder/clamp. They cannot add strands or real detail.")
+    a("- **Improved studio backdrop**: warm-to-cool vertical gradient, overhead warm key pool,")
+    a("  cool lower-right rim, soft floor band + reflected floor pool, seven sharp-edged")
+    a("  studio practical discs that become bokeh after the background blur.")
+    a(f"- **Refined filmic tone/vignette/grain**: exposure {pp['exposure']:.2f}, contrast {pp['contrast']:.2f} around")
+    a(f"  0.18, saturation {pp['saturation']:.2f}, shoulder {pp['shoulder']:.2f}, warm balance")
+    a(f"  {pp['balance'][0]:.2f}/{pp['balance'][1]:.2f}/{pp['balance'][2]:.3f}, vignette {pp['vignette']:.2f}, deterministic uniform")
+    a(f"  grain {pp['grain_amplitude_8bit']:.1f}/255 (seed {pp['grain_seed']}).")
+    a("- **Before/after**: round-34 studio post (v1) is reproduced unchanged and applied to")
+    a("  the **current** flat render (with generated eyes + task-198 ribbons) for the 20")
+    a("  flat views (`v1/`), then compared in `v1-v2-sheet.jpg` and `v2_vs_v1` metrics; the")
+    a("  same untouched flat render is the baseline for both (`ab-flat/`, `ab-sheet.jpg`).")
+    a("  `v1-v2` therefore isolates the post change only. The actual round-34 evidence")
+    a("  (committed in the round-34 review) used legacy globe eyes and task-196 ribbons;")
+    a("  round-34 lookdev did NOT have generated eyes — only round-35 does.")
+    a("- **Best available face path active**: generated eyes (`FemaleEyeSurface`, generated")
+    a("  meshes + sclera/iris mip textures, directional studio reflections, OFFLINE")
+    a("  occlusion trace, legacy eye globes removed), parameter-aware complexion atlas")
+    a("  (`atlas_for_parameters`), brows/lashes from FaceFeatures (already in the ribbon")
+    a("  mesh). Round-34 lookdev used legacy globe material + static atlas; v2 wires the")
+    a("  generated eyes + parameter-aware atlas into `hair_lookdev` (see `best_face_path`).")
+    a("- **Lighting/BSDF unchanged**: no HDRI, area lights, shadows, key/fill/rim")
+    a("  rebalance or material-constant change — this task is image-space presentation")
+    a("  only; the default gallery and renderer are untouched.")
     a("")
     a("## What is here")
     a("")
-    a(f"- `frames/<preset>-<view>.jpg` — {summary['frames']} studio frames, 1920x1080, 4x MSAA,")
-    a(f"  JPEG quality {metrics.get('jpeg_quality', 93)}, rendered offscreen on Metal with the frozen ribbon path")
-    a("  (`mesh_with_hair_ribbons` + `female_hair::ribbon_shader`) and hair BSDF.")
-    a(f"- `contact-sheet.jpg` — {len(summary['presets'])} presets x {len(summary['views'])} views grid.")
-    a(f"- `ab-flat/<preset>-<view>.jpg` — {summary['ab_flat_pairs']} untouched flat-grey baseline renders")
-    a("  (clear 0.11/0.12/0.14 linear, no post) for the same presets in `back` and `closeup`.")
-    a("- `ab-sheet.jpg` — flat vs studio pairs side by side (back, closeup).")
+    a(f"- `frames/<preset>-<view>.jpg` — {summary['frames']} **v2** studio frames, 1920x1080, 4x MSAA,")
+    a("  JPEG quality 93, offscreen Metal with the frozen ribbon path and hair BSDF.")
+    a(f"- `contact-sheet.jpg` — {len(summary['presets'])} presets x {len(summary['views'])} views grid (v2).")
+    a(f"- `ab-flat/<preset>-<view>.jpg` — {summary['ab_flat_pairs']} untouched flat-grey baseline renders.")
+    a("- `ab-sheet.jpg` — flat vs v2 studio pairs (back, closeup).")
+    a(f"- `v1/<preset>-<view>.jpg` — {summary['v1_frames']} round-34 studio-post frames (same flat render).")
+    a("- `v1-v2-sheet.jpg` — round-34 v1 vs round-35 v2 pairs (back, closeup).")
     a("- `reference-boards/board-<style>.jpg` — four honest side-by-side reference boards")
-    a("  (render left, licensed Pexels photograph right, mismatch note printed).")
-    a("- `references/` — the four downloaded Pexels JPEGs + `CREDITS.md` (author, URL,")
-    a("  license, per-board mismatch notes). Third-party reference inputs, not Voxy output.")
-    a("- `metrics.json` — per-frame cameras, hair-mask statistics, flat/studio A/B, whole-frame")
-    a("  statistics, reference image statistics, determinism check, post parameters.")
-    a("- `summary.json`, `provenance.json` — aggregates and SHA-256 provenance manifest.")
-    a("- `README.md` — this file.")
+    a("  (v2 render left, licensed Pexels photograph right, mismatch note printed).")
+    a("- `references/` — the four Pexels JPEGs + `CREDITS.md` (authors, URLs, license,")
+    a("  EXIF note for the waves photo, per-board mismatch notes).")
+    a("- `metrics.json` — cameras, hair-mask stats, flat→v2 A/B, v1→v2 hair/background")
+    a("  comparisons, DOF proof, bloom/halation stats, whole-frame/reference stats,")
+    a("  determinism, post params, best-face-path record.")
+    a("- `summary.json`, `provenance.json`, `README.md`, `logs/`.")
     a("")
     a("## Presets and views")
     a("")
@@ -443,52 +555,57 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("| view | framing | body/head in frame |")
     a("|---|---|---|")
     a("| `back` | full hair from behind, hair-only studio frame | no (hair only) |")
-    a("| `side` | tight profile head/hair close-up | yes (head, no torso) |")
-    a("| `crown` | high-angle crown/hairline/parting close-up | yes (head top/forehead) |")
+    a("| `side` | tight profile head/hair close-up | yes (head + generated eyes, no torso) |")
+    a("| `crown` | high-angle crown/hairline/parting close-up | yes (head top/forehead, generated eyes) |")
     a("| `detail` | close 3/4-back on the braid/ponytail/lower hair | no (hair only) |")
-    a("| `closeup` | 3/4 front head/hair close-up | yes (head/neck) |")
+    a("| `closeup` | 3/4 front head/hair close-up | yes (head/neck + generated eyes) |")
     a("")
-    a("`back` and `detail` are rendered **hair-only** (the mannequin body/head is hidden)")
-    a("so the frame is about the hair, not the naked mannequin; `side`, `crown` and")
-    a("`closeup` include the head so the hairline, face, skin and eye limitations are")
-    a("visible honestly. No full-body framing is used. Cameras are fitted from the")
-    a("rest-pose guide positions (see `metrics.json` `camera` entries).")
+    a("`back` and `detail` are hair-only (the mannequin body/head is hidden) so the frame")
+    a("is about the hair; `side`, `crown` and `closeup` include the head (and generated")
+    a("eyes) so hairline, face, skin and eye limitations are visible honestly. No")
+    a("full-body framing is used. Cameras are fitted from rest-pose guide positions.")
     a("")
-    a("## Studio presentation and A/B vs flat grey")
+    a("## Image-space pipeline (exact scope)")
     a("")
-    a("The flat-grey baseline is the untouched render. The studio version applies, in")
-    a("image space only: (1) a procedural warm charcoal backdrop gradient with an overhead")
-    a("studio pool and a subtle cool floor rim, composited through a soft coverage mask")
-    a("derived from distance to the flat clear colour; (2) a gentle linear-light filmic")
-    pp = metrics["post"]["params"]
-    a(f"tone/contrast/saturation curve (exposure {pp['exposure']:.2f}, contrast {pp['contrast']:.2f} around 0.18, saturation")
-    a(f"{pp['saturation']:.2f}, soft shoulder {pp['shoulder']:.2f}, warm balance {pp['balance'][0]:.2f}/{pp['balance'][1]:.2f}/{pp['balance'][2]:.3f}); (3) a soft vignette ({pp['vignette']:.2f});")
-    a(f"(4) deterministic uniform low-amplitude grain ({pp['grain_amplitude_8bit']:.1f}/255, splitmix-style hash of x,y,seed {pp['grain_seed']}).")
-    a("There is **no** sharpening, cloning, texture synthesis, AI upscaling, added strands or")
-    a("depth-of-field blur (the backdrop is already a smooth synthetic gradient; subject-side")
-    a("defocus was not applied).")
+    a("Input = untouched flat-grey render (clear 0.11/0.12/0.14 linear). Order:")
+    a("1. linear-light exposure/balance; hair-weighted highlight maps (bloom scalar/colour,")
+    a("   halation scalar) at half resolution; Gaussian blur (bloom sigma 5, halation 12);")
+    a("   additive bounded glow added to the subject's linear light;")
+    a("2. refined filmic tone/contrast/saturation/shoulder; sRGB encode;")
+    a("3. composite over the blurred procedural studio backdrop using the soft flat-grey")
+    a("   coverage mask (anti-aliased edges blend);")
+    a("4. soft lens vignette and deterministic uniform grain over the whole frame.")
     a("")
-    a(f"Aggregate A/B over the {summary['ab_flat_pairs']} flat/studio pairs (hair mask):")
+    a("No sharpening, cloning, texture synthesis, AI upscaling, added strands/hair detail,")
+    a("depth-buffer readback, subject-side DOF, HDRI, area lights, shadow pass, or geometry/")
+    a("shading change. The render/lighting rig is identical to round 34.")
     a("")
-    a(f"- mean hair-mask luma shift: **{agg['ab_mean_luma_delta_pct']:+.2f}%**")
-    a(f"- edge-energy ratio studio/flat: **{agg['ab_edge_energy_ratio']:.3f}**")
-    a(f"- high-frequency-energy ratio studio/flat: **{agg['ab_hf_energy_ratio']:.3f}**")
+    a("## A/B results (hair mask; descriptive, not perceptual scores)")
     a("")
-    a("The ratios stay close to 1 because the post is a global tone/vignette/light grain")
-    a("treatment; it does not create hair structure. Per-pair values are in `metrics.json`.")
+    a(f"- **flat → v2** over the {summary['ab_flat_pairs']} pairs: mean hair-mask luma shift")
+    a(f"  **{agg['ab_mean_luma_delta_pct']:+.2f}%** (range {min(f['ab_flat']['mean_luma_delta_pct'] for f in metrics['frames'] if 'ab_flat' in f):+.2f}%..{max(f['ab_flat']['mean_luma_delta_pct'] for f in metrics['frames'] if 'ab_flat' in f):+.2f}%), edge-energy ratio")
+    a(f"  **{agg['ab_edge_energy_ratio']:.3f}**, high-frequency-energy ratio **{agg['ab_hf_energy_ratio']:.3f}**")
+    a("  (uniform grain + subtle bloom; no sharpening or added structure).")
+    a(f"- **v1 → v2** over the same pairs: hair-mask mean-luma change **{agg['v1_v2_hair_mean_luma_delta_pct']:+.2f}%**,")
+    a(f"  hair edge ratio **{agg['v1_v2_hair_edge_energy_ratio']:.3f}**, hair HF ratio **{agg['v1_v2_hair_hf_energy_ratio']:.3f}**")
+    a("  → hair detail is preserved (DOF never filters subject pixels). Background pixels")
+    a(f"  change (mean abs diff **{agg['v1_v2_background_mean_abs_diff_8bit']:.2f}**/255; new blurred backdrop,")
+    a(f"  edge ratio {agg['v1_v2_background_edge_energy_ratio']:.3f}, HF ratio {agg['v1_v2_background_hf_energy_ratio']:.3f}).")
+    a(f"- **Bloom/halation**: {agg['bloom_highlight_pixels_frames_with_any']}/{summary['frames']} frames have highlight pixels")
+    a(f"  above threshold (sum {agg['bloom_highlight_pixels_sum']}); mean added {agg['bloom_added_mean_8bit_mean']:.2f}/255,")
+    a(f"  maximum added {agg['bloom_added_max_8bit_max']:.1f}/255 (bounded by max_added).")
     a("")
-    a("Whole-frame hair-mask diagnostics range over the studio frames:")
+    a("Hair-mask diagnostics over the 50 v2 frames (Rec.709, 0..1):")
     a("")
-    a(f"- mean luma {min(f['studio']['mean_luma'] for f in metrics['frames']):.3f}–{max(f['studio']['mean_luma'] for f in metrics['frames']):.3f}"
-      f" (0..1, Rec.709 display-referred)")
+    a(f"- mean luma {min(f['studio']['mean_luma'] for f in metrics['frames']):.3f}–{max(f['studio']['mean_luma'] for f in metrics['frames']):.3f}")
     a(f"- edge energy {min(f['studio']['edge_energy'] for f in metrics['frames']):.4f}–{max(f['studio']['edge_energy'] for f in metrics['frames']):.4f}")
     a(f"- high-frequency energy {min(f['studio']['hf_energy'] for f in metrics['frames']):.4f}–{max(f['studio']['hf_energy'] for f in metrics['frames']):.4f}")
     a(f"- 8x8 local contrast {min(f['studio']['local_contrast_8x8'] for f in metrics['frames']):.4f}–{max(f['studio']['local_contrast_8x8'] for f in metrics['frames']):.4f}")
     a("")
-    a("These are descriptive image statistics, not perceptual scores and not evidence of")
-    a("photorealism. The hair mask comes from a hair-only render vs the flat clear colour;")
-    a("reference statistics are whole-image (face/background/model included) and are not")
-    a("directly comparable.")
+    a("Reference statistics are whole-image (face/background/model included: mean luma")
+    a("0.196–0.587, edge 0.0043–0.0084, HF 0.0018–0.0046, local contrast 0.0130–0.0184).")
+    a("They are not directly comparable to hair-mask render stats and no perceptual")
+    a("metric or user study was run.")
     a("")
     a("## Reference board — licensed, not a calibrated match")
     a("")
@@ -497,68 +614,80 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     for r in refs:
         a(f"| {r['style']} | `{r['render_key']}` | `{r['reference_file']}` | {r['author']} | {r['source_url']} | Pexels License |")
     a("")
-    a("All four photographs are from Pexels (Pexels License: free to use, attribution not")
-    a("required, credited here); see `references/CREDITS.md` for the full table and the")
-    a("per-board mismatch notes. Pose, lighting, lens, depth of field, hair type, colour,")
-    a("styling and post-processing differ from the renders; the boards are qualitative")
-    a("rubric prompts, **not** a calibrated match, similarity score or photorealism claim.")
+    a("All four photos are from Pexels (Pexels License: free to use, attribution not")
+    a("required, credited here); `references/CREDITS.md` has the full table, per-board")
+    a("mismatch notes, the EXIF note (`www.renatocardosofotografo.com.br` inherited artist")
+    a("tag on the waves file vs Pexels author Alexander Mass — informational only) and")
+    a("license notes. Pose, lighting, lens, DOF, hair type, colour, styling and post")
+    a("differ in every pair; the boards are qualitative rubric prompts, **not** a")
+    a("calibrated match, similarity score or photorealism claim.")
+    a("")
+    a("## Best available face path (active)")
+    a("")
+    a(f"- Generated eyes: {face['generated_eyes']}")
+    a(f"- Complexion: {face['complexion']}")
+    a(f"- Brows/lashes: {face['brows_lashes']}")
+    a(f"- Skin: {face['skin']}")
     a("")
     a("## Determinism")
     a("")
-    a(f"First frame `{det.get('frame')}` re-rendered at the end of the same process: flat bytes")
-    a(f"identical = **{det.get('flat_bytes_identical')}**, studio bytes identical = **{det.get('studio_bytes_identical')}**")
-    a("(after one warm-up pass). Deterministic post (fixed hash grain; no RNG/time).")
-    a("The Python tests additionally re-run a small 480x270 subset twice in separate")
-    a("processes and compare frame bytes.")
+    a(f"First frame `{det.get('frame')}` re-rendered at the end of the same process (with generated")
+    a(f"eyes active): flat identical = **{det.get('flat_bytes_identical')}**, v1 identical = **{det.get('v1_bytes_identical')}**,")
+    a(f"v2 studio identical = **{det.get('studio_bytes_identical')}** (after one warm-up pass).")
+    a("Deterministic post (fixed hash grain; no RNG/time). The Python tests additionally")
+    a("re-run a small 480x270 subset twice in separate processes and compare frame bytes")
+    a("(frames, ab-flat and v1).")
     a("")
     a("## Reproduce / verify")
     a("")
     a("```sh")
     a("cargo build --release -p voxy_app --example hair_lookdev")
     a("target/release/examples/hair_lookdev --self-test")
-    a("python3 tools/render_hair_lookdev.py            # full evidence run (sips needed for refs)")
+    a("python3 tools/render_hair_lookdev.py                  # full evidence run (sips needed for refs)")
     a("python3 tools/render_hair_lookdev.py --refresh-only   # rehash docs after edits")
-    a("python3 tools/test_hair_lookdev.py              # evidence/provenance/docs tests")
+    a("python3 tools/test_hair_lookdev.py                    # evidence/provenance/docs/determinism tests")
     a("```")
     a("")
     a("## Provenance and scope")
     a("")
-    a(f"- `provenance.json` (`voxy.hair.lookdev.provenance.v1`) hashes {len(prov['sources'])} lookdev/ribbon/BSDF sources,")
-    a(f"  {len(prov['inputs'])} preset inputs, {len(prov['references'])} reference/credits inputs and {len(prov['outputs'])} outputs;")
+    a(f"- `provenance.json` (`voxy.hair.lookdev.provenance.v1`) hashes {len(prov['sources'])} lookdev/ribbon/BSDF/face")
+    a(f"  sources, {len(prov['inputs'])} preset inputs, {len(prov['references'])} reference/credits inputs and {len(prov['outputs'])} outputs;")
     a("  includes git HEAD/branch, whole-tree status/diff hashes, binary hash, adapter and post config.")
     a(f"- **Filtering scope:** only anatomy/HDR WIP paths are filtered ({g['status_filtered_external']} entries; 0 anatomy/HDR")
     a(f"  remain in status). **{g['non_hair_external_entries']} non-hair external working-tree entries** remain in the")
-    a("  whole-tree `status_sha256`/`tracked_diff_sha256`; those hashes are not hair-only. Hair staleness")
-    a("  is checked from the per-file `sources`/`outputs` hashes.")
-    def src_hash(path: str) -> str:
-        for src in prov["sources"]:
-            if src["path"] == path:
-                return src["sha256"][:8]
-        return "?"
-    ribbon_doc_hash = sha256(ROOT / "docs/hair-ribbons.md")[:8]
-    a("- Round-34 lookdev was built on the FROZEN task-196 ribbon sources (hair_ribbons.rs")
-    a(f"  {src_hash('crates/voxy_demos/src/hair_ribbons.rs')}…, hair_ribbons.wgsl {src_hash('crates/voxy_demos/src/hair_ribbons.wgsl')}…, curves {src_hash('crates/voxy_demos/src/hair_ribbons/curves.rs')}…, emit {src_hash('crates/voxy_demos/src/hair_ribbons/emit.rs')}…, follower {src_hash('crates/voxy_demos/src/hair_ribbons/follower.rs')}…;")
-    a(f"  docs/hair-ribbons.md {ribbon_doc_hash}… — includes the task-195 studio look-dev addendum appended after task-196 completion).")
-    a("  The full 46-preset gallery rebuild is task-196's own evidence; this directory is the")
+    a("  whole-tree `status_sha256`/`tracked_diff_sha256`; those hashes are not hair-only. Round-34/35")
+    a("  hair files — ribbon sources, lookdev, gallery tools/evidence and docs — are counted as hair.")
+    a("  The whole-tree snapshot is captured at finalize time and may go stale after concurrent")
+    a("  edits (`--refresh-only` refreshes it); per-file `sources`/`outputs` hashes are authoritative.")
+    a("- Round-35 lookdev was built on the FROZEN task-198 ribbon sources")
+    a(f"  (hair_ribbons.rs {src_hash('crates/voxy_demos/src/hair_ribbons.rs')}…, hair_ribbons.wgsl {src_hash('crates/voxy_demos/src/hair_ribbons.wgsl')}…,")
+    a(f"  curves {src_hash('crates/voxy_demos/src/hair_ribbons/curves.rs')}…, emit {src_hash('crates/voxy_demos/src/hair_ribbons/emit.rs')}…, follower {src_hash('crates/voxy_demos/src/hair_ribbons/follower.rs')}…;")
+    a(f"  docs/hair-ribbons.md {ribbon_doc_hash}… — includes the task-195/199 studio look-dev addendum).")
+    a("  The full 46-preset gallery rebuild is task-198's own evidence; this directory is the")
     a("  selected studio look-dev refresh.")
-    a(f"- Evidence size: **{summary['total_mib']} MiB** ({summary['total_bytes']:,} bytes; budget {SIZE_BUDGET_MIB[0]:.0f}–{SIZE_BUDGET_MIB[1]:.0f} MiB).")
+    a(f"- Evidence size: **{summary['total_mib']} MiB** ({total:,} bytes; budget {SIZE_BUDGET_MIB[0]:.0f}–{SIZE_BUDGET_MIB[1]:.0f} MiB).")
     a("- Files are JPEG (frames quality 93; sheets 92; reference boards 91) because low-amplitude")
-    a("  grain makes lossless PNG much larger; the frames are the rendered evidence, not lossless masters.")
+    a("  grain makes lossless PNG much larger; the frames are rendered evidence, not lossless masters.")
     a("")
     a("## Known limitations / gaps")
     a("")
-    a("- Not photorealistic; see `docs/hair-photorealism.md` for the criterion-by-criterion")
-    a("  status and the concrete observed defects (root cap/hairline, flyaway density, curl")
-    a("  structure, skin/eyes, lighting/depth, reference mismatch).")
-    a("- Studio backdrop/tone is presentation only; it cannot fix geometry/BSDF limitations.")
+    a("- **Not photorealistic**; `docs/hair-photorealism.md` has the criterion-by-criterion")
+    a("  status, observed defects and what would be required. Round-35 post is presentation")
+    a("  only and cannot fix geometry/BSDF/groom/head limitations.")
+    a("- DOF is background-layer only: no depth-buffer readback, no subject-side defocus/")
+    a("  bokeh, no foreground blur; hair/face pixels are not spatially filtered.")
+    a("- Bloom/halation are image-space approximations of light scatter, not measured lens")
+    a("  flare/veiling glare; they are hair-weighted (lower threshold on hair than skin/eyes).")
+    a("- No HDRI, area lights, shadow pass, key/fill/rim rebalance or material-constant")
+    a("  change in this task; lighting rig is the same fixed analytic key/rim/sky as round 34.")
+    a("- Generated eyes/complexion path is active (see above), but the head/skin remains a")
+    a("  synthetic mannequin: waxy skin, sparse brows/lashes, no expression, uncanny face.")
     a("- Reference boards are qualitative, mismatched and unmatched in pose/lighting/colour;")
     a("  no perceptual similarity metric or user study was run.")
-    a("- Depth-of-field/background blur is not implemented (optional in the brief); no")
-    a("  synthetic bokeh/bloom/sharpening was added.")
-    a("- `back`/`detail` hide the body and `side`/`crown`/`closeup` crop tight, so these")
-    a("  are hair-focused look-dev views, not full-character beauty shots.")
+    a("- `back`/`detail` hide the body and `side`/`crown`/`closeup` crop tight, so these are")
+    a("  hair-focused look-dev views, not full-character beauty shots.")
     a("")
-    (out / "README.md").write_text("\n".join(lines).rstrip("\n") + "\n")
+    (out / "README.md").write_text("\n".join(lines).rstrip() + "\n")
 
 
 def main() -> int:

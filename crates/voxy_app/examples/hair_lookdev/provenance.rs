@@ -34,7 +34,11 @@ pub(super) const LOOKDEV_SOURCES: &[&str] = &[
     "crates/voxy_demos/src/hair_generator_tied.rs",
     "crates/voxy_demos/src/female_hair.rs",
     "crates/voxy_demos/src/female_hair_material.wgsl",
+    "crates/voxy_demos/src/female_material.wgsl",
     "crates/voxy_demos/src/female_eyes.rs",
+    "crates/voxy_demos/src/female_eye_surface.rs",
+    "crates/voxy_demos/src/female_generated_eyes.rs",
+    "crates/voxy_demos/src/female_face.rs",
     "crates/voxy_demos/src/female_complexion.rs",
     "crates/voxy_app/examples/hair_gallery/sheet.rs",
     "crates/voxy_render/src/scene/ribbon.rs",
@@ -280,10 +284,23 @@ pub(super) fn build_provenance(
         "msaa": if msaa { 4 } else { 1 },
         "status_callout": "Stylised studio look-dev on a synthetic mannequin - NOT photorealistic; no photograph-reference validation; see docs/hair-photorealism.md. Studio post/tone is image-space presentation only and does not change geometry, shading or hair physics.",
         "post": {
+            "name": "studio-v2-portrait (round 35); v1 round-34 studio post kept unchanged for before/after",
+            "image_space_only": true,
             "flat_grey_baseline": "untouched render with clear colour (0.11, 0.12, 0.14 linear) and no post",
-            "studio": "flat-grey render -> image-space backdrop gradient (subject alpha from flat-grey distance) -> gentle filmic tone/contrast/saturation -> soft vignette -> deterministic uniform grain; no sharpening/cloning/texture synthesis/DOF blur",
-            "grain_seed": 1592594996u64, // 0x5EED1234, matches post::StudioLook::default()
+            "v2": "flat-grey render -> linear-light hair-weighted highlight bloom + warm halation (thresholded, blurred, additive, bounded max_added) -> refined filmic tone/contrast/saturation/shoulder -> composite over a new procedural studio backdrop (warm key pool, cool rim, floor band/pool, 7 practical discs) Gaussian-blurred as a BACKGROUND LAYER ONLY -> soft vignette -> deterministic uniform grain; no sharpening/cloning/texture synthesis/AI detail/subject-side DOF/depth-buffer readback/HDRI/area lights/material change",
+            "v1_round34": "round-34 post: backdrop gradient (no DOF/bloom/floor) -> gentle filmic tone -> vignette -> grain; saved in v1/ for the 20 flat views + v1-v2-sheet.jpg only",
+            "dof": "background layer only; sigma 7 px at 1920x1080; subject/hair pixels never spatially filtered; subject_blur_sigma=0",
+            "bloom": "hair-weighted linear thresholds: hair 0.14 (knee 0.12), non-hair 0.60 (knee 0.30); sigma 5 px; strength 0.40; bounded max_added 0.40",
+            "halation": "hair 0.11, non-hair 0.42 linear; sigma 12 px; strength 0.06; tint (1.0, 0.70, 0.52)",
+            "grain_seed": 1592594996u64, // 0x5EED1234, matches post::StudioLook::default()/PortraitLook::default()
             "grain_amplitude_8bit": 2.0,
+        },
+        "best_face_path": {
+            "generated_eyes": "active: FemaleEyeSurface::new(..., directional=true) generated meshes + generated sclera/iris mip textures + directional studio reflections, OFFLINE occlusion trace, legacy globes removed by partition_globes",
+            "complexion": "active: female_complexion::atlas_for_parameters(&face_parameters)",
+            "brows_lashes": "active: FaceFeatures brow/lash geometry in mesh_with_hair_ribbons()",
+            "skin": "female_material.wgsl with show_complexion=true, show_skin=false, surface_diffusion_enabled default; static rest-pose mesh path",
+            "note": "round-34 lookdev used legacy globe material + static atlas; round-35 wires generated eyes + parameter-aware atlas into hair_lookdev",
         },
         "git": {
             "head": head,

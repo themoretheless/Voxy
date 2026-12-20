@@ -565,6 +565,7 @@ impl MovingGuide<'_> {
             crown,
             crown_weight,
             seam,
+            band,
             cut,
             ..
         } = self.style;
@@ -617,6 +618,19 @@ impl MovingGuide<'_> {
         } else {
             0.62 + 0.38 * ramp(t / 0.055) + 0.74 * crown * (1. - ramp(t / 0.17))
         };
+        // Round-35 root/parting stubble: additively widen the root-only
+        // footprint of strips that emerge at the parting line (seam) and, for
+        // gathered styles, around the crown/tie, then cap the total at 1.0
+        // (the mid-strand half-width factor) so roots cannot become chunky.
+        // Both terms decay to zero within ~6-7% of arc; wraps/baby are excluded.
+        let kind = match (baby, band, short, styled || woven) {
+            (true, ..) => RootKind::Baby,
+            (_, true, ..) => RootKind::Wrap,
+            (_, _, true, _) => RootKind::Short,
+            (_, _, _, true) => RootKind::Gathered,
+            _ => RootKind::Long,
+        };
+        let root_width = capped_root_width(root_width, root_stubble_boost(seam, crown, t, kind));
         width
             * if baby {
                 0.30

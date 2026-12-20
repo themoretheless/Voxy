@@ -61,24 +61,51 @@ struct Output {
 }
 @fragment fn fs_main(in:Output)->@location(0) vec4<f32> {
  let fringe=max(in.fringe,0.0);
- let root_weight=select(0.46+0.54*smoothstep(0.0,0.048,in.params.x),0.40+0.60*smoothstep(0.0,0.023,in.params.x),in.fringe<0.);
- let radius=in.radial.x;
+ let arc=in.params.x;
+ let root_weight=select(0.46+0.54*smoothstep(0.0,0.048,arc),0.40+0.60*smoothstep(0.0,0.023,arc),in.fringe<0.);
+ let radius=max(in.radial.x,1e-5);
+ let lat=clamp(in.radial.y/radius,-1.0,1.0);
  let area=clamp(min(2.0*radius,radius+0.5-abs(in.radial.y)),0.0,1.0);
  let front=mix(in.coverage,area,0.15*(1.0-fringe));
- let near_root=1.0-smoothstep(0.065,0.29,in.params.x);
- let alpha=(1.0-(1.0-front)*exp(-(0.79+0.72*fringe+1.45*near_root)*front*(1.0-smoothstep(0.52,0.86,in.params.x))))*root_weight;
- let t=hair_unit(in.tangent);
+ let near_root=1.0-smoothstep(0.065,0.29,arc);
+ let alpha0=(1.0-(1.0-front)*exp(-(0.79+0.72*fringe+1.45*near_root)*front*(1.0-smoothstep(0.52,0.86,arc))))*root_weight;
+ // Round-35 multi-filament breakup. The seed hashes ONLY the rest pigment
+ // (`color.rgb`), never the pose-dependent visibility (`params.z`) or time:
+ // the pattern therefore stays identical across poses/frames. The lateral
+ // coordinate is the signed radial position across the strip. Sub-fibres are
+ // fixed per fringe/gathered/default category so the count cannot pop along
+ // the arc.
+ let seed=fract(sin(dot(in.color.rgb*vec3<f32>(127.1,311.7,74.7)+vec3<f32>(0.0,3.73,7.17),vec3<f32>(12.9898,78.233,37.719)))*43758.5453);
+ let rootlet=1.0-smoothstep(0.010,0.085,arc);
+ let nf=select(select(3.0,4.0,in.fringe<0.0),2.0,in.fringe>0.5);
+ let band=clamp((lat*0.5+0.5)*nf+(seed-0.5)*0.62,0.0,nf-0.0001);
+ let k=floor(band);
+ let f=fract(band);
+ let inner=mix(0.13,0.24,rootlet);
+ let lobe=smoothstep(inner*0.30,inner,f)*(1.0-smoothstep(1.0-inner,1.0-inner*0.30,f));
+ let gap_depth=mix(0.55,0.97,rootlet);
+ let sub_mask=mix(1.0,lobe,gap_depth);
+ let edge_fade=1.0-smoothstep(0.82+0.12*seed,1.0,abs(lat))*mix(0.72,0.94,rootlet);
+ let alpha=alpha0*sub_mask*edge_fade;
+ // Per-filament exposure/tint/tangent/normal jitter. Small bounded offsets
+ // break the single smooth cylinder highlight into strand-like variation.
+ let fh=fract(sin((k*1.7+seed*13.1+1.0)*12.9898)*43758.5453);
+ let fh2=fract(sin((k*2.3+seed*7.7+2.1)*45.164)*24634.63);
+ let exposure=clamp(in.color.a*mix(0.84,1.10,fh)*mix(1.0,0.82+0.14*fh,rootlet*0.75),0.15,1.0);
+ let pigment=in.color.rgb*(vec3<f32>(1.0)+vec3<f32>(fh2-0.5,(fh-0.5)*0.6,(0.5-fh2)*0.6)*0.20);
+ let t0=hair_unit(in.tangent);
  let v=hair_unit(in.view);
+ let s0=hair_unit(cross(t0,v));
+ let n0=hair_unit(cross(s0,t0));
+ let t=hair_unit(t0+s0*((fh-0.5)*0.55)+n0*((fh2-0.5)*0.28));
  let s=hair_unit(cross(t,v));
- // A subpixel strip samples the whole fibre, not a single sharp
- // cylinder normal at the MSAA centroid. Reduce its azimuthal swing.
- let h=clamp(in.params.y,-0.98,0.98)*mix(0.24,1.0,alpha);
+ let h=clamp(in.params.y+(fh2-0.5)*0.36*select(0.40,1.0,fringe>0.5),-0.98,0.98)*mix(0.24,1.0,alpha);
  let n=hair_unit(cross(s,t)*sqrt(1.0-h*h)+s*h);
  let key=hair_unit(vec3<f32>(-0.4,0.7,0.6));
  // Two directions across the key source distribute specular energy
  // over different tangent angles. Keep the weights normalized.
  let edge=hair_unit(vec3<f32>(0.32,0.42,0.85));
- let base=hair_shade(t,n,hair_unit(0.83*key+0.17*edge),v,in.color.rgb,in.color.a,in.params.x);
+ let base=hair_shade(t,n,hair_unit(0.83*key+0.17*edge),v,pigment,exposure,arc);
  // Broad studio fill at the back of the groom. Density attenuates
  // this lobe independently from the frontal key.
  let rim=hair_unit(HAIR_RIM_DIR);
@@ -90,19 +117,19 @@ struct Output {
  // below the layer exposed to the rear source.
  let side = hair_unit(vec3<f32>(-0.72,0.46,-0.51));
  let secondary = dot(t,hair_unit(side+v));
- let tilt=HAIR_CUTICLE_TILT*(0.94+0.26*cos(87.0*in.color.r+47.0*in.color.b+2.6*in.params.x));
+ let tilt=HAIR_CUTICLE_TILT*(0.94+0.26*cos(87.0*pigment.r+47.0*pigment.b+2.6*arc));
  let s1=longitudinal-tilt;
  let s2=secondary+0.66*tilt;
  let sheen = 0.52*exp(-s1*s1/0.027)*(0.45+0.55*max(dot(n,rim),0.0))
      + 0.48*exp(-s2*s2/0.045)*(0.45+0.55*max(dot(n,side),0.0));
  let fill=HAIR_RIM_GAIN*in.params.z*max(dot(rim,v),0.0)
-     * (0.23*in.color.rgb+vec3<f32>(0.223,0.197,0.172)*sheen*in.params.z);
+     * (0.23*pigment+vec3<f32>(0.223,0.197,0.172)*sheen*in.params.z);
  let rear=max(dot(rim,v),0.0);
- let diffuse=in.color.rgb*(0.50+0.53*in.params.z)*in.color.a;
+ let diffuse=pigment*(0.50+0.53*in.params.z)*exposure;
  // Only a fraction of the broad, pigment-filtered scattered light
  // escapes the dense inner layers. The exposed surface keeps its sheen.
  let visibility = clamp(in.params.z,0.0,1.0);
- let scatter = (1.0-visibility)*in.color.a*in.color.rgb*vec3<f32>(0.27,0.21,0.16);
+ let scatter = (1.0-visibility)*exposure*pigment*vec3<f32>(0.27,0.21,0.16);
  // Forward scattering through partially exposed locks, attenuated
  // by buried layers. Project the incident light across the tangent.
  let across = 1.0-pow(abs(dot(t,key)),2.0);
@@ -116,9 +143,22 @@ struct Output {
  let angle=dot(t,half_front);
  let turn=dot(t,hair_unit(v+key));
  let sparkle=0.45*exp(-angle*angle/0.062) + 0.55*exp(-turn*turn/0.037);
- let path=sqrt(max(0.0,in.color.a*visibility));
+ let path=sqrt(max(0.0,exposure*visibility));
  let exposed=max(dot(v,edge),0.0)*path;
- let front_fill=exposed*(0.22*in.color.rgb+vec3<f32>(0.062,0.058,0.051)*sparkle);
- let lit = mix(base,diffuse,0.16*rear+0.43*under)+fill+front_fill+0.15*transmit*in.color.rgb;
- return vec4<f32>(lit*(0.46+0.54*visibility)+scatter,alpha);
+ let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle);
+ let lit = mix(base,diffuse,0.16*rear+0.43*under)+fill+front_fill+0.15*transmit*pigment;
+ let strand_lit=lit*(0.46+0.54*visibility)+scatter;
+ // Root-only follicle stipple: deterministic dark specks in the gaps between
+ // rootlets so crown/parting/hairline read as roots/stubble over the scalp
+ // rather than a smooth pink patch or a hard seam. Zero outside the root
+ // window; the rootlet mask still opens the solid band into separate fibres.
+ let pore_v=arc*61.0;
+ let pore_u=lat*2.7+seed*11.7;
+ let pore=fract(sin((pore_u+pore_v*0.37)*12.9898+pore_v*78.233)*43758.5453);
+ let stipple=smoothstep(0.48,0.84,pore)*rootlet*(1.0-sub_mask*0.65);
+ let stubble_alpha=0.44*stipple;
+ let coverage=alpha+stubble_alpha*(1.0-alpha);
+ let stubble_lit=pigment*vec3<f32>(0.34,0.30,0.27)+vec3<f32>(0.010,0.006,0.004);
+ let lit_out=(strand_lit*alpha+stubble_lit*stubble_alpha*(1.0-alpha))/max(coverage,0.0001);
+ return vec4<f32>(lit_out,coverage);
 }
