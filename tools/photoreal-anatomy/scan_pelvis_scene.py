@@ -44,7 +44,11 @@ Example (from the repository root):
 Views: close (centred front macro, f/22, outward normals), oblique (pass 105
 camera: 3/4 from the right), wide (pass 103 camera: centred full vulva).
 `--hair` adds the sparse scan-field pubic system (not used in the final
-candidates).  `--eye/--target/--lens/--fstop/--focus` override the preset.
+candidates).  `--clumped-hair` (pass 107) adds the old pass-94 clumped curly
+system (`scan_clumped_hair.py`, ported from `female_pelvis_scene.py`), with the
+same clumps/curls/12-segment shafts and masks retuned to the scan + v4 mucosa
+field; it is mutually exclusive with `--hair`.
+`--eye/--target/--lens/--fstop/--focus` override the preset.
 """
 from __future__ import annotations
 
@@ -109,12 +113,22 @@ def parse_args() -> argparse.Namespace:
                          "soft = pass-24/pass-105 top soft-key rig (pairs with --shade prep)")
     ap.add_argument("--env-strength", type=float, default=0.075)
     ap.add_argument("--env-rot", type=float, default=120.0)
-    ap.add_argument("--hair", action="store_true", help="add sparse scan-field pubic hair")
+    hair_group = ap.add_mutually_exclusive_group()
+    hair_group.add_argument("--hair", action="store_true", help="add sparse scan-field pubic hair")
+    hair_group.add_argument("--clumped-hair", action="store_true",
+                            help="add the old pass-94 clumped curly pubic hair (retuned to the scan)")
     ap.add_argument("--hair-count", type=int, default=700)
     ap.add_argument("--hair-length-scale", type=float, default=1.0)
     ap.add_argument("--hair-radius-scale", type=float, default=1.0)
     ap.add_argument("--hair-curl", type=float, default=0.42)
     ap.add_argument("--hair-segments", type=int, default=5)
+    ap.add_argument("--clumped-count-scale", type=float, default=1.0,
+                    help="scale old counts (2400 pubic / 900 stubble / 850 vellus)")
+    ap.add_argument("--clumped-length-scale", type=float, default=1.0)
+    ap.add_argument("--clumped-curl-scale", type=float, default=1.0)
+    ap.add_argument("--clumped-mask-dx", type=float, default=0.0070,
+                    help="x shift of the old masks to the scan vulva centre (m)")
+    ap.add_argument("--clumped-seed", type=int, default=20261216)
     ap.add_argument("--ao-rays", type=int, default=48)
     ap.add_argument("--gpu", action="store_true", help="use Metal GPU (default: Cycles CPU)")
     ap.add_argument("--no-backdrop", action="store_true")
@@ -764,6 +778,22 @@ def main() -> int:
             print("HAIR_SKIP --hair needs --shade outward (uses outward normals/winding)", flush=True)
         else:
             add_scan_hair(sc, pos, nrm, tris, fields["mucosa"], count=args.hair_count, seed=args.seed + 17, length_scale=args.hair_length_scale, radius_scale=args.hair_radius_scale, curl_scale=args.hair_curl, segments=args.hair_segments)
+    if args.clumped_hair:
+        # Old pass-94 clumped curly system, ported in scan_clumped_hair.py.
+        # Always uses the outward scan arrays (pos/nrm/tris), independent of
+        # --shade (which only affects the skin mesh normals).
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from scan_clumped_hair import add_clumped_hair
+        add_clumped_hair(
+            sc, pos, nrm, tris, fields["mucosa"],
+            pubic_count=int(round(2400 * args.clumped_count_scale)),
+            stubble_count=int(round(900 * args.clumped_count_scale)),
+            vellus_count=int(round(850 * args.clumped_count_scale)),
+            seed=args.clumped_seed,
+            length_scale=args.clumped_length_scale,
+            curl_scale=args.clumped_curl_scale,
+            mask_dx=args.clumped_mask_dx,
+        )
     setup_stage(sc, args)
     cam, eye, target, lens, fstop = setup_camera(sc, args)
     setup_render(sc, args)
@@ -778,6 +808,15 @@ def main() -> int:
         "eye": list(eye), "target": list(target), "lens": lens,
         "fstop": fstop, "dof": (not args.no_dof), "hair": bool(args.hair),
         "hair_count": args.hair_count if args.hair else 0,
+        "clumped_hair": bool(args.clumped_hair),
+        "clumped_counts": ([int(round(2400 * args.clumped_count_scale)),
+                            int(round(900 * args.clumped_count_scale)),
+                            int(round(850 * args.clumped_count_scale))]
+                           if args.clumped_hair else []),
+        "clumped_length_scale": args.clumped_length_scale if args.clumped_hair else None,
+        "clumped_curl_scale": args.clumped_curl_scale if args.clumped_hair else None,
+        "clumped_mask_dx": args.clumped_mask_dx if args.clumped_hair else None,
+        "clumped_seed": args.clumped_seed if args.clumped_hair else None,
         "ao_rays": args.ao_rays, "seed": args.seed, "exposure": args.exposure,
         "shade": args.shade, "light": args.light, "env_strength": args.env_strength,
         "device": "GPU" if args.gpu else "CPU", "seconds": round(time.time() - t0, 2),
