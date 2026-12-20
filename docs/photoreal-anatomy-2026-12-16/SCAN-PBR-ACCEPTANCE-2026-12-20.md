@@ -59,3 +59,13 @@
   текстура, к UV сканов не привязано. Не использовано.
 - Вывод: бесплатного лицензированного источника «скан + UV + измеренные
   PBR/SSS» найти не удалось; блокер не снят.
+
+## Обновление 21 декабря: итоговые доски
+
+- VSNN: [scan_vulva_candidates_board_2026-12-21.png](scan_vulva_candidates_board_2026-12-21.png)
+  (pass 94 | 99 | 104 | 107 | 108); лучший комбинированный scan-кандидат — pass 108
+  (hi4096 + SSS fix + clumped hair), но old pass 94 всё ещё богаче.
+- BSNN: [scan_breast_candidates_board_2026-12-21.png](scan_breast_candidates_board_2026-12-21.png)
+  (pass 98 | 99 | 100 | 101; wide и macro); 4096 wide — 41.61 dB / 0.982,
+  macro — 33.28 dB / 0.939 против pass 99; old pass 98 всё ещё богаче.
+- `hi4096` рекомендован для финальных close/wide; default 2048 оставлен ради размера.
