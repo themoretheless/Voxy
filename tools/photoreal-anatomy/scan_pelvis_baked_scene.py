@@ -112,6 +112,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--sss-radius-max", type=float, default=1.30,
                     help="Subsurface Scale at sss_mask=1")
     ap.add_argument("--normal-strength", type=float, default=1.0)
+    ap.add_argument("--clumped-hair", action="store_true", help="add pass-107 clumped curly pubic hair")
+    ap.add_argument("--clumped-count-scale", type=float, default=1.0, help="scale pubic/stubble/vellus counts")
+    ap.add_argument("--clumped-seed", type=int, default=20261216)
     ap.add_argument("--coat-sss", type=float, default=0.22)
     ap.add_argument("--coat-wet", type=float, default=0.38)
     ap.add_argument("--coat-base", type=float, default=0.035)
@@ -403,6 +406,18 @@ def main() -> int:
     mat, audit = build_baked_material(obj, args.maps_dir, manifest, args, thickness=thickness)
     print("MATERIAL_AUDIT " + json.dumps(audit, sort_keys=True), flush=True)
 
+    if args.clumped_hair:
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import scan_clumped_hair as sch
+        fields = sp.scan_masks(pos, nrm, tris, 48, 9917)
+        k = max(0.0, float(args.clumped_count_scale))
+        hairs = sch.add_clumped_hair(
+            sc, pos, nrm, tris, fields["mucosa"],
+            pubic_count=round(2400 * k), stubble_count=round(900 * k), vellus_count=round(850 * k),
+            seed=int(args.clumped_seed))
+        print("CLUMPED_HAIR", len(hairs), "objects", flush=True)
+
     # --- same stage / camera / render as scan_pelvis_scene.py --view close ---
     sp.setup_stage(sc, args)
     cam, eye, target, lens, fstop = sp.setup_camera(sc, args)
@@ -426,6 +441,8 @@ def main() -> int:
         "normal_strength": args.normal_strength,
         "thickness_strength": args.thickness_strength,
         "thickness_map": args.thickness_map,
+        "clumped_hair": bool(args.clumped_hair),
+        "clumped_count_scale": args.clumped_count_scale,
         "material_audit": audit,
         "seconds": round(time.time() - t0, 2),
     }), flush=True)
