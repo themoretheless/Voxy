@@ -42,3 +42,17 @@ Retrieved 2026-12-20 via `upload.wikimedia.org` with
   applies the corresponding rotation.
 - Do not commit photo-derived textures here unless their license is also
   cleared; these STL files contain no photographs.
+
+## Model manifests (upstream CC0)
+
+The upstream repo also ships small JSON manifests (CC0, same source):
+
+| Local file | SHA-256 | Notes |
+| --- | --- | --- |
+| `865997-VSNN-1-manifest.json` | `8d7b19dc0f798951a8418d9fe46fd99e5bb835414e3d7520c25ceeece515900f` | tags: `piercing-clitoral-hood`; natural, standing, 2019-09, released 2020-09-19 |
+| `865997-BSNN-1-manifest.json` | `56dc0e0c5fe21b0d60b5e182e3affea364cfcf9f3b0319983141d64307ddbd4c` | tags: `nipple-piercing` |
+
+They confirm that the raised ornament on the BSNN viewer-right nipple is a
+nipple piercing (not an artifact). We keep the geometry untouched and render it
+as skin/scar — no metal mask exists in our pipeline. The same repo has only
+STL + manifest + flat purple `screenshot.jpg`; no UV/PBR/SSS textures.
