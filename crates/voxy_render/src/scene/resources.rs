@@ -126,6 +126,7 @@ pub enum SceneDepthMode {
 
 #[derive(Clone, Debug)]
 pub struct SceneGeometry {
+    pub(super) clusters: Option<std::sync::Arc<super::clusters::Clusters>>,
     pub(super) device: wgpu::Device,
     #[doc(hidden)]
     pub vertices: std::sync::Arc<crate::ComputeStorage>,
@@ -167,6 +168,14 @@ pub(crate) fn next_geometry_identity() -> u64 {
 pub(super) struct UploadedGeometryBatch {
     pub(super) geometries: Vec<SceneGeometry>,
     pub(super) additional_buffers: Vec<std::sync::Arc<crate::ComputeStorage>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refresh {
+    All,
+    KeepPartition,
+    MovingSurface,
+    MovingPartition,
 }
 
 impl SceneGeometry {
@@ -226,6 +235,9 @@ impl SceneGeometry {
 
     /// Records a GPU write of vertex or index data.
     pub(crate) fn mark_shadow_dirty(&mut self) {
+        if let Some(tree) = self.clusters.take() {
+            tree.invalidate();
+        }
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -242,7 +254,7 @@ impl SceneGeometry {
     /// # Errors
     /// Rejects invalid meshes and capacity overflow before writing either buffer.
     pub fn update(&mut self, queue: &wgpu::Queue, mesh: &SceneMesh) -> Result<(), SceneError> {
-        self.update_mesh(queue, mesh, false, 0)
+        self.update_mesh(queue, mesh, Refresh::All, 0)
     }
 
     /// Updates shared vertex streams without restoring the full index stream when
@@ -254,7 +266,7 @@ impl SceneGeometry {
         queue: &wgpu::Queue,
         mesh: &SceneMesh,
     ) -> Result<(), SceneError> {
-        self.update_mesh(queue, mesh, true, 0)
+        self.update_mesh(queue, mesh, Refresh::KeepPartition, 0)
     }
 
     /// Update CPU-owned appended details while a compute owner replaces the base
@@ -265,14 +277,56 @@ impl SceneGeometry {
         mesh: &SceneMesh,
         prefix: usize,
     ) -> Result<(), SceneError> {
-        self.update_mesh(queue, mesh, false, prefix)
+        self.update_mesh(queue, mesh, Refresh::All, prefix)
+    }
+
+    /// Replace an animated surface with explicit normals and material coordinates.
+    /// Always upload its moving streams and retain just the index comparison
+    /// cache. Returning to a regular update restores the CPU mirrors. Meshes
+    /// requiring generated streams take the usual update path.
+    /// # Errors
+    /// Same validation and capacity checks as [`Self::update`].
+    pub fn update_moving_surface(
+        &mut self,
+        queue: &wgpu::Queue,
+        mesh: &SceneMesh,
+    ) -> Result<(), SceneError> {
+        let refresh = if mesh.authored_normals().is_some()
+            && mesh.explicit_material_coordinates().is_some()
+        {
+            Refresh::MovingSurface
+        } else {
+            Refresh::All
+        };
+        self.update_mesh(queue, mesh, refresh, 0)
+    }
+
+    /// Replace explicit moving streams, keeping the current subset when
+    /// topology is unchanged. Returns true only if a partition survived.
+    /// Otherwise the full index list has been restored.
+    /// # Errors
+    /// The same mesh validation and capacity rules as [Self::update].
+    pub fn update_moving_partition(
+        &mut self,
+        queue: &wgpu::Queue,
+        mesh: &SceneMesh,
+    ) -> Result<bool, SceneError> {
+        let refresh = if mesh.authored_normals().is_some()
+            && mesh.explicit_material_coordinates().is_some()
+        {
+            Refresh::MovingPartition
+        } else {
+            Refresh::KeepPartition
+        };
+        self.update_mesh(queue, mesh, refresh, 0)?;
+        Ok(self.partitioned_indices)
     }
 
     fn update_mesh(
         &mut self,
         queue: &wgpu::Queue,
         mesh: &SceneMesh,
-        preserve_partition: bool,
+        refresh: Refresh,
         prefix: usize,
     ) -> Result<(), SceneError> {
         mesh.validate_for_upload()?;
@@ -293,19 +347,29 @@ impl SceneGeometry {
         // One index comparison serves partition retention, the index upload
         // decision and the normal cache refresh below.
         let indices_equal = self.normal_cache.indices == mesh.indices;
-        let retain_partition = preserve_partition
+        let retain_partition = matches!(refresh, Refresh::KeepPartition | Refresh::MovingPartition)
             && self.partitioned_indices
             && indices_equal
-            && self.normal_cache.positions.len() == mesh.vertices.len();
+            && self.normal_cache.vertex_count == mesh.vertices.len();
         let indices_changed = !retain_partition && (self.partitioned_indices || !indices_equal);
         let coordinates = mesh.material_coordinates();
-        if coordinates.as_ref() != self.coordinate_cache.as_slice() {
+        let moving = matches!(refresh, Refresh::MovingSurface | Refresh::MovingPartition);
+        if moving || coordinates.as_ref() != self.coordinate_cache.as_slice() {
             queue.write_buffer(
                 &self.material_coordinates,
                 0,
                 bytemuck::cast_slice(coordinates.as_ref()),
             );
-            self.coordinate_cache = coordinates.into_owned();
+            if moving {
+                self.coordinate_cache = Vec::new();
+            } else {
+                match coordinates {
+                    std::borrow::Cow::Borrowed(stream) => {
+                        stream.clone_into(&mut self.coordinate_cache);
+                    }
+                    std::borrow::Cow::Owned(stream) => self.coordinate_cache = stream,
+                }
+            }
         }
         let count = u32::try_from(mesh.indices.len()).map_err(|_| SceneError::InvalidGeometry)?;
         if prefix < mesh.vertices.len() {
@@ -315,8 +379,22 @@ impl SceneGeometry {
                 bytemuck::cast_slice(&mesh.vertices[prefix..]),
             );
         }
-        let normals_changed = self.normal_cache.refresh_with(mesh, indices_equal);
-        if (normals_changed || self.normal_cache.gpu_prefix_dirty) && prefix < mesh.vertices.len() {
+        if moving {
+            // Empty mirrors are never a valid cache hit, including if the next
+            // update switches back to welded normals or changes vertex count.
+            self.normal_cache.vertex_count = mesh.vertices.len();
+            self.normal_cache.positions = Vec::new();
+            self.normal_cache.normals = Vec::new();
+            self.normal_cache.authored = true;
+            if !indices_equal {
+                self.normal_cache.indices.clone_from(&mesh.indices);
+            }
+            let normals = mesh.authored_normals().expect("checked moving stream");
+            queue.write_buffer(&self.normals, 0, bytemuck::cast_slice(normals));
+        } else if (self.normal_cache.refresh_with(mesh, indices_equal)
+            || self.normal_cache.gpu_prefix_dirty)
+            && prefix < mesh.vertices.len()
+        {
             queue.write_buffer(
                 &self.normals,
                 (prefix * 12) as u64,
@@ -356,7 +434,11 @@ impl SceneGeometry {
         queue: &wgpu::Queue,
         indices: &[u32],
     ) -> Result<bool, SceneError> {
-        if self.partitioned_indices && self.partition_cache == indices {
+        // A GPU-built partition has a count but no CPU index mirror.
+        if self.partitioned_indices
+            && self.index_count as usize == indices.len()
+            && self.partition_cache == indices
+        {
             return Ok(false);
         }
         if indices.len() > self.index_capacity
@@ -430,8 +512,13 @@ pub(super) fn geometry_sizes(
     }
 }
 
+fn opaque_texels(image: &crate::ImageAsset) -> bool {
+    image.rgba().chunks_exact(4).all(|p| p[3] == 255)
+}
+
 #[derive(Clone, Debug)]
 pub struct SceneTexture {
+    opaque_image: bool,
     pub(super) device: wgpu::Device,
     pub(super) bind_group: wgpu::BindGroup,
     pub(super) texture: std::sync::Arc<voxy_gpu_core::ManagedTexture>,
@@ -467,6 +554,14 @@ impl SceneRenderer {
 }
 
 impl SceneTexture {
+    /// True when every texel in every mip of an uploaded image was opaque.
+    /// Use only with immutable materials. This describes the initial upload,
+    /// not later writes through the raw GPU handle or dynamic attachments.
+    #[must_use]
+    pub fn opaque_at_upload(&self) -> bool {
+        self.opaque_image
+    }
+
     pub(crate) fn belongs_to(&self, device: &wgpu::Device) -> bool {
         &self.device == device
     }
@@ -490,6 +585,7 @@ impl SceneTexture {
 /// A draw owns its uniform so updating one object cannot overwrite another draw.
 #[derive(Debug)]
 pub struct SceneTransform {
+    pub(super) current: std::sync::Mutex<Mat4>,
     pub(super) buffer: crate::ComputeStorage,
     pub(super) bind_group: wgpu::BindGroup,
 }
@@ -709,6 +805,11 @@ impl SceneTransform {
         } else {
             motion.current
         };
+        let mut current = self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *current = motion.current;
         queue.write_buffer(
             &self.buffer,
             0,
@@ -730,14 +831,16 @@ impl super::SceneRenderer {
         image: &crate::ImageAsset,
         sampling: TextureSampling,
     ) -> Result<SceneTexture, SceneError> {
-        self.upload_texture_with_sampling(
+        let mut material = self.upload_texture_with_sampling(
             device,
             queue,
             image.width(),
             image.height(),
             image.rgba(),
             sampling,
-        )
+        )?;
+        material.opaque_image = opaque_texels(image);
+        Ok(material)
     }
 
     /// Uploads RGBA8 sRGB texels. A 1x1 white texture gives vertex-color materials.
@@ -803,7 +906,9 @@ impl super::SceneRenderer {
         {
             return Err(SceneError::InvalidTexture);
         }
-        self.upload_texture_levels(device, queue, &levels, sampling)
+        let mut material = self.upload_texture_levels(device, queue, &levels, sampling)?;
+        material.opaque_image = images.iter().all(opaque_texels);
+        Ok(material)
     }
 
     pub(super) fn upload_texture_levels(
@@ -962,7 +1067,9 @@ impl super::SceneRenderer {
         if !image.belongs_to(device) {
             return Err(SceneError::DeviceMismatch);
         }
-        self.bind_image(device, image.texture.clone(), sampling, mip_levels)
+        let mut binding = self.bind_image(device, image.texture.clone(), sampling, mip_levels)?;
+        binding.opaque_image = image.opaque_image;
+        Ok(binding)
     }
 
     pub(crate) fn bind_image(
@@ -1004,6 +1111,7 @@ impl super::SceneRenderer {
             ],
         });
         Ok(SceneTexture {
+            opaque_image: false,
             device: device.clone(),
             bind_group,
             texture,
@@ -1049,6 +1157,10 @@ impl super::SceneRenderer {
                 resource: buffer.as_entire_binding(),
             }],
         });
-        Ok(SceneTransform { buffer, bind_group })
+        Ok(SceneTransform {
+            current: std::sync::Mutex::new(mvp),
+            buffer,
+            bind_group,
+        })
     }
 }

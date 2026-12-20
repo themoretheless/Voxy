@@ -1,11 +1,14 @@
 //! Resident base-body deformation; CPU remains owner of physics and face details.
 use super::FemaleDemo;
+use crate::female_scene::skin_view::Motion;
 use glam::{Mat4, Vec3};
 use voxy_render::{SceneError, SceneGeometry, SceneMesh, SceneRenderer, SurfaceDeformation};
 #[derive(Debug)]
 pub struct ResidentBody {
     surface: SurfaceDeformation,
     dirty: bool,
+    motion: Motion,
+    pub(crate) bounds: voxy_render::SceneBounds,
     base_vertices: usize,
 }
 impl ResidentBody {
@@ -63,6 +66,8 @@ impl ResidentBody {
         let mut result = Self {
             surface,
             dirty: false,
+            motion: Motion::new(&offsets, &weights),
+            bounds: voxy_render::SceneBounds::from_positions([]),
             base_vertices: source.vertices().len(),
         };
         result.refresh(queue, demo, full)?;
@@ -83,6 +88,7 @@ impl ResidentBody {
         self.surface
             .upload_rigid_pose_with_offset(queue, &palette, offset)?;
         self.surface.update_controls(queue, &controls)?;
+        self.bounds = self.motion.shell(&source, &palette, offset, &controls);
         self.dirty = true;
         Ok(())
     }

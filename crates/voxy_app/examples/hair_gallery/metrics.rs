@@ -75,8 +75,11 @@ pub(super) struct PresetMetrics {
     pub(super) views: BTreeMap<String, ViewMetrics>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dynamics: Option<DynamicsPresetMetrics>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) motion: Option<MotionPresetMetrics>,
+    /// Per-motion-profile metrics (relaxed / walk / jog); image profiles carry
+    /// per-phase view metrics, simulation-only profiles carry stability and
+    /// continuity with empty `views`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) motions: BTreeMap<String, MotionPresetMetrics>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,12 +101,19 @@ pub(super) struct MetricsFile {
     pub(super) dynamics_config: Option<DynamicsConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dynamics_contact_sheet: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) motion_config: Option<MotionConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) motion_contact_sheet: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) motion_strips_dir: Option<String>,
+    /// Enabled motion profiles in CLI order (relaxed and/or walk and/or jog).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) motion_profiles: Vec<MotionConfig>,
+    /// Subset of profiles whose frames are rendered and stored (image profiles);
+    /// the remaining profiles are simulation-only (stability/continuity metrics).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) motion_image_profiles: Vec<&'static str>,
+    /// Profile -> relative contact-sheet path for image profiles.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) motion_contact_sheets: BTreeMap<String, String>,
+    /// Profile -> relative motion-strips directory for image profiles with strips.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) motion_strips_dirs: BTreeMap<String, String>,
     pub(super) presets: Vec<PresetMetrics>,
 }
 

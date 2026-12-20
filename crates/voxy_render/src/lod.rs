@@ -25,6 +25,33 @@ pub enum LodError {
     InvalidPreviousLevel,
 }
 impl LodPolicy {
+    /// Desktop model detail setting. Read once at startup of the first
+    /// view. A smaller pixel error requests finer geometry.
+    #[must_use]
+    pub fn model_view() -> Self {
+        static POLICY: std::sync::OnceLock<LodPolicy> = std::sync::OnceLock::new();
+        *POLICY.get_or_init(|| {
+            let target_pixels = std::env::var("VOXY_LOD_PIXELS")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| (0.1..=8.).contains(v))
+                .unwrap_or(1.);
+            Self {
+                target_pixels,
+                hysteresis: 0.15,
+            }
+        })
+    }
+
+    /// Shared opt-out for runtime-generated geometry, groom thinning and
+    /// procedural material bands. Authored model levels remain available.
+    #[must_use]
+    pub fn automatic() -> Option<Self> {
+        static AUTO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        AUTO.get_or_init(|| std::env::var("VOXY_AUTO_LOD").as_deref() != Ok("off"))
+            .then(Self::model_view)
+    }
+
     /// Pixel scale for an orthographic view with square pixels.
     /// # Errors
     /// Rejects nonpositive/nonfinite viewport height or vertical world span.
@@ -130,11 +157,22 @@ impl LodPolicy {
         {
             return Err(LodError::InvalidLevels);
         }
+        self.select_validated(levels, world_scale * pixels_per_world_unit, previous)
+    }
+
+    /// Inner loop for instancing. The policy and shared level table have
+    /// already been validated, whereas the projection and history are per item.
+    #[inline]
+    pub(crate) fn select_validated(
+        self,
+        levels: &[LodLevel],
+        projection: f64,
+        previous: Option<usize>,
+    ) -> Result<usize, LodError> {
         if previous.is_some_and(|index| index >= levels.len()) {
             return Err(LodError::InvalidPreviousLevel);
         }
-        let projection = world_scale * pixels_per_world_unit;
-        if !projection.is_finite() {
+        if !projection.is_finite() || projection < 0.0 {
             return Err(LodError::InvalidProjection);
         }
         let error = |index: usize| levels[index].object_error * projection;

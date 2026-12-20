@@ -105,6 +105,7 @@ impl SceneRenderer {
             .prepare_scene_pipelines(&source, candidate.as_ref().map(|b| &b.layout), None)
             .await?;
         self.install_scene_pipelines(source, pipelines);
+        self.lambert_geometry = material == super::LAMBERT_SCENE_SHADER;
         self.shadow = candidate;
         self.lighting_revision += 1;
         Ok(())

@@ -3,7 +3,7 @@ use glam::camera::rh::{
     proj::directx::{orthographic, perspective},
     view::look_at_mat4,
 };
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec3};
 use voxy_core::{CHUNK_EDGE, ChunkPos};
 
 use super::pipelines::create_camera_bind_group;
@@ -14,6 +14,7 @@ use crate::BodycamRig;
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct CameraUniform {
     pub(super) view_proj: [[f32; 4]; 4],
+    pub(super) raster: [f32; 4],
 }
 
 #[repr(C)]
@@ -86,9 +87,18 @@ impl SharedCameraBindings {
     }
 }
 
+// One 128th of a pixel along each face axis closes fixed-point raster
+// cracks at greedy T-junctions. Bound the extension on subpixel blocks
+// even for tiny targets. The CPU expands its rejection tests accordingly.
+pub(super) const MAX_EDGE_GUARD: f32 = 0.05;
+
 pub(super) fn camera_uniform(width: u32, height: u32, camera: CameraView) -> CameraUniform {
+    let vp = camera_view_projection(width, height, camera);
+    let pixels_per_unit = 0.5 * height.max(1) as f32 * vp.row(1).truncate().length();
+    let guard = (1. / (128. * pixels_per_unit)).min(MAX_EDGE_GUARD);
     CameraUniform {
-        view_proj: camera_view_projection(width, height, camera).to_cols_array_2d(),
+        view_proj: vp.to_cols_array_2d(),
+        raster: [guard, 0., 0., 0.],
     }
 }
 
@@ -126,18 +136,30 @@ pub(super) fn photoreal_camera_uniform(
     }
 }
 
+pub(super) fn perspective_parameters(width: u32, height: u32, camera: CameraView) -> [f32; 4] {
+    let aspect = width.max(1) as f32 / height.max(1) as f32;
+    let fov = camera.vertical_fov_radians.clamp(0.15, 2.65);
+    let near = camera.near_plane.clamp(0.02, 10.0);
+    [fov, aspect, near, 512.]
+}
+
 pub(super) fn perspective_camera_view_projection(
     width: u32,
     height: u32,
     camera: CameraView,
 ) -> Mat4 {
-    let aspect = width.max(1) as f32 / height.max(1) as f32;
-    let fov = camera.vertical_fov_radians.clamp(0.15, 2.65);
-    let near = camera.near_plane.clamp(0.02, 10.0);
+    let [fov, aspect, near, far] = perspective_parameters(width, height, camera);
     // Reverse-Z perspective projection: near maps to z=1, far (512.0) maps to z=0.
-    let projection = perspective(fov, aspect, 512.0, near);
+    let projection = perspective(fov, aspect, far, near);
     let view = look_at_mat4(camera.eye, camera.target, camera.up);
     projection * view
+}
+
+// Allow the elevated follow camera to see past the target at map
+// distances. Normal views retain the old reverse-Z matrix bit for bit.
+// Perspective bodycam keeps its own independent range.
+pub(super) fn orthographic_far(camera: CameraView) -> f32 {
+    (2. * camera.eye.distance(camera.target) + 32.).clamp(512., 4096.)
 }
 
 pub(super) fn camera_view_projection(width: u32, height: u32, camera: CameraView) -> Mat4 {
@@ -148,7 +170,7 @@ pub(super) fn camera_view_projection(width: u32, height: u32, camera: CameraView
         half_width,
         -half_height,
         half_height,
-        512.0,
+        orthographic_far(camera),
         camera.near_plane,
     );
     let view = look_at_mat4(camera.eye, camera.target, camera.up);
@@ -163,54 +185,19 @@ pub(super) fn camera_half_extents(width: u32, height: u32, camera: CameraView) -
     [half_width, half_height]
 }
 
+#[cfg(test)]
 pub(super) fn chunk_intersects_frustum(view_projection: Mat4, relative_origin: [i32; 4]) -> bool {
     let min = Vec3::new(
         relative_origin[0] as f32,
         relative_origin[1] as f32,
         relative_origin[2] as f32,
     );
-    box_intersects_frustum(view_projection, min, min + Vec3::splat(CHUNK_EDGE as f32))
-}
-
-/// Conservative clip-space frustum test for an axis-aligned box.
-pub(super) fn box_intersects_frustum(view_projection: Mat4, min: Vec3, max: Vec3) -> bool {
-    let corners = [
-        Vec3::new(min.x, min.y, min.z),
-        Vec3::new(max.x, min.y, min.z),
-        Vec3::new(min.x, max.y, min.z),
-        Vec3::new(max.x, max.y, min.z),
-        Vec3::new(min.x, min.y, max.z),
-        Vec3::new(max.x, min.y, max.z),
-        Vec3::new(min.x, max.y, max.z),
-        Vec3::new(max.x, max.y, max.z),
-    ]
-    .map(|corner| view_projection * corner.extend(1.0));
-    let planes: [fn(Vec4) -> f32; 6] = [
-        |point| point.x + point.w,
-        |point| point.w - point.x,
-        |point| point.y + point.w,
-        |point| point.w - point.y,
-        |point| point.z,
-        |point| point.w - point.z,
-    ];
-    planes
-        .into_iter()
-        .all(|plane| corners.iter().any(|&corner| plane(corner) >= 0.0))
-}
-
-/// Frustum test for a macro chunk whose relative block origin is `relative_origin` and
-/// whose world edge is `edge_blocks` (`32 * cell_size`).
-pub(super) fn far_chunk_intersects_frustum(
-    view_projection: Mat4,
-    relative_origin: [i32; 4],
-    edge_blocks: f32,
-) -> bool {
-    let min = Vec3::new(
-        relative_origin[0] as f32,
-        relative_origin[1] as f32,
-        relative_origin[2] as f32,
-    );
-    box_intersects_frustum(view_projection, min, min + Vec3::splat(edge_blocks))
+    let bounds = crate::SceneBounds {
+        min,
+        max: min + Vec3::splat(CHUNK_EDGE as f32),
+    };
+    crate::visibility::planes::Planes::new(view_projection).classify(bounds)
+        != crate::visibility::planes::Clip::Outside
 }
 
 pub(super) fn relative_chunk_origin(

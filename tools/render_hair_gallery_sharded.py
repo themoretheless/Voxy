@@ -152,6 +152,9 @@ def main() -> int:
     parser.add_argument("--motion-duration", type=float, default=1.0)
     parser.add_argument("--motion-start", type=float, default=1.8)
     parser.add_argument("--motion-phases", default="0.2,0.5,0.8,1.0")
+    parser.add_argument("--motion-profiles", default="relaxed,walk")
+    parser.add_argument("--motion-image-profiles", default="relaxed")
+    parser.add_argument("--rest-sheet-width", type=int, default=960)
     parser.add_argument("--dynamics-mode", default="motion")
     parser.add_argument("--determinism-presets", default="")
     parser.add_argument("--reuse-shards", action="store_true")
@@ -177,11 +180,14 @@ def main() -> int:
         "--example",
         "hair_gallery",
     ]
+    image_profiles = [
+        item.strip() for item in args.motion_image_profiles.split(",") if item.strip()
+    ]
     common = [
         "--layout",
         args.layout,
         "--rest-sheet-width",
-        "1280",
+        str(args.rest_sheet_width),
         "--mode",
         "both",
         "--dynamics-mode",
@@ -192,6 +198,10 @@ def main() -> int:
         str(args.motion_duration),
         "--motion-phases",
         args.motion_phases,
+        "--motion-profile",
+        args.motion_profiles,
+        "--motion-image-profiles",
+        args.motion_image_profiles,
         "--no-build",
         "--binary",
         str(GALLERY),
@@ -269,6 +279,10 @@ def main() -> int:
             str(args.motion_duration),
             "--motion-phases",
             args.motion_phases,
+            "--motion-profile",
+            args.motion_profiles,
+            "--motion-image-profiles",
+            args.motion_image_profiles,
             "--labels",
             str(LABELS),
         ]
@@ -304,9 +318,13 @@ def main() -> int:
         log_text = (shard_root / f"{shard_dir.name}.log").read_text(encoding="utf-8", errors="replace")
         parsed = rg.parse_gallery_stdout(log_text.splitlines())
         dynamics_timings.update(parsed.get("dynamics_timings", {}))
-        motion_timings.update(parsed.get("motion_timings", {}))
+        for profile, timings in parsed.get("motion_timings", {}).items():
+            motion_timings.setdefault(profile, {}).update(timings)
         shard_infos.append({"shard": shard_dir.name, "presets": shard_ids})
-        for relative in ("sheets", "views", "motion/strips"):
+        strays = ["sheets", "views"] + [
+            f"motion/{profile}/strips" for profile in image_profiles
+        ]
+        for relative in strays:
             source = shard_dir / relative
             if source.is_dir():
                 target = out_dir / relative
@@ -331,15 +349,17 @@ def main() -> int:
         args.width,
         args.height,
     )
-    if (first_shard / "motion" / "contact-sheet.png").is_file():
-        stack_contact(
-            first_shard / "motion" / "contact-sheet.png",
-            [shard[2] / "motion" / "contact-sheet.png" for shard in processes[1:]],
-            out_dir / "motion" / "contact-sheet.png",
-            4,
-            args.width,
-            args.height,
-        )
+    for profile in image_profiles:
+        relative = Path("motion") / profile / "contact-sheet.png"
+        if (first_shard / relative).is_file():
+            stack_contact(
+                first_shard / relative,
+                [shard[2] / relative for shard in processes[1:]],
+                out_dir / relative,
+                4,
+                args.width,
+                args.height,
+            )
     if (first_shard / "dynamics" / "contact-sheet.png").is_file():
         stack_contact(
             first_shard / "dynamics" / "contact-sheet.png",
@@ -355,7 +375,10 @@ def main() -> int:
         temp.mkdir(parents=True, exist_ok=True)
         for relative in ("metrics.json", "thumbnails.json"):
             shutil.copy2(sample_dir / relative, temp / relative)
-        for mapping in ("sheets", "motion/strips", "views"):
+        mappings = ["sheets", "views"] + [
+            f"motion/{profile}/strips" for profile in image_profiles
+        ]
+        for mapping in mappings:
             source = sample_dir / mapping
             if source.is_dir():
                 target = temp / mapping
@@ -381,6 +404,8 @@ def main() -> int:
         motion_start=args.motion_start,
         motion_duration=args.motion_duration,
         motion_phases=args.motion_phases,
+        motion_profiles=args.motion_profiles,
+        motion_image_profiles=args.motion_image_profiles,
         motion_strips=True,
         subset=sample_ids,
         run_gallery=copy_sample,
@@ -433,6 +458,8 @@ def main() -> int:
                     "front,side,back,close-up",
                     "--layout",
                     args.layout,
+                    "--rest-sheet-width",
+                    str(args.rest_sheet_width),
                     "--mode",
                     "both",
                     "--dynamics-mode",
@@ -443,6 +470,10 @@ def main() -> int:
                     str(args.motion_duration),
                     "--motion-phases",
                     args.motion_phases,
+                    "--motion-profile",
+                    args.motion_profiles,
+                    "--motion-image-profiles",
+                    args.motion_image_profiles,
                     "--labels",
                     str(LABELS),
                 ]
@@ -452,18 +483,26 @@ def main() -> int:
             "motion_timings": motion_timings,
             "determinism": det,
             "parallel_generation": {
+                "harness": "tools/render_hair_gallery_sharded.py",
+                "harness_sha256": sha256_file(Path(__file__).resolve()),
+                "harness_command": " ".join(
+                    [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+                ),
                 "jobs": len(shards),
                 "shards": shard_infos,
                 "determinism_sample": sample_ids,
-                "note": "Presets were rendered in contiguous parallel shards with the same binary and merged in preset order; per-preset outputs/contact rows are identical to a single run. The determinism sample was rendered by a concurrent separate process.",
+                "note": "Presets were rendered by tools/render_hair_gallery_sharded.py in contiguous weighted shards through tools/render_hair_gallery.py with the same release binary, plus a concurrent separate-process determinism sample; the harness merged per-preset outputs and stacked contact rows in preset order, compared the sample via tools/hair_gallery_compare.py, then called the tool --skip-render for summary/README/validation. Per-preset sheets/strips/metrics/thumbnails and contact rows are identical to a single-process run.",
             },
         }
     )
     provenance["contact_sheet_blake3"] = sha256_file(out_dir / "contact-sheet.png")
-    if (out_dir / "motion" / "contact-sheet.png").is_file():
-        provenance["motion_contact_sheet_blake3"] = sha256_file(
-            out_dir / "motion" / "contact-sheet.png"
-        )
+    motion_contact_hashes = {}
+    for profile in image_profiles:
+        contact_path = out_dir / "motion" / profile / "contact-sheet.png"
+        if contact_path.is_file():
+            motion_contact_hashes[profile] = sha256_file(contact_path)
+    if motion_contact_hashes:
+        provenance["motion_contact_sheet_blake3"] = motion_contact_hashes
     if (out_dir / "dynamics" / "contact-sheet.png").is_file():
         provenance["dynamics_contact_sheet_blake3"] = sha256_file(
             out_dir / "dynamics" / "contact-sheet.png"
@@ -485,7 +524,7 @@ def main() -> int:
         "--labels",
         str(LABELS),
         "--rest-sheet-width",
-        "1280",
+        str(args.rest_sheet_width),
         "--dynamics-mode",
         args.dynamics_mode,
         "--motion-start",
@@ -494,6 +533,12 @@ def main() -> int:
         str(args.motion_duration),
         "--motion-phases",
         args.motion_phases,
+        "--motion-profile",
+        args.motion_profiles,
+        "--motion-image-profiles",
+        args.motion_image_profiles,
+        "--rest-sheet-width",
+        str(args.rest_sheet_width),
         "--determinism-presets",
         ",".join(sample_ids),
     ]

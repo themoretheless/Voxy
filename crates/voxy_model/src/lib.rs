@@ -33,6 +33,7 @@ pub use lod_recipe::{
 };
 pub mod animals;
 mod checkpoint;
+pub mod eye;
 mod gltf_animation;
 mod gltf_material;
 mod gltf_validate;

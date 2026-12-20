@@ -4,6 +4,7 @@
 fn photoreal_shader_with_skin_and_hair_is_valid() {
     let source = concat!(
         include_str!("../src/skin_hair.wgsl"),
+        include_str!("../src/terrain_detail.wgsl"),
         include_str!("../src/voxel_photoreal.wgsl")
     );
     let module = naga::front::wgsl::parse_str(source).unwrap();

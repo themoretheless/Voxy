@@ -44,6 +44,18 @@ pub const HAIR_AMBIENT_GAIN: f32 = 0.70;
 pub const HAIR_MS_GAIN: f32 = 0.50;
 pub const HAIR_KEY_RADIANCE: [f32; 3] = [2.50, 2.38, 2.22];
 
+/// Task-192 lighting: back/rim light (default behind the character,
+/// above-right) and the calibrated horizon->zenith sky gradient.
+pub const HAIR_RIM_GAIN: f32 = 1.0;
+pub const HAIR_RIM_DIR: [f32; 3] = [0.3495, 0.5493, -0.7590];
+pub const HAIR_RIM_RADIANCE: [f32; 3] = [0.80, 0.88, 1.02];
+pub const HAIR_RIM_GLOW: f32 = 0.55;
+pub const HAIR_RIM_POWER: f32 = 2.0;
+pub const HAIR_SKY_HORIZON: [f32; 3] = [0.12, 0.125, 0.15];
+pub const HAIR_SKY_ZENITH: [f32; 3] = [0.40, 0.50, 0.68];
+pub const HAIR_SKY_GRADIENT: f32 = 1.5;
+pub const HAIR_SKY_GAIN: f32 = 0.80;
+
 pub const HAIR_DUAL_FORWARD: f32 = 0.82;
 pub const HAIR_DUAL_DENSITY: f32 = 0.75;
 pub const HAIR_DUAL_DEPTH: f32 = 6.0;
@@ -73,6 +85,15 @@ pub struct HairMaterial {
     pub ambient_gain: f32,
     pub ms_gain: f32,
     pub key_radiance: [f32; 3],
+    pub rim_gain: f32,
+    pub rim_dir: [f32; 3],
+    pub rim_radiance: [f32; 3],
+    pub rim_glow: f32,
+    pub rim_power: f32,
+    pub sky_horizon: [f32; 3],
+    pub sky_zenith: [f32; 3],
+    pub sky_gradient: f32,
+    pub sky_gain: f32,
     pub dual_forward: f32,
     pub dual_density: f32,
     pub dual_depth: f32,
@@ -97,6 +118,15 @@ impl Default for HairMaterial {
             ambient_gain: HAIR_AMBIENT_GAIN,
             ms_gain: HAIR_MS_GAIN,
             key_radiance: HAIR_KEY_RADIANCE,
+            rim_gain: HAIR_RIM_GAIN,
+            rim_dir: HAIR_RIM_DIR,
+            rim_radiance: HAIR_RIM_RADIANCE,
+            rim_glow: HAIR_RIM_GLOW,
+            rim_power: HAIR_RIM_POWER,
+            sky_horizon: HAIR_SKY_HORIZON,
+            sky_zenith: HAIR_SKY_ZENITH,
+            sky_gradient: HAIR_SKY_GRADIENT,
+            sky_gain: HAIR_SKY_GAIN,
             dual_forward: HAIR_DUAL_FORWARD,
             dual_density: HAIR_DUAL_DENSITY,
             dual_depth: HAIR_DUAL_DEPTH,
@@ -192,6 +222,15 @@ impl HairMaterial {
             ambient_gain: defaults.ambient_gain,
             ms_gain: defaults.ms_gain,
             key_radiance: defaults.key_radiance,
+            rim_gain: defaults.rim_gain,
+            rim_dir: defaults.rim_dir,
+            rim_radiance: defaults.rim_radiance,
+            rim_glow: defaults.rim_glow,
+            rim_power: defaults.rim_power,
+            sky_horizon: defaults.sky_horizon,
+            sky_zenith: defaults.sky_zenith,
+            sky_gradient: defaults.sky_gradient,
+            sky_gain: defaults.sky_gain,
             dual_forward: (defaults.dual_forward + 0.10 * (r_ratio - 1.0)).clamp(0.70, 0.90),
             dual_density: defaults.dual_density * dual_scale,
             dual_depth: defaults.dual_depth * dual_scale,
@@ -235,6 +274,39 @@ impl HairMaterial {
                     self.key_radiance[0], self.key_radiance[1], self.key_radiance[2]
                 ),
             ),
+            ("HAIR_RIM_GAIN", format!("{:.6}", self.rim_gain)),
+            (
+                "HAIR_RIM_DIR",
+                format!(
+                    "vec3<f32>({:.6}, {:.6}, {:.6})",
+                    self.rim_dir[0], self.rim_dir[1], self.rim_dir[2]
+                ),
+            ),
+            (
+                "HAIR_RIM_RADIANCE",
+                format!(
+                    "vec3<f32>({:.6}, {:.6}, {:.6})",
+                    self.rim_radiance[0], self.rim_radiance[1], self.rim_radiance[2]
+                ),
+            ),
+            ("HAIR_RIM_GLOW", format!("{:.6}", self.rim_glow)),
+            ("HAIR_RIM_POWER", format!("{:.6}", self.rim_power)),
+            (
+                "HAIR_SKY_HORIZON",
+                format!(
+                    "vec3<f32>({:.6}, {:.6}, {:.6})",
+                    self.sky_horizon[0], self.sky_horizon[1], self.sky_horizon[2]
+                ),
+            ),
+            (
+                "HAIR_SKY_ZENITH",
+                format!(
+                    "vec3<f32>({:.6}, {:.6}, {:.6})",
+                    self.sky_zenith[0], self.sky_zenith[1], self.sky_zenith[2]
+                ),
+            ),
+            ("HAIR_SKY_GRADIENT", format!("{:.6}", self.sky_gradient)),
+            ("HAIR_SKY_GAIN", format!("{:.6}", self.sky_gain)),
             ("HAIR_DUAL_FORWARD", format!("{:.6}", self.dual_forward)),
             ("HAIR_DUAL_DENSITY", format!("{:.6}", self.dual_density)),
             ("HAIR_DUAL_DEPTH", format!("{:.6}", self.dual_depth)),
@@ -367,11 +439,76 @@ fn longitudinal_peaks(theta_h: f32, tilt: f32, beta: f32) -> [f32; 3] {
     ]
 }
 
-/// Mirrors `hair_bsdf_eval` in `hair_bsdf.wgsl` for finite inputs.
+/// Mirrors `hair_rim_radiance` in `hair_bsdf.wgsl`: transmission-weighted
+/// R/TT/TRT lobes for a back light plus a broad forward-scattered translucency
+/// glow (strongest when the light is behind the fibre relative to the view).
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
-    reason = "mirrors the explicit WGSL BSDF parameters and operation order"
+    reason = "mirrors the explicit WGSL rim-light parameters"
+)]
+fn rim_radiance(
+    t: Vec3,
+    _n: Vec3,
+    l: Vec3,
+    v: Vec3,
+    tint: Vec3,
+    cuticle_tilt: f32,
+    long_roughness: f32,
+    az_roughness: f32,
+    material: &HairMaterial,
+) -> Vec3 {
+    let sin_theta_i = t.dot(l).clamp(-1.0, 0.9995);
+    let sin_theta_o = t.dot(v).clamp(-1.0, 0.9995);
+    let cos_theta_i = (1.0 - sin_theta_i * sin_theta_i).max(0.0).sqrt();
+    let cos_theta_o = (1.0 - sin_theta_o * sin_theta_o).max(0.0).sqrt();
+    let theta_h = 0.5 * (sin_theta_i.asin() + sin_theta_o.asin());
+    let beta_l = long_roughness.clamp(0.02, 0.5);
+    let beta_n = az_roughness.clamp(0.05, 1.0);
+    let lobes = Vec3::from_array(longitudinal_peaks(theta_h, cuticle_tilt, beta_l));
+    let lobe_peaks = Vec3::new(beta_l, 0.5 * beta_l, 2.0 * beta_l) * HAIR_SQRT_2PI;
+    let ml = lobes * lobe_peaks;
+    let l_perp = l - t * sin_theta_i;
+    let v_perp = v - t * sin_theta_o;
+    let cos_dphi = l_perp.dot(v_perp) / (l_perp.length() * v_perp.length()).max(1e-6);
+    let cos_half = (0.5 * (1.0 + cos_dphi)).clamp(0.0, 1.0).sqrt();
+    let az = Vec3::from_array(azimuthal_n(cos_half, beta_n));
+    let az_peak = 1.0 / (beta_n * HAIR_SQRT_2PI);
+    let an = Vec3::new(az.x / 0.25, az.y / az_peak, az.z / az_peak);
+    let fresnel = fresnel(cos_theta_i);
+    let one_minus_f = 1.0 - fresnel;
+    let pigment = pigment_from_fibre_colour(tint.to_array());
+    let sigma_a = Vec3::from_array(melanin_sigma_a(
+        pigment[0] * HAIR_EUMELANIN_CONC,
+        pigment[1] * HAIR_PHEOMELANIN_CONC,
+    ));
+    let cuticle_filter = (-sigma_a * material.cuticle_path_mm).exp();
+    let trt_filter = (-sigma_a * HAIR_TRT_PATH_MM).exp();
+    let r_lobe = ml.x * an.x * fresnel * cuticle_filter;
+    let tt_lobe = ml.y * an.y * one_minus_f * one_minus_f * tint * cuticle_filter;
+    let trt_lobe = ml.z * an.z * fresnel * one_minus_f * one_minus_f * trt_filter;
+    let rim_radiance = Vec3::from_array(material.rim_radiance);
+    let direct = rim_radiance
+        * cos_theta_i
+        * (r_lobe * material.r_gain * 0.30
+            + tt_lobe * material.tt_gain
+            + trt_lobe * material.trt_gain);
+    let back = (0.5 - 0.5 * l.dot(v))
+        .clamp(0.0, 1.0)
+        .powf(material.rim_power);
+    let veil = 0.35 + 0.65 * (0.5 + 0.5 * t.dot(l)).clamp(0.0, 1.0).powf(1.5);
+    let glow = (tint * 0.85 + Vec3::splat(0.02))
+        * rim_radiance
+        * material.rim_glow
+        * back
+        * veil
+        * (0.35 + 0.65 * cos_theta_i * cos_theta_o);
+    direct + glow
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit material/geometry parameters mirror the WGSL entry contract"
 )]
 pub fn bsdf_eval_with_material(
     tangent: [f32; 3],
@@ -467,14 +604,39 @@ pub fn bsdf_eval_with_material(
     let kajiya = kajiya_diffuse(cos_theta_i);
     let direct_diffuse = tint * key * material.diffuse_gain * kajiya;
 
-    let sky = Vec3::new(0.10, 0.11, 0.13).lerp(
-        Vec3::new(0.46, 0.52, 0.62),
-        (0.5 + 0.5 * n.y).clamp(0.0, 1.0),
-    );
+    let sky_t0 = (0.5 + 0.5 * n.y).clamp(0.0, 1.0);
+    let sky_t = if (material.sky_gradient - 1.0).abs() < 1e-6 {
+        sky_t0
+    } else {
+        sky_t0.powf(material.sky_gradient)
+    };
+    let sky = Vec3::from_array(material.sky_horizon)
+        .lerp(Vec3::from_array(material.sky_zenith), sky_t)
+        * material.sky_gain;
     let ambient = tint * sky * material.ambient_gain;
     let multiple = (tint * 0.75 + Vec3::splat(0.02)) * sky * (1.0 - t_f) * material.ms_gain;
 
-    let total = (direct + direct_diffuse + ambient + multiple) * ao;
+    // Back/rim light: transmission-weighted lobes + broad forward-scattered
+    // translucency (task-192). Consumes the same exposure/AO as the key path.
+    let rim = rim_radiance(
+        t,
+        n,
+        Vec3::from_array(unit(material.rim_dir)),
+        v,
+        tint,
+        cuticle_tilt,
+        beta_l,
+        beta_n,
+        material,
+    ) * material.rim_gain;
+
+    // With the key behind the bundle, only exposed fibres receive a
+    // coherent beam. Redistribute the occluded fraction into a broad
+    // pigment-filtered fill instead of lighting each crossing in isolation.
+    let back = (-l.dot(v) * 1.65).clamp(0.0, 1.0);
+    let scatter = back * back * (3.0 - 2.0 * back) * (1.0 - t_f) * (1.0 - ao * ao);
+    let fill = tint * key * material.ms_gain * 0.68;
+    let total = ((direct + direct_diffuse).lerp(fill, scatter) + ambient + multiple + rim) * ao;
     total.max(Vec3::ZERO).to_array()
 }
 
@@ -528,12 +690,13 @@ pub fn shade_with_material(
     material: &HairMaterial,
 ) -> [f32; 3] {
     let c = Vec3::from_array(fibre_colour).clamp(Vec3::splat(0.0001), Vec3::splat(1.0));
-    let seed = Vec3::new(c.x * 17.31, c.y * 29.73, c.z * 43.19)
-        + Vec3::new(arc * 3.7, arc * 5.3, arc * 7.1);
-    let h1 = hash31((seed + Vec3::new(1.3, 2.7, 4.1)).to_array());
-    let h2 = hash31((seed + Vec3::new(5.9, 8.3, 2.1)).to_array());
-    let h3 = hash31((seed + Vec3::new(9.7, 3.1, 6.5)).to_array());
-    let h4 = hash31((seed + Vec3::new(7.1, 11.3, 0.9)).to_array());
+    // Continuous material-space variation. Hashing interpolated arc
+    // coordinates causes subpixel sparkling even on a straight fibre.
+    let phase = c.dot(Vec3::new(91.0, 157.0, 217.0));
+    let h1 = 0.5 + 0.5 * (phase * 1.0 + arc * 2.1).sin();
+    let h2 = 0.5 + 0.5 * (phase * 1.7 + arc * 1.3).sin();
+    let h3 = 0.5 + 0.5 * (phase * 2.3 + arc * 2.7).sin();
+    let h4 = 0.5 + 0.5 * (phase * 3.1 + arc * 1.9).sin();
     let tilt = material.cuticle_tilt
         * (0.72 + 0.56 * h1)
         * (1.0 + 0.22 * (arc * 9.0 + h2 * HAIR_TWO_PI).sin());

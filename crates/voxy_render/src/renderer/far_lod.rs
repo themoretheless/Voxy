@@ -58,7 +58,7 @@ pub const MAX_FAR_LOD_BYTES: usize = 32 * 1024 * 1024;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Pod, Zeroable)]
 pub struct FarGpuQuad {
-    /// Coarse cell origin `x,y,z`; `w` is the macro cell size in blocks (`2` or `4`).
+    /// Coarse cell origin `x,y,z`; `w` is the cell size in blocks (`1` for metric terrain, otherwise `2` or `4`).
     pub origin: [u8; 4],
     /// Quad extents in coarse cells, face code, padding.
     pub extent_face: [u8; 4],
@@ -97,14 +97,7 @@ impl FarGpuQuad {
 }
 
 /// One far macro chunk's draw ranges inside the prepared far quad buffer.
-#[derive(Clone, Debug)]
-pub(super) struct FarChunkDraws {
-    pub origin: [i32; 4],
-    pub cell_size: u8,
-    pub opaque: std::ops::Range<u32>,
-    pub cutout: std::ops::Range<u32>,
-    pub translucent: std::ops::Range<u32>,
-}
+pub(super) type FarChunkDraws = pipelines::ChunkLayerDraws;
 
 /// CPU staging of one far-LOD window relative to `camera_anchor`. Holds no GPU resources.
 #[derive(Clone, Debug)]
@@ -145,15 +138,51 @@ impl PreparedFarLod {
         chunks: &[(MacroChunkPos, &ChunkMesh, &[u32])],
         camera_anchor: ChunkPos,
     ) -> Result<Self, RendererError> {
-        if chunks.len() > MAX_FAR_LOD_CHUNKS {
-            return Err(RendererError::TooManyChunks(chunks.len()));
+        Self::try_pack_terrain(chunks, camera_anchor, false)
+    }
+
+    /// Stage a runtime window with its declared grid. With `unit_height`,
+    /// bake X/Z in block coordinates so both the GPU and the visibility
+    /// domain consume the identical anisotropic surface. No shader variant.
+    ///
+    /// # Errors
+    /// As for [`Self::try_pack_with_light`], including metric coordinate overflow.
+    pub fn try_pack_terrain(
+        chunks: &[(MacroChunkPos, &ChunkMesh, &[u32])],
+        camera_anchor: ChunkPos,
+        unit_height: bool,
+    ) -> Result<Self, RendererError> {
+        Self::try_pack_overview(chunks, camera_anchor, unit_height, &[])
+    }
+
+    /// Append an optional continuation of the heightfield in the same
+    /// allocation. Each tile has an absolute block origin, XZ spacing in
+    /// metres and a local grid. Preserve the regular 256 tile / 32 MiB
+    /// limits and reject overflow before replacing any resident GPU data.
+    ///
+    /// # Errors
+    /// As for [`Self::try_pack_terrain`]. Tile spacing must be positive.
+    pub fn try_pack_overview(
+        chunks: &[(MacroChunkPos, &ChunkMesh, &[u32])],
+        camera_anchor: ChunkPos,
+        unit_height: bool,
+        tiles: &[([i64; 3], u8, &ChunkMesh)],
+    ) -> Result<Self, RendererError> {
+        let count = chunks.len().saturating_add(tiles.len());
+        if count > MAX_FAR_LOD_CHUNKS {
+            return Err(RendererError::TooManyChunks(count));
         }
         for &(_, mesh, light) in chunks {
             if !light.is_empty() && light.len() != mesh.quad_count() {
                 return Err(RendererError::MeshTooLarge);
             }
         }
-        let total_quads: usize = chunks.iter().map(|(_, mesh, _)| mesh.quad_count()).sum();
+        let total_quads = chunks
+            .iter()
+            .map(|(_, mesh, _)| mesh.quad_count())
+            .chain(tiles.iter().map(|(_, _, mesh)| mesh.quad_count()))
+            .try_fold(0usize, usize::checked_add)
+            .ok_or(RendererError::MeshTooLarge)?;
         let quad_count = u32::try_from(total_quads).map_err(|_| RendererError::MeshTooLarge)?;
         let bytes = total_quads
             .checked_mul(size_of::<FarGpuQuad>())
@@ -161,24 +190,37 @@ impl PreparedFarLod {
         if bytes > MAX_FAR_LOD_BYTES {
             return Err(RendererError::MeshTooLarge);
         }
+        let block = |n: i64| {
+            n.checked_mul(CHUNK_EDGE)
+                .ok_or(RendererError::OriginOutOfRange)
+        };
         let anchor_origin = [
-            camera_anchor
-                .x
-                .checked_mul(CHUNK_EDGE)
-                .ok_or(RendererError::OriginOutOfRange)?,
-            camera_anchor
-                .y
-                .checked_mul(CHUNK_EDGE)
-                .ok_or(RendererError::OriginOutOfRange)?,
-            camera_anchor
-                .z
-                .checked_mul(CHUNK_EDGE)
-                .ok_or(RendererError::OriginOutOfRange)?,
+            block(camera_anchor.x)?,
+            block(camera_anchor.y)?,
+            block(camera_anchor.z)?,
         ];
         let mut quads = Vec::with_capacity(total_quads);
-        let mut draws = Vec::with_capacity(chunks.len());
-        for &(pos, mesh, light) in chunks {
+        let mut draws = Vec::with_capacity(count);
+        let volumes = chunks.iter().map(|&(pos, mesh, light)| {
             let origin = pos.block_origin().ok_or(RendererError::OriginOutOfRange)?;
+            let spacing = u8::try_from(pos.cell_size()).map_err(|_| RendererError::MeshTooLarge)?;
+            Ok((origin, spacing, mesh, light, unit_height, [32.; 2]))
+        });
+        let surfaces = tiles.iter().map(|&(origin, spacing, mesh)| {
+            if spacing == 0 {
+                return Err(RendererError::MeshTooLarge);
+            }
+            Ok((
+                origin,
+                spacing,
+                mesh,
+                &[][..],
+                true,
+                [mesh.bounds.max[0], mesh.bounds.max[2]].map(f32::from),
+            ))
+        });
+        for tile in volumes.chain(surfaces) {
+            let (origin, spacing, mesh, light, metric, edge) = tile?;
             let mut offset = [0_i32; 3];
             for axis in 0..3 {
                 offset[axis] = origin[axis]
@@ -187,44 +229,36 @@ impl PreparedFarLod {
                     .ok_or(RendererError::OriginOutOfRange)?;
             }
             let relative = [offset[0], offset[1], offset[2], 0];
-            let cell_size =
-                u8::try_from(pos.cell_size()).map_err(|_| RendererError::MeshTooLarge)?;
-            let opaque_start =
-                u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            let mut light_index = 0usize;
-            let mut push_quad = |quads: &mut Vec<FarGpuQuad>, quad: Quad| {
-                let macro_light = light.get(light_index).copied().unwrap_or(0);
-                light_index += 1;
-                quads.push(FarGpuQuad::from_quad(
-                    quad,
-                    cell_size,
-                    relative,
-                    macro_light,
-                ));
+            let expanded;
+            let (mesh, cell_size) = if metric {
+                expanded = metric_surface(mesh, spacing)?;
+                (&expanded, 1)
+            } else {
+                (mesh, spacing)
             };
-            for quad in mesh.opaque.iter().copied() {
-                push_quad(&mut quads, quad);
-            }
-            let cutout_start =
-                u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            for quad in mesh.cutout.iter().copied() {
-                push_quad(&mut quads, quad);
-            }
-            let translucent_start =
-                u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            for quad in mesh.translucent.iter().copied() {
-                push_quad(&mut quads, quad);
-            }
-            let end = u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            if end == opaque_start {
+            if mesh.quad_count() == 0 {
                 continue;
             }
+            let mut lights = light.iter().copied();
+            let mut append = |faces: &[Quad]| {
+                let start = quads.len() as u32;
+                quads.extend(faces.iter().map(|&q| {
+                    FarGpuQuad::from_quad(q, cell_size, relative, lights.next().unwrap_or(0))
+                }));
+                start..quads.len() as u32
+            };
+            let mut domain = super::voxel_visibility::Domain::new(mesh);
+            if metric {
+                let [x, z] = edge.map(|n| 0.5 * n * f32::from(spacing));
+                domain.center = glam::Vec3::new(x, 16., z);
+            }
             draws.push(FarChunkDraws {
+                domain,
                 origin: relative,
                 cell_size,
-                opaque: opaque_start..cutout_start,
-                cutout: cutout_start..translucent_start,
-                translucent: translucent_start..end,
+                opaque: append(&mesh.opaque),
+                cutout: append(&mesh.cutout),
+                translucent: append(&mesh.translucent),
             });
         }
         Ok(Self {
@@ -261,6 +295,38 @@ impl PreparedFarLod {
     }
 }
 
+// Temporary CPU staging only. Metric quads can be 224 blocks wide and
+// must never be sent through the 32-cell compact mesh serializer.
+fn metric_surface(source: &ChunkMesh, scale: u8) -> Result<ChunkMesh, RendererError> {
+    let mut mesh = source.clone();
+    let expand = |coord: u8| coord.checked_mul(scale).ok_or(RendererError::MeshTooLarge);
+    let extent = |e: std::num::NonZeroU8| {
+        e.checked_mul(std::num::NonZeroU8::new(scale).ok_or(RendererError::MeshTooLarge)?)
+            .ok_or(RendererError::MeshTooLarge)
+    };
+    for quad in mesh
+        .opaque
+        .iter_mut()
+        .chain(&mut mesh.cutout)
+        .chain(&mut mesh.translucent)
+    {
+        quad.origin[0] = expand(quad.origin[0])?;
+        quad.origin[2] = expand(quad.origin[2])?;
+        quad.extent_u = extent(quad.extent_u)?;
+        if matches!(
+            quad.face,
+            voxy_mesher::FaceDir::PosY | voxy_mesher::FaceDir::NegY
+        ) {
+            quad.extent_v = extent(quad.extent_v)?;
+        }
+    }
+    for axis in [0, 2] {
+        mesh.bounds.min[axis] = expand(mesh.bounds.min[axis])?;
+        mesh.bounds.max[axis] = expand(mesh.bounds.max[axis])?;
+    }
+    Ok(mesh)
+}
+
 impl Renderer {
     /// Uploads a far-LOD layer and makes it resident for drawing.
     ///
@@ -273,6 +339,7 @@ impl Renderer {
     ) -> Result<(), RendererError> {
         self.check_device()?;
         let prepared = PreparedFarLod::try_pack(chunks, camera_anchor)?;
+        self.clear_distant_plants();
         self.publish_far_lod(prepared);
         Ok(())
     }
@@ -286,18 +353,46 @@ impl Renderer {
         prepared: PreparedFarLod,
     ) -> Result<(), RendererError> {
         self.check_device()?;
+        self.clear_distant_plants();
+        self.publish_far_lod(prepared);
+        Ok(())
+    }
+
+    /// Publish a matching terrain/vegetation pair after validating both.
+    /// The variants refer to the existing editable plant owner; CPU terrain
+    /// generation never creates a second authoritative world.
+    ///
+    /// # Errors
+    /// Returns a device or plant validation failure before either replacement.
+    pub fn upload_far_with_instances(
+        &mut self,
+        prepared: PreparedFarLod,
+        horizon: crate::PreparedPlantHorizon,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.check_device()?;
+        if let Some(plants) = &mut self.native_vegetation {
+            plants.set_plant_horizon(&self.device, horizon)?;
+        } else if horizon.instance_count() > 0 {
+            return Err("missing native plant owner".into());
+        }
         self.publish_far_lod(prepared);
         Ok(())
     }
 
     /// Removes the resident far-LOD layer without touching near chunks.
     pub fn clear_far_lod(&mut self) {
+        self.clear_distant_plants();
         self.far_draws.clear();
         self.far_chunk_count = 0;
         self.far_quad_count = 0;
         self.far_upload_bytes = 0;
     }
 
+    fn clear_distant_plants(&mut self) {
+        if let Some(plants) = &mut self.native_vegetation {
+            plants.clear_distant();
+        }
+    }
     fn publish_far_lod(&mut self, prepared: PreparedFarLod) {
         let PreparedFarLod {
             quads,
@@ -383,6 +478,34 @@ mod tests {
             translucent: Box::new([]),
             bounds: LocalAabb::EMPTY,
         }
+    }
+
+    #[test]
+    fn metric_grid_preserves_height_light_order_and_bounds() {
+        let pos = MacroChunkPos::new(2, 1, 0, -1).unwrap();
+        let anchor = ChunkPos { x: 0, y: 0, z: 0 };
+        let mut mesh = far_mesh(0);
+        mesh.opaque[0].origin[1] = 9;
+        let mut wall = top_quad(5, 2);
+        wall.face = FaceDir::PosX;
+        wall.origin[0] = 32;
+        wall.extent_v = NonZeroU8::new(4).unwrap();
+        wall.layer = RenderLayer::Translucent;
+        mesh.translucent = vec![wall].into_boxed_slice();
+        let packed =
+            PreparedFarLod::try_pack_terrain(&[(pos, &mesh, &[11, 22])], anchor, true).unwrap();
+        assert_eq!(packed.draws[0].domain.center, glam::vec3(64., 16., 64.));
+        assert_eq!(packed.draws[0].cell_size, 1);
+        assert_eq!(packed.quads[0].origin, [0, 9, 0, 1]);
+        assert_eq!(packed.quads[0].extent_face[..2], [128, 128]);
+        assert_eq!(packed.quads[1].origin, [128, 5, 0, 1]);
+        assert_eq!(packed.quads[1].extent_face[..2], [128, 4]);
+        assert_eq!(packed.quads[1].macro_origin, [128, 0, -128, 0]);
+        assert_eq!(packed.quads[1].macro_light, 22);
+        assert_eq!(mesh.translucent[0], wall);
+        assert!(PreparedFarLod::try_pack_terrain(&[(pos, &mesh, &[22])], anchor, true).is_err());
+        mesh.translucent[0].origin[0] = u8::MAX;
+        assert!(PreparedFarLod::try_pack_terrain(&[(pos, &mesh, &[])], anchor, true).is_err());
     }
 
     #[test]
@@ -947,4 +1070,31 @@ mod tests {
     }
 
     mod bodycam_photoreal_tests;
+
+    #[test]
+    fn overview_scales_xz_in_metres_and_rejects_invalid_uploads() {
+        let anchor = ChunkPos { x: -2, y: 0, z: 1 };
+        let mut mesh = far_mesh(0);
+        mesh.opaque[0].extent_u = NonZeroU8::new(28).unwrap();
+        mesh.opaque[0].extent_v = NonZeroU8::new(14).unwrap();
+        mesh.opaque[0].origin[1] = 31;
+        mesh.bounds.max = [28, 32, 14];
+        let origin = [-992, 0, 1472];
+        let pack = |spacing| {
+            PreparedFarLod::try_pack_overview(&[], anchor, true, &[(origin, spacing, &mesh)])
+        };
+        let overview = pack(8).unwrap();
+        assert_eq!(overview.chunk_count(), 1);
+        assert_eq!(overview.draws[0].domain.center, glam::vec3(112., 16., 56.));
+        assert_eq!(overview.quads[0].macro_origin, [-928, 0, 1440, 0]);
+        assert_eq!(overview.quads[0].extent_face[..2], [224, 112]);
+        assert_eq!(overview.quads[0].origin, [0, 31, 0, 1]);
+        assert!(pack(0).is_err());
+        assert!(pack(16).is_err());
+        let many = vec![(origin, 8, &mesh); MAX_FAR_LOD_CHUNKS + 1];
+        assert!(matches!(
+            PreparedFarLod::try_pack_overview(&[], anchor, true, &many),
+            Err(RendererError::TooManyChunks(_))
+        ));
+    }
 }

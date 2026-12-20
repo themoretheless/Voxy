@@ -68,6 +68,7 @@ fn fixture_source(flipped: bool) -> Result<String, Box<dyn std::error::Error>> {
         .ok_or("missing fragment boundary")?;
     let vertex = vertex
         .replace("@vertex\n", "")
+        .replace("camera.raster.x", "0.0")
         .replace(
             "vec3<f32>(chunk_meta[input.chunk_slot.x].relative_origin.xyz)",
             "vec3<f32>(0.0)",

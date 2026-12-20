@@ -24,10 +24,14 @@ pub use far_lod::{
     PreparedFarLod,
 };
 pub use packed_window::{ChunkUpdateLayout, PreparedChunkUpdate, PreparedLitWindow};
+mod actor_draws;
 #[path = "resident_frame_timing.rs"]
 mod resident_frame_timing;
 mod skinned_lod;
 mod target;
+mod voxel_visibility;
+pub(crate) use voxel_visibility::TerrainWalls;
+pub use voxel_visibility::VoxelViewStats;
 
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 use camera_math::PhotorealCameraUniform;
@@ -64,6 +68,8 @@ pub struct Renderer {
     skinned_pipeline: wgpu::RenderPipeline,
     skin_layout: wgpu::BindGroupLayout,
     skinned: Option<GpuSkinnedMesh>,
+    skinned_envelope: Option<crate::SceneSkinEnvelope>,
+    actor_groups: Option<actor_draws::Groups>,
     skinned_lod: Option<crate::skinned_lod_gpu::GpuSkinnedLod>,
     skinned_motion: Option<crate::skinned_motion::ResidentSkinnedMotion>,
     skinned_camera_history: crate::MotionHistory,
@@ -355,7 +361,7 @@ impl Renderer {
             &light_buffer,
         );
         let material_pack = default_material_pack();
-        let material_set = MaterialSet::upload(&device, &queue, &material_pack);
+        let material_set = MaterialSet::builtin(&device, &queue, &material_pack);
         let material_bind_group =
             create_material_bind_group(&device, &material_layout, &material_set);
         let quad_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -405,6 +411,8 @@ impl Renderer {
             skinned_pipeline,
             skin_layout,
             skinned: None,
+            skinned_envelope: None,
+            actor_groups: None,
             skinned_lod: None,
             skinned_motion: None,
             skinned_camera_history: crate::MotionHistory::default(),
@@ -750,6 +758,8 @@ impl Renderer {
             )
             .map_err(RendererError::Skinned)?,
         );
+        self.skinned_envelope = voxel_visibility::actor_envelope(mesh);
+        self.actor_groups = None;
         self.skinned_lod = None;
         self.skinned_camera_history.reset();
         self.skinned_motion_output = None;
@@ -1070,7 +1080,7 @@ impl Renderer {
                 return Ok(RenderOutcome::SkippedValidation);
             }
         };
-        self.refresh_skinned_lod()?;
+        self.refresh_skinned_lod(self.bodycam_enabled)?;
         let (motion_pass, base_motion, reset_motion) = self.create_skinned_motion_pass()?;
         let view = frame
             .texture
@@ -1162,6 +1172,10 @@ impl Renderer {
                 )
             },
         );
+        let view_projection =
+            camera_view_projection(self.config.width, self.config.height, self.camera);
+        let ([visible, far], actors, plant_walls) =
+            self.visible_chunks(view_projection, [self.config.width, self.config.height]);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Voxy voxel pass"),
@@ -1194,18 +1208,14 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let view_projection =
-                camera_view_projection(self.config.width, self.config.height, self.camera);
             if !self.far_draws.is_empty() {
-                pipelines::encode_far_layers(
+                pipelines::encode_voxel_layers(
                     &mut pass,
                     &self.far_pipeline,
                     &camera_group,
                     &self.material_bind_group,
                     &self.far_quad_buffer,
-                    &self.far_draws,
-                    view_projection,
-                    self.camera.eye,
+                    &far,
                     false,
                 );
             }
@@ -1216,20 +1226,20 @@ impl Renderer {
                     &camera_group,
                     &self.material_bind_group,
                     &self.quad_buffer,
-                    &self.chunk_draws,
-                    view_projection,
-                    self.camera.eye,
+                    &visible,
                     false,
                 );
             }
-            if let Some(skinned) = &self.skinned {
+            if actors.visible()
+                && let Some(skinned) = &self.skinned
+            {
                 pass.set_pipeline(&self.skinned_pipeline);
                 pass.set_bind_group(0, &camera_group, &[]);
                 pass.set_bind_group(1, &self.material_bind_group, &[]);
                 pass.set_bind_group(2, &skinned.bind_group, &[]);
                 pass.set_vertex_buffer(0, skinned.vertex.slice(..));
                 pass.set_index_buffer(skinned.index.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..skinned.index_count, 0, 0..1);
+                actors.lcd(&mut pass, skinned);
             }
             if let Some(indirect) = &self.indirect_mesh {
                 pass.set_pipeline(&self.indirect_pipeline);
@@ -1239,15 +1249,13 @@ impl Renderer {
                 pass.draw_indirect(&indirect.indirect_buffer, 0);
             }
             if !self.far_draws.is_empty() {
-                pipelines::encode_far_layers(
+                pipelines::encode_voxel_layers(
                     &mut pass,
                     &self.far_pipeline,
                     &camera_group,
                     &self.material_bind_group,
                     &self.far_quad_buffer,
-                    &self.far_draws,
-                    view_projection,
-                    self.camera.eye,
+                    &far,
                     true,
                 );
             }
@@ -1258,9 +1266,7 @@ impl Renderer {
                     &camera_group,
                     &self.material_bind_group,
                     &self.quad_buffer,
-                    &self.chunk_draws,
-                    view_projection,
-                    self.camera.eye,
+                    &visible,
                     true,
                 );
             }
@@ -1272,9 +1278,11 @@ impl Renderer {
                 encoder,
                 view,
                 depth_view,
-                camera_view_projection(self.config.width, self.config.height, self.camera),
+                view_projection,
                 self.camera.eye,
                 false,
+                self.vegetation_receiver_heights(),
+                plant_walls.as_ref(),
                 vegetation_timestamps,
             );
         }

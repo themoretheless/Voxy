@@ -25,6 +25,12 @@ pub use planar_capture::{
 };
 mod camera_depth;
 pub use camera_depth::SceneDepthBounds;
+mod visibility;
+pub use visibility::skin::SkinEnvelope as SceneSkinEnvelope;
+pub use visibility::{
+    SceneBounds, SceneVisibility, SceneVisibilityMesh, ScreenBounds, VisibilityMask,
+    VisibilityMode, VisibilityStats,
+};
 mod camera_lod;
 pub use camera_lod::{SceneLodBounds, screen_space_geometric_error_px};
 mod certified_lod;
@@ -169,6 +175,7 @@ pub use renderer::{
     CameraView, ChunkUpdateLayout, FAR_LOD_LIGHTING_POLICY, FAR_LOD_PHOTOREAL_POLICY,
     FAR_LOD_TRANSLUCENT_POLICY, FarGpuQuad, GpuQuad, PreparedChunkUpdate, PreparedFarLod,
     PreparedLitWindow, RenderOutcome, Renderer, RendererError, SkinnedMotionOutput, SurfaceState,
+    VoxelViewStats,
 };
 mod pose_admission_profile;
 mod pose_family_bound;
@@ -194,10 +201,11 @@ pub use skinned_motion::{PreparedSkinnedFrame, SkinnedMotionFrame, SkinnedMotion
 pub use scene::{
     DEFAULT_SCENE_SHADER, LAMBERT_SCENE_SHADER, PreparedSceneEnvironment, SceneDepthMode,
     SceneDraw, SceneError, SceneGeometry, SceneInstanceBatch, SceneInstanceData,
-    SceneInstancedDraw, SceneInstancer, SceneLodGeometry, SceneLodHistory, SceneMesh,
-    SceneRenderer, SceneShaderError, SceneSkinError, SceneSkinInstance, SceneSkinLodLevel,
-    SceneSkinPose, SceneSkinSource, SceneSkinner, SceneTexture, SceneTransform, SceneVertex,
-    SceneView, SceneViewTargets, smooth_normals,
+    SceneInstancedDraw, SceneInstancer, SceneLodGeometry, SceneLodHistory, SceneLodRequest,
+    SceneMesh, SceneRenderer, SceneRibbonSample, SceneRibbonTransfer, SceneShaderError,
+    SceneSkinError, SceneSkinInstance, SceneSkinLodLevel, SceneSkinPose, SceneSkinSource,
+    SceneSkinner, SceneTexture, SceneTransform, SceneTubeView, SceneVertex, SceneView,
+    SceneViewTargets, smooth_normals,
 };
 
 pub use camera::{InvalidSceneCamera, OrbitView, SceneCamera, SceneProjection};
@@ -401,8 +409,8 @@ mod surface_normal_transport;
 
 mod fiber_surface;
 pub use fiber_surface::{
-    FIBER_SURFACE_SHADER, FiberSurfaceFrame, FiberSurfaceInput, FiberSurfaceTransfer,
-    dual_scattering_hair_attenuation, hair_melanin_absorption_sigma_a,
+    FIBER_SURFACE_CHUNK_BYTES, FIBER_SURFACE_SHADER, FiberSurfaceFrame, FiberSurfaceInput,
+    FiberSurfaceTransfer, dual_scattering_hair_attenuation, hair_melanin_absorption_sigma_a,
     marschner_azimuthal_scattering_n,
 };
 
@@ -499,7 +507,8 @@ pub use probe_gi::{BakedProbeCache, chebyshev_probe_visibility};
 
 mod native_vegetation;
 pub use native_vegetation::{
-    NativeVegetation, NativeVegetationWindow, foliage_translucent_backlighting,
+    NativePlantLevel, NativeVegetation, NativeVegetationWindow, PlantLayout, PreparedPlantHorizon,
+    foliage_translucent_backlighting,
 };
 
 mod archive_hdr_diagnostics;

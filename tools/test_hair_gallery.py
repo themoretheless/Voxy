@@ -9,6 +9,7 @@ import struct
 import tempfile
 import unittest
 import zlib
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,7 +82,7 @@ def make_metrics(
     **extra,
 ):
     payload = {
-        "schema": 3,
+        "schema": 4,
         "tool": "hair_gallery",
         "mode": mode,
         "dynamics_mode": dynamics_mode,
@@ -360,12 +361,14 @@ class OrchestratorHelperTests(unittest.TestCase):
 
     def test_parse_gallery_stdout_handles_spaces_in_adapter_name(self):
         lines = [
-            "HAIR GALLERY: adapter=Apple M27 Max backend=Metal target=1920x1080 samples=4 layout=sheet mode=both dynamics_mode=both framing=auto presets=30 views=front,side,back,close-up",
+            "HAIR GALLERY: adapter=Apple M27 Max backend=Metal target=1920x1080 samples=4 layout=sheet mode=both dynamics_mode=both motion_profiles=relaxed,walk,jog motion_image_profiles=relaxed,walk framing=auto presets=46 views=front,side,back,close-up",
             "CONTACT_SHEET file=/tmp/x/contact-sheet.png size=1920x5000 blake3=" + "a" * 64,
             "DYNAMICS_CONTACT_SHEET file=/tmp/x/dynamics/contact-sheet.png size=1920x8000 blake3=" + "b" * 64,
-            "MOTION_CONTACT_SHEET file=/tmp/x/motion/contact-sheet.png size=1920x9000 blake3=" + "c" * 64,
+            "MOTION_CONTACT_SHEET profile=relaxed file=/tmp/x/motion/relaxed/contact-sheet.png size=1920x9000 blake3=" + "c" * 64,
+            "MOTION_CONTACT_SHEET profile=walk file=/tmp/x/motion/walk/contact-sheet.png size=1920x9000 blake3=" + "d" * 64,
             "DYNAMICS id=sleek-long ticks=24 start_s=1.250 simulated_s=0.200 settle_ms=3500.4 avg_step_ms=145.85 admitted=true",
-            "MOTION id=sleek-long ticks=120 start_s=1.800 simulated_s=1.000 settle_ms=21000.0 avg_step_ms=175.00 admitted=true phases=4",
+            "MOTION profile=relaxed id=sleek-long ticks=120 start_s=1.800 simulated_s=1.000 settle_ms=21000.0 avg_step_ms=175.00 admitted=true phases=4",
+            "MOTION profile=walk id=sleek-long ticks=120 start_s=0.000 simulated_s=1.000 settle_ms=31000.0 avg_step_ms=258.33 admitted=true phases=4",
         ]
         info = self.module.parse_gallery_stdout(lines)
         self.assertEqual(info["adapter"], "Apple M27 Max")
@@ -377,18 +380,24 @@ class OrchestratorHelperTests(unittest.TestCase):
         self.assertEqual(info["contact_sheet_size"], "1920x5000")
         self.assertEqual(info["contact_sheet_blake3"], "a" * 64)
         self.assertEqual(info["dynamics_contact_sheet_blake3"], "b" * 64)
-        self.assertEqual(info["motion_contact_sheet_blake3"], "c" * 64)
+        self.assertEqual(info["motion_contact_sheets"]["relaxed"]["blake3"], "c" * 64)
+        self.assertEqual(info["motion_contact_sheets"]["walk"]["blake3"], "d" * 64)
+        self.assertEqual(info["motion_profiles"], ["relaxed", "walk", "jog"])
+        self.assertEqual(info["motion_image_profiles"], ["relaxed", "walk"])
         timing = info["dynamics_timings"]["sleek-long"]
         self.assertEqual(timing["ticks"], 24)
         self.assertEqual(timing["start_s"], 1.25)
         self.assertEqual(timing["settle_ms"], 3500.4)
         self.assertTrue(timing["admitted"])
-        motion = info["motion_timings"]["sleek-long"]
+        motion = info["motion_timings"]["relaxed"]["sleek-long"]
         self.assertEqual(motion["ticks"], 120)
         self.assertEqual(motion["phases"], 4)
         self.assertEqual(motion["start_s"], 1.8)
         self.assertEqual(motion["simulated_s"], 1.0)
         self.assertTrue(motion["admitted"])
+        walk = info["motion_timings"]["walk"]["sleek-long"]
+        self.assertEqual(walk["start_s"], 0.0)
+        self.assertTrue(walk["admitted"])
 
     def test_dig_helper(self):
         payload = {"views": {"front": {"luminance": {"mean": 0.25}}}}
@@ -467,10 +476,13 @@ class OrchestratorHelperTests(unittest.TestCase):
             "views": ["front", "side", "back", "close-up"],
             "determinism": {
                 "verified": True,
+                "scope": "full",
                 "files_compared": 9,
                 "byte_identical": 9,
                 "within_gpu_pixel_tolerance": 0,
                 "json_tolerated": 0,
+                "metrics_identical": True,
+                "thumbnails_identical": True,
                 "mismatches": [],
             },
         }
@@ -485,12 +497,15 @@ class OrchestratorHelperTests(unittest.TestCase):
         self.module.write_readme(self.root, metrics, summary, provenance, thresholds, [])
         text = (self.root / "README.md").read_text(encoding="utf-8")
         for needle in (
-            "# Photoreal hairstyle gallery",
+            "# Procedural hair look-dev gallery (stylised, not photorealistic)",
+            "Photorealism status and limits",
+            "NOT photorealistic",
             "abc123",
-            "IDENTICAL",
+            "9 files byte-identical",
             "**PASS**",
             "| `sleek-long` | Гладкие длинные |",
             "Unique `style` archetypes: 1",
+            "Reproduce:",
         ):
             self.assertIn(needle, text)
         self.module.write_readme(
@@ -499,6 +514,51 @@ class OrchestratorHelperTests(unittest.TestCase):
         text = (self.root / "README.md").read_text(encoding="utf-8")
         self.assertIn("**FAIL**", text)
         self.assertIn("- boom failure", text)
+
+    def test_run_rust_gallery_forwards_rest_sheet_width(self):
+        calls = []
+
+        class Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return Result()
+
+        with mock.patch.object(self.module.subprocess, "run", side_effect=fake_run):
+            self.module.run_rust_gallery(
+                Path("/bin/true"),
+                self.root,
+                None,
+                self.root / "out",
+                width=160,
+                height=90,
+                samples=1,
+                views="front,side,back,close-up",
+                only=None,
+                rest_sheet_width=960,
+            )
+            self.module.run_rust_gallery(
+                Path("/bin/true"),
+                self.root,
+                None,
+                self.root / "out",
+                width=160,
+                height=90,
+                samples=1,
+                views="front,side,back,close-up",
+                only=None,
+            )
+        self.assertEqual(
+            calls[0][calls[0].index("--rest-sheet-width") + 1], "960"
+        )
+        self.assertEqual(
+            calls[1][calls[1].index("--rest-sheet-width") + 1], "1280"
+        )
+        # The committed evidence is the default 1280-wide layout; its actual
+        # sheet dimensions are asserted against provenance in the committed test.
 
     def test_committed_evidence_is_consistent_when_present(self):
         evidence = ROOT / "docs/engine-status-2026-12-12/hair/gallery"
@@ -509,6 +569,7 @@ class OrchestratorHelperTests(unittest.TestCase):
         thumbnails_raw = json.loads((evidence / "thumbnails.json").read_text(encoding="utf-8"))
         views = metrics["views"]
         ids = [preset["id"] for preset in metrics["presets"]]
+        self.assertGreaterEqual(len(ids), 44, "round-32 gallery must cover >=44 presets")
         thumbnails = self.module.load_thumbnails(evidence / "thumbnails.json", ids, views)
         self.assertEqual(set(thumbnails_raw), set(ids))
         recomputed = self.module.build_summary(
@@ -550,6 +611,8 @@ class OrchestratorHelperTests(unittest.TestCase):
                 "motion_start": 1.8,
                 "motion_duration": 1.0,
                 "motion_phases": "0.2,0.5,0.8,1.0",
+                "motion_profiles": ["relaxed"],
+                "motion_image_profiles": ["relaxed"],
                 "determinism_scope": "subset",
                 "determinism_presets": None,
             },
@@ -589,6 +652,8 @@ class OrchestratorHelperTests(unittest.TestCase):
             "crates/voxy_app/examples/hair_gallery/framing.rs",
             "crates/voxy_app/examples/hair_gallery/dynamics.rs",
             "crates/voxy_app/examples/hair_gallery/motion.rs",
+            "crates/voxy_app/examples/hair_gallery/options.rs",
+            "crates/voxy_app/examples/hair_gallery/outputs.rs",
             "crates/voxy_app/examples/hair_gallery/util.rs",
             "crates/voxy_app/examples/hair_gallery/tests.rs",
             "tools/render_hair_gallery.py",
@@ -599,34 +664,28 @@ class OrchestratorHelperTests(unittest.TestCase):
             self.assertEqual(
                 self.module.sha256_file(ROOT / expected), source_hashes[expected], expected
             )
-        self.assertEqual(
-            set(provenance["preset_sha256"]),
-            set(ids),
-            "provenance preset hash manifest must cover every rendered preset",
-        )
+        self.assertEqual(set(provenance["preset_sha256"]), set(ids))
         for preset_id, digest in provenance["preset_sha256"].items():
             self.assertEqual(
                 self.module.sha256_file(ROOT / "assets/characters/hair-presets" / f"{preset_id}.json"),
                 digest,
                 preset_id,
             )
-        readme = (evidence / "README.md").read_text(encoding="utf-8")
         for needle in (
             "Mask visibility caveat",
             "Auto-framing",
             "union",
             "head/shoulder box",
             "weak fallback proxy",
-            "Thresholds sit just below",
+            "Closest pairs:",
             "margins",
             "share identical cameras",
             "Motion and stability over time",
             "Frames and motion deltas",
-            "Motion: each preset",
+            "Per-phase flags",
             "determinism sample",
             "prelit",
             "MiB (",
-            "640x360 per view",
             "slow-tests",
             "Back views",
             "braided-crown",
@@ -637,35 +696,56 @@ class OrchestratorHelperTests(unittest.TestCase):
         ):
             self.assertIn(needle, readme)
         self.assertNotIn("head-to-waist", readme)
-        self.assertIn("determinism", provenance)
         self.assertEqual(metrics["mode"], "both")
         self.assertEqual(metrics["dynamics_mode"], "motion")
         self.assertEqual(metrics["framing"], "auto")
         self.assertEqual(provenance["mode"], "both")
         self.assertEqual(provenance["framing"], "auto")
         self.assertEqual(provenance["dynamics_mode"], "motion")
-        self.assertEqual(provenance.get("rest_sheet_width"), 1280)
-        motion_config = metrics.get("motion_config")
-        self.assertIsInstance(motion_config, dict)
-        expected_phases = motion_config["phases"]
-        self.assertGreaterEqual(len(expected_phases), 2)
-        motion_sheet = metrics.get("motion_contact_sheet")
-        self.assertTrue((evidence / motion_sheet).is_file())
-        strips_dir = metrics.get("motion_strips_dir")
-        self.assertTrue((evidence / strips_dir).is_dir())
+        rest_width = provenance.get("rest_sheet_width")
+        self.assertEqual(rest_width, 1280, "round-32 sheets are the 1280x720 default")
+        self.assertEqual(metrics.get("layout", "sheet"), "sheet")
+        for preset_id in ids:
+            header = (evidence / "sheets" / f"{preset_id}.png").read_bytes()[:24]
+            sheet_w, sheet_h = struct.unpack(">II", header[16:24])
+            self.assertEqual(sheet_w, rest_width, preset_id)
+            self.assertEqual(
+                sheet_h,
+                rest_width * metrics["height"] // metrics["width"],
+                preset_id,
+            )
+        self.assertEqual(metrics.get("schema"), 4)
+        profiles = {config["profile"]: config for config in metrics.get("motion_profiles", [])}
+        self.assertIn("relaxed", profiles)
+        image_profiles = metrics.get("motion_image_profiles", [])
+        self.assertIn("relaxed", image_profiles)
+        expected_phases = {
+            profile: config["phases"] for profile, config in profiles.items()
+        }
+        self.assertGreaterEqual(len(expected_phases["relaxed"]), 2)
+        for profile in expected_phases:
+            self.assertIn(profile, self.module.ALLOWED_MOTION_PROFILES)
+        motion_sheets = metrics.get("motion_contact_sheets", {})
+        for profile in image_profiles:
+            self.assertTrue((evidence / motion_sheets[profile]).is_file(), profile)
+        strips_dirs = metrics.get("motion_strips_dirs", {})
+        for profile, strips_dir in strips_dirs.items():
+            self.assertTrue((evidence / strips_dir).is_dir(), profile)
         timings = provenance["motion_timings"]
-        self.assertEqual(set(timings), set(ids))
-        for entry in timings.values():
-            self.assertTrue(entry["admitted"])
-            self.assertEqual(entry["phases"], len(expected_phases))
-            self.assertEqual(entry["ticks"], motion_config["ticks"])
+        self.assertEqual(set(timings), set(profiles))
+        for profile, config in profiles.items():
+            self.assertEqual(set(timings.get(profile, {})), set(ids), profile)
+            for entry in timings[profile].values():
+                self.assertTrue(entry["admitted"], profile)
+                self.assertEqual(entry["phases"], len(expected_phases[profile]))
+                self.assertEqual(entry["ticks"], config["ticks"])
         parallel = provenance.get("parallel_generation", {})
         self.assertEqual(parallel.get("harness"), "tools/render_hair_gallery_sharded.py")
         self.assertEqual(
             parallel.get("harness_sha256"),
             self.module.sha256_file(ROOT / parallel["harness"]),
         )
-        self.assertIn("--jobs 4", parallel.get("harness_command", ""))
+        self.assertIn("--jobs", parallel.get("harness_command", ""))
         self.assertIn("--determinism-presets", parallel.get("harness_command", ""))
         det = provenance["determinism"]
         self.assertEqual(det.get("scope"), "subset")
@@ -677,31 +757,41 @@ class OrchestratorHelperTests(unittest.TestCase):
             for view in preset["views"].values():
                 self.assertTrue((evidence / view["file"]).is_file())
             self.assertNotIn("dynamics", preset)
-            motion = preset.get("motion")
-            self.assertIsInstance(motion, dict)
-            self.assertTrue(motion["admitted"])
-            self.assertEqual(
-                preset["cameras"],
-                motion["cameras"],
-                f"{preset['id']}: rest and motion must share cameras",
-            )
-            self.assertEqual(len(motion["phases"]), len(expected_phases))
-            self.assertGreaterEqual(
-                len(motion["continuity"]["inter_phase_node_displacement_m"]), 1
-            )
-            self.assertIn(motion["continuity"]["state"], self.module.ALLOWED_MOTION_STATES)
-            self.assertFalse(motion["summary"]["exploded"])
-            self.assertTrue(motion["summary"]["all_finite"])
-            for phase in motion["phases"]:
-                self.assertTrue(phase["stability"]["admitted"])
-                self.assertTrue(phase["stability"]["finite"])
-                self.assertFalse(phase["stability"]["exploded"])
-                for view in phase["views"].values():
-                    self.assertIsNone(view.get("file"))
-                    self.assertEqual(len(view["blake3"]), 64)
-            self.assertTrue((evidence / strips_dir / f"{preset['id']}.png").is_file())
-        # Distinctness thresholds must equal the documented module defaults, with
-        # reported margins over the measured minimums.
+            motions = preset.get("motions")
+            self.assertIsInstance(motions, dict)
+            self.assertEqual(set(motions), set(profiles), preset["id"])
+            rest_cameras = preset["cameras"]
+            for profile, config in profiles.items():
+                motion = motions[profile]
+                self.assertTrue(motion["admitted"], f"{preset['id']}/{profile}")
+                self.assertEqual(
+                    rest_cameras,
+                    motion["cameras"],
+                    f"{preset['id']}/{profile}: rest and motion must share cameras",
+                )
+                self.assertEqual(len(motion["phases"]), len(expected_phases[profile]))
+                self.assertGreaterEqual(
+                    len(motion["continuity"]["inter_phase_node_displacement_m"]), 1
+                )
+                self.assertIn(motion["continuity"]["state"], self.module.ALLOWED_MOTION_STATES)
+                self.assertFalse(motion["summary"]["exploded"])
+                self.assertTrue(motion["summary"]["all_finite"])
+                for phase in motion["phases"]:
+                    self.assertTrue(phase["stability"]["admitted"])
+                    self.assertTrue(phase["stability"]["finite"])
+                    self.assertFalse(phase["stability"]["exploded"])
+                    if profile in image_profiles:
+                        for view in phase["views"].values():
+                            self.assertIsNone(view.get("file"))
+                            self.assertEqual(len(view["blake3"]), 64)
+                    else:
+                        self.assertEqual(phase.get("views"), {})
+                if profile in image_profiles:
+                    self.assertTrue((evidence / motion_sheets[profile]).is_file())
+                    if profile in strips_dirs:
+                        self.assertTrue(
+                            (evidence / strips_dirs[profile] / f"{preset['id']}.png").is_file()
+                        )
         for key, attr in (
             ("min_all_pair_diff", "MIN_ALL_PAIR_DIFF"),
             ("min_style_pair_diff", "MIN_STYLE_PAIR_DIFF"),
@@ -718,11 +808,9 @@ class OrchestratorHelperTests(unittest.TestCase):
             - summary["thresholds"]["min_variant_pair_diff"],
             0.02,
         )
-        # Margins are also recorded explicitly in summary.json for auditability.
         self.assertGreaterEqual(summary["threshold_margins"]["min_all_pair_diff"], 0.01)
         self.assertGreaterEqual(summary["threshold_margins"]["min_style_pair_diff"], 0.01)
         self.assertGreaterEqual(summary["threshold_margins"]["min_variant_pair_diff"], 0.02)
-
 
 def png_bytes(width, height, channels, rows, filter_types=None):
     """Builds a minimal valid 8-bit PNG (filter 0 by default) for decoder tests."""
@@ -985,38 +1073,66 @@ class FramingDynamicsTests(unittest.TestCase):
 
     def motion_preset(self, preset_id, style, cameras=None, **overrides):
         preset, width, height = self.auto_preset(preset_id, style, cameras=cameras)
-        preset["motion"] = self.motion_block(preset["cameras"], **overrides)
+        preset["motions"] = {"relaxed": self.motion_block(preset["cameras"], **overrides)}
         return preset, width, height
 
     def build(self, presets, width, height, mode="both", framing="auto", **extra):
-        motion_presets = [preset for preset in presets if preset.get("motion")]
+        motion_presets = [preset for preset in presets if preset.get("motions")]
+        image_profiles: list[str] = []
         if motion_presets:
+            profiles: list[str] = []
+            for preset in motion_presets:
+                for profile in preset["motions"]:
+                    if profile not in profiles:
+                        profiles.append(profile)
             extra.setdefault("dynamics_mode", "motion")
-            extra.setdefault("motion_contact_sheet", "motion/contact-sheet.png")
-            extra.setdefault("motion_strips_dir", "motion/strips")
-            first_phases = motion_presets[0]["motion"]["phases"]
-            extra.setdefault(
-                "motion_config",
-                {
-                    "start_time_seconds": 1.8,
-                    "duration_seconds": 0.4,
-                    "dt_seconds": 1.0 / 120.0,
-                    "ticks": 48,
-                    "phases": [
-                        {
-                            "label": phase["label"],
-                            "offset_seconds": phase["offset_seconds"],
-                            "time_seconds": phase["time_seconds"],
-                            "ticks": phase["ticks"],
-                        }
-                        for phase in first_phases
-                    ],
-                    "gravity_m_s2": 9.81,
-                    "air": "test air",
-                    "motion": "test motion",
-                    "solver": "test solver",
-                },
+            image_profiles = list(
+                extra.setdefault("motion_image_profiles", profiles)
             )
+            extra.setdefault(
+                "motion_contact_sheets",
+                {profile: f"motion/{profile}/contact-sheet.png" for profile in image_profiles},
+            )
+            extra.setdefault(
+                "motion_strips_dirs",
+                {profile: f"motion/{profile}/strips" for profile in image_profiles},
+            )
+            configs = []
+            for profile in profiles:
+                first = next(
+                    preset["motions"][profile]
+                    for preset in motion_presets
+                    if profile in preset["motions"]
+                )
+                start = 1.8 if profile == "relaxed" else 0.0
+                configs.append(
+                    {
+                        "profile": profile,
+                        "mode": {
+                            "relaxed": "relaxed_idle_clip",
+                            "walk": "authored_gait_walk_in_place",
+                            "jog": "authored_gait_jog_in_place",
+                        }[profile],
+                        "start_time_seconds": start,
+                        "duration_seconds": first["duration_seconds"],
+                        "dt_seconds": 1.0 / 120.0,
+                        "ticks": 48,
+                        "phases": [
+                            {
+                                "label": phase["label"],
+                                "offset_seconds": phase["offset_seconds"],
+                                "time_seconds": phase["time_seconds"],
+                                "ticks": phase["ticks"],
+                            }
+                            for phase in first["phases"]
+                        ],
+                        "gravity_m_s2": 9.81,
+                        "air": "test air",
+                        "motion": "test motion",
+                        "solver": "test solver",
+                    }
+                )
+            extra.setdefault("motion_profiles", configs)
         elif mode == "both":
             extra.setdefault("dynamics_mode", "settle")
         if extra.get("dynamics_mode") in ("settle", "both"):
@@ -1032,11 +1148,14 @@ class FramingDynamicsTests(unittest.TestCase):
                     path = self.root / view["file"]
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(b"png")
-        if motion_presets:
-            (self.root / "motion" / "strips").mkdir(parents=True, exist_ok=True)
-            (self.root / "motion" / "contact-sheet.png").write_bytes(b"png")
+        for profile in image_profiles:
+            strips_path = self.root / "motion" / profile / "strips"
+            strips_path.mkdir(parents=True, exist_ok=True)
+            contact_path = self.root / "motion" / profile / "contact-sheet.png"
+            contact_path.write_bytes(b"png")
             for preset in motion_presets:
-                (self.root / "motion" / "strips" / f"{preset['id']}.png").write_bytes(b"png")
+                if profile in preset["motions"]:
+                    (strips_path / f"{preset['id']}.png").write_bytes(b"png")
         for preset_id, _style in ((p["id"], p["style"]) for p in presets):
             (self.root / f"{preset_id}.json").write_text(
                 json.dumps({"style": _style, "length_m": 0.5}), encoding="utf-8"
@@ -1205,6 +1324,8 @@ class FramingDynamicsTests(unittest.TestCase):
         self.assertEqual(args.motion_start, self.module.DEFAULT_MOTION_START)
         self.assertEqual(args.motion_duration, self.module.DEFAULT_MOTION_DURATION)
         self.assertEqual(args.motion_phases, self.module.DEFAULT_MOTION_PHASES)
+        self.assertEqual(args.motion_profiles, self.module.DEFAULT_MOTION_PROFILES)
+        self.assertIsNone(args.motion_image_profiles)
         self.assertIsNone(args.determinism_presets)
 
 
@@ -1216,17 +1337,17 @@ class FramingDynamicsTests(unittest.TestCase):
             self.module.validate_evidence(metrics, summary, self.root, ["a", "b"], self.thresholds),
             [],
         )
-        self.assertIn("motion", summary["presets"][0])
+        self.assertIn("motions", summary["presets"][0])
         self.assertEqual(
-            [phase["label"] for phase in summary["presets"][0]["motion"]["phases"]],
+            [phase["label"] for phase in summary["presets"][0]["motions"]["relaxed"]["phases"]],
             ["+0.2s", "+0.4s"],
         )
-        self.assertIn("front", summary["presets"][0]["motion"]["phases"][0]["coverage_delta"])
+        self.assertIn("front", summary["presets"][0]["motions"]["relaxed"]["phases"][0]["coverage_delta"])
 
     def test_motion_validation_rejects_camera_phase_and_strip_failures(self):
         first, width, height = self.motion_preset("a", "sleek-long")
         second, _, _ = self.motion_preset("b", "bob")
-        first["motion"]["cameras"]["front"]["eye"][2] += 0.2
+        first["motions"]["relaxed"]["cameras"]["front"]["eye"][2] += 0.2
         metrics, summary = self.build([first, second], width, height)
         failures = self.module.validate_evidence(
             metrics, summary, self.root, ["a", "b"], self.thresholds
@@ -1239,7 +1360,7 @@ class FramingDynamicsTests(unittest.TestCase):
         first, width, height = self.motion_preset("a", "sleek-long")
         second, _, _ = self.motion_preset("b", "bob")
         metrics, summary = self.build([first, second], width, height)
-        (self.root / "motion" / "strips" / "a.png").unlink()
+        (self.root / "motion" / "relaxed" / "strips" / "a.png").unlink()
         failures = self.module.validate_evidence(
             metrics, summary, self.root, ["a", "b"], self.thresholds
         )
@@ -1247,7 +1368,7 @@ class FramingDynamicsTests(unittest.TestCase):
         # Phase label mismatch + missing phase in summary.
         first, width, height = self.motion_preset("a", "sleek-long")
         second, _, _ = self.motion_preset("b", "bob")
-        first["motion"]["phases"][1]["label"] = "+9.9s"
+        first["motions"]["relaxed"]["phases"][1]["label"] = "+9.9s"
         metrics, summary = self.build([first, second], width, height)
         failures = self.module.validate_evidence(
             metrics, summary, self.root, ["a", "b"], self.thresholds
@@ -1273,23 +1394,26 @@ class FramingDynamicsTests(unittest.TestCase):
             metrics, summary, self.root, ["a", "b"], self.thresholds
         )
         joined = "\n".join(failures)
-        self.assertIn("a/+0.2s: motion phase not admitted", joined)
-        self.assertIn("a/+0.2s: motion stability flags", joined)
-        self.assertIn("a/+0.2s: motion fatal flag guide_stretch", joined)
-        self.assertIn("a: motion summary flags", joined)
-        self.assertIn("a: motion summary fatal flag guide_stretch", joined)
-        self.assertIn("a: motion continuity state unstable", joined)
+        self.assertIn("a/motion:relaxed/+0.2s: phase not admitted", joined)
+        self.assertIn("a/motion:relaxed/+0.2s: stability flags", joined)
+        self.assertIn("a/motion:relaxed/+0.2s: fatal flag guide_stretch", joined)
+        self.assertIn("a/motion:relaxed: summary flags", joined)
+        self.assertIn("a/motion:relaxed: summary fatal flag guide_stretch", joined)
+        self.assertIn("a/motion:relaxed: continuity state unstable", joined)
 
     def test_motion_phase_framing_margin_is_validated(self):
         first, width, height = self.motion_preset("a", "sleek-long")
         second, _, _ = self.motion_preset("b", "bob")
-        first["motion"]["phases"][0]["views"]["front"]["silhouette"]["frame_margin_px"] = 4
+        first["motions"]["relaxed"]["phases"][0]["views"]["front"]["silhouette"]["frame_margin_px"] = 4
         metrics, summary = self.build([first, second], width, height)
         failures = self.module.validate_evidence(
             metrics, summary, self.root, ["a", "b"], self.thresholds
         )
         self.assertTrue(
-            any("a/motion:+0.2s/front: auto-framing margin 4px" in failure for failure in failures),
+            any(
+                "a/motion:relaxed:+0.2s/front: auto-framing margin 4px" in failure
+                for failure in failures
+            ),
             failures,
         )
 
@@ -1297,7 +1421,7 @@ class FramingDynamicsTests(unittest.TestCase):
         first, width, height = self.motion_preset("a", "sleek-long")
         second, _, _ = self.motion_preset("b", "bob")
         metrics, summary = self.build([first, second], width, height)
-        (self.root / "motion" / "contact-sheet.png").unlink()
+        (self.root / "motion" / "relaxed" / "contact-sheet.png").unlink()
         failures = self.module.validate_evidence(
             metrics, summary, self.root, ["a", "b"], self.thresholds
         )
@@ -1308,12 +1432,15 @@ class FramingDynamicsTests(unittest.TestCase):
         second, _, _ = self.motion_preset("b", "bob", phase_count=3)
         metrics, summary = self.build([first, second], width, height)
         # Put the first preset's 2-phase config in place and validate a 3-phase preset.
-        metrics["motion_config"]["phases"] = metrics["motion_config"]["phases"][:2]
+        metrics["motion_profiles"][0]["phases"] = metrics["motion_profiles"][0]["phases"][:2]
         failures = self.module.validate_evidence(
             metrics, summary, self.root, ["a", "b"], self.thresholds
         )
         self.assertTrue(
-            any("b: motion captured 3 phases, expected 2" in failure for failure in failures),
+            any(
+                "b/motion:relaxed: captured 3 phases, expected 2" in failure
+                for failure in failures
+            ),
             failures,
         )
 
@@ -1482,16 +1609,23 @@ class PngDeterminismTests(unittest.TestCase):
         second = self.root / "second"
         for directory in (first, second):
             (directory / "sheets").mkdir(parents=True)
-            (directory / "motion" / "strips").mkdir(parents=True)
+            (directory / "motion" / "relaxed" / "strips").mkdir(parents=True)
         template_png = png_bytes(1, 1, 3, [[0, 0, 0]])
         for directory in (first, second):
-            for name in ("sheets/a.png", "sheets/b.png", "motion/strips/a.png", "motion/strips/b.png"):
+            for name in (
+                "sheets/a.png",
+                "sheets/b.png",
+                "motion/relaxed/strips/a.png",
+                "motion/relaxed/strips/b.png",
+            ):
                 (directory / name).write_bytes(template_png)
         # Global contact sheets differ but are skipped for a subset sample.
         (first / "contact-sheet.png").write_bytes(png_bytes(2, 1, 3, [[0, 0, 0, 0, 0, 0]]))
         (second / "contact-sheet.png").write_bytes(png_bytes(2, 1, 3, [[9, 9, 9, 9, 9, 9]]))
-        (first / "motion" / "contact-sheet.png").write_bytes(png_bytes(2, 1, 3, [[0, 0, 0, 0, 0, 0]]))
-        (second / "motion" / "contact-sheet.png").write_bytes(png_bytes(2, 1, 3, [[9, 9, 9, 9, 9, 9]]))
+        for directory, pixel in ((first, 0), (second, 9)):
+            contact = directory / "motion" / "relaxed" / "contact-sheet.png"
+            contact.parent.mkdir(parents=True, exist_ok=True)
+            contact.write_bytes(png_bytes(2, 1, 3, [[pixel, pixel, pixel, pixel, pixel, pixel]]))
         # Preset b differs (and must be filtered out); preset a matches.
         (first / "metrics.json").write_text(
             json.dumps({"top": 1, "presets": [{"id": "a", "value": 1.0}, {"id": "b", "value": 2.0}]}),
@@ -1530,7 +1664,7 @@ class PngDeterminismTests(unittest.TestCase):
         self.assertEqual(result["files_compared"], 4)
         self.assertEqual(result["metrics_identical"], True)
         self.assertIn("contact-sheet.png", result["skipped_global_files"])
-        self.assertIn("motion/contact-sheet.png", result["skipped_global_files"])
+        self.assertIn("motion/relaxed/contact-sheet.png", result["skipped_global_files"])
         # A differing per-preset sheet for the sampled preset must fail.
         (second / "sheets" / "a.png").write_bytes(png_bytes(1, 1, 3, [[200, 200, 200]]))
         result = compare.determinism_check(

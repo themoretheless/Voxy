@@ -6,7 +6,7 @@ Each row compares the legacy pre-BSDF material against the shared physically bas
 
 Luminance is Rec.709 on sRGB-encoded pixels (0..1), measured on visible hair pixels: pixels where the full render differs from a body-only pass with the same body shader, camera and clear colour, so hair hidden behind the head is excluded. `PSNR` is computed over all RGB pixels of the frame. `changed` is the fraction of visible-hair pixels whose max channel differs by more than 8/255.
 
-Saved images (trimmed to bound evidence size): `front_old_base`/`front_new_base` for every config; `side_new_base`/`back_new_base` for canonical and the key style set (`bob-with-bangs`, `soft-waves`, `braid`, `braided-crown`, `french-braid`, `dutch-braid`, `braided-bun`, `chignon`); both tangent variants for canonical front; material-A/B `new_base` front states; prelit front states. Metrics are computed for every view/config/state regardless of which images are saved; `--save-all` writes every pass.
+Saved images (trimmed to bound evidence size): `front_old_base`/`front_new_base` for every old-vs-new config; `side_new_base`/`back_new_base` for canonical; material-A/B `new_base` front states; lighting-A/B `new_base` for rim (front/side/back/closeup, both states) and sky (front, both states); self-shadow `new_base` front states; prelit front states. Tangent metrics are computed for every old-vs-new view but tangent images are only written with `--save-all`. Metrics are computed for every view/config/state regardless of which images are saved; `--save-all` writes every pass.
 
 Provenance (git base + dirty hash, binary/source/input SHA-256, command, output manifest) is written to `provenance.json` next to this report.
 
@@ -16,129 +16,64 @@ Framing: camera distance 0.842 m, hair bounds `y 0.411..0.834 m` (`x -0.131..0.1
 
 | view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2184 | 0.2208 | 1.01x | 0.4875 | 0.5139 | 0.6118 | 0.6194 | 0.000% / 0.000% | 35.24 | 0.0528 | 63.8% |
-| front | tangent | 0.1904 | 0.2196 | 1.15x | 0.4864 | 0.5214 | 0.6109 | 0.6124 | 0.000% / 0.000% | 36.99 | 0.0346 | 36.3% |
-| side | base | 0.1999 | 0.2291 | 1.15x | 0.4113 | 0.4908 | 0.6376 | 0.6625 | 0.000% / 0.000% | 32.86 | 0.0627 | 69.6% |
-| side | tangent | 0.1640 | 0.2205 | 1.34x | 0.4096 | 0.4996 | 0.6432 | 0.6589 | 0.000% / 0.000% | 33.02 | 0.0579 | 60.1% |
-| back | base | 0.1672 | 0.2063 | 1.23x | 0.3046 | 0.4476 | 0.6063 | 0.6316 | 0.000% / 0.000% | 29.21 | 0.0476 | 41.6% |
-| back | tangent | 0.1529 | 0.1949 | 1.27x | 0.3068 | 0.4402 | 0.6035 | 0.6514 | 0.000% / 0.000% | 30.03 | 0.0435 | 37.9% |
+| front | base | 0.2184 | 0.2088 | 0.96x | 0.4875 | 0.4959 | 0.6118 | 0.6109 | 0.000% / 0.000% | 34.13 | 0.0672 | 84.2% |
+| front | tangent | 0.1904 | 0.2078 | 1.09x | 0.4864 | 0.5015 | 0.6109 | 0.6109 | 0.000% / 0.000% | 36.87 | 0.0435 | 69.1% |
+| side | base | 0.1999 | 0.1943 | 0.97x | 0.4113 | 0.4524 | 0.6376 | 0.6469 | 0.000% / 0.000% | 33.41 | 0.0656 | 85.3% |
+| side | tangent | 0.1640 | 0.1893 | 1.15x | 0.4096 | 0.4612 | 0.6432 | 0.6469 | 0.000% / 0.000% | 34.70 | 0.0498 | 77.8% |
+| back | base | 0.1672 | 0.1659 | 0.99x | 0.3046 | 0.3946 | 0.6063 | 0.6023 | 0.000% / 0.000% | 30.20 | 0.0538 | 92.0% |
+| back | tangent | 0.1529 | 0.1582 | 1.03x | 0.3068 | 0.3926 | 0.6035 | 0.6080 | 0.000% / 0.000% | 31.05 | 0.0464 | 83.4% |
 
-## bob-with-bangs
+## bob-with-curtain-bangs
 
-Framing: camera distance 0.661 m, hair bounds `y 0.530..0.852 m` (`x -0.130..0.134`, `z -0.093..0.172`), 2530080 hair vertices / 2726472 mesh vertices; parameters `assets/characters/hair-presets/bob-with-bangs.json`; material roughness=0.28, cuticle=0.60, ao_strength=1.00.
+Framing: camera distance 0.684 m, hair bounds `y 0.516..0.851 m` (`x -0.142..0.123`, `z -0.101..0.173`), 2479680 hair vertices / 2676072 mesh vertices; parameters `assets/characters/hair-presets/bob-with-curtain-bangs.json`; material roughness=0.30, cuticle=0.58, ao_strength=1.00.
 
 | view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2519 | 0.2349 | 0.93x | 0.5230 | 0.5752 | 0.6232 | 0.6824 | 0.000% / 0.000% | 32.20 | 0.0512 | 64.1% |
-| front | tangent | 0.2284 | 0.2364 | 1.03x | 0.5210 | 0.5825 | 0.6232 | 0.6824 | 0.000% / 0.000% | 34.15 | 0.0305 | 30.6% |
-| side | base | 0.2297 | 0.2697 | 1.17x | 0.4295 | 0.5928 | 0.6045 | 0.6977 | 0.000% / 0.000% | 24.17 | 0.1048 | 80.6% |
-| side | tangent | 0.1881 | 0.2664 | 1.42x | 0.4191 | 0.6025 | 0.5970 | 0.7215 | 0.000% / 0.000% | 24.56 | 0.0764 | 32.7% |
-| back | base | 0.1880 | 0.2233 | 1.19x | 0.3192 | 0.5130 | 0.5468 | 0.7826 | 0.000% / 0.000% | 26.79 | 0.0505 | 41.7% |
-| back | tangent | 0.1730 | 0.2077 | 1.20x | 0.3177 | 0.5094 | 0.5474 | 0.7638 | 0.000% / 0.000% | 27.81 | 0.0408 | 27.2% |
+| front | base | 0.2558 | 0.2682 | 1.05x | 0.5202 | 0.5813 | 0.8829 | 0.8865 | 0.000% / 0.000% | 32.56 | 0.0559 | 74.8% |
+| front | tangent | 0.2410 | 0.2693 | 1.12x | 0.5199 | 0.5878 | 0.8829 | 0.8865 | 0.000% / 0.000% | 33.52 | 0.0456 | 62.6% |
+| side | base | 0.2333 | 0.2815 | 1.21x | 0.4090 | 0.5749 | 0.6163 | 0.6859 | 0.000% / 0.000% | 25.30 | 0.1101 | 88.0% |
+| side | tangent | 0.1975 | 0.2782 | 1.41x | 0.4023 | 0.5856 | 0.6163 | 0.7035 | 0.000% / 0.000% | 25.64 | 0.0954 | 81.3% |
+| back | base | 0.1958 | 0.2009 | 1.03x | 0.3194 | 0.4865 | 0.5631 | 0.7509 | 0.000% / 0.000% | 27.07 | 0.0654 | 86.7% |
+| back | tangent | 0.1795 | 0.1887 | 1.05x | 0.3185 | 0.4845 | 0.5438 | 0.7358 | 0.000% / 0.000% | 27.80 | 0.0569 | 79.6% |
 
 ## soft-waves
 
-Framing: camera distance 0.950 m, hair bounds `y 0.343..0.849 m` (`x -0.147..0.147`, `z -0.111..0.182`), 2399040 hair vertices / 2595432 mesh vertices; parameters `assets/characters/hair-presets/soft-waves.json`; material roughness=0.32, cuticle=0.55, ao_strength=1.00.
+Framing: camera distance 0.950 m, hair bounds `y 0.344..0.847 m` (`x -0.144..0.160`, `z -0.112..0.181`), 2338560 hair vertices / 2534952 mesh vertices; parameters `assets/characters/hair-presets/soft-waves.json`; material roughness=0.32, cuticle=0.55, ao_strength=1.00.
 
 | view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2808 | 0.3157 | 1.12x | 0.5788 | 0.5945 | 0.6269 | 0.6544 | 0.000% / 0.000% | 30.77 | 0.0666 | 70.2% |
-| front | tangent | 0.2706 | 0.3120 | 1.15x | 0.5788 | 0.5953 | 0.6253 | 0.6572 | 0.000% / 0.000% | 32.53 | 0.0509 | 52.6% |
-| side | base | 0.2286 | 0.3004 | 1.31x | 0.4900 | 0.5653 | 0.6339 | 0.6966 | 0.000% / 0.000% | 27.52 | 0.0872 | 79.1% |
-| side | tangent | 0.2061 | 0.2683 | 1.30x | 0.4900 | 0.5740 | 0.6452 | 0.6734 | 0.000% / 0.000% | 28.31 | 0.0669 | 52.1% |
-| back | base | 0.1931 | 0.2767 | 1.43x | 0.3197 | 0.5036 | 0.5970 | 0.6510 | 0.000% / 0.000% | 25.34 | 0.0887 | 73.4% |
-| back | tangent | 0.1809 | 0.2489 | 1.38x | 0.3192 | 0.4923 | 0.5763 | 0.6803 | 0.000% / 0.000% | 26.78 | 0.0701 | 58.7% |
-
-## high-ponytail
-
-Framing: camera distance 0.950 m, hair bounds `y 0.338..0.873 m` (`x -0.119..0.123`, `z -0.108..0.169`), 2545200 hair vertices / 2741592 mesh vertices; parameters `assets/characters/hair-presets/high-ponytail.json`; material roughness=0.28, cuticle=0.60, ao_strength=1.00.
-
-| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2261 | 0.2160 | 0.96x | 0.5353 | 0.5572 | 0.6261 | 0.6535 | 0.000% / 0.000% | 37.98 | 0.0539 | 73.0% |
-| front | tangent | 0.2210 | 0.2019 | 0.91x | 0.5342 | 0.5589 | 0.6235 | 0.6594 | 0.000% / 0.000% | 41.39 | 0.0378 | 71.2% |
-| side | base | 0.2083 | 0.2295 | 1.10x | 0.3738 | 0.4500 | 0.6031 | 0.6148 | 0.000% / 0.000% | 34.44 | 0.0585 | 70.3% |
-| side | tangent | 0.1806 | 0.2284 | 1.26x | 0.3779 | 0.4723 | 0.6031 | 0.6207 | 0.000% / 0.000% | 34.44 | 0.0502 | 46.5% |
-| back | base | 0.1814 | 0.2236 | 1.23x | 0.3287 | 0.4624 | 0.4709 | 0.7162 | 0.000% / 0.000% | 31.51 | 0.0488 | 42.1% |
-| back | tangent | 0.1720 | 0.2136 | 1.24x | 0.3281 | 0.4626 | 0.4709 | 0.7366 | 0.000% / 0.000% | 32.10 | 0.0453 | 38.8% |
+| front | base | 0.2786 | 0.3199 | 1.15x | 0.5799 | 0.5916 | 0.6297 | 0.6661 | 0.000% / 0.000% | 31.19 | 0.0661 | 78.7% |
+| front | tangent | 0.2676 | 0.3126 | 1.17x | 0.5788 | 0.5910 | 0.6314 | 0.6586 | 0.000% / 0.000% | 32.74 | 0.0558 | 76.2% |
+| side | base | 0.2307 | 0.2795 | 1.21x | 0.4950 | 0.5513 | 0.6323 | 0.6703 | 0.000% / 0.000% | 28.57 | 0.0771 | 86.6% |
+| side | tangent | 0.2088 | 0.2519 | 1.21x | 0.4950 | 0.5595 | 0.6404 | 0.6703 | 0.000% / 0.000% | 28.99 | 0.0688 | 82.9% |
+| back | base | 0.1931 | 0.2544 | 1.32x | 0.3169 | 0.4757 | 0.5567 | 0.6621 | 0.000% / 0.000% | 26.49 | 0.0815 | 93.5% |
+| back | tangent | 0.1809 | 0.2323 | 1.28x | 0.3163 | 0.4618 | 0.5558 | 0.7049 | 0.000% / 0.000% | 27.59 | 0.0702 | 90.5% |
 
 ## braid
 
-Framing: camera distance 0.787 m, hair bounds `y 0.457..0.849 m` (`x -0.126..0.118`, `z -0.145..0.166`), 2273040 hair vertices / 2469432 mesh vertices; parameters `assets/characters/hair-presets/braid.json`; material roughness=0.34, cuticle=0.55, ao_strength=1.00.
+Framing: camera distance 0.787 m, hair bounds `y 0.457..0.849 m` (`x -0.126..0.118`, `z -0.145..0.160`), 2273040 hair vertices / 2469432 mesh vertices; parameters `assets/characters/hair-presets/braid.json`; material roughness=0.34, cuticle=0.55, ao_strength=1.00.
 
 | view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2189 | 0.1957 | 0.89x | 0.5496 | 0.5594 | 0.6431 | 0.6613 | 0.000% / 0.000% | 38.82 | 0.0431 | 69.7% |
-| front | tangent | 0.2123 | 0.1997 | 0.94x | 0.5510 | 0.5614 | 0.6347 | 0.6577 | 0.000% / 0.000% | 41.75 | 0.0298 | 59.2% |
-| side | base | 0.2085 | 0.2185 | 1.05x | 0.3571 | 0.4599 | 0.6039 | 0.6056 | 0.000% / 0.000% | 33.82 | 0.0453 | 62.8% |
-| side | tangent | 0.1804 | 0.2050 | 1.14x | 0.3460 | 0.4635 | 0.6151 | 0.6221 | 0.000% / 0.000% | 34.98 | 0.0343 | 34.0% |
-| back | base | 0.1972 | 0.3749 | 1.90x | 0.3256 | 0.5635 | 0.5289 | 0.7030 | 0.000% / 0.000% | 22.91 | 0.1703 | 90.9% |
-| back | tangent | 0.2018 | 0.3705 | 1.84x | 0.3452 | 0.5817 | 0.5298 | 0.7327 | 0.000% / 0.000% | 23.09 | 0.1612 | 86.9% |
+| front | base | 0.2186 | 0.2160 | 0.99x | 0.5515 | 0.5597 | 0.6238 | 0.6619 | 0.000% / 0.000% | 39.20 | 0.0413 | 73.4% |
+| front | tangent | 0.2119 | 0.2189 | 1.03x | 0.5515 | 0.5589 | 0.6308 | 0.6580 | 0.000% / 0.000% | 40.13 | 0.0390 | 72.0% |
+| side | base | 0.2085 | 0.2214 | 1.06x | 0.3567 | 0.4436 | 0.6039 | 0.6224 | 0.000% / 0.000% | 34.04 | 0.0467 | 73.8% |
+| side | tangent | 0.1803 | 0.2120 | 1.18x | 0.3457 | 0.4432 | 0.6151 | 0.6224 | 0.000% / 0.000% | 34.12 | 0.0499 | 78.0% |
+| back | base | 0.1972 | 0.3395 | 1.72x | 0.3256 | 0.5436 | 0.5289 | 0.7021 | 0.000% / 0.000% | 24.33 | 0.1406 | 94.0% |
+| back | tangent | 0.2018 | 0.3365 | 1.67x | 0.3452 | 0.5613 | 0.5298 | 0.7251 | 0.000% / 0.000% | 24.40 | 0.1365 | 93.0% |
 
 ## braided-crown
 
-Framing: camera distance 0.556 m, hair bounds `y 0.685..0.851 m` (`x -0.134..0.139`, `z -0.105..0.209`), 1552320 hair vertices / 1748712 mesh vertices; parameters `assets/characters/hair-presets/braided-crown.json`; material roughness=0.34, cuticle=0.55, ao_strength=1.00.
+Framing: camera distance 0.556 m, hair bounds `y 0.687..0.851 m` (`x -0.134..0.139`, `z -0.105..0.209`), 1552320 hair vertices / 1748712 mesh vertices; parameters `assets/characters/hair-presets/braided-crown.json`; material roughness=0.34, cuticle=0.55, ao_strength=1.00.
 
 | view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2363 | 0.2496 | 1.06x | 0.5230 | 0.5735 | 0.7092 | 0.7084 | 0.000% / 0.000% | 30.60 | 0.0624 | 63.0% |
-| front | tangent | 0.2336 | 0.2567 | 1.10x | 0.5269 | 0.5832 | 0.7092 | 0.7084 | 0.000% / 0.000% | 32.79 | 0.0439 | 44.8% |
-| side | base | 0.2278 | 0.2991 | 1.31x | 0.4107 | 0.5420 | 0.6219 | 0.6557 | 0.000% / 0.000% | 27.14 | 0.0934 | 82.4% |
-| side | tangent | 0.2006 | 0.3068 | 1.53x | 0.3933 | 0.5529 | 0.6219 | 0.6803 | 0.000% / 0.000% | 26.22 | 0.1014 | 74.6% |
-| back | base | 0.1896 | 0.2789 | 1.47x | 0.3194 | 0.5238 | 0.4558 | 0.7246 | 0.000% / 0.000% | 27.22 | 0.0920 | 75.3% |
-| back | tangent | 0.1855 | 0.2726 | 1.47x | 0.3231 | 0.5346 | 0.4639 | 0.7257 | 0.000% / 0.000% | 27.27 | 0.0891 | 70.8% |
-
-## french-braid
-
-Framing: camera distance 0.598 m, hair bounds `y 0.564..0.851 m` (`x -0.117..0.134`, `z -0.116..0.161`), 1935360 hair vertices / 2131752 mesh vertices; parameters `assets/characters/hair-presets/french-braid.json`; material roughness=0.33, cuticle=0.58, ao_strength=1.00.
-
-| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2417 | 0.2117 | 0.88x | 0.5151 | 0.5265 | 0.6236 | 0.6485 | 0.000% / 0.000% | 34.20 | 0.0598 | 77.8% |
-| front | tangent | 0.2285 | 0.2065 | 0.90x | 0.5140 | 0.5301 | 0.6247 | 0.6485 | 0.000% / 0.000% | 38.38 | 0.0379 | 72.6% |
-| side | base | 0.2228 | 0.2516 | 1.13x | 0.3880 | 0.4671 | 0.6106 | 0.6375 | 0.000% / 0.000% | 32.00 | 0.0506 | 62.2% |
-| side | tangent | 0.2032 | 0.2493 | 1.23x | 0.3852 | 0.4776 | 0.6168 | 0.6403 | 0.000% / 0.000% | 31.52 | 0.0506 | 51.1% |
-| back | base | 0.2005 | 0.3553 | 1.77x | 0.3315 | 0.5646 | 0.4989 | 0.7248 | 0.000% / 0.000% | 22.52 | 0.1495 | 85.2% |
-| back | tangent | 0.2090 | 0.3535 | 1.69x | 0.3477 | 0.5773 | 0.4989 | 0.7002 | 0.000% / 0.000% | 22.78 | 0.1407 | 80.7% |
-
-## dutch-braid
-
-Framing: camera distance 0.581 m, hair bounds `y 0.578..0.855 m` (`x -0.135..0.119`, `z -0.116..0.161`), 1935360 hair vertices / 2131752 mesh vertices; parameters `assets/characters/hair-presets/dutch-braid.json`; material roughness=0.34, cuticle=0.56, ao_strength=1.00.
-
-| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2500 | 0.2269 | 0.91x | 0.5154 | 0.5335 | 0.6244 | 0.6426 | 0.000% / 0.000% | 33.61 | 0.0584 | 75.3% |
-| front | tangent | 0.2396 | 0.2233 | 0.93x | 0.5118 | 0.5356 | 0.6247 | 0.6454 | 0.000% / 0.000% | 37.52 | 0.0377 | 68.0% |
-| side | base | 0.2312 | 0.2556 | 1.11x | 0.3922 | 0.4740 | 0.6087 | 0.6454 | 0.000% / 0.000% | 32.18 | 0.0475 | 59.8% |
-| side | tangent | 0.2119 | 0.2558 | 1.21x | 0.3889 | 0.4853 | 0.6140 | 0.6490 | 0.000% / 0.000% | 31.55 | 0.0492 | 51.0% |
-| back | base | 0.2127 | 0.3752 | 1.76x | 0.3329 | 0.5713 | 0.4961 | 0.7416 | 0.000% / 0.000% | 22.03 | 0.1565 | 87.2% |
-| back | tangent | 0.2223 | 0.3802 | 1.71x | 0.3522 | 0.5891 | 0.4961 | 0.7568 | 0.000% / 0.000% | 22.08 | 0.1528 | 84.5% |
-
-## braided-bun
-
-Framing: camera distance 0.556 m, hair bounds `y 0.698..0.884 m` (`x -0.112..0.121`, `z -0.142..0.161`), 1940400 hair vertices / 2136792 mesh vertices; parameters `assets/characters/hair-presets/braided-bun.json`; material roughness=0.33, cuticle=0.58, ao_strength=1.00.
-
-| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2370 | 0.2072 | 0.87x | 0.5051 | 0.5070 | 0.6269 | 0.6307 | 0.000% / 0.000% | 32.17 | 0.0624 | 78.0% |
-| front | tangent | 0.2217 | 0.2056 | 0.93x | 0.5039 | 0.5144 | 0.6247 | 0.6406 | 0.000% / 0.000% | 36.55 | 0.0373 | 67.8% |
-| side | base | 0.2247 | 0.2420 | 1.08x | 0.3950 | 0.4612 | 0.6230 | 0.6148 | 0.000% / 0.000% | 31.42 | 0.0521 | 64.7% |
-| side | tangent | 0.1996 | 0.2341 | 1.17x | 0.3880 | 0.4659 | 0.6042 | 0.6230 | 0.000% / 0.000% | 32.08 | 0.0434 | 48.0% |
-| back | base | 0.1975 | 0.3400 | 1.72x | 0.3185 | 0.5483 | 0.4956 | 0.7228 | 0.000% / 0.000% | 24.14 | 0.1384 | 89.6% |
-| back | tangent | 0.1895 | 0.3484 | 1.84x | 0.3236 | 0.5639 | 0.4925 | 0.7192 | 0.000% / 0.000% | 23.44 | 0.1516 | 91.2% |
-
-## half-up-bun
-
-Framing: camera distance 0.950 m, hair bounds `y 0.231..0.906 m` (`x -0.149..0.145`, `z -0.113..0.188`), 2061360 hair vertices / 2257752 mesh vertices; parameters `assets/characters/hair-presets/half-up-bun.json`; material roughness=0.32, cuticle=0.58, ao_strength=1.00.
-
-| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2858 | 0.2739 | 0.96x | 0.5765 | 0.5824 | 0.8938 | 0.8821 | 0.000% / 0.000% | 29.87 | 0.0611 | 78.8% |
-| front | tangent | 0.2442 | 0.2640 | 1.08x | 0.5718 | 0.5827 | 0.8821 | 0.8823 | 0.000% / 0.000% | 33.53 | 0.0310 | 37.0% |
-| side | base | 0.2275 | 0.2534 | 1.11x | 0.4519 | 0.5597 | 0.6365 | 0.6715 | 0.000% / 0.000% | 29.59 | 0.0534 | 58.3% |
-| side | tangent | 0.1995 | 0.2428 | 1.22x | 0.4477 | 0.5639 | 0.6337 | 0.6751 | 0.000% / 0.000% | 29.95 | 0.0476 | 46.6% |
-| back | base | 0.1963 | 0.2174 | 1.11x | 0.3185 | 0.4430 | 0.6942 | 0.7457 | 0.000% / 0.000% | 30.68 | 0.0359 | 44.0% |
-| back | tangent | 0.1833 | 0.2070 | 1.13x | 0.3157 | 0.4424 | 0.6942 | 0.7488 | 0.000% / 0.000% | 31.52 | 0.0306 | 31.0% |
+| front | base | 0.2361 | 0.2617 | 1.11x | 0.5261 | 0.5774 | 0.7056 | 0.7047 | 0.000% / 0.000% | 30.49 | 0.0677 | 78.3% |
+| front | tangent | 0.2335 | 0.2654 | 1.14x | 0.5272 | 0.5891 | 0.7056 | 0.7087 | 0.000% / 0.000% | 32.26 | 0.0544 | 72.4% |
+| side | base | 0.2278 | 0.2708 | 1.19x | 0.4085 | 0.5213 | 0.6219 | 0.6759 | 0.000% / 0.000% | 27.92 | 0.0879 | 86.3% |
+| side | tangent | 0.2004 | 0.2791 | 1.39x | 0.3921 | 0.5320 | 0.6219 | 0.6579 | 0.000% / 0.000% | 27.46 | 0.0898 | 84.5% |
+| back | base | 0.1896 | 0.2515 | 1.33x | 0.3194 | 0.5139 | 0.4790 | 0.7061 | 0.000% / 0.000% | 27.65 | 0.0892 | 84.3% |
+| back | tangent | 0.1855 | 0.2461 | 1.33x | 0.3238 | 0.5264 | 0.4855 | 0.7285 | 0.000% / 0.000% | 27.75 | 0.0855 | 80.7% |
 
 ## chignon
 
@@ -146,38 +81,64 @@ Framing: camera distance 0.556 m, hair bounds `y 0.609..0.855 m` (`x -0.124..0.1
 
 | view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.2415 | 0.2125 | 0.88x | 0.5154 | 0.5309 | 0.6244 | 0.6345 | 0.000% / 0.000% | 33.58 | 0.0528 | 76.7% |
-| front | tangent | 0.2317 | 0.2172 | 0.94x | 0.5165 | 0.5369 | 0.6247 | 0.6387 | 0.000% / 0.000% | 37.16 | 0.0333 | 61.4% |
-| side | base | 0.2409 | 0.2487 | 1.03x | 0.3893 | 0.5034 | 0.6075 | 0.6793 | 0.000% / 0.000% | 30.44 | 0.0532 | 70.6% |
-| side | tangent | 0.2060 | 0.2357 | 1.14x | 0.3805 | 0.5018 | 0.6075 | 0.6372 | 0.000% / 0.000% | 31.24 | 0.0417 | 42.8% |
-| back | base | 0.2156 | 0.3534 | 1.64x | 0.3238 | 0.5822 | 0.4774 | 0.7327 | 0.000% / 0.000% | 21.62 | 0.1329 | 81.5% |
-| back | tangent | 0.2107 | 0.3558 | 1.69x | 0.3337 | 0.5988 | 0.4774 | 0.7297 | 0.000% / 0.000% | 21.29 | 0.1380 | 80.3% |
+| front | base | 0.2411 | 0.2348 | 0.97x | 0.5134 | 0.5177 | 0.6283 | 0.6340 | 0.000% / 0.000% | 34.53 | 0.0444 | 72.5% |
+| front | tangent | 0.2313 | 0.2389 | 1.03x | 0.5157 | 0.5182 | 0.6283 | 0.6308 | 0.000% / 0.000% | 35.98 | 0.0405 | 71.9% |
+| side | base | 0.2409 | 0.2543 | 1.06x | 0.3892 | 0.4965 | 0.6075 | 0.6756 | 0.000% / 0.000% | 30.79 | 0.0505 | 71.7% |
+| side | tangent | 0.2059 | 0.2458 | 1.19x | 0.3796 | 0.4970 | 0.6075 | 0.6143 | 0.000% / 0.000% | 30.77 | 0.0534 | 74.7% |
+| back | base | 0.2156 | 0.3392 | 1.57x | 0.3238 | 0.5702 | 0.4774 | 0.7288 | 0.000% / 0.000% | 22.19 | 0.1239 | 86.8% |
+| back | tangent | 0.2107 | 0.3432 | 1.63x | 0.3337 | 0.5893 | 0.4774 | 0.7288 | 0.000% / 0.000% | 21.84 | 0.1298 | 86.1% |
+
+## bubble-ponytail
+
+Framing: camera distance 0.816 m, hair bounds `y 0.451..0.860 m` (`x -0.115..0.119`, `z -0.105..0.153`), 1869840 hair vertices / 2066232 mesh vertices; parameters `assets/characters/hair-presets/bubble-ponytail.json`; material roughness=0.30, cuticle=0.60, ao_strength=1.00.
+
+| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| front | base | 0.2379 | 0.2349 | 0.99x | 0.5202 | 0.5224 | 0.6258 | 0.6684 | 0.000% / 0.000% | 37.88 | 0.0534 | 75.9% |
+| front | tangent | 0.2310 | 0.2280 | 0.99x | 0.5188 | 0.5294 | 0.6221 | 0.6613 | 0.000% / 0.000% | 40.58 | 0.0405 | 74.3% |
+| side | base | 0.2318 | 0.2358 | 1.02x | 0.3757 | 0.4401 | 0.6151 | 0.6308 | 0.000% / 0.000% | 34.34 | 0.0534 | 77.4% |
+| side | tangent | 0.2038 | 0.2343 | 1.15x | 0.3777 | 0.4539 | 0.6112 | 0.6196 | 0.000% / 0.000% | 35.02 | 0.0452 | 67.6% |
+| back | base | 0.2006 | 0.2331 | 1.16x | 0.3471 | 0.4737 | 0.4914 | 0.6943 | 0.000% / 0.000% | 30.59 | 0.0592 | 75.5% |
+| back | tangent | 0.1901 | 0.2252 | 1.18x | 0.3457 | 0.4776 | 0.4914 | 0.7590 | 0.000% / 0.000% | 30.97 | 0.0556 | 65.8% |
+
+## loose-tendrils
+
+Framing: camera distance 0.666 m, hair bounds `y 0.525..0.849 m` (`x -0.120..0.118`, `z -0.151..0.176`), 2232720 hair vertices / 2429112 mesh vertices; parameters `assets/characters/hair-presets/loose-tendrils.json`; material roughness=0.33, cuticle=0.57, ao_strength=1.00.
+
+| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| front | base | 0.2740 | 0.2702 | 0.99x | 0.5558 | 0.5712 | 0.7753 | 0.7473 | 0.000% / 0.000% | 29.27 | 0.0619 | 78.4% |
+| front | tangent | 0.2394 | 0.2691 | 1.12x | 0.5510 | 0.5730 | 0.7470 | 0.7473 | 0.000% / 0.000% | 32.38 | 0.0376 | 48.4% |
+| side | base | 0.2376 | 0.2470 | 1.04x | 0.4121 | 0.5068 | 0.6406 | 0.6446 | 0.000% / 0.000% | 27.69 | 0.0662 | 82.2% |
+| side | tangent | 0.2091 | 0.2416 | 1.16x | 0.3967 | 0.5194 | 0.6367 | 0.6896 | 0.000% / 0.000% | 27.94 | 0.0567 | 66.6% |
+| back | base | 0.2139 | 0.3065 | 1.43x | 0.3247 | 0.5621 | 0.5648 | 0.7358 | 0.000% / 0.000% | 25.38 | 0.1000 | 81.5% |
+| back | tangent | 0.2086 | 0.3060 | 1.47x | 0.3272 | 0.5643 | 0.5648 | 0.7092 | 0.000% / 0.000% | 25.32 | 0.0994 | 75.1% |
+
+## wolf-cut
+
+Framing: camera distance 0.751 m, hair bounds `y 0.484..0.856 m` (`x -0.140..0.132`, `z -0.105..0.184`), 2338560 hair vertices / 2534952 mesh vertices; parameters `assets/characters/hair-presets/wolf-cut.json`; material roughness=0.36, cuticle=0.52, ao_strength=1.00.
+
+| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| front | base | 0.2920 | 0.3411 | 1.17x | 0.5675 | 0.5805 | 0.6654 | 0.6803 | 0.000% / 0.000% | 30.96 | 0.0640 | 81.2% |
+| front | tangent | 0.2882 | 0.3411 | 1.18x | 0.5653 | 0.5829 | 0.6654 | 0.7035 | 0.000% / 0.000% | 31.86 | 0.0588 | 79.7% |
+| side | base | 0.2724 | 0.3217 | 1.18x | 0.5068 | 0.5757 | 0.6292 | 0.7008 | 0.000% / 0.000% | 27.22 | 0.0795 | 85.4% |
+| side | tangent | 0.2477 | 0.3007 | 1.21x | 0.5015 | 0.5796 | 0.6328 | 0.7176 | 0.000% / 0.000% | 27.24 | 0.0767 | 81.8% |
+| back | base | 0.2369 | 0.3129 | 1.32x | 0.3298 | 0.5310 | 0.5592 | 0.7246 | 0.000% / 0.000% | 25.30 | 0.0905 | 91.7% |
+| back | tangent | 0.2266 | 0.2944 | 1.30x | 0.3467 | 0.5337 | 0.5664 | 0.6940 | 0.000% / 0.000% | 26.03 | 0.0806 | 88.6% |
 
 ## brown-to-blonde-ombre
 
-Framing: camera distance 0.950 m, hair bounds `y 0.178..0.843 m` (`x -0.142..0.145`, `z -0.110..0.190`), 2409120 hair vertices / 2605512 mesh vertices; parameters `assets/characters/hair-presets/brown-to-blonde-ombre.json`; material roughness=0.22, cuticle=0.65, ao_strength=1.00.
+Framing: camera distance 0.950 m, hair bounds `y 0.178..0.843 m` (`x -0.142..0.145`, `z -0.112..0.191`), 2414160 hair vertices / 2610552 mesh vertices; parameters `assets/characters/hair-presets/brown-to-blonde-ombre.json`; material roughness=0.22, cuticle=0.65, ao_strength=1.00.
 
 | view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.3424 | 0.3173 | 0.93x | 0.5773 | 0.6306 | 0.7445 | 0.7483 | 0.000% / 0.000% | 29.12 | 0.0702 | 85.2% |
-| front | tangent | 0.3015 | 0.3077 | 1.02x | 0.5729 | 0.6659 | 0.7358 | 0.7578 | 0.000% / 0.000% | 32.91 | 0.0288 | 27.0% |
-| side | base | 0.2727 | 0.2895 | 1.06x | 0.4970 | 0.6714 | 0.6295 | 0.8037 | 0.000% / 0.000% | 28.48 | 0.0671 | 77.6% |
-| side | tangent | 0.2404 | 0.2750 | 1.14x | 0.4933 | 0.6715 | 0.6306 | 0.8158 | 0.000% / 0.000% | 29.66 | 0.0420 | 30.0% |
-| back | base | 0.2719 | 0.2724 | 1.00x | 0.3901 | 0.4916 | 0.5998 | 0.7607 | 0.000% / 0.000% | 30.94 | 0.0366 | 59.6% |
-| back | tangent | 0.2551 | 0.2580 | 1.01x | 0.3783 | 0.4424 | 0.5917 | 0.8055 | 0.000% / 0.000% | 34.04 | 0.0211 | 23.3% |
-
-## salt-and-pepper
-
-Framing: camera distance 0.889 m, hair bounds `y 0.405..0.854 m` (`x -0.156..0.155`, `z -0.109..0.180`), 2257920 hair vertices / 2454312 mesh vertices; parameters `assets/characters/hair-presets/salt-and-pepper.json`; material roughness=0.36, cuticle=0.50, ao_strength=1.00.
-
-| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| front | base | 0.3701 | 0.3913 | 1.06x | 0.5964 | 0.6104 | 0.6485 | 0.6746 | 0.000% / 0.000% | 33.82 | 0.0459 | 56.7% |
-| front | tangent | 0.3588 | 0.3873 | 1.08x | 0.5939 | 0.6095 | 0.6443 | 0.6744 | 0.000% / 0.000% | 35.65 | 0.0355 | 40.6% |
-| side | base | 0.3292 | 0.3718 | 1.13x | 0.5312 | 0.6225 | 0.6654 | 0.7238 | 0.000% / 0.000% | 29.49 | 0.0646 | 68.6% |
-| side | tangent | 0.3064 | 0.3503 | 1.14x | 0.5281 | 0.6295 | 0.6586 | 0.7301 | 0.000% / 0.000% | 30.00 | 0.0537 | 47.7% |
-| back | base | 0.3124 | 0.3766 | 1.21x | 0.3842 | 0.5771 | 0.5953 | 0.7533 | 0.000% / 0.000% | 27.11 | 0.0735 | 70.1% |
-| back | tangent | 0.2949 | 0.3576 | 1.21x | 0.3851 | 0.5647 | 0.5808 | 0.7429 | 0.000% / 0.000% | 27.98 | 0.0636 | 59.1% |
+| front | base | 0.3431 | 0.3178 | 0.93x | 0.5799 | 0.6192 | 0.7398 | 0.7686 | 0.000% / 0.000% | 29.31 | 0.0682 | 85.3% |
+| front | tangent | 0.3023 | 0.3081 | 1.02x | 0.5757 | 0.6482 | 0.7358 | 0.7450 | 0.000% / 0.000% | 33.06 | 0.0316 | 37.6% |
+| side | base | 0.2736 | 0.2766 | 1.01x | 0.5031 | 0.6518 | 0.6292 | 0.8152 | 0.000% / 0.000% | 28.82 | 0.0688 | 87.1% |
+| side | tangent | 0.2413 | 0.2634 | 1.09x | 0.5006 | 0.6494 | 0.6314 | 0.8188 | 0.000% / 0.000% | 30.10 | 0.0512 | 69.2% |
+| back | base | 0.2719 | 0.2484 | 0.91x | 0.3891 | 0.4589 | 0.5990 | 0.7798 | 0.000% / 0.000% | 28.74 | 0.0606 | 94.2% |
+| back | tangent | 0.2550 | 0.2358 | 0.92x | 0.3778 | 0.4086 | 0.5945 | 0.7988 | 0.000% / 0.000% | 30.32 | 0.0495 | 87.0% |
 
 ## Material control A/B
 
@@ -185,13 +146,52 @@ Each pair renders the same canonical-groom geometry with the composed hair mater
 
 | pair | view | old state PSNR | new state low mean | new state high mean | delta mean luma | new state PSNR | mean abs diff | changed | low vs old PSNR | high vs old PSNR |
 |---|---|---|---|---|---|---|---|---|---|---|
-| roughness | front | 116.07 dB | 0.192 | 0.236 | +0.044 | 33.47 | 0.0750 | 83.3% | 33.4 dB | 39.5 dB |
-| roughness | side | identical | 0.193 | 0.231 | +0.038 | 33.28 | 0.0707 | 86.5% | 32.3 dB | 36.7 dB |
-| cuticle | front | identical | 0.204 | 0.245 | +0.041 | 36.61 | 0.0439 | 58.5% | 36.2 dB | 34.0 dB |
-| cuticle | side | identical | 0.211 | 0.255 | +0.044 | 35.45 | 0.0450 | 59.2% | 35.1 dB | 30.9 dB |
-| ao | front | identical | 0.221 | 0.237 | +0.016 | 46.07 | 0.0155 | 12.1% | 35.2 dB | 34.5 dB |
+| roughness | front | identical | 0.178 | 0.212 | +0.034 | 34.92 | 0.0627 | 82.5% | 32.8 dB | 37.3 dB |
+| roughness | side | identical | 0.157 | 0.190 | +0.033 | 34.42 | 0.0608 | 83.0% | 31.7 dB | 36.4 dB |
+| cuticle | front | identical | 0.194 | 0.229 | +0.035 | 38.29 | 0.0366 | 50.9% | 34.4 dB | 33.8 dB |
+| cuticle | side | 97.38 dB | 0.176 | 0.218 | +0.043 | 36.28 | 0.0435 | 64.2% | 34.4 dB | 32.2 dB |
+| ao | front | identical | 0.209 | 0.268 | +0.059 | 35.67 | 0.0583 | 88.7% | 34.1 dB | 32.8 dB |
 
 Saved images: `material-*/front_new_base.png` for each A/B state (side-view metrics are computed but images not saved); old-baseline A/B frames are computed in memory and not saved to keep the evidence size down.
+
+## Lighting A/B: back/rim light + sky gradient (task-192)
+
+Task-192 adds an injectable back/rim light (`HAIR_RIM_GAIN`, `HAIR_RIM_DIR` = (0.3495, 0.5493, -0.7590) toward a light behind the character above-right, `HAIR_RIM_RADIANCE` = (0.80, 0.88, 1.02), `HAIR_RIM_GLOW` = 0.55, `HAIR_RIM_POWER` = 2.0) and a calibrated horizon->zenith sky gradient (`HAIR_SKY_HORIZON` = (0.12, 0.125, 0.15), `HAIR_SKY_ZENITH` = (0.40, 0.50, 0.68), `HAIR_SKY_GRADIENT` = 1.5, `HAIR_SKY_GAIN` = 0.80) to `hair_bsdf.wgsl` and its CPU mirror. The rim term reuses the Marschner R/TT/TRT profiles for the rim light (transmission-weighted: R × 0.30, TT/TRT × full gains; no elliptical glint) plus a broad forward-scattered translucent glow `(tint·0.85+0.02)·rim_radiance·glow·back·veil·(0.35+0.65·cosθi·cosθo)` with `back = pow(0.5−0.5·dot(l,v), power)`; it is multiplied by `HAIR_RIM_GAIN` and the same vertex exposure/AO as the key path, so task-191 directional self-shadow dims backlit strands too. `rim` pair = rim off (round-30 key-only) -> on (default); `sky` pair = legacy linear fill (0.10,0.11,0.13)->(0.46,0.52,0.62), gain 1.0 -> calibrated gradient with the default rim on both states. `closeup` is a new head/hair three-quarter close-up view. CPU view-sphere calibration sweep (512 directions, default tangent/colour/exposure 1): round-30 key+legacy-sky mean luma 0.0641, peak 0.2435 -> new default mean 0.0758, peak 0.2584 (+18.2% mean, still far below the 0.94/0.98 shoulder bound); backlit view rim on/off 0.0669/0.0369 (+81%), front toward-rim 0.0265/0.0259 (+2.3%) -> the gain is concentrated on backlit strands. New default constants and the rim/sky ordering are unit-tested (`rim_backlight_and_sky_gradient_are_calibrated_and_bounded`); default material composer remains byte-identical to `FEMALE_HAIR_MATERIAL_SHADER`.
+
+| pair | view | old state PSNR | new state low mean | new state high mean | delta mean luma | new state PSNR | mean abs diff | changed | low vs old PSNR | high vs old PSNR |
+|---|---|---|---|---|---|---|---|---|---|---|
+| rim | front | identical | 0.176 | 0.209 | +0.032 | 40.34 | 0.0317 | 31.9% | 33.7 dB | 34.1 dB |
+| rim | side | identical | 0.175 | 0.194 | +0.019 | 43.89 | 0.0186 | 22.0% | 32.7 dB | 33.4 dB |
+| rim | back | identical | 0.152 | 0.166 | +0.013 | 41.34 | 0.0142 | 19.1% | 30.0 dB | 30.2 dB |
+| rim | closeup | identical | 0.174 | 0.212 | +0.038 | 36.72 | 0.0358 | 38.9% | 31.0 dB | 30.9 dB |
+| sky | front | identical | 0.215 | 0.209 | -0.006 | 55.62 | 0.0060 | 0.0% | 34.4 dB | 34.1 dB |
+| sky | closeup | identical | 0.218 | 0.212 | -0.006 | 53.88 | 0.0059 | 0.0% | 31.1 dB | 30.9 dB |
+
+Saved images: `lighting-*/<view>_new_base.png` for rim (front/side/back/closeup, both states) and sky (front/closeup, both states); old-baseline frames are in memory only. `new_base` = composed BSDF with the state's lighting constants.
+
+## Directional self-shadow A/B (task-191)
+
+Task-191 bakes a deterministic analytic key-light self-shadow (root facing, under-layer and clump shadow side; outer flyaways exempt; oriented to the BSDF key direction (-0.4, 0.7, 0.6); not a light-space grid) into the per-fibre exposure/AO stream; `self_shadow_strength` 0..1 (default 1.0) scales it and 0 reproduces the round-30 AO producer bit-exactly. The BSDF consumes the result through vertex `color.a` (`ao = 1 − HAIR_AO_STRENGTH·(1 − a)`, multiplying key direct/diffuse/ambient/multiple and the task-192 rim term, and deepening the dual-scattering path); no separate shader self-shadow term is needed. Each pair is the same groom with `self_shadow_strength` 0 (off, round-30 AO) -> 1 (on, default), new lighting on both states, rendered at front/side/back with the front `new_base` images saved.
+
+| pair | view | old state PSNR | new state low mean | new state high mean | delta mean luma | new state PSNR | mean abs diff | changed | low vs old PSNR | high vs old PSNR |
+|---|---|---|---|---|---|---|---|---|---|---|
+| self-shadow-canonical | front | identical | 0.250 | 0.209 | -0.041 | 38.77 | 0.0405 | 66.8% | 33.9 dB | 34.1 dB |
+| self-shadow-canonical | side | 106.53 dB | 0.244 | 0.194 | -0.050 | 36.75 | 0.0491 | 84.0% | 32.5 dB | 33.4 dB |
+| self-shadow-canonical | back | 106.53 dB | 0.213 | 0.166 | -0.047 | 32.93 | 0.0467 | 83.0% | 28.7 dB | 30.2 dB |
+| self-shadow-soft-waves | front | 87.89 dB | 0.339 | 0.314 | -0.025 | 39.19 | 0.0250 | 38.9% | 30.1 dB | 31.4 dB |
+| self-shadow-soft-waves | side | identical | 0.311 | 0.270 | -0.042 | 34.00 | 0.0407 | 60.0% | 27.3 dB | 28.8 dB |
+| self-shadow-soft-waves | back | 93.28 dB | 0.285 | 0.245 | -0.040 | 32.61 | 0.0396 | 60.2% | 25.0 dB | 26.8 dB |
+| self-shadow-brown-to-blonde-ombre | front | identical | 0.329 | 0.315 | -0.013 | 41.93 | 0.0131 | 12.6% | 29.6 dB | 29.2 dB |
+| self-shadow-brown-to-blonde-ombre | side | identical | 0.298 | 0.271 | -0.026 | 36.42 | 0.0261 | 37.8% | 28.7 dB | 28.7 dB |
+| self-shadow-brown-to-blonde-ombre | back | 110.05 dB | 0.275 | 0.242 | -0.033 | 33.94 | 0.0325 | 54.7% | 29.8 dB | 28.3 dB |
+| self-shadow-braid | front | identical | 0.234 | 0.216 | -0.018 | 45.52 | 0.0180 | 24.9% | 39.5 dB | 39.2 dB |
+| self-shadow-braid | side | 116.07 dB | 0.242 | 0.221 | -0.021 | 40.53 | 0.0204 | 30.9% | 33.6 dB | 34.0 dB |
+| self-shadow-braid | back | 101.92 dB | 0.375 | 0.339 | -0.036 | 34.44 | 0.0348 | 44.9% | 22.9 dB | 24.3 dB |
+| self-shadow-wolf-cut | front | identical | 0.360 | 0.337 | -0.023 | 38.17 | 0.0222 | 32.6% | 29.9 dB | 31.0 dB |
+| self-shadow-wolf-cut | side | 79.50 dB | 0.351 | 0.316 | -0.035 | 33.48 | 0.0345 | 49.1% | 26.3 dB | 27.2 dB |
+| self-shadow-wolf-cut | back | 113.06 dB | 0.343 | 0.307 | -0.036 | 31.71 | 0.0355 | 45.6% | 24.0 dB | 25.4 dB |
+
+Saved images: `selfshadow-<groom>-{off,on}/front_new_base.png`; side/back metrics are computed without saved images.
 
 ## Prelit host material A/B (task-188)
 
@@ -199,9 +199,9 @@ Combined-mesh prelit path (`female_material.wgsl`, also used by `hair_constructo
 
 | pair | states | mean luma A | mean luma B | Δ luma | PSNR dB | mean abs diff | changed | max diff | clipped A / B |
 |---|---|---|---|---|---|---|---|---|---|
-| prelit-roughness | low → high | 0.176 | 0.211 | +0.035 (+19.9%) | 38.86 | 0.0403 | 66.5% | 43 | 0.0% / 0.0% |
-| prelit-cuticle | low → high | 0.182 | 0.200 | +0.019 (+10.2%) | 41.95 | 0.0236 | 29.8% | 40 | 0.0% / 0.0% |
-| prelit-ao | on → off | 0.170 | 0.178 | +0.009 (+5.0%) | 51.92 | 0.0080 | 3.6% | 18 | 0.0% / 0.0% |
+| prelit-roughness | low → high | 0.157 | 0.190 | +0.034 (+21.5%) | 39.24 | 0.0388 | 65.7% | 41 | 0.0% / 0.0% |
+| prelit-cuticle | low → high | 0.163 | 0.180 | +0.018 (+10.8%) | 42.42 | 0.0223 | 27.2% | 37 | 0.0% / 0.0% |
+| prelit-ao | on → off | 0.154 | 0.180 | +0.026 (+17.0%) | 43.08 | 0.0253 | 51.7% | 24 | 0.0% / 0.0% |
 
 Saved images: `prelit/<pair>_<state>.png` (front view, combined mesh). `female_render` default and `--film` snapshots with the same presets are in `evidence/prelit-hosts/`.
 
@@ -210,8 +210,9 @@ Saved images: `prelit/<pair>_<state>.png` (front view, combined mesh). `female_r
 - The render is a real Metal offscreen draw of the actual full-density groom (60 render followers per guide) at 1920x1080; it is not a strand ray tracer.
 - The BSDF is a Marschner/d'Eon/Zinke-inspired single-scattering plus dual-scattering approximation. Roughness/cuticle mapping, cuticle tilt, eccentricity and per-fibre pigment variation are stylised parameters, not measured BCSDF calibration.
 - `roughness` maps to longitudinal/azimuthal lobe widths and dual-scattering density/depth/forward scatter with per-lobe width compensation: R gain × `clamp(0.105/long, 0.08, 2.2)` (its azimuthal `|c|` shape is roughness-independent), TT/TRT gains × `clamp(0.105*0.20/(long*az), 0.08, 6.8)`; for `r > default` both are multiplied by `(r/0.35)^-0.55`, a deliberate softening attenuation because a broad unit-peak sheen covers more pixels (without it r=0.80 rendered ~40% brighter in mean pixel luminance). Integrated view-sphere energy is ~1.0x default at r=0.12..0.35 and ~0.69x at r=0.80 / ~0.65x at r=1.0; rendered pixel-mean luminance stays bounded (hair close-up: r=0.12 -11.4%, r=0.80 -7.2%, low-vs-high +4.8%), so high roughness does not act as an exposure boost. `cuticle` maps to tilt, R/TRT gains, glint strength and cuticle absorption path; default controls (0.35/0.50) reproduce round-28 constants. The A/B table shows the per-control response.
-- Self-shadowing is approximated by vertex exposure/AO (`color.a`, `[0.15, 1.0]`) and dual-scattering optical depth. Since task-187 the GPU-resident scatter path (`VOXY_RESIDENT_HAIR`/`--gpu-hair-render`) carries the same per-fibre AO exposure stream and guide-level gradient/highlight colour as the CPU append stream; see `evidence/gpu-resident/` for host-path parity and `docs/hair.md` for the per-fibre hue reduction on non-default colour presets. There is no per-strand ray-traced shadow or deep multiple-scattering transport.
+- Self-shadowing uses the per-fibre vertex exposure/AO stream (`color.a`): root/back/low/inner AO plus task-191 directional key-light self-shadow (analytic key-light occlusion: root facing, under-layer/clump shadow side, flyaways exempt; `self_shadow_strength` 1 default, 0 = round-30 AO bit-exactly) and the dual-scattering optical depth. The BSDF consumes `ao` on every term, including the task-192 rim/back light; there is no per-strand ray-traced shadow or deep multiple-scattering transport. The GPU-resident scatter path (`VOXY_RESIDENT_HAIR`/`--gpu-hair-render`) receives the same per-fibre exposure refreshed every tick (task-192 fix for the stale initial-pose exposure) and guide-level gradient/highlight colour; see `evidence/gpu-resident/` and `docs/hair.md` (per-fibre hue reduction on non-default colour presets; large grooms split into <=96 MiB chunks).
 - Legacy baseline = the pre-BSDF two-lobe Karis-style shader kept in `hair_bsdf_evidence/legacy_*.wgsl`; it emits opaque alpha `1.0` (ignoring vertex AO) and the same mesh, camera, body shader, clear colour and key light are used for both. The round-28 old PNGs are the reference opaque baseline; round-29 pre-fix old PNGs (alpha-blended by AO) were discarded and regenerated.
 - Legacy-baseline determinism: the legacy shader derives its tangent from screen-space derivatives (`dpdx`/`dpdy`) of position and arc, which is run-to-run nondeterministic at a few edge/overlap pixels on Metal; two identical canonical runs at 256x256 differed in 9 pixels (max 6/255), and old-vs-old A/B states differ only on a few pixels (mean abs diff 0.0000, 0% >8/255; PSNR >= 88 dB, max channel difference up to ~13/255 in this run). The new BSDF renders are byte-identical across runs (256x256 repeated run). Old-vs-round-28 old PNGs differ in 13,961 pixels / 30,986 channels (max 49/255), concentrated where AO<1 / strands overlap, while mean luminance matches round-28 to five decimals (0.21838); the pre-fix alpha-blended old PNGs differed in 100,561 pixels / 245,295 channels (max 100/255).
 - Prelit hosts (`hair_constructor`/`FemaleScene::animation`, default `female_render`, `--film`) use `female_material.wgsl` with the same composer constants: opaque AO + cheap normal-based analytic roughness/cuticle sheen/gloss and cuticle tint (default material early-returns byte-identically). That is not the full BSDF; see the prelit section above and `evidence/prelit-hosts/` for `female_render`/`--film`/`--face` snapshots.
+- Lighting (task-192): the rim/back light is a second, transmission-weighted Marschner R/TT/TRT evaluation plus a broad forward-scattered translucent glow (no glint, no shadow-map light); it is not a second measured key light. The sky gradient is a horizon->zenith hemisphere fill; `HAIR_SKY_GRADIENT`/`HAIR_SKY_GAIN`/horizon/zenith are calibrated constants. The CPU view-sphere calibration sweep and the A/B tables above show the default mean-luma change and the backlit bias; no clipping was observed (shoulder clamps at 0.98).
 - Metrics are display-referred (sRGB RGBA8) on the fixed evidence scene; they establish the change and boundedness, not perceptual parity with a photograph.

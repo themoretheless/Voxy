@@ -48,6 +48,8 @@ impl ResidentChunkSlot {
         let translucent = cutout + mesh.cutout.len() as u32;
         let end = translucent + mesh.translucent.len() as u32;
         Some(ChunkLayerDraws {
+            domain: super::voxel_visibility::Domain::new(mesh),
+            cell_size: 1,
             origin,
             opaque: self.start..cutout,
             cutout: cutout..translucent,
@@ -168,84 +170,49 @@ pub(super) struct VoxelLayerPipelines {
 
 #[derive(Clone, Debug)]
 pub(super) struct ChunkLayerDraws {
+    pub domain: super::voxel_visibility::Domain,
+    pub cell_size: u8,
     pub origin: [i32; 4],
     pub opaque: std::ops::Range<u32>,
     pub cutout: std::ops::Range<u32>,
     pub translucent: std::ops::Range<u32>,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-)]
+pub(super) use super::voxel_visibility::VisibleChunks;
+
 pub(super) fn encode_voxel_layers<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     pipelines: &'a VoxelLayerPipelines,
     camera_group: &'a wgpu::BindGroup,
     material_group: &'a wgpu::BindGroup,
     quad_buffer: &'a wgpu::Buffer,
-    chunks: &[ChunkLayerDraws],
-    view_projection: glam::Mat4,
-    camera_eye: glam::Vec3,
+    visible: &VisibleChunks,
     draw_translucent: bool,
 ) {
-    let mut visible: Vec<&ChunkLayerDraws> = chunks
-        .iter()
-        .filter(|c| super::camera_math::chunk_intersects_frustum(view_projection, c.origin))
-        .collect();
-    if visible.is_empty() {
+    if draw_translucent {
+        if !visible.translucent.is_empty() {
+            pass.set_pipeline(&pipelines.translucent);
+            pass.set_bind_group(0, camera_group, &[]);
+            pass.set_bind_group(1, material_group, &[]);
+            pass.set_vertex_buffer(0, quad_buffer.slice(..));
+            for (_, range) in &visible.translucent {
+                pass.draw(0..6, range.clone());
+            }
+        }
         return;
     }
-
-    if !draw_translucent {
-        if visible.iter().any(|c| !c.opaque.is_empty()) {
-            pass.set_pipeline(&pipelines.opaque);
+    for (pipeline, spans) in [
+        (&pipelines.opaque, &visible.opaque),
+        (&pipelines.cutout, &visible.cutout),
+    ] {
+        if !spans.is_empty() {
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, camera_group, &[]);
             pass.set_bind_group(1, material_group, &[]);
             pass.set_vertex_buffer(0, quad_buffer.slice(..));
-            for chunk in &visible {
-                if !chunk.opaque.is_empty() {
-                    pass.draw(0..6, chunk.opaque.clone());
-                }
+            for range in spans {
+                pass.draw(0..6, range.clone());
             }
-        }
-        if visible.iter().any(|c| !c.cutout.is_empty()) {
-            pass.set_pipeline(&pipelines.cutout);
-            pass.set_bind_group(0, camera_group, &[]);
-            pass.set_bind_group(1, material_group, &[]);
-            pass.set_vertex_buffer(0, quad_buffer.slice(..));
-            for chunk in &visible {
-                if !chunk.cutout.is_empty() {
-                    pass.draw(0..6, chunk.cutout.clone());
-                }
-            }
-        }
-    } else {
-        visible.retain(|c| !c.translucent.is_empty());
-        if visible.is_empty() {
-            return;
-        }
-        visible.sort_by(|a, b| {
-            let center_a = glam::Vec3::new(
-                a.origin[0] as f32 + 16.0,
-                a.origin[1] as f32 + 16.0,
-                a.origin[2] as f32 + 16.0,
-            );
-            let center_b = glam::Vec3::new(
-                b.origin[0] as f32 + 16.0,
-                b.origin[1] as f32 + 16.0,
-                b.origin[2] as f32 + 16.0,
-            );
-            center_b
-                .distance_squared(camera_eye)
-                .total_cmp(&center_a.distance_squared(camera_eye))
-        });
-        pass.set_pipeline(&pipelines.translucent);
-        pass.set_bind_group(0, camera_group, &[]);
-        pass.set_bind_group(1, material_group, &[]);
-        pass.set_vertex_buffer(0, quad_buffer.slice(..));
-        for chunk in visible {
-            pass.draw(0..6, chunk.translucent.clone());
         }
     }
 }
@@ -295,6 +262,7 @@ pub(super) fn create_photoreal_pipelines(
         source: wgpu::ShaderSource::Wgsl(
             concat!(
                 include_str!("../skin_hair.wgsl"),
+                include_str!("../terrain_detail.wgsl"),
                 include_str!("../voxel_photoreal.wgsl")
             )
             .into(),
@@ -686,7 +654,13 @@ pub(super) fn create_far_photoreal_pipelines(
 ) -> VoxelLayerPipelines {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Voxy far LOD photoreal shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("../far_photoreal.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("../terrain_detail.wgsl"),
+                include_str!("../far_photoreal.wgsl")
+            )
+            .into(),
+        ),
     });
     create_far_pipelines_from_shader(
         device,
@@ -784,15 +758,10 @@ fn create_far_pipelines_from_shader(
     }
 }
 
-/// Draws far-LOD macro chunks into the current voxel pass.
-///
-/// Opaque/cutout layers write depth and are drawn before near chunks; the translucent layer
-/// is drawn back-to-front before the near translucent layer so far water blends behind
-/// near water and geometry.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "mirrors encode_voxel_layers signature; predates the function-size ratchet"
-)]
+// Standalone far-pass fixtures use the same selection as the two
+// production passes, which share a single immutable list per view.
+#[cfg(test)]
+#[expect(clippy::too_many_arguments, reason = "far pass validation fixture")]
 pub(super) fn encode_far_layers<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     pipelines: &'a VoxelLayerPipelines,
@@ -804,73 +773,16 @@ pub(super) fn encode_far_layers<'a>(
     camera_eye: glam::Vec3,
     draw_translucent: bool,
 ) {
-    let edge = |chunk: &super::far_lod::FarChunkDraws| f32::from(chunk.cell_size) * 32.0;
-    let mut visible: Vec<&super::far_lod::FarChunkDraws> = chunks
-        .iter()
-        .filter(|chunk| {
-            super::camera_math::far_chunk_intersects_frustum(
-                view_projection,
-                chunk.origin,
-                edge(chunk),
-            )
-        })
-        .collect();
-    if visible.is_empty() {
-        return;
-    }
-    if !draw_translucent {
-        if visible.iter().any(|chunk| !chunk.opaque.is_empty()) {
-            pass.set_pipeline(&pipelines.opaque);
-            pass.set_bind_group(0, camera_group, &[]);
-            pass.set_bind_group(1, material_group, &[]);
-            pass.set_vertex_buffer(0, quad_buffer.slice(..));
-            for chunk in &visible {
-                if !chunk.opaque.is_empty() {
-                    pass.draw(0..6, chunk.opaque.clone());
-                }
-            }
-        }
-        if visible.iter().any(|chunk| !chunk.cutout.is_empty()) {
-            pass.set_pipeline(&pipelines.cutout);
-            pass.set_bind_group(0, camera_group, &[]);
-            pass.set_bind_group(1, material_group, &[]);
-            pass.set_vertex_buffer(0, quad_buffer.slice(..));
-            for chunk in &visible {
-                if !chunk.cutout.is_empty() {
-                    pass.draw(0..6, chunk.cutout.clone());
-                }
-            }
-        }
-    } else {
-        visible.retain(|chunk| !chunk.translucent.is_empty());
-        if visible.is_empty() {
-            return;
-        }
-        visible.sort_by(|a, b| {
-            let half_a = edge(a) * 0.5;
-            let half_b = edge(b) * 0.5;
-            let center_a = glam::Vec3::new(
-                a.origin[0] as f32 + half_a,
-                a.origin[1] as f32 + half_a,
-                a.origin[2] as f32 + half_a,
-            );
-            let center_b = glam::Vec3::new(
-                b.origin[0] as f32 + half_b,
-                b.origin[1] as f32 + half_b,
-                b.origin[2] as f32 + half_b,
-            );
-            center_b
-                .distance_squared(camera_eye)
-                .total_cmp(&center_a.distance_squared(camera_eye))
-        });
-        pass.set_pipeline(&pipelines.translucent);
-        pass.set_bind_group(0, camera_group, &[]);
-        pass.set_bind_group(1, material_group, &[]);
-        pass.set_vertex_buffer(0, quad_buffer.slice(..));
-        for chunk in visible {
-            pass.draw(0..6, chunk.translucent.clone());
-        }
-    }
+    let visible = VisibleChunks::new(chunks, view_projection, camera_eye);
+    encode_voxel_layers(
+        pass,
+        pipelines,
+        camera_group,
+        material_group,
+        quad_buffer,
+        &visible,
+        draw_translucent,
+    );
 }
 
 pub(super) fn create_indirect_pipeline(

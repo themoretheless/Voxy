@@ -112,3 +112,50 @@ fn guide_material_matches_canonical_defaults_and_hold_boost() {
         .unwrap();
     assert!((guide_material(&thick).radius - 70e-6).abs() < 1e-12);
 }
+
+#[test]
+fn frontal_wisps_follow_the_hairline_above_the_brows() {
+    let asset = voxy_render::ObjAsset::parse(
+        include_str!("../../../assets/characters/blender-female/body.obj"),
+        voxy_render::ObjLimits::default(),
+    )
+    .unwrap();
+    let parameters = HairParameters::from_file(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/characters/hair-presets/braid.json"),
+    )
+    .unwrap();
+    let vertices = asset.mesh.vertices();
+    let babies =
+        sample_baby_follicles(vertices, asset.mesh.indices(), &parameters, usize::MAX).unwrap();
+    let mut front_count = 0;
+    for follicle in babies {
+        let [x, y, z] = vertices[follicle.vertex].position;
+        if z >= SCALP_FRONT_Z {
+            front_count += 1;
+            assert!((y - shaped_front_y(&parameters, x)).abs() <= 0.006);
+        }
+    }
+    assert!(front_count > 0);
+}
+
+#[test]
+fn neighbouring_soft_waves_share_a_bend_without_matching_exactly() {
+    let parameters = HairParameters::default()
+        .patched(&serde_json::json!({"style":"soft-waves","wave_frequency":2.0}))
+        .unwrap();
+    let style = recipe(parameters.style);
+    let base: Vec<_> = (0..=40)
+        .map(|i| HEAD_CENTER - Vec3::Y * (i as f32 * 0.01))
+        .collect();
+    let left = apply_texture(&base, &parameters, &style, 17, 0.0);
+    let right = apply_texture(&base, &parameters, &style, 811, 0.0);
+    let mut dot = 0.0;
+    let mut energy = 0.0;
+    for (a, b) in left.iter().zip(&right) {
+        dot += a.x * b.x;
+        energy += a.x * a.x + b.x * b.x;
+    }
+    assert!(2.0 * dot > 0.4 * energy);
+    assert_ne!(left, right);
+}

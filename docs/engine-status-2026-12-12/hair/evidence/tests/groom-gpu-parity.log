@@ -1,29 +1,33 @@
 # command: cargo test --locked -p voxy_demos --lib resident_groom_draw_matches_cpu_on_two_poses -- --ignored --nocapture
 # cwd: /Users/themoretheless/Documents/Sources/voxy
-# utc: 2026-12-16T22:52:59Z
-# git head: 57d62bcd3954a2a564ddcefada9901a5e1a1c030 (dirty=496)
+# utc: 2026-12-17T00:12:27Z
+# git head: d20f6f2ba855410108242332782db7bf3f7ba801 (dirty=792)
 
     Blocking waiting for file lock on build directory
+   Compiling voxy_audio v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_audio)
+   Compiling voxy_render v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_render)
+   Compiling voxy_gameplay v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gameplay)
+   Compiling voxy_model v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_model)
+   Compiling voxy_scene_host v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_scene_host)
    Compiling voxy_demos v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_demos)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.64s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 49.94s
      Running unittests src/lib.rs (target/debug/deps/voxy_demos-8eaf842f7ca89936)
 
 running 1 test
 BODY MODEL: 60866 vertices, 121728 triangles; actual surface skin: 636 vertices, 1268 triangles; 60866 render bindings
 HAIR: 469 Cosserat guides, 20 segments each; E=4 GPa, fiber diameter=80 um; animated triangle contacts + guide self-contact
+test female_demo::resident_groom_render_tests::resident_groom_draw_matches_cpu_on_two_poses has been running for over 60 seconds
 Facial render mouth opening: 340 seal triangles
 GROOM PIXELS adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
-GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=5 differing_channels=83 differing_pixels=44 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
-GROOM PIXEL DIFFERENCE tick=1 x=233 y=145 CPU=[14, 10, 7, 255] GPU=[17, 12, 9, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=219 y=148 CPU=[20, 11, 7, 255] GPU=[22, 13, 9, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=209 y=163 CPU=[60, 46, 35, 255] GPU=[57, 43, 33, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=207 y=164 CPU=[67, 53, 42, 255] GPU=[65, 52, 41, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=184 y=182 CPU=[48, 37, 29, 255] GPU=[43, 32, 26, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=166 y=201 CPU=[36, 25, 18, 255] GPU=[33, 23, 16, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=171 y=220 CPU=[35, 25, 18, 255] GPU=[37, 27, 20, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=325 y=233 CPU=[27, 20, 15, 255] GPU=[25, 17, 14, 255]
+GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=2 differing_channels=59 differing_pixels=35 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
+GROOM PIXEL DIFFERENCE tick=1 x=247 y=154 CPU=[39, 24, 14, 255] GPU=[40, 26, 16, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=248 y=155 CPU=[51, 37, 26, 255] GPU=[49, 36, 26, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=306 y=171 CPU=[20, 11, 5, 255] GPU=[18, 10, 5, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=256 y=176 CPU=[28, 18, 10, 255] GPU=[30, 19, 11, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=184 y=185 CPU=[26, 19, 14, 255] GPU=[27, 20, 16, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=265 y=188 CPU=[40, 29, 22, 255] GPU=[41, 31, 22, 255]
 GROOM PIXELS tick=31 vertices=2363760 occupied=59195 maximum_u8_error=0 differing_channels=0 differing_pixels=0 bounds=Vec3(-0.13087325, 0.3831366, -0.13314833)..Vec3(0.1675583, 0.80600446, 0.16198109)
 test female_demo::resident_groom_render_tests::resident_groom_draw_matches_cpu_on_two_poses ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 446 filtered out; finished in 41.75s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 450 filtered out; finished in 85.87s
 

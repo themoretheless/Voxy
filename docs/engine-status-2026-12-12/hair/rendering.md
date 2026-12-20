@@ -1,265 +1,353 @@
-# Photoreal hair BSDF, prelit material response and round-30 Metal evidence
+> **Snapshot notice (2026-12-21):** this rendering/BSDF evidence was captured on
+> 2026-12-17 from the legacy mesh-path look-dev snapshot (before the ribbon hair
+> renderer and the hairline/braid/walk look-dev changes documented in
+> `docs/hair-ribbons.md`). It is retained as an A/B record for the BSDF, material,
+> AO/exposure and GPU-resident fixes of rounds 30–32; it does **not** describe the
+> current ribbon look-dev, which is still a stylised mannequin look-dev and **not
+> photorealistic**. Current visual evidence: `gallery/` (regenerated 2026-12-21)
+> and local `artifacts/hair-optics/index.html`.
 
-Round 30 makes the prelit host paths responsive to hair material and regenerates
-the photoreal evidence on the frozen task-187 generator tree (new tied/braid/bun
-styles, baby-hair strips, wrap-band darkening, 38 presets). The composed fibre
-BSDF and its material mapping are unchanged from round 29; the prelit combined
-mesh (`female_material.wgsl`) now receives the same composer constants and adds
-a cheap analytic roughness/cuticle response while keeping default output
-byte-identical. GPU-resident scatter now carries per-fibre AO and guide-level
-gradient/highlight colour; host-path evidence covers both prelit and
-GPU-resident paths.
+# Photoreal hair BSDF, lighting, self-shadow and GPU-resident parity — round 32 Metal evidence
+
+Round 32 adds lighting depth (back/rim light + calibrated sky/environment
+gradient), consumes the task-191 directional self-shadow through the existing
+exposure/AO stream, fixes the GPU-resident snapshot AO magnitude bug (stale
+exposure), and removes the ≥~500-guide `InvalidBuffer` limit via chunked
+scatter/transfer. Evidence is regenerated on the frozen 46-preset task-191 tree
+(45 controls, 33 styles, 22 tie options; new styles bubble-ponytail,
+ponytail-wrap, braided-half-up, low-twist, loose-tendrils, wolf-cut,
+bob-with-curtain-bangs, fishtail-crown; new controls `self_shadow_strength`,
+`part_width`, `widow_peak`, `hairline_irregularity`).
+
+> **Status (round 32): stylised look-dev, not photorealistic.** This result is
+> an artist-directed look-dev approximation rendered on a mannequin. There is no
+> photograph-reference validation against real hair, no measured fibre
+> distribution or BCSDF, and the AO, directional self-shadow, rim/back light and
+> sky gradient are analytic approximations, not physically calibrated lighting.
+> The plan is to stop describing this work as "photoreal" (the historical
+> section/preset names are kept for continuity); treat it as a stylised hair
+> shader on a synthetic character, not a photoreal human-hair result.
 
 Artifacts:
 
-- BSDF/material composer: `crates/voxy_demos/src/hair_bsdf.wgsl` (material block),
-  `hair_bsdf.rs` (`HairMaterial`, mapping, composer incl.
-  `female_prelit_shader(_with_params)`), `hair_bsdf_tests.rs` (13 tests).
-- Materials/hosts: `female_material.wgsl` (prelit block + analytic response),
-  `female_hair_material*.wgsl`, `lib.rs`, `female_scene/gpu.rs` + `frame.rs`
-  (prelit sync + resident frame upload), `female_render.rs`, `hair_render.rs`,
-  `hair_gallery.rs`, `female_groom_gpu_tests.rs`; contract in `docs/hair.md`.
-- Evidence renderer: `hair_bsdf_evidence.rs` + `provenance.rs` + legacy
-  `legacy_{base,tangent}.wgsl`.
-- Evidence: `evidence/rendering/` (58 PNGs at 1920x1080, `report.md`,
-  `metrics.json`, `provenance.json`; `52,624,490 bytes = 50.19 MiB = 52.62 MB`; `--save-all` writes
-  the full 96-pass set),
-  `evidence/prelit-hosts/` (prelit `female_render` default/`--film`/`--face`
-  A/B + identity, `metrics.json`, `provenance.json`, README),
-  `evidence/gpu-resident/` (CPU vs `--gpu-hair-render` parity + gradient/AO
-  sensitivity, `metrics.json`, `provenance.json`, README), and
-  `evidence/host-paths/` (round-29 `hair_render`/secondary checks).
+- BSDF/material composer: `crates/voxy_demos/src/hair_bsdf.wgsl`,
+  `hair_bsdf.rs` (`HairMaterial` incl. task-192 lighting constants, CPU mirror,
+  composers), `hair_bsdf_tests.rs` (14 tests).
+- Hosts/materials: `female_material.wgsl` (prelit), `female_hair_material*.wgsl`,
+  `lib.rs`, `female_scene/gpu.rs` + `frame.rs` (chunked resident hair +
+  per-tick exposure refresh), `female_render.rs` (chunked resident path,
+  per-tick exposure refresh, `--debug-exposure` diagnostic), `hair_render.rs`,
+  `full_model_worker.rs` (publishes `hair_exposure` with frames),
+  `female_hair.rs` (`gpu_surface_exposure`), `female_demo/presentation.rs`,
+  `voxy_render/src/fiber_surface.rs` (`exposure_byte_offset`,
+  `replace_exposure`, `split_chunks`, `FIBER_SURFACE_CHUNK_BYTES`, Clone).
+- Evidence renderer: `hair_bsdf_evidence.rs` + `provenance.rs` +
+  `ab_specs.rs` + legacy shaders.
+- Evidence: `evidence/rendering/` (`52,564,304 bytes = 50.13 MiB = 52.56 MB`), `evidence/prelit-hosts/`
+  (`3.4 MiB`), `evidence/gpu-resident/` (`3.5 MiB`),
+  `evidence/host-paths/` (round-29 host checks kept), `evidence/tests/`.
 
-Round-30 changes in one list:
+Round-32 changes:
 
-- **Prelit response** (`female_material.wgsl` `uv.x == -7`): opaque AO
-  (`HAIR_AO_STRENGTH`-scaled) + normal-based anisotropic sheen/gloss driven by
-  roughness/cuticle + cuticle warm/cool tint and key-light tilt; clamped to
-  linear `0.94`; default material (r=0.35, c=0.50, ao=1) early-returns the
-  pre-task-188 expression and the composer returns `female_material.wgsl`
-  verbatim — default prelit output is byte-identical (debug capture hash match).
-  Wired into `female_scene/gpu.rs` (combined prelit mesh + `sync_hair_material`
-  recompile on derived material change, inherited by `hair_constructor`) and
-  `female_render.rs` (default and `--film`). Still not the full BSDF.
-- **New style evidence**: 13 old-vs-new configs (canonical + 12 presets incl.
-  braid, braided-crown, french-braid, dutch-braid, braided-bun, half-up-bun,
-  chignon, high-ponytail, soft-waves, bob-with-bangs, ombre, salt-and-pepper);
-  baby-hair strips (0.16-0.28) and wrap-band darkening are active in these
-  presets; 3 views, 1920x1080 MSAA4.
-- **GPU-resident host path**: `--gpu-hair-render`/`VOXY_RESIDENT_HAIR` now
-  carries per-fibre AO + guide-level arc gradient/highlight (task-187); resident
-  frame upload offsets are derived from the versioned `FiberSurfaceInput`
-  header (fixes the 9-word-header regression that left the head bald). Host
-  parity + gradient/AO sensitivity captured; residual limitations documented.
-- **Material controls** (`roughness` 0.12/0.80, `cuticle` 0.10/0.90, AO
-  1/0.0) are captured both in the composed BSDF (`prelit` comparison in
-  `rendering/`) and as prelit `female_render` default/`--film`/`--face`
-  host-path snapshots (`prelit-hosts/`).
+1. **Lighting (task-192)** — new injectable material constants in
+   `hair_bsdf.wgsl` + CPU mirror: rim/back light (`HAIR_RIM_GAIN`,
+   `HAIR_RIM_DIR`, `HAIR_RIM_RADIANCE`, `HAIR_RIM_GLOW`, `HAIR_RIM_POWER`) and
+   sky gradient (`HAIR_SKY_HORIZON`, `HAIR_SKY_ZENITH`, `HAIR_SKY_GRADIENT`,
+   `HAIR_SKY_GAIN`). Rim evaluates transmission-weighted Marschner R/TT/TRT
+   lobes for a back light plus a broad forward-scattered translucent glow;
+   the sky fill is a calibrated horizon→zenith gradient. Defaults calibrated so
+   the look stays close to round 30 (CPU view-sphere mean 0.0641→0.0758,
+   +18.2%; peak 0.2435→0.2584; backlit on/off 0.0369→0.0669 = +81%, front
+   toward-rim +2.3%). A/B: rim off→on (front/side/back/closeup) and sky
+   legacy→gradient, with new `closeup` view.
+2. **Directional self-shadow consumption (task-191)** — the generator bakes
+   deterministic key-light self-shadow into per-fibre exposure (`color.a`,
+   `self_shadow_strength` 0..1, default 1.0; 0 = round-30 AO bit-exactly). The
+   BSDF consumes it via `ao = 1 − HAIR_AO_STRENGTH·(1 − a)` on every term
+   (including rim) and dual-scattering depth; no separate shader term is
+   needed. Self-shadow A/B: canonical, soft-waves, braid, wolf-cut (`1` vs `0`).
+3. **GPU-resident snapshot AO fix (real bug)** — the resident GPU input baked
+   `hair_fibre_exposure` once at setup and hosts refreshed only frames;
+   exposure is pose/root dependent (and with task-191 self-shadow strongly so),
+   which caused the round-30 CPU −15.0% vs GPU −7.4% AO gap. `gpu_surface_exposure()`
+   + `FiberSurfaceInput::replace_exposure()` + per-tick refresh in
+   `female_render.rs` and `female_scene/frame.rs` fix it: after refresh CPU and
+   GPU `color.a` are identical on all hair pixels (debug-exposure alpha
+   artifacts in `evidence/gpu-resident/alpha/`; mean abs diff 0.0, max 0.0).
+   With `self_shadow_strength=0` in both AO states, **AO-only alpha** mean is
+   1.0 → 0.7263 (−27.4%, CPU==GPU), and **rendered mean luma** drops −14.82%
+   CPU / −14.83% GPU over 4,337/4,335 px. The **−47.1%/−47.1% rendered-luma**
+   figure is AO+self-shadow combined vs flat alpha (canonical default vs
+   `canonical-ao0`: 39.58→74.83 / 39.54→74.80, 4,337/4,335 px); self-shadow
+   alone is −37.9% both paths. Default-pigment CPU↔GPU parity: canonical 1 px
+   differs at all (max 2), canonical-ao1/ao0/ss0 2–4 px (max 1), all 0 px >3.
+   `--debug-exposure` (diagnostic material drawing `color.a` as grey) was used
+   as proof.
+4. **Large-groom GPU-resident transfer** — `FiberSurfaceInput::split_chunks(96 MiB)`
+   splits a groom into self-contained local frame/offset/exposure/output chunks;
+   each chunk gets its own `ComputeJob` + `FiberSurfaceTransfer` writing to
+   `vertex_base + local_vertex` in the shared draw geometry. Canonical
+   (2 chunks), bob-with-bangs (502 guides, 2 chunks) and high-ponytail
+   (505 guides, 2 chunks) now run full density; `bob-with-bangs`/`high-ponytail`
+   previously failed with `InvalidBuffer`.
+5. **Evidence refresh + trim** — 10 old-vs-new configs incl. new styles, saved
+   subset trimmed so total hair evidence stays ≤ ~60 MB (`--save-all` restores
+   every pass); new lighting / self-shadow A/B sections; prelit-hosts recaptured
+   with `self_shadow_strength=0` pinned (isolates the prelit material response);
+   gpu-resident recaptured for AO/self-shadow/gradient/chunked large grooms.
 
 ## Model and formulas
 
-### Composed fibre BSDF (unchanged defaults)
+### Composed fibre BSDF
 
-Longitudinal R/TT/TRT Gaussians at `theta_h = 2a, -a, -3a` (default
-`a = -0.052`, `beta = 0.105`), azimuthal d'Eon/Marschner N distributions
-(default `beta_n = 0.20`; R `|c|` shape is roughness-independent), Schlick
-Fresnel `F0 = 0.0456`, melanin absorption with cuticle path `0.012 mm` / TRT
-`0.26 mm`, elliptical glint (aspect 0.84), Zinke dual scattering
-(`a_f = 0.82`, density 0.75, depth 6.0), Kajiya diffuse, ambient, per-fibre
-variation and soft shoulder (`0.42/0.38`). AO from vertex `color.a`:
-`ao = 1 - HAIR_AO_STRENGTH*(1 - clamp(a,0,1))`, multiplying the total and
-deepening dual depth. Material mapping (defaults r=0.35, c=0.5 reproduce
-round-28 constants): `az = clamp(0.20*r/0.35, 0.05, 0.50)`,
-`long = clamp(0.105*r/0.35, 0.05, 0.25)`, dual density/depth
-`*clamp(r/0.35, 0.6, 1.4)`, forward `clamp(0.82+0.10*(r/0.35-1), 0.70, 0.90)`;
-per-lobe width compensation R × `clamp(0.105/long, 0.08, 2.2)`, TT/TRT ×
-`clamp(0.105*0.20/(long*az), 0.08, 6.8)`, and for `r > default` an extra
-softening `(r/0.35)^-0.55`; cuticle `k = 0.5+c` → tilt `-0.052k`, path
-`0.012k mm`, glint `k`, R gain `2.2*(0.65+0.70c)*energy`, TRT
-`5.5*(0.70+0.60c)*energy`, TT `1.35*energy`. Defaults compose byte-identically
-to `FEMALE_HAIR_MATERIAL_SHADER`; details in `docs/hair.md` and the round-29
-sections below.
+Longitudinal R/TT/TRT Gaussians at `theta_h = 2a, -a, -3a` (`a = -0.052`,
+`beta = 0.105` defaults), azimuthal d'Eon/Marschner N distributions
+(`beta_n = 0.20`), Schlick Fresnel `F0 = 0.0456`, melanin absorption with
+cuticle path `0.012 mm` / TRT `0.26 mm`, elliptical glint (aspect 0.84), Zinke
+dual scattering (`a_f = 0.82`, density 0.75, depth 6.0), Kajiya diffuse,
+per-fibre variation and soft shoulder (`0.42/0.38`, clamp 0.98). Material
+mapping from `HairSurfaceMaterial` is unchanged from rounds 29–30 (roughness
+width/gain compensation incl. `(r/0.35)^-0.55` softening; cuticle tilt/gains/
+glint/cuticle path; defaults r=0.35/c=0.5 reproduce round-28 constants).
 
-### Prelit hair response (`female_material.wgsl`, task-188)
+**AO and task-191 self-shadow:** `ao = 1 − HAIR_AO_STRENGTH·(1 − clamp(a,0,1))`
+from vertex `color.a`; `ao` multiplies direct + diffuse + ambient + multiple +
+rim and sets `dual_depth = HAIR_DUAL_DEPTH·(1.2 − 0.5·ao)`. The exposure
+producer (`hair_colour.rs::hair_fibre_exposure`, shared by CPU append and
+`gpu_surface_exposure()`) combines root/back/low/inner AO, deterministic
+per-fibre jitter and directional key-light self-shadow (analytic key-light
+occlusion: root facing, under-layer and clump shadow side, outer flyaways
+exempt, oriented to the key direction `(-0.4, 0.7, 0.6)` — not a light-space
+grid), scaled by
+`self_shadow_strength` (default 1.0; 0 = round-30 AO bit-exactly; `ao_strength`
+= 0 = flat 1.0). Details in `docs/hair.md`.
 
-Inside `if in.uv.x == -7.0` (opaque, alpha `1.0`):
+**Task-192 lighting constants (defaults):**
 
-- AO: `prelit_ao = mix(0.35, 1, clamp(color.a, 0, 1))`; if
-  `HAIR_AO_STRENGTH < 1`, `ao_eff = clamp(1 - strength*(1 - a), 0, 1)` and
-  `prelit_ao = mix(0.35, 1, ao_eff)` (`strength = 0` disables AO darkening).
-- Deviations from default: `r_norm = long/0.105`, `c_norm = tilt/-0.052`,
-  `r_shift = r_norm-1`, `c_shift = c_norm-1`,
-  `sheen_weight = clamp(0.85*|r_shift| + 1.15*|c_shift|, 0, 1)`.
-  `sheen_weight == 0` → early return `texel.rgb*color.rgb*prelit_ao` (exact old
-  expression).
-- Cuticle tint: warm `(1.08,0.96,0.86)` for stronger cuticle, cool
-  `(0.92,1.0,1.10)` for weaker, weighted by `c_shift`; default multiplies by
-  exactly 1.
-- Normal-based anisotropic sheen: `n = normalize(smooth_normal)`,
-  `v = normalize(to_camera)`, key `(-0.4, 0.70+0.55*c_shift, 0.60)`,
-  `n_tilt = normalize(n + 0.42*c_shift*y)`, `h = normalize(key+v)`,
-  `gloss = pow(max(dot(n_tilt,h),0), clamp(22*r_norm^-1.35, 4, 90))`, arc
-  modulation `0.86+0.14*cos(2*uv.y*2π + dot(color, (31,47,59)))`; roughness gain
-  `1→1.40` smooth / `1→0.22` rough, cuticle gain `1→0.95` strong / `1→0.62`
-  weak; `sheen_gain = 0.42*sheen_weight*rough_gain*cuticle_gain*arc_mod`;
-  `ao_sheen = 0.25+0.75*prelit_ao`; `color = base*prelit_ao + sheen_tint*gloss*
-  sheen_gain*ao_sheen`; result `min(color, 0.94)` with alpha `1.0`.
-- Default material constants (r=0.35, c=0.5, ao=1) → early return; the composer
-  `female_prelit_shader_with_params` returns `female_material.wgsl` verbatim.
-  This is a preview approximation: no R/TRT lobes, dual scattering, glint or
-  cuticle absorption. Full BSDF remains on `hair_render --hair-preset`,
-  `female_render --secondary-motion` (no `--film`) / `--gpu-hair-render`,
-  gallery and `hair_bsdf_evidence`.
+| constant | default | meaning |
+|---|---|---|
+| `HAIR_RIM_GAIN` | 1.0 | scales the whole rim/back-light term; 0 disables it |
+| `HAIR_RIM_DIR` | (0.3495, 0.5493, -0.7590) | unit direction from fragment toward the rim light (behind character, above-right) |
+| `HAIR_RIM_RADIANCE` | (0.80, 0.88, 1.02) | cool back-light radiance scale |
+| `HAIR_RIM_GLOW` | 0.55 | broad forward-scattered translucent glow strength |
+| `HAIR_RIM_POWER` | 2.0 | back-light angular exponent (dot(l,v)) |
+| `HAIR_SKY_HORIZON` | (0.12, 0.125, 0.15) | sky fill at n.y = -1 |
+| `HAIR_SKY_ZENITH` | (0.40, 0.50, 0.68) | sky fill at n.y = +1 (legacy was 0.46,0.52,0.62) |
+| `HAIR_SKY_GRADIENT` | 1.5 | exponent of `0.5+0.5·n.y` (1.0 = legacy linear; >1 darkens mid-sky, endpoints unchanged) |
+| `HAIR_SKY_GAIN` | 0.80 | scales ambient + multiple-scattering sky fill |
 
-### GPU-resident AO/gradient contract (task-187)
+Rim term (mirrored in `hair_rim_radiance` in WGSL and `rim_radiance` in Rust):
+same longitudinal lobes / azimuthal N / Fresnel / pigment absorption as the
+key light (no glint), reflection weighted ×0.30 and TT/TRT at full gains:
+`direct = HAIR_RIM_RADIANCE·cosθi·(0.30·R·HAIR_R_GAIN + TT·HAIR_TT_GAIN +
+TRT·HAIR_TRT_GAIN)`, plus a broad forward glow
+`(tint·0.85+0.02)·HAIR_RIM_RADIANCE·HAIR_RIM_GLOW·back·veil·(0.35+0.65·cosθi·cosθo)`
+with `back = pow(clamp(0.5 − 0.5·dot(l,v),0,1), HAIR_RIM_POWER)` (1 when the
+light is opposite the view) and `veil = 0.35+0.65·pow(0.5+0.5·dot(t,l),1.5)`.
+Total `(key direct + diffuse + ambient + multiple + HAIR_RIM_GAIN·rim)·ao`.
 
-`FiberSurfaceFrame` `w` components carry per-node guide base linear colour
-(`hair_fibre_base_color(params, guide, t)` × wrap-band darkening); `offsets.w`
-is the per-follower multiplier (canonical shade for default; guide-level shade/
-variation ratio for non-default colour presets). A per-follower exposure buffer
-(`FiberSurfaceInput::new_with_exposure`, header word 8 = start, 0 = absent)
-carries `hair_fibre_exposure`; `fiber_surface.wgsl` writes `color.a` from it (legacy
-`new()` stays opaque). `fiber_surface.rs` header is 9 words; resident hosts
-derive the frame-write offset from `replace_frames`'s slice instead of
-hardcoding 32. Non-default colour presets reduce per-fibre hue/clump variation
-to the guide base on GPU (CPU append remains exact); default canonical
-CPU↔GPU parity is pixel-exact up to 1/255. Details in `docs/hair.md`.
+Sky fill: `sky_t0 = clamp(0.5+0.5·n.y,0,1)`, `sky_t = pow(sky_t0, HAIR_SKY_GRADIENT)`
+(exact linear at gradient 1.0), `sky = mix(HAIR_SKY_HORIZON, HAIR_SKY_ZENITH, sky_t)·HAIR_SKY_GAIN`.
+
+Calibration/ordering (unit-tested in
+`rim_backlight_and_sky_gradient_are_calibrated_and_bounded`): 512-direction
+view-sphere sweep at default tangent/colour/exposure 1 gives round-30
+key+legacy-sky mean 0.0641 / peak 0.2435 → new default mean 0.0758 / peak
+0.2584 (+18.2% mean, far below the 0.94/0.98 shoulder bound); backlit view rim
+on/off 0.0669/0.0369 (+81%), front toward-rim 0.0265/0.0259 (+2.3%); AO
+darkens the rim (`ao=0.35` < 0.75× exposed backlit luma); `ao_strength=0`
+exactly ignores exposure; sky-only zenith > mid > side > down; gradient 1.5 vs
+1.0 darkens mid-sky but not the endpoints; `sky_gain`/horizon/zenith=0 yields
+zero; defaults stay finite, ≥0 and ≤0.98; deterministic; `rim_gain=0` /
+`sky_gradient=1` inject `0.000000` / `1.000000` constants.
+
+### Prelit host material
+
+`female_material.wgsl` prelit branch unchanged from round 30: opaque AO
+(`mix(0.35,1,clamp(a,0,1))`, `HAIR_AO_STRENGTH`-scaled) + cheap normal-based
+analytic anisotropic sheen/gloss and cuticle warm/cool tint/key tilt; default
+material early-returns the old expression; clamp 0.94. Still not the full BSDF
+(no R/TRT lobes, dual scattering, glint, cuticle absorption) and it does not
+use the task-192 rim/sky constants. With task-191 default
+`self_shadow_strength=1` the prelit AO now also receives directional
+self-shadow via vertex `color.a`. `evidence/prelit-hosts/` recaptures the
+material A/B with `self_shadow_strength=0` pinned to isolate the prelit
+response (see that README; round-30 identity capture retained as material-path
+evidence — the new default groom geometry/exposure differs because task-191
+changed the groom, not the prelit expression).
+
+### GPU-resident contract (task-187/task-192)
+
+- `FiberSurfaceFrame` `w` carries per-node guide base linear colour × wrap
+  darkening; `offsets.w` is the per-follower multiplier; optional per-follower
+  exposure stream at header word 8 = `color.a`.
+- **Exposure is dynamic**: `gpu_surface_exposure()` produces the current-pose
+  values (roots/pose + task-191 self-shadow); hosts call
+  `FiberSurfaceInput::replace_exposure()` each tick at
+  `exposure_byte_offset()` alongside `replace_frames()` and `replace_transform()`.
+  `FiberSurfaceInput` also exposes `frame_count()`, `followers()`,
+  `exposure_len()`, `exposure_value(i)`.
+- **Chunking**: `split_chunks(max_bytes)` returns contiguous self-contained
+  chunks (local frames / offsets / exposure / output; fresh identity transform);
+  host creates one job + transfer per chunk, `vertex_base = base +
+  Σ previous chunk vertex_count`, writes each chunk's frames, exposure slice and
+  pose each tick. `FIBER_SURFACE_CHUNK_BYTES = 96 MiB` (below Metal's 128 MiB
+  storage-binding limit). Same chunking for the interactive `FemaleScene`
+  tangent-resident path (`ResidentHairChunk`), with `hair_exposure` published
+  by `full_model_worker::Frame` next to `hair_frames`.
+- Non-default colour presets reduce per-fibre hue/clump variation to
+  guide-level colour on GPU (CPU append exact) — the dominant remaining
+  CPU↔GPU pixel difference.
 
 ## Tests and gates
 
-- `crates/voxy_demos/src/hair_bsdf_tests.rs` — 13 tests: round-29 BSDF coverage
-  (mapping/composer, control sweep, energy ratios, recompile key, GPU parity
-  default 162 outputs worst `7.12e-4`; composed default / r0.85-c0.90 /
-  r0.10-c0.10-ao0: 72 outputs each worst `2.59e-4`, `2.58e-4`, `2.06e-3`) plus
-  `prelit_shader_default_is_byte_identical_and_injects_constants` (default
-  prelit shader == `female_material.wgsl`; geometry/colour-only changes
-  unchanged; `(0.80,0.90)` injects `LONG 0.240000`, `TILT -0.072800`; smooth
-  `(0.10,0.10)` injects `LONG 0.050000`, `TILT -0.031200`; AO override injects
-  `0.000000`).
-- `crates/voxy_render/tests/hair_bsdf_shader.rs` — naga parse/validate of BSDF
-  + both composed materials + prelit template + patched non-default prelit;
-  block markers and all 19 constant names checked in both templates.
-- **GPU groom parity** (`resident_groom_draw_matches_cpu_on_two_poses`,
-  `--ignored`, generator-owned): runs with **AO ON** now; settled `tick=31`
-  `0/255 (0 channels, 0 pixels of 59,195 occupied)`; initial `tick=1` `5/255 (153 channels in 75 pixels of 59,970 occupied)`. (Frame offsets fixed
-  in `female_render.rs`/`frame.rs`; parity test fixed by generator.)
-- **Prelit host checks**: default byte-identity vs pre-change debug capture
-  (final release default also identical, 0 channels); `female_render`
-  default/`--film`/`--face` A/B; zero clipped pixels; AO-on vs off darkens
-  roots/under-layers (100% of changed pixels darker in the round-29 prelit
-  check).
-- **Gates** (`evidence/tests/`, command/UTC/head headers):
-  `- **hair_bsdf unit**: 13 passed, 0 failed (`evidence/tests/hair-bsdf-tests.log`; worst WGSL-vs-CPU rel. err default 7.12e-4; composed default 2.59e-4, r0.85/c0.90 2.58e-4, r0.10/c0.10/ao0 2.06e-3).
-- **naga**: `hair_bsdf_shader` 1 passed (`hair-bsdf-naga.log`); clippy `too_many_lines` fixed with `#[allow]`.
-- **GPU groom parity**: passed — tick1 max 5/255 (83 channels in 44 px); tick31 max 0/255 (0 channels) (`groom-gpu-parity.log`, `--ignored`, AO ON).
-- **Full lib**: `voxy_render` 277 passed (170 ignored), `voxy_demos` 418 passed (76 ignored) (`lib-tests.log`).
-- **Examples**: hair_constructor, hair_render, female_render, hair_gallery, bodycam, hair_bsdf_evidence build clean (`examples-build.log`).
-- **Clippy**: hair-scope `cargo clippy -p voxy_demos -p voxy_render -p voxy_app --all-targets -- -D warnings` clean (`clippy-hair-scope.log`); **workspace-wide clippy clean, EXIT 0** on the final tree (`clippy-workspace.log`, 03:08 UTC; earlier unrelated `voxy_editor` lint fixed by its owner, old run kept as `clippy-workspace-earlier-blocked.log`).
-- **Boundary**: passed (11 owners, 47 packages) (`boundary.log`); **fmt** 0 diffs (`fmt.log`); **git diff --check** clean (`git-diff-check.log`); **depgraph** tests pass (`depgraph.log`).`.
+- `hair_bsdf_tests.rs` — **14** tests: round-29/30 BSDF coverage (mapping/
+  composer, control sweep, energy ratios incl. roughness energy, recompile key,
+  GPU parity: default 162 outputs worst `7.12e-4`; composed default /
+  r0.85-c0.90 / r0.10-c0.10-ao0 72 outputs each worst `2.59e-4`, `2.58e-4`,
+  `2.06e-3`), prelit composer invariants, and new
+  `rim_backlight_and_sky_gradient_are_calibrated_and_bounded` (rim ordering/
+  backlit bias, AO/self-shadow consumption, sky gradient, determinism,
+  bounds/shoulder, constants injection incl. `HAIR_RIM_GAIN`/`HAIR_RIM_DIR`/
+  `HAIR_SKY_*`; default composer still byte-identical to
+  `FEMALE_HAIR_MATERIAL_SHADER`).
+- `voxy_render/tests/hair_bsdf_shader.rs` — naga parse/validate: BSDF (29
+  injectable constants) + both composed materials + prelit template (19
+  constants) + patched prelit; defaults assertions incl. rim/sky constants.
+- `voxy_render/src/fiber_surface.rs` unit tests: existing admission/frame/
+  exposure tests + `exposure_refresh_and_chunk_split_preserve_local_streams`
+  (replace_exposure atomicity/validation, legacy path rejection, chunking sizes
+  and local streams).
+- **End-to-end exposure-refresh regression** (`voxy_render` lib test
+  `resident_exposure_refresh_changes_draw_vertex_alpha`,
+  `fiber_surface_draw_tests.rs`; log `evidence/tests/fiber-exposure-refresh-test.log`):
+  scatters through the real job+transfer into `deformation_vertices`, shows a
+  frames-only refresh leaves stale alpha, then `replace_exposure` + job-buffer
+  write changes the draw alpha for every follower corner while all other
+  vertex words stay identical. Plus committed `--debug-exposure` alpha
+  artifacts (`evidence/gpu-resident/alpha/`) with CPU==GPU alpha after refresh.
+- GPU groom parity (`resident_groom_draw_matches_cpu_on_two_poses`, AO +
+  self-shadow ON): `0/255 (0 channels, 0 px)` at tick31 settled; `6/255 (72 px localized; within documented bound)`
+  tick1 initial.
+- Gates (`evidence/tests/`): `- **hair_bsdf unit (evidence-era code)**: 14 passed, 0 failed (`hair-bsdf-tests.log`; worst WGSL-vs-CPU rel. err default 7.12e-4; composed 2.59e-4 / 2.58e-4 / 2.06e-3; lighting sweep round-30 mean 0.0641/peak 0.2435 → new 0.0758/0.2584, backlit 0.0669/0.0369). On the current tree after the concurrent post-freeze edits: 15 passed / naga 1 passed (04:41; evidence predates those edits).
+- **naga**: `hair_bsdf_shader` 1 passed (`hair-bsdf-naga.log`; 29 BSDF constants + prelit 19).
+- **fiber_surface unit**: 6 passed evidence-era (`fiber-surface-tests.log`); now 7 passed including the new `resident_exposure_refresh_changes_draw_vertex_alpha` (`fiber-exposure-refresh-test.log`, 0.47s, EXIT 0): real job+transfer scatter, frames-only refresh leaves stale alpha, `replace_exposure` changes draw vertex alpha for every follower corner, other vertex words identical.
+- **GPU groom parity**: passed (`groom-gpu-parity.log`: tick31 0/255 0 px, tick1 2/255 59 ch/35 px; direct-binary recheck tick1 5/255 108 ch/55 px; generator run 6/255 72 px — initial-pose jitter within the documented bound; AO + task-191 self-shadow ON).
+- **Full lib (evidence-era)**: `voxy_render` 280 passed / 171 ignored; `voxy_demos` 419 passed / 76 ignored (`lib-tests.log`).
+- **Examples**: hair_constructor, hair_render, female_render, hair_gallery, bodycam, hair_bsdf_evidence build clean (`examples-build.log`, 1m16s; evidence-era).
+- **Clippy (evidence-era)**: `cargo clippy -p voxy_render --all-targets -- -D warnings` EXIT 0 (`clippy-voxy-render.log`); `voxy_demos`/`voxy_app` clippy was blocked by external `voxy_gameplay` WIP errors (not hair; `clippy-hair-scope.log`). A bool-assert lint in the new fiber_surface test was fixed.
+- **Boundary** passed (11 owners, 47 packages); **rustfmt** 0 diffs and **git diff --check** exit 0 were verified at 04:22 on the evidence-era tree — after the concurrent post-freeze edits these are not claimed for the current tree.
+- **Depgraph**: 4 passed / 1 failed — the known vendored-wgpu environment test fails in this environment (outside hair).
+- **Current-tree caveat**: a concurrent hair session changed `hair_bsdf.{wgsl,rs}`, `female_hair_material.wgsl`, `hair_generator.rs`, presets and tests after the evidence freeze; current-tree hair tests (15 + naga 1) pass, but the evidence in this directory predates those semantic edits (`post_evidence_source_changes`; `evidence_matches_current_tree=false`).`.
 
-## Evidence protocol (round 30)
+## Evidence protocol (round 32)
 
 - Metal offscreen, Apple M4 Max, `Rgba8UnormSrgb`, MSAA 4, 1920x1080; full
-  character groom; body `female_eyes::MATERIAL_SHADER` + complexion atlas; clear
-  `(0.08, 0.10, 0.14)`.
-- 13 old-vs-new configs: canonical (default brown), `bob-with-bangs`,
-  `soft-waves`, `high-ponytail`, `braid`, `braided-crown`, `french-braid`,
-  `dutch-braid`, `braided-bun`, `half-up-bun`, `chignon`,
-  `brown-to-blonde-ombre`, `salt-and-pepper`; 3 views; each view renders
-  body-only, legacy base, new base, legacy tangent, new tangent. Legacy
-  baseline emits opaque alpha 1.0. (`bob` and `fishtail-braid` are covered by
-  the 38-preset gallery and round-29 evidence; omitted here to bound the
-  evidence size.)
-- 6 material A/B configs on canonical geometry: roughness 0.12/0.80, cuticle
-  0.10/0.90 (front+side), AO strength 1/0 (front).
-- 6 prelit A/B frames on canonical geometry (combined mesh, composed prelit
-  shader): roughness 0.12/0.80, cuticle 0.10/0.90, AO 1/0 (front), saved under
-  `prelit/`.
-- **Trimmed saved-image subset** (lead round-30 request; metrics still cover
-  every view/config/state): `front_old_base`/`front_new_base` for all 13
-  configs; `side_new_base`/`back_new_base` for canonical + the key style set
-  (`bob-with-bangs`, `soft-waves`, `braid`, `braided-crown`, `french-braid`,
-  `dutch-braid`, `braided-bun`, `chignon`); tangent both variants canonical
-  front only; material-A/B `new_base` front states; prelit all six front
-  states. `--save-all` writes the full 96-pass set (96 PNGs, 81.2 MiB). The
-  trimmed manifest is 58 PNGs + metrics + report = 60 outputs, ~54 MiB (from
-  82 MiB/96 PNGs).
-- Presets' material and new controls: see `report.md` framing lines (e.g.
-  braid r0.34/c0.55, french-braid 0.33/0.58, braided-bun 0.33/0.58, ombre
-  0.22/0.65, salt-and-pepper 0.36/0.50; baby-hair strength 0.16-0.28 in the
-  styled presets; wrap darkening 0.35-0.48).
-- Cameras: hair-bounds framing, 34° vertical FOV, distance 0.52-0.95 m
-  (canonical/pigment 0.842; bob-with-bangs 0.661; braid 0.787; braided-crown
-  0.556; french-braid 0.598; dutch-braid 0.581; braided-bun 0.556; chignon
-  0.556; half-up-bun/soft-waves/high-ponytail/ombre 0.950; salt-and-pepper
-  0.889).
-- Masks/metrics as round 29 (visible-hair mask vs body-only; Rec.709 sRGB luma,
-  PSNR, mean abs diff, changed >8/255, clipped >=250/255). A/B old-state
-  frames are compared in memory; legacy derivative run-to-run noise can make
-  old-state PSNR read 88-100+ dB instead of `identical` (mean abs diff 0.0000,
-  0% >8/255); new BSDF pixels are deterministic.
+  character groom; body `female_eyes::MATERIAL_SHADER` + complexion atlas;
+  clear `(0.08, 0.10, 0.14)`.
+- **10 old-vs-new configs**: canonical, `bob-with-curtain-bangs`, `soft-waves`,
+  `braid`, `braided-crown`, `chignon`, `bubble-ponytail`, `loose-tendrils`,
+  `wolf-cut`, `brown-to-blonde-ombre`; 3 views (front/side/back); each view
+  renders body-only, legacy base, new base, legacy tangent, new tangent.
+- **6 material A/B** configs on canonical geometry (roughness 0.12/0.80,
+  cuticle 0.10/0.90 front+side, AO 1/0 front).
+- **4 lighting A/B** configs on canonical default geometry: `rim` off→on
+  (front/side/back/**closeup**, both states saved), `sky` legacy→gradient
+  (front; both states saved).
+- **8 self-shadow A/B** configs: canonical, soft-waves, braid, wolf-cut ×
+  `self_shadow_strength` 0/1 (front/side/back metrics; front states saved).
+- **6 prelit A/B frames** (combined mesh, composed prelit shader, front) and
+  `evidence/prelit-hosts/` (`female_render` default/`--film`/`--face`, 6 states,
+  `self_shadow_strength=0`).
+- **GPU-resident** (`evidence/gpu-resident/`): CPU vs GPU-resident snapshots
+  for canonical, canonical-ao1/ao0 (self_shadow=0), canonical-ss0, braid,
+  loose-tendrils, wolf-cut, bubble-ponytail, ombre, salt-and-pepper,
+  bob-with-bangs, high-ponytail (chunked; 576x768), AO/self-shadow/gradient
+  sensitivity + chunk layout.
+- **Trimmed saved images**: old+new base front for every old-vs-new config;
+  side/back new-base for canonical only; no tangent PNGs
+  (all tangent metrics computed); material A/B front states; lighting rim all
+  4 views + sky front; self-shadow front states; prelit 6. `--save-all` writes
+  every pass (96+ PNGs); `closeup` view = head/hair three-quarter close-up.
+- Metrics as before (visible-hair mask vs body-only; Rec.709 sRGB luma, PSNR,
+  mean abs diff, changed >8/255, clipped ≥250/255). Legacy derivative
+  baseline nondeterminism remains (old-state A/B PSNR 88–130+ dB or
+  `identical`; new BSDF deterministic).
 
-## Old-vs-new results (round 30, base variant; front/side/back)
+## Old-vs-new results (round 32, base variant; front/side/back)
 
 | config | new/old mean luma | new mean | old mean | old→new peak | PSNR dB | changed |
 |---|---|---|---|---|---|---|
-| canonical | 1.01x / 1.15x / 1.23x | 0.221 / 0.229 / 0.206 | 0.218 / 0.200 / 0.167 | 0.61→0.62 / 0.64→0.66 / 0.61→0.63 | 35.2 / 32.9 / 29.2 | 64% / 70% / 42% |
-| bob-with-bangs | 0.93x / 1.17x / 1.19x | 0.235 / 0.270 / 0.223 | 0.252 / 0.230 / 0.188 | 0.62→0.68 / 0.60→0.70 / 0.55→0.78 | 32.2 / 24.2 / 26.8 | 64% / 81% / 42% |
-| soft-waves | 1.12x / 1.31x / 1.43x | 0.316 / 0.300 / 0.277 | 0.281 / 0.229 / 0.193 | 0.63→0.65 / 0.63→0.70 / 0.60→0.65 | 30.8 / 27.5 / 25.3 | 70% / 79% / 73% |
-| high-ponytail | 0.96x / 1.10x / 1.23x | 0.216 / 0.229 / 0.224 | 0.226 / 0.208 / 0.181 | 0.63→0.65 / 0.60→0.61 / 0.47→0.72 | 38.0 / 34.4 / 31.5 | 73% / 70% / 42% |
-| braid | 0.89x / 1.05x / 1.90x | 0.196 / 0.218 / 0.375 | 0.219 / 0.209 / 0.197 | 0.64→0.66 / 0.60→0.61 / 0.53→0.70 | 38.8 / 33.8 / 22.9 | 70% / 63% / 91% |
-| braided-crown | 1.06x / 1.31x / 1.47x | 0.250 / 0.299 / 0.279 | 0.236 / 0.228 / 0.190 | 0.71→0.71 / 0.62→0.66 / 0.46→0.72 | 30.6 / 27.1 / 27.2 | 63% / 82% / 75% |
-| french-braid | 0.88x / 1.13x / 1.77x | 0.212 / 0.252 / 0.355 | 0.242 / 0.223 / 0.200 | 0.62→0.65 / 0.61→0.64 / 0.50→0.72 | 34.2 / 32.0 / 22.5 | 78% / 62% / 85% |
-| dutch-braid | 0.91x / 1.11x / 1.76x | 0.227 / 0.256 / 0.375 | 0.250 / 0.231 / 0.213 | 0.62→0.64 / 0.61→0.65 / 0.50→0.74 | 33.6 / 32.2 / 22.0 | 75% / 60% / 87% |
-| braided-bun | 0.87x / 1.08x / 1.72x | 0.207 / 0.242 / 0.340 | 0.237 / 0.225 / 0.198 | 0.63→0.63 / 0.62→0.61 / 0.50→0.72 | 32.2 / 31.4 / 24.1 | 78% / 65% / 90% |
-| half-up-bun | 0.96x / 1.11x / 1.11x | 0.274 / 0.253 / 0.217 | 0.286 / 0.228 / 0.196 | 0.89→0.88 / 0.64→0.67 / 0.69→0.75 | 29.9 / 29.6 / 30.7 | 79% / 58% / 44% |
-| chignon | 0.88x / 1.03x / 1.64x | 0.212 / 0.249 / 0.353 | 0.242 / 0.241 / 0.216 | 0.62→0.63 / 0.61→0.68 / 0.48→0.73 | 33.6 / 30.4 / 21.6 | 77% / 71% / 81% |
-| brown-to-blonde-ombre | 0.93x / 1.06x / 1.00x | 0.317 / 0.290 / 0.272 | 0.342 / 0.273 / 0.272 | 0.74→0.75 / 0.63→0.80 / 0.60→0.76 | 29.1 / 28.5 / 30.9 | 85% / 78% / 60% |
-| salt-and-pepper | 1.06x / 1.13x / 1.21x | 0.391 / 0.372 / 0.377 | 0.370 / 0.329 / 0.312 | 0.65→0.67 / 0.67→0.72 / 0.60→0.75 | 33.8 / 29.5 / 27.1 | 57% / 69% / 70% |
+| canonical | 0.96x / 0.97x / 0.99x | 0.209 / 0.194 / 0.166 | 0.218 / 0.200 / 0.167 | 0.61→0.61 / 0.64→0.65 / 0.61→0.60 | 34.1 / 33.4 / 30.2 | 84% / 85% / 92% |
+| bob-with-curtain-bangs | 1.05x / 1.21x / 1.03x | 0.268 / 0.281 / 0.201 | 0.256 / 0.233 / 0.196 | 0.88→0.89 / 0.62→0.69 / 0.56→0.75 | 32.6 / 25.3 / 27.1 | 75% / 88% / 87% |
+| soft-waves | 1.15x / 1.21x / 1.32x | 0.320 / 0.280 / 0.254 | 0.279 / 0.231 / 0.193 | 0.63→0.67 / 0.63→0.67 / 0.56→0.66 | 31.2 / 28.6 / 26.5 | 79% / 87% / 93% |
+| braid | 0.99x / 1.06x / 1.72x | 0.216 / 0.221 / 0.339 | 0.219 / 0.208 / 0.197 | 0.62→0.66 / 0.60→0.62 / 0.53→0.70 | 39.2 / 34.0 / 24.3 | 73% / 74% / 94% |
+| braided-crown | 1.11x / 1.19x / 1.33x | 0.262 / 0.271 / 0.252 | 0.236 / 0.228 / 0.190 | 0.71→0.70 / 0.62→0.68 / 0.48→0.71 | 30.5 / 27.9 / 27.6 | 78% / 86% / 84% |
+| chignon | 0.97x / 1.06x / 1.57x | 0.235 / 0.254 / 0.339 | 0.241 / 0.241 / 0.216 | 0.63→0.63 / 0.61→0.68 / 0.48→0.73 | 34.5 / 30.8 / 22.2 | 72% / 72% / 87% |
+| bubble-ponytail | 0.99x / 1.02x / 1.16x | 0.235 / 0.236 / 0.233 | 0.238 / 0.232 / 0.201 | 0.63→0.67 / 0.62→0.63 / 0.49→0.69 | 37.9 / 34.3 / 30.6 | 76% / 77% / 75% |
+| loose-tendrils | 0.99x / 1.04x / 1.43x | 0.270 / 0.247 / 0.307 | 0.274 / 0.238 / 0.214 | 0.78→0.75 / 0.64→0.64 / 0.56→0.74 | 29.3 / 27.7 / 25.4 | 78% / 82% / 82% |
+| wolf-cut | 1.17x / 1.18x / 1.32x | 0.341 / 0.322 / 0.313 | 0.292 / 0.272 / 0.237 | 0.67→0.68 / 0.63→0.70 / 0.56→0.72 | 31.0 / 27.2 / 25.3 | 81% / 85% / 92% |
+| brown-to-blonde-ombre | 0.93x / 1.01x / 0.91x | 0.318 / 0.277 / 0.248 | 0.343 / 0.274 / 0.272 | 0.74→0.77 / 0.63→0.82 / 0.60→0.78 | 29.3 / 28.8 / 28.7 | 85% / 87% / 94% |
 
-Ranges over all base passes: new/old `0.87–1.90x`, PSNR `21.6–38.8 dB`, peaks
-`0.61–0.88`; tangent passes: `0.90–1.84x`, `21.3–41.8 dB`, peaks `0.61–0.88`.
-**Zero clipped pixels in every old and new pass** (base and tangent).
-
-New-style observations (base):
-
-- Tied/braid/bun back views are much brighter than the legacy flat dark shapes:
-  braid `1.90x`, dutch-braid `1.76x`, french-braid `1.77x`, braided-bun `1.72x`,
-  chignon `1.64x`, braided-crown `1.47x` (PSNR 21.6-27.2 dB on side/back) —
-  real interleaved strand geometry + wrap-band darkening + BSDF sheen instead
-  of the legacy dark block. Front views stay close (`0.87-1.06x`) with visible
-  highlights (peaks 0.61-0.71).
-- Soft waves/half-up-bun on longer hair >0.56 m read brighter on side/back
-  (`1.3-1.43x`) as fibres spread over shoulders; ombre keeps its root→tip
-  gradient (`0.93/1.06/1.00x`); salt-and-pepper is the brightest preset (new
-  mean 0.391/0.372/0.377, `1.06/1.13/1.21x`, R/G 1.09) with grey +
-  highlight/lowlight ribbons and 0.75 colour variation.
-- `bob-with-bangs` front `0.93x` (new 0.235 vs old 0.252) with peak 0.62→0.68;
-  `high-ponytail` back `1.23x` (peak 0.47→0.72); braided-crown crown/back
-  `1.31/1.47x`; chignon `0.88/1.03/1.64x`.
+Ranges over all base passes: new/old `0.91–1.72x`, PSNR `22.2–39.2 dB`, peak `0.60–0.89`; tangent passes: `0.92–1.67x`, `21.8–40.6 dB`, peak `0.61–0.89`. **Zero clipped pixels in every old and new pass** (base and tangent). Old-vs-new changed fraction spans 72–94% of visible hair; braid back = 1.72x (new mean 0.339), loose-tendrils back = 1.43x, wolf-cut front/back = 1.17/1.32x, bubble-ponytail back = 1.16x, chignon back = 1.57x, canonical = 0.96/0.97/0.99x (PSNR 34.1/33.4/30.2 dB).
 
 ## Material-control A/B (composed BSDF)
 
-Same canonical geometry; only composed material constants change. Old-state
-frames match in mean (mean abs diff 0.0000, 0% >8/255); `identical` or PSNR if
-legacy derivative noise flips a pixel.
-
-| pair (controls) | view | old state | new low | new high | Δ mean luma | new PSNR | mean abs diff | changed | low vs old PSNR | high vs old PSNR |
+| pair | view | old state | new low | new high | Δ mean luma | new PSNR | mean abs diff | changed | low vs old PSNR | high vs old PSNR |
 |---|---|---|---|---|---|---|---|---|---|---|
-| roughness (0.12/0.50 → 0.80/0.50) | front | 116.07 dB | 0.192 | 0.236 | +0.044 (+23.1%) | 33.47 | 0.0750 | 83.3% | 33.4 dB | 39.5 dB |
-| roughness (0.12/0.50 → 0.80/0.50) | side | identical | 0.193 | 0.231 | +0.038 (+19.9%) | 33.28 | 0.0707 | 86.5% | 32.3 dB | 36.7 dB |
-| cuticle (0.35/0.10 → 0.35/0.90) | front | identical | 0.204 | 0.245 | +0.041 (+20.2%) | 36.61 | 0.0439 | 58.5% | 36.2 dB | 34.0 dB |
-| cuticle (0.35/0.10 → 0.35/0.90) | side | identical | 0.211 | 0.255 | +0.044 (+20.7%) | 35.45 | 0.0450 | 59.2% | 35.1 dB | 30.9 dB |
-| ao (0.35/0.50 → 0.35/0.50, ao 1.0/0.0) | front | identical | 0.221 | 0.237 | +0.016 (+7.1%) | 46.07 | 0.0155 | 12.1% | 35.2 dB | 34.5 dB |
+| roughness | front | identical | 0.178 | 0.212 | +0.034 (+19.0%) | 34.92 | 0.0627 | 82.5% | 32.8 dB | 37.3 dB |
+| roughness | side | identical | 0.157 | 0.190 | +0.033 (+21.0%) | 34.42 | 0.0608 | 83.0% | 31.7 dB | 36.4 dB |
+| cuticle | front | identical | 0.194 | 0.229 | +0.035 (+17.8%) | 38.29 | 0.0366 | 50.9% | 34.4 dB | 33.8 dB |
+| cuticle | side | 97.38 dB | 0.176 | 0.218 | +0.043 (+24.3%) | 36.28 | 0.0435 | 64.2% | 34.4 dB | 32.2 dB |
+| ao | front | identical | 0.209 | 0.268 | +0.059 (+28.4%) | 35.67 | 0.0583 | 88.7% | 34.1 dB | 32.8 dB |
 
-- Roughness: low r narrows/sharpens highlights, high r broadens into a soft
-  sheen (delta +23%/+20% front/side around a default between them, −13%/+7% vs
-  canonical default); integrated energy ~1.00× default at r≤0.35, ~0.69× at
-  r=0.80 (deliberate softening).
-- Cuticle 0.10→0.90: `0.204→0.245` front (+20.2%), 58.5% changed; highlight
-  shift/strengthening.
-- AO on→off: 12.1% of hair pixels changed, mean `0.221→0.237`; roots/under
-  layers/back hair.
+- Roughness low→high raises mean luminance (broad sheen; high-r energy held
+  below default by `(r/0.35)^-0.55`); cuticle low→high strengthens/warms
+  highlights; AO on→off moves roots/under/back hair. Old baseline states match
+  in mean (legacy shader ignores material + AO).
+
+## Lighting A/B: back/rim light + sky gradient (task-192)
+
+`rim` = rim light off (round-30 key-only) → on (default); `sky` = legacy
+linear fill (0.10,0.11,0.13)→(0.46,0.52,0.62), gain 1.0 → calibrated gradient
+(0.12,0.125,0.15)→(0.40,0.50,0.68), exponent 1.5, gain 0.80; default rim on in
+both sky states.
+
+| pair | view | states | old state | low mean | high mean | Δ mean luma | new PSNR | mean abs diff | changed |
+|---|---|---|---|---|---|---|---|---|---|
+| rim | front | off → on | identical | 0.176 | 0.209 | +0.032 (+18.4%) | 40.34 | 0.0317 | 31.9% |
+| rim | side | off → on | identical | 0.175 | 0.194 | +0.019 (+10.8%) | 43.89 | 0.0186 | 22.0% |
+| rim | back | off → on | identical | 0.152 | 0.166 | +0.013 (+8.8%) | 41.34 | 0.0142 | 19.1% |
+| rim | closeup | off → on | identical | 0.174 | 0.212 | +0.038 (+21.6%) | 36.72 | 0.0358 | 38.9% |
+| sky | front | legacy → gradient | identical | 0.215 | 0.209 | -0.006 (-2.8%) | 55.62 | 0.0060 | 0.0% |
+| sky | closeup | legacy → gradient | identical | 0.218 | 0.212 | -0.006 (-2.7%) | 53.88 | 0.0059 | 0.0% |
+
+Rim on-vs-off: rim front `0.176→0.209` (+18.4%, PSNR 40.3, changed 32%); rim side `0.175→0.194` (+10.8%, PSNR 43.9, changed 22%); rim back `0.152→0.166` (+8.8%, PSNR 41.3, changed 19%); rim closeup `0.174→0.212` (+21.6%, PSNR 36.7, changed 39%); sky front `0.215→0.209` (-2.8%, PSNR 55.6); sky closeup `0.218→0.212` (-2.7%, PSNR 53.9). Rim increases backlit strands strongly while the front view gains least; `sky` gradient vs legacy fill changes the fill while keeping the rim on. Clipping is state-independent: hair-mask pixels >=250 are canonical front 4 px (max 255; identical for rim off/on and sky legacy/gradient), side/back/closeup 0 — the rim and sky gradient add no hair clipping (the 4 front pixels are pre-existing task-191 groom/highlight clipping, present with rim off and legacy sky); whole-frame clipped counts (46 total over all 12 frames: front 9, closeup 2, side 1 per state) include body/face highlights, unchanged by the hair lighting. The CPU view-sphere calibration (unit test) reports round-30 mean 0.0641/peak 0.2435 → new default mean 0.0758/peak 0.2584 (+18.2%, peak below shoulder), backlit rim on/off 0.0669/0.0369 (+81%), front toward-rim 0.0265/0.0259 (+2.3%).
+
+## Directional self-shadow A/B (task-191)
+
+Same groom, `self_shadow_strength` 0 (round-30 AO) → 1 (default), new lighting
+on both states; the BSDF consumes the resulting exposure via `color.a`.
+
+| pair | view | states | old state | off mean | on mean | Δ mean luma | new PSNR | mean abs diff | changed |
+|---|---|---|---|---|---|---|---|---|---|
+| self-shadow-canonical | front | off → on | identical | 0.250 | 0.209 | -0.041 (-16.4%) | 38.77 | 0.0405 | 66.8% |
+| self-shadow-canonical | side | off → on | 106.53 dB | 0.244 | 0.194 | -0.050 (-20.5%) | 36.75 | 0.0491 | 84.0% |
+| self-shadow-canonical | back | off → on | 106.53 dB | 0.213 | 0.166 | -0.047 (-22.2%) | 32.93 | 0.0467 | 83.0% |
+| self-shadow-soft-waves | front | off → on | 87.89 dB | 0.339 | 0.314 | -0.025 (-7.4%) | 39.19 | 0.0250 | 38.9% |
+| self-shadow-soft-waves | side | off → on | identical | 0.311 | 0.270 | -0.042 (-13.4%) | 34.00 | 0.0407 | 60.0% |
+| self-shadow-soft-waves | back | off → on | 93.28 dB | 0.285 | 0.245 | -0.040 (-14.1%) | 32.61 | 0.0396 | 60.2% |
+| self-shadow-brown-to-blonde-ombre | front | off → on | identical | 0.329 | 0.315 | -0.013 (-4.0%) | 41.93 | 0.0131 | 12.6% |
+| self-shadow-brown-to-blonde-ombre | side | off → on | identical | 0.298 | 0.271 | -0.026 (-8.9%) | 36.42 | 0.0261 | 37.8% |
+| self-shadow-brown-to-blonde-ombre | back | off → on | 110.05 dB | 0.275 | 0.242 | -0.033 (-12.0%) | 33.94 | 0.0325 | 54.7% |
+| self-shadow-braid | front | off → on | identical | 0.234 | 0.216 | -0.018 (-7.8%) | 45.52 | 0.0180 | 24.9% |
+| self-shadow-braid | side | off → on | 116.07 dB | 0.242 | 0.221 | -0.021 (-8.6%) | 40.53 | 0.0204 | 30.9% |
+| self-shadow-braid | back | off → on | 101.92 dB | 0.375 | 0.339 | -0.036 (-9.6%) | 34.44 | 0.0348 | 44.9% |
+| self-shadow-wolf-cut | front | off → on | identical | 0.360 | 0.337 | -0.023 (-6.3%) | 38.17 | 0.0222 | 32.6% |
+| self-shadow-wolf-cut | side | off → on | 79.50 dB | 0.351 | 0.316 | -0.035 (-10.1%) | 33.48 | 0.0345 | 49.1% |
+| self-shadow-wolf-cut | back | off → on | 113.06 dB | 0.343 | 0.307 | -0.036 (-10.6%) | 31.71 | 0.0355 | 45.6% |
+
+Self-shadow on (default 1) vs off (0) darkens the groom: canonical front `0.250→0.209` (-16.4%, PSNR 38.8, max diff 56/255, changed 67%); soft-waves front `0.339→0.314` (-7.4%, PSNR 39.2, max diff 49/255, changed 39%); braid front `0.234→0.216` (-7.8%, PSNR 45.5, max diff 44/255, changed 25%); wolf-cut front `0.360→0.337` (-6.3%, PSNR 38.2, max diff 54/255, changed 33%). Hair-mask clipping (>=250) is identical on and off (canonical front 4 px max 255; soft-waves 5 px; braid/wolf-cut/ombre 0) — the self-shadow adds no clipping; whole-frame clipped pixels are body highlights (unchanged off/on). Side/back metrics are in `metrics.json`; on-vs-off affects roots/under-layers/clumps behind the key light, with flyaways exempt (producer detail in `docs/hair.md`); AO strength 0 stays flat 1.0 and `self_shadow_strength=0` reproduces round-30 AO bit-exactly (generator tests).
 
 ## Prelit host material A/B
 
@@ -267,278 +355,201 @@ legacy derivative noise flips a pixel.
 
 | pair | states | mean luma A | mean luma B | Δ luma | PSNR dB | mean abs diff | changed | max diff | clipped A / B |
 |---|---|---|---|---|---|---|---|---|---|
-| prelit-roughness | low → high | 0.176 | 0.211 | +0.035 (+19.9%) | 38.86 | 0.0403 | 66.5% | 43 | 0.0% / 0.0% |
-| prelit-cuticle | low → high | 0.182 | 0.200 | +0.019 (+10.2%) | 41.95 | 0.0236 | 29.8% | 40 | 0.0% / 0.0% |
-| prelit-ao | on → off | 0.170 | 0.178 | +0.009 (+5.0%) | 51.92 | 0.0080 | 3.6% | 18 | 0.0% / 0.0% |
-
-- Metrics over pixels differing between the two states (all hair; body
-  unchanged). Roughness low→high raises mean luminance ~20% with a broad sheen
-  (66.5% changed >8/255, max diff 43); cuticle low→high adds warm sheen/tint
-  (+10.2%, 29.8% changed, max 40); AO on→off lifts occluded roots/layers
-  (`+5.0%`, 3.6% >8/255, max 18). **Zero clipped pixels**.
-- Default material early-returns byte-identically, so the prelit default
-  matches pre-task-188 output; only roughness/cuticle/AO deviations activate
-  the analytic sheen/tint.
+| prelit-roughness | low → high | 0.157 | 0.190 | +0.034 (+21.5%) | 39.24 | 0.0388 | 65.7% | 41 | 0.0% / 0.0% |
+| prelit-cuticle | low → high | 0.163 | 0.180 | +0.018 (+10.8%) | 42.42 | 0.0223 | 27.2% | 37 | 0.0% / 0.0% |
+| prelit-ao | on → off | 0.154 | 0.180 | +0.026 (+17.0%) | 43.08 | 0.0253 | 51.7% | 24 | 0.0% / 0.0% |
 
 ### `female_render` host paths (`evidence/prelit-hosts/`)
 
-Release `female_render` snapshots (576x768, 6 states: default r0.35/c0.50/ao1,
-r0.12, r0.80, c0.10, c0.90, ao0; `--film` and `--face` variants):
+Recaptured on the frozen 46-preset tree with `self_shadow_strength=0` pinned in
+the A/B presets (isolates the prelit material response; the default
+`self_shadow_strength=1` AO is evidenced above and in gpu-resident).
 
 | state | mean luma | Δ vs default | changed >3 | changed >8 | max diff | max channel | clipped | R/B |
 |---|---|---|---|---|---|---|---|---|
-| default (default r0.35/c0.50/ao1) | 58.62 | +0.0% | 0 | 0 | 0 | 125 | 0 | 5.42 |
+| default | 58.62 | +0.0% | 0 | 0 | 0 | 125 | 0 | 5.42 |
 | r12 | 61.46 | +4.9% | 850 | 663 | 110 | 163 | 0 | 4.43 |
 | r80 | 70.37 | +20.1% | 2557 | 2248 | 68 | 142 | 0 | 2.88 |
 | c10 | 62.67 | +6.9% | 2478 | 1206 | 83 | 144 | 0 | 3.64 |
 | c90 | 70.02 | +19.4% | 2434 | 1539 | 92 | 160 | 0 | 3.34 |
 | ao0 | 61.76 | +5.4% | 2573 | 439 | 30 | 127 | 0 | 5.29 |
 
-- Default path (full-body mask 4,061 px): r12 `+4.9%` (850 px >3, 663 >8, max
-  diff 110), r80 `+20.1%` (2,557 >3, 2,248 >8, max 68), c10 `+6.9%` (2,478 >3,
-  1,206 >8), c90 `+19.4%` (2,434 >3, 1,539 >8), ao0 `+5.4%` (2,573 >3, 439
-  >8); max channel 163/255; **0 clipped**. `--film` matches (r12 +4.7%,
-  r80 +20.1%, c10 +6.7%, c90 +19.4%, ao0 +5.4%; max 165; 0 clipped); film only
-  affects ~123 body-only pixels on the default. `--face` closer view (73,446-px
-  mask): r12 `+3.8%` (6,350 >3, 5,233 >8), r80 `+15.3%` (44,892 >3, 38,071
-  >8), c10 `+4.0%` (39,037 >3, 10,829 >8), c90 `+11.8%` (44,174 >3, 21,892
-  >8), ao0 `+5.0%` (45,898 >3, 6,525 >8); max channel 172/255; 0 clipped.
-- Pair A/B on the default path: roughness `0.176→0.211` (`+18.5%`, 3,130 affected
-  px, max 44), cuticle `0.182→0.200` (`+11.3%`, 4,217 px, max 39), AO on→off
-  `+5.3%` (4,205 px, max 30).
-- Cuticle also shifts warm/cool balance: mean R/B on the default mask 5.42
-  default; c90 3.34 vs c10 3.64 vs r80 2.88 (warm/cool tint + neutral sheen).
-- **Default byte-identity**: pre-change debug capture (old flat prelit formula,
-  copper-red r=0.30/c=0.60/ao=1), new debug default capture
-  (r=0.35/c=0.50/ao=1) and the final release `default.png` all have the same
-  SHA-256 `226fcf36977475d5…` (0 differing channels). Earlier intermediate
-  rebuilds differed by 8-9 channels at 1/255 (build-profile FP only); the
-  final rebuild matches exactly. Full metrics/commands in
-  `evidence/prelit-hosts/README.md`.
+Default path mask 4061 px: r12 +4.9% (850 >3, 663 >8, max 110, 0 clip), r80 +20.1% (2557 >3, 2248 >8, max 68, 0 clip), c10 +6.9% (2478 >3, 1206 >8, max 83, 0 clip), c90 +19.4% (2434 >3, 1539 >8, max 92, 0 clip), ao0 +5.4% (2573 >3, 439 >8, max 30, 0 clip); max channel 163, 0 clipped. `--film` mask 4062: r12 +4.7% (820 >3, 650 >8, max 112, 0 clip), r80 +20.1% (2577 >3, 2257 >8, max 69, 0 clip), c10 +6.7% (2481 >3, 1204 >8, max 82, 0 clip), c90 +19.4% (2443 >3, 1552 >8, max 90, 0 clip), ao0 +5.4% (2573 >3, 439 >8, max 30, 0 clip); max channel 165, 0 clipped. `--face` mask 73446: r12 +3.8% (6350 >3, 5233 >8, max 116, 0 clip), r80 +15.3% (44892 >3, 38071 >8, max 69, 0 clip), c10 +4.0% (39037 >3, 10829 >8, max 86, 0 clip), c90 +11.8% (44174 >3, 21892 >8, max 92, 0 clip), ao0 +5.0% (45898 >3, 6525 >8, max 33, 0 clip); max channel 172, 0 clipped. Pair deltas default path: roughness +18.6% (3126 px, max 44), cuticle +11.3% (4214 px, max 39), ao +5.3% (4209 px, max 30). Identity: see prelit-hosts README (round-30 material identity 226fcf36…; round-32 geometry/exposure changed by task-191).
 
 ## GPU-resident host-path evidence (`evidence/gpu-resident/`)
 
-`female_render --secondary-motion --gpu-hair-render --snapshot` vs CPU
-`--secondary-motion --snapshot` (same preset/pose; composed BSDF on both).
+Full round-32 table and chunk layout in `evidence/gpu-resident/README.md`
+(`metrics.json`, `alpha/` debug-exposure artifacts, provenance 90 outputs incl. logs).
 
-### CPU vs GPU-resident parity (whole frame, 576x768)
+- **CPU ↔ GPU-resident parity after the exposure fix** (whole frame, 576x768): canonical: 0 >3 / 0 >8 / max 2; canonical-ao1: 0 >3 / 0 >8 / max 1; canonical-ao0: 0 >3 / 0 >8 / max 1; canonical-ss0: 0 >3 / 0 >8 / max 1; high-ponytail (chunked, 505 guides): 0 >3 / 0 >8 / max 1; bob-with-bangs (chunked, 502 guides): 2415 >3 / 799 >8 / max 63; braid: 709 >3 / 118 >8 / max 35; loose-tendrils: 4114 >3 / 1515 >8 / max 56; wolf-cut: 4008 >3 / 1552 >8 / max 43; bubble-ponytail: 901 >3 / 279 >8 / max 43; ombre: 14592 >3 / 8355 >8 / max 85; salt-and-pepper: 4782 >3 / 1458 >8 / max 36.
+- **Exposure refresh proof:** before the fix CPU vs GPU alpha differed on 1,015 of 62,513 px (max 0.515); after the fix alpha is identical on all hair pixels (debug-exposure artifacts `alpha/canonical-ao{1,0}-{cpu,gpu}.png`; mean/max abs diff 0.0). **AO-only** (`self_shadow=0`, `canonical-ao1` vs `canonical-ao0`): alpha mean 1.0 → 0.7263 (−27.4%, CPU==GPU), rendered mean luma −14.82% CPU / −14.83% GPU (4337/4335 px, max diff 68). **AO+self-shadow combined** vs flat alpha (`canonical` default vs `canonical-ao0`): rendered mean luma −47.1% CPU / −47.1% GPU (39.58→74.83 / 39.54→74.80; 4337/4335 px, max diff 96) — this is the '~47%' figure, not the AO-only alpha reduction. **Self-shadow-only** (`canonical` vs `canonical-ss0`, ao=1): −37.9% CPU / −37.9% GPU (4338/4340 px).
+- **Chunk layout:** canonical 2 chunks 100661316, 25248500 B (verts 2363760); canonical-ao1 2 chunks 100661316, 25248500 B (verts 2363760); canonical-ao0 2 chunks 100661316, 25248500 B (verts 2363760); canonical-ss0 2 chunks 100661316, 25248500 B (verts 2363760); braid 2 chunks 100661316, 20416148 B (verts 2273040); loose-tendrils 2 chunks 100661316, 18268436 B (verts 2232720); wolf-cut 2 chunks 100661316, 23906180 B (verts 2338560); bubble-ponytail 1 chunks 99600244 B (verts 1869840); ombre 2 chunks 100661316, 27933140 B (verts 2414160); salt-and-pepper 2 chunks 100661316, 19610756 B (verts 2257920); bob-with-bangs 2 chunks 100661316, 34107812 B (verts 2530080); high-ponytail 2 chunks 100661316, 34913204 B (verts 2545200). Both former `InvalidBuffer` grooms (bob-with-bangs 502, high-ponytail 505 guides) run full density with 2 chunks under the 96 MiB budget.
+- **Gradient/colour:** ombre CPU 18726 px +28.9% vs GPU 18721 +28.0% (R/B 1.60 vs 1.60); salt-and-pepper +11.3% vs +11.6%, R/B match. AO-off parity is now measured on default pigment (`canonical-ao0`: 0 px >3, max 1); remaining CPU↔GPU differences are non-default-pigment guide-level hue/clump reduction (not AO): braid 709 >3/118 >8/max 35, loose-tendrils 4,114/1,515/56, wolf-cut 4,008/1,552/43, bubble-ponytail 1,111/311/44, ombre 14,592/8,355/85, salt-and-pepper 4,782/1,458/36; bob-with-bangs 2,415/799/63; canonical 0/0/max 2, high-ponytail 0/0/max 1 (chunked, exact modulo 1/255).
 
-| preset | changed >3 | changed >8 | max diff | mean abs diff (hair mask) | mean luma CPU / GPU |
-|---|---|---|---|---|---|
-| canonical | 3835 | 595 | 16 | 0.33 | 140.9 / 141.2 |
-| canonical-ao1 | 3836 | 595 | 16 | 0.33 | 140.9 / 141.2 |
-| canonical-ao0 | 1 | 1 | 24 | 0.00 | 141.6 / 141.6 |
-| braid | 1598 | 451 | 46 | 0.18 | 142.6 / 142.8 |
-| braided-crown | 3974 | 1654 | 54 | 0.55 | 139.0 / 139.3 |
-| french-braid | 1718 | 823 | 42 | 0.24 | 143.6 / 143.8 |
-| dutch-braid | 1691 | 797 | 45 | 0.23 | 143.7 / 143.8 |
-| braided-bun | 1688 | 800 | 51 | 0.24 | 143.5 / 143.7 |
-| chignon | 2708 | 1240 | 57 | 0.35 | 141.3 / 141.6 |
-| soft-waves | 7510 | 3585 | 66 | 1.13 | 133.8 / 134.4 |
-| ombre | 16439 | 11104 | 96 | 3.62 | 126.6 / 128.1 |
-| salt-and-pepper | 6308 | 3101 | 48 | 0.87 | 139.3 / 139.9 |
+## Rerun history (round 30 → round 32)
 
-`bob-with-bangs` (502 guides) and `high-ponytail` (505) cannot run the
-single-buffer GPU-resident path: the packed `FiberSurfaceInput` is ~53.3 B per
-hair vertex (~134.8 MB / ~135.6 MB for 502/505 guides) and exceeds Metal's
-128 MiB `max_storage_buffer_binding_size`, so the host returns `InvalidBuffer`
-before any draw (CPU snapshots exist; failing logs in
-`evidence/gpu-resident/logs/gpu-bob-with-bangs.log` /
-`gpu-high-ponytail.log`). This is a single-buffer packing limitation; split
-buffers or packed uint8/vec4 exposure/offsets would be needed. `braided-crown`
-is captured by both paths (CPU/GPU), though an earlier capture attempt failed
-because its preset copy was missing from `presets/`; the final run includes it.
-
-### AO and gradient/colour sensitivity (affected pixels = state difference)
-
-| test | path | affected px | mean luma on / off | Δ% | >8 px | max diff | R/B on / off |
-|---|---|---|---|---|---|---|---|
-| ombre gradient on/off | cpu | 18814 | 78.7 / 59.6 | +32.1% | 16207 | 112 | 1.68 / 1.62 |
-| ombre gradient on/off | gpu | 18805 | 83.7 / 63.6 | +31.5% | 16436 | 105 | 1.67 / 1.61 |
-| salt-and-pepper gradient on/off | cpu | 7855 | 86.4 / 76.7 | +12.7% | 5226 | 56 | 1.15 / 1.25 |
-| salt-and-pepper gradient on/off | gpu | 7849 | 91.3 / 80.8 | +12.9% | 5359 | 49 | 1.15 / 1.25 |
-| canonical AO on/off | cpu | 4336 | 54.5 / 64.1 | -15.0% | 2884 | 66 | 1.73 / 1.71 |
-| canonical AO on/off | gpu | 4327 | 59.4 / 64.2 | -7.4% | 800 | 55 | 1.72 / 1.71 |
-| braid AO on/off | cpu | 2646 | 36.6 / 49.0 | -25.3% | 1763 | 74 | 2.52 / 2.34 |
-| braid AO on/off | gpu | 2455 | 40.2 / 49.8 | -19.2% | 1399 | 71 | 2.43 / 2.31 |
-
-- Gradient/highlight parity is excellent: ombre on-vs-off affects the same
-  pixel count on CPU and GPU (18,814 vs 18,805) with the same mean-luma delta
-  (+32.1% vs +31.5%) and nearly identical R/B (1.676 vs 1.670);
-  salt-and-pepper (+12.7% vs +12.9%) matches R/B (1.150/1.247 vs 1.151/1.245)
-  to three decimals. Per-fibre hue/clump variation is guide-level on GPU
-  (documented reduction), visible as the moderate ombre CPU↔GPU difference
-  (max ~96/255 on gradient lengths).
-- AO is present on both paths, but the snapshot-path **magnitude differs** on
-  clean default-pigment geometry: canonical AO on/off affects 4,336 px (CPU)
-  vs 4,327 px (GPU), darkening mean luma `−15.0%` vs `−7.4%` (≈0.49×);
-  `braid` AO on/off affects 2,646 vs 2,455 px, `−25.3%` vs `−19.2%` (0.76×,
-  also mixed with guide-level hue reduction). An ad-hoc default-pigment copper
-  check earlier read `+17.6%` vs `+8.0%` (4,337 vs 4,325 px). The producer's
-  exposure buffer is byte-identical to CPU append alpha (590,940 samples, 0
-  mismatches) and the generator's controlled GPU-scatter parity test passes
-  with AO ON (tick31 0/255; tick1 5/255, 83 ch/44 px); committed
-  `canonical-ao0` is near-exact (1 px >3 and >8, max 24, 4 px differ at all,
-  mean abs diff 0.0). The remaining AO magnitude difference is confined to the
-  snapshot draw path (implied vertex alpha compressed) and documented as a
-  residual (not a producer or BSDF error). AO direction and affected pixel set
-  match; no clipping.
-- **AO-off parity is exact only for default pigment**: committed
-  `canonical-ao0` CPU↔GPU = 1 px >3 (max 24; near-exact), while non-default
-  `braid-ao0` differs in 2,439 px (454 >3, 227 >8, max 43) — guide-level
-  hue/clump reduction, **not AO**. Default canonical AO1 snapshot: 3,836 px >3
-  / 595 >8, max 16, mean abs diff 0.33 on the hair mask (mostly AO magnitude +
-  thin-strand float). Other fitting preset snapshots differ in 1.6–7.5k px >3
-  (max 42–66) from guide-level hue reduction + AO magnitude + float; ombre
-  max 96, salt 48.
-
-## Rerun history (round 29 → round 30)
-
-- Round-29 evidence (47.16 MiB, 60 PNGs, 8 configs) was generated on the 30-
-  preset tree. Round 30 uses the frozen 38-preset task-187 tree: new styles
-  `french-braid`, `dutch-braid`, `braided-bun`, `half-up-bun`, `chignon`, new
-  presets `bob-with-bangs`, `curly-pixie`, `long-layers`; existing
-  `braid`/`braided-crown`/`fishtail-braid`/`high-ponytail`/`soft-waves`/
-  `brown-to-blonde-ombre`/`bob` tuned; new controls `baby_hair_strength`,
-  `baby_hair_length_m`, `wrap_band_darkness`; colour/AO helpers moved to
-  `hair_colour.rs` (behaviour frozen). `fiber_surface` gained the exposure
-  stream + guide-level gradient; the 9-word header required the resident host
-  frame-offset fix.
-- Canonical and unchanged presets keep round-29 new-baseline values (canonical
-  `0.221/0.229/0.206`, PSNR `35.2/32.9/29.2`, 1.01/1.15/1.23x); old-baseline
-  pixels remain subject to legacy screen-space-derivative run-to-run noise.
-- Evidence set replaced the round-29 shape/pigment configs with the new style
-  set (13 configs); prelit A/B section added.
-- Prelit hosts now respond to roughness/cuticle (previously flat AO only);
-  `female_render` default/`--film`/`--face` A/B and prelit section added.
+- Round-30 evidence: 13 configs, 58 PNGs, 50.2 MiB, prelit/GUP-resident from
+  the 38-preset tree. Round 32: frozen 46-preset task-191 tree, 10 old-vs-new
+  configs + lighting/self-shadow A/B; trimmed saved subset keeps total hair
+  evidence `59.2 MiB (62.1 MB; rendering 50.1 + prelit-hosts 3.4 + gpu-resident 3.5 + host-paths 2.1 + tests 0.14)` (rendering `50.13 MiB`, 62 PNGs).
+- Canonical new-baseline values shift with task-191 AO/self-shadow and new
+  lighting; old legacy baseline remains nondeterministic at a few edge pixels.
+- GPU-resident AO magnitude residual from round 30 is **fixed** (stale
+  exposure) and the ≥500-guide `InvalidBuffer` is **fixed** (chunking); both
+  round-30 residuals are retired (`docs/hair.md` updated).
+- prelit-hosts recaptured (round-32 geometry with `self_shadow_strength=0`
+  A/B); its README notes the changed identity scope.
+- Constructor task-193 minimally tuned `assets/characters/hair-presets/bubble-ponytail.json`
+  after its 120-tick relaxed-motion admission (length 0.52→0.46, density
+  0.86→0.78, volume_lift 0.14→0.10, tie_hold 0.92→0.95, tie_tightness
+  0.86→0.90, flyaways 0.10→0.08, clump_strength 0.42→0.38; sha256
+  `7fecb7a4…`). Its rendering config (old/new front PNGs, metrics rows, report
+  section) and its gpu-resident capture were recaptured on the tuned preset and
+  merged (no other config rerun); provenance inputs/outputs refreshed
+  accordingly (selfcheck 0 mismatches).
 
 ## Limits and residuals
 
-- No measured hair BCSDF/HHBRDF calibration; BSDF mapping, lobe-energy
-  compensation and high-r softening are stylised for the fixed key light / LDR
-  target. High-r integrated energy is deliberately below default; A/B mean
-  luminance is bounded (−13% low / +7% high vs default).
-- **Prelit hosts are still an approximation**: opaque AO + cheap normal-based
-  analytic sheen/gloss + cuticle warm/cool tint/light shift; no R/TRT lobes,
-  dual scattering, glint or cuticle absorption. `hair_constructor` and default
-  `female_render`/`--film` show roughness/cuticle/AO changes, but not the full
-  fibre look; full BSDF hosts are `hair_render --hair-preset`,
-  `female_render --secondary-motion` (no `--film`) / `--gpu-hair-render`, the
-  gallery and the evidence renderer. Prelit response is zero at the default
-  material (early return) by design for byte-identical default output, so
-  deviations from default activate the analytic sheen/tint.
-- **GPU-resident single-buffer limit**: `FiberSurfaceInput` packs ~53.3 B per
-  hair vertex; styles with ≥~500 guides (`bob-with-bangs` 502,
-  `high-ponytail` 505) exceed Metal's 128 MiB storage-binding limit and fail
-  with `InvalidBuffer` on `--gpu-hair-render`; CPU paths, gallery and evidence
-  render them fine.
-- **GPU-resident snapshot AO magnitude** differs from CPU on default pigment
-  (canonical AO on/off: −7.4% vs −15.0% darkening, 4,327 vs 4,336 px; ad-hoc
-  copper check +8.0% vs +17.6%; `braid`: −19.2% vs −25.3%) while the producer
-  exposure buffer is identical, the controlled parity test passes AO-ON at
-  tick31 0/255, and committed `canonical-ao0` is near-exact (1 px >3, max 24);
-  residual confined to the snapshot draw path. Gradient/colour guide-level
-  parity matches; per-fibre hue/clump variation is reduced on GPU for
-  non-default colour presets (CPU append exact), giving moderate snapshot
-  differences on ombre/soft-waves/salt (max 96/66/48) and on non-default
-  `braid-ao0` (2,439 px differ, 454 >3, max 43) — not an AO-parity failure.
-- Legacy evidence baseline pixels are run-to-run nondeterministic at a few
-  edge/overlap pixels (screen-space derivatives); old-state A/B PSNR is 88-100+
-  dB or `identical`; new BSDF pixels are deterministic.
-- Evidence size (trimmed): `50.19 MiB / 52.62 MB` (58 PNGs; 13 configs × 2
-  front old/new + 9 configs × 2 side/back new + 2 canonical tangent + 6 A/B
-  front + 6 prelit) — up modestly from 47.16 MiB/60 PNGs in round 29; untrimmed
-  (`--save-all`) is 81.2 MiB/96 PNGs. Prelit-hosts 6.5 MiB, gpu-resident ~3 MiB
-  (incl. logs).
-- Subpixel hair still shows guide-resolution hatching at 1080p; presets are
-  procedural and not calibrated against photographs; long front hair can float
-  slightly on strongly curved geometry; baby hairs are short full-topology
-  guides (60 followers each), wrap bands are hair-coloured wrap coils, and
-  braided styles are 3-strand back braids rather than scalp-stitched French
-  braids (per `docs/hair.md`).
-- Evidence compares shaders on identical geometry/camera; no real-time frame
-  time qualification. External anatomy/HDR WIP paths are filtered from
-  provenance snapshots.
+- No measured hair BCSDF/HHBRDF calibration; the BSDF mapping, rim light and
+  sky gradient are stylised for the fixed key light / close-up LDR evidence
+  scene. The rim light is a second, transmission-weighted Marschner evaluation
+  plus a broad forward glow (no glint, no shadow map); it is not a calibrated
+  second light. Default calibration: view-sphere mean +18.2%, backlit +81%,
+  front +2.3%, peak 0.2584 (< 0.94/0.98 shoulder). Rim/sky add no hair
+  clipping: hair-mask ≥250 counts are identical for rim off/on and sky
+  legacy/gradient (canonical front 4 px, max 255; side/back/closeup 0;
+  pre-existing task-191 groom/highlight pixels); whole-frame clipped pixels
+  are body highlights. Old-vs-new base/tangent passes have 0 clipped pixels.
+- **Prelit hosts remain an approximation**: opaque AO + analytic rough/cuticle
+  sheen + tint; no rim/sky, R/TRT, dual scattering, glint or cuticle absorption.
+  `hair_constructor`/default `female_render`/`--film` show roughness/cuticle/AO
+  and task-191 self-shadow AO; full BSDF = `hair_render --hair-preset`,
+  `female_render --secondary-motion`/`--gpu-hair-render`, gallery, evidence.
+- **GPU-resident per-fibre hue/clump reduction** remains for non-default colour
+  presets (guide-level colour on GPU; CPU append exact): dominant remaining
+  CPU↔GPU difference (loose-tendrils/wolf-cut/bubble-ponytail/braid/ombre
+  numbers in gpu-resident README); canonical 0 px >3 (1 px differs at all,
+  max 2), high-ponytail 0 px >3 (5 px at all, max 1; chunked), canonical-ao0
+  0 px >3 (2 px at all, max 1), canonical-ao1 0 px >3 (2 px at all, max 1).
+- `--debug-exposure` is a diagnostic shader override (draws `color.a` as grey)
+  on the hair partition; not a shipped material. `--gpu-hair-check` full
+  readback diagnostic still builds the unchunked input and is therefore usable
+  for canonical-sized grooms only.
+- Snapshot GPU captures are deterministic within a binary build; rebuilt
+  binaries differ only by build-profile FP (≤1/255 on a few channels).
+  GPU captures use the same release binary as prelit-hosts/rendering.
+- Legacy baseline tangent nondeterminism remains (screen-space derivatives);
+  new BSDF pixels are deterministic. Evidence trimmed subset: metrics cover
+  every view/config/state; tangent PNGs only with `--save-all`.
+- Subpixel hair shows guide-resolution hatching at 1080p; presets are
+  procedural; long front hair can float slightly on curved geometry; baby
+  hairs are short full-topology guides; wrap bands are hair-coloured coils;
+  braided styles are 3-strand/crown-tie braids (per `docs/hair.md`).
+- **Provenance scope:** only anatomy/HDR WIP prefixes are filtered (321
+  entries). Non-hair external working-tree entries (other agents' gameplay/
+  editor/audio/native_player/web/player/renderer/WIP docs) remain in
+  `status_sha256` / `tracked_diff_sha256`; the count is recorded as
+  `non_hair_external_entries` in each provenance JSON (current tree: 25;
+  verifier32 saw 67 at its earlier snapshot before other agents' commits).
+  Those hashes cover the whole dirty tree and are not hair-only — check hair
+  staleness from the per-file `sources`/`outputs` hashes. 0 anatomy/HDR entries
+  remain in status.
+- **Honesty:** current result is stylised look-dev on a mannequin, not
+  photorealistic; no photo-reference validation; AO/rim/sky/self-shadow are
+  approximations. The plan is to stop calling it photoreal; historical
+  section/preset names ("Photoreal ...") are kept for continuity only.
+- Workspace-wide gates depend on other agents' crates.
 
 ## Provenance and staleness
 
 `evidence/rendering/provenance.json` (`voxy.hair.rendering.provenance.v1`)
-records `generated_utc`, `command`, adapter/resolution/MSAA, filtered
-`git.status`/diff hashes, the release binary hash, preset inputs (+ canonical
-parameter hash), 26 source hashes (BSDF/materials/hosts/evidence/legacy/
-`female_material.wgsl`/`hair_colour.rs`/`fiber_surface.{rs,wgsl}`/transfers/
-generator/female_hair/inputs/`Cargo.lock`), config metadata and the output
-manifest. External anatomy/HDR WIP (`docs|tools/photoreal-anatomy*`,
-`assets/hdr/hotel_room*`, `assets/hdr/lythwood*`, `*lythwood*`) is filtered from
-status/diff snapshots (hair/PLAN kept). `evidence/prelit-hosts/provenance.json`
-(`voxy.hair.prelit-hosts.provenance.v1`, binary `f31b02b7…`, 46 outputs) and
-`evidence/gpu-resident/provenance.json` (`voxy.hair.gpu-resident.v1`, 74
-outputs) use the same filtering and pin presets, sources and all outputs. GPU
-captures ran with release binary `4b18cf88…` (built 02:41, before the allow-only
-`fiber_surface.rs` attr change + rebuild); the current rebuilt binary is
-`f31b02b7…` and differs only by build-profile floating point (≤1/255 on a few
-channels; deterministic within a build), so the capture binary and current
-rebuild are both recorded in GPU provenance and outputs are pinned by SHA.
+records `generated_utc`, command, adapter/resolution/MSAA, filtered git
+status/diff hashes, release binary SHA-256, preset inputs (+ hash), 29 source
+hashes (BSDF/ab_specs/legacy/materials/hosts/generator/female_hair/
+fiber_surface{,.wgsl}/transfers/full_model_worker/hair-controls/Cargo.lock),
+config metadata and the output manifest (PNGs + metrics + report).
+`evidence/prelit-hosts/provenance.json` (`voxy.hair.prelit-hosts.provenance.v1`)
+and `evidence/gpu-resident/provenance.json` (`voxy.hair.gpu-resident.v2`) pin
+the `female_render` release binary, presets, sources and all outputs with the
+same anatomy/HDR-only filtering; each records `non_hair_external_entries`
+(whole-tree status/diff hashes), `filtered_scope` and a scope note.
+Post-evidence workspace `cargo fmt` (04:35:22) reformatted generator/tied
+sources (`hair_generator.rs` 94dcf267…, `hair_generator_tied.rs` 911c908d…);
+formatting-only, semantically identical, source hashes refreshed.
 
-- `generated_utc`: `2026-12-16T23:00:13Z`; command: `target/release/examples/hair_bsdf_evidence --out-dir docs/engine-status-2026-12-12/hair/evidence/rendering --width 1920 --height 1080 --views front,side,back --preset assets/characters/hair-presets/{bob-with-bangs,soft-waves,high-ponytail,braid,braided-crown,french-braid,dutch-braid,braided-bun,half-up-bun,chignon,brown-to-blonde-ombre,salt-and-pepper}.json`.
-- `git.head` `57d62bcd3954…`; dirty `True`; **206** kept status entries, **291** external entries filtered; `status_sha256` `40124ea86c84f2b4…`; `tracked_diff_sha256` `bd6cdc90bc97efa3…` (2,546,385 bytes).
-- `binary` `target/release/examples/hair_bsdf_evidence`, 32,516,688 bytes, SHA-256 `f98669a828397f1d3397808957adfaca53fee5b3453412bf7061d8dc3a89c571`.
-- Preset inputs: `bob-with-bangs.json` `f643face5cdad0b5…`, `soft-waves.json` `a77a645673ba8787…`, `high-ponytail.json` `9a058b4feff54d78…`, `braid.json` `5ee30f749c33990b…`, `braided-crown.json` `0523cfdfeb2c0a8c…`, `french-braid.json` `e1bdce5233037332…`, `dutch-braid.json` `39117d0952af644d…`, `braided-bun.json` `317797c5bcafcaa5…`, `half-up-bun.json` `efa0b4ef61f8aace…`, `chignon.json` `1ac636ee5fded1f5…`, `brown-to-blonde-ombre.json` `f00b7c439fe09bb3…`, `salt-and-pepper.json` `3194859d85814c49…`.
-- Output manifest: 60 files (96 PNGs + `metrics.json` + `report.md`), 52,624,490 bytes = 50.19 MiB = 52.62 MB.
+- `generated_utc`: `2026-12-17T00:00:05Z`; `command`: `target/release/examples/hair_bsdf_evidence --out-dir docs/engine-status-2026-12-12/hair/evidence/rendering --width 1920 --height 1080 --views front,side,back --preset <bob-with-curtain-bangs,soft-waves,braid,braided-crown,chignon,bubble-ponytail,loose-tendrils,wolf-cut,brown-to-blonde-ombre>.json`.
+- `git.head` `177ccf1e3677…`, dirty `True`; **445** kept status entries; **321** anatomy/HDR WIP entries filtered (0 anatomy/HDR remain); **25** non-hair external working-tree entries remain (gameplay/editor/audio/native_player/web/player/renderer/WIP docs — not filtered); `status_sha256` `07e22fbdb263dd3f…`; `tracked_diff_sha256` `a10a19ba1a940883…` (9,918,087 bytes) cover the whole dirty tree, not just hair. Post-evidence workspace rustfmt reformatted generator/tied sources (`hair_generator.rs` 94dcf267…, `hair_generator_tied.rs` 911c908d…; formatting-only, semantically identical; hashes refreshed).
+- `binary` `target/release/examples/hair_bsdf_evidence`, 32,559,216 bytes, SHA-256 `fce6899670acb099383b6e51879551df4bc17ec55f6adcff4c569237f610a493`.
+- Output manifest: 64 files, 52,564,304 bytes = 50.13 MiB; preset inputs: `bob-with-curtain-bangs.json` `25143c10a132…`, `soft-waves.json` `4cef41f80350…`, `braid.json` `4f644ea9b2f4…`, `braided-crown.json` `ec71715cc0f3…`, `chignon.json` `446eddb7903f…`, `bubble-ponytail.json` `7fecb7a46158…`, `loose-tendrils.json` `8c1f2c41bf55…`, `wolf-cut.json` `daa167be1622…`, `brown-to-blonde-ombre.json` `58ada4b226c7…`.
 - Frozen sources (full SHA-256 from `provenance.json`):
   - `crates/voxy_demos/src/female_material.wgsl` `1b05bb10dadb6750261c17aada3682801c4b1090a48c0ba5d09571ca6f525849`
-  - `crates/voxy_demos/src/hair_colour.rs` `71b685c3dabeaf79fef9ada227aba8453a41428acd8e20833db6cf6ca749a73c`
+  - `crates/voxy_demos/src/hair_colour.rs` `142ac5faff61a267505b13537cf92e14aa1393056a35ec531d9c10726c39804d`
   - `crates/voxy_render/src/fiber_surface.wgsl` `cd22ecdbde28c72b009372c0475864606c481a0b91982337feb03836a91838d4`
   - `crates/voxy_render/src/fiber_surface_transfer.wgsl` `7b2b9ce14eeb71128c6928eec7050d166d23005653874cb34ff51868aca44be2`
-  - `crates/voxy_demos/src/hair_bsdf.wgsl` `ffd6825d90151a1e6ac720ca399d3cd697f0ae7bfaf0b1e66379d38e96e2036e`
-  - `crates/voxy_demos/src/hair_bsdf.rs` `144f7ecfcca7e67707b54996bfa77aabf7c97d3230120a3f3c6753ed189e0147`
-  - `crates/voxy_demos/src/hair_bsdf_tests.rs` `b792299882dd851ad2c455f392acfd6fe3a0941f9c8596eeef33dd55b78a3379`
+  - `crates/voxy_render/src/fiber_surface_transfer_tangent.wgsl` `3f2b61b8d11814cbdb06ecea6bd15ea328f6ad9c9e6208ea787e6ba044282f92`
+  - `crates/voxy_demos/src/full_model_worker.rs` `f45f19b19f703115813a029bc7d75da95dbb98649f0740fcd90974cc58827ca0`
+  - `crates/voxy_app/examples/hair_bsdf_evidence/ab_specs.rs` `9534b7bc014fdba535e58b90227b7b8c606dd309c4c6abc6f47d75aada31a094`
+  - `crates/voxy_demos/src/hair_bsdf.wgsl` `b469384d6283eaa80994cdcbe7709afc97b16b736a4b5eb9bf03adb8e5193ce3`
+  - `crates/voxy_demos/src/hair_bsdf.rs` `23ff063a6e8b5a9b7fbebf941c5101c894a9c239a04f0f1895e93aaf7f9f1954`
+  - `crates/voxy_demos/src/hair_bsdf_tests.rs` `04328ac81ad19c95f63c0e51a4a46bcc376627b4f8d74e2d7777649d702d261f`
   - `crates/voxy_demos/src/female_hair_material.wgsl` `0a7818dba7487e9ffa921c41dbb4ec71102fe1acb884ee2c33c0adeca3f4dc74`
   - `crates/voxy_demos/src/female_hair_material_tangent.wgsl` `c84f19a8f2515946755a4c8751f2af0608f127e2a15551c521a6d444c07137b5`
-  - `crates/voxy_demos/src/female_hair.rs` `af81039d82704f6172ada2478b60df5d1c9a6f123d19db7236c22eaf06a2364e`
-  - `crates/voxy_demos/src/hair_generator.rs` `0265e242923647406ed7106cfb4fdcd029762f4b6ca5d99828ab49b1a0f8b6a8`
-  - `crates/voxy_demos/src/hair_generator_tied.rs` `8d2fbda994ac2b7bd50fd75c75fd0a3b64715e1dbf81e5c40b2b275622252fca`
-  - `crates/voxy_demos/src/hair_parameters.rs` `0c8403a94ae96bd9561e3099a4e2c48aadc5004153489ecb2eea5a389b280a13`
-  - `crates/voxy_demos/src/female_demo.rs` `ca16bbf759db347cdc3e13bd77cd486913becbb88c6ab033e99d05d3a56f96eb`
-  - `crates/voxy_demos/src/female_demo/hair_controls.rs` `0bc373a27c68067776a7b63a674c17db32e9c8edf16ca5fbffe6a00c5de1efe1`
-  - `crates/voxy_demos/src/female_demo/presentation.rs` `37b0db3e366d81207962e9b43b05bac8708bac8683e66a78f161935ae9cf2ef1`
-  - `crates/voxy_demos/src/female_scene/gpu.rs` `94cbd4f95c14d25b6ad3962a5954aad8d0ba76c700547f158d526b4533f7508c`
-  - `crates/voxy_demos/src/female_scene/frame.rs` `ce9d290d8b214ecedc81a399cb2b58c15340744c86a6d968bd79a4e07288f728`
+  - `crates/voxy_demos/src/female_hair.rs` `a0f411e66ab065839752266d1a5de004067e1dc984afe55ce36c5375ead019c8`
+  - `crates/voxy_demos/src/hair_generator.rs` `94dcf2674647844ed28373e94e523826bc143eb872a68e923947df5e2521826c`
+  - `crates/voxy_demos/src/hair_generator_tied.rs` `911c908d25f28ef58a246c3fc48b03a4f4565659fdab7c43f57e25dba24f2302`
+  - `crates/voxy_demos/src/hair_parameters.rs` `c05d74b49e8313e0927ba312182e2f93c9eafb07fc7a790a9eca51c5930524d1`
+  - `crates/voxy_demos/src/female_demo.rs` `1f8dc7bcac774211cb2efca1afa801c812d9204bbff246eaabcf2373ee93207f`
+  - `crates/voxy_demos/src/female_demo/hair_controls.rs` `4959343b7759df8e6d92f7b7cff734ae92b13e70dff2e879afff2a76bc483aa5`
+  - `crates/voxy_demos/src/female_demo/presentation.rs` `9d2cd318ecf6408b1c2af5a33292d734187c7356c957d5aa88c6c1ce3d9bf0f3`
+  - `crates/voxy_demos/src/female_scene/gpu.rs` `0d97ce10805bf7a3984a9a4694a61f8b4d2e2fd2896ba930c8bc0a75c5d09e6d`
+  - `crates/voxy_demos/src/female_scene/frame.rs` `8e8f2780e94832bb0eea10dbee9e5c7a30fde686fcee99ad1d64c7bf41085ef9`
   - `crates/voxy_demos/src/lib.rs` `f273cf52aa28f2f1b7c2c1afb6d21265a425393e4956fe7c4842bdd4f5d18aa4`
-  - `crates/voxy_app/examples/hair_bsdf_evidence.rs` `21aa0482fe1d7a98e7012a71836bdf9c0c911c89811a17d02f446a1fb5326e41`
-  - `crates/voxy_app/examples/hair_bsdf_evidence/provenance.rs` `640b9cfc40063eaacfa41f3cfd39f2d0b202b7c1be0d064c2b0b24f5dfe03fd4`
+  - `crates/voxy_app/examples/hair_bsdf_evidence.rs` `32a63c689449040c`
+  - `crates/voxy_app/examples/hair_bsdf_evidence/provenance.rs` `8f18432613a5a98d01dca521547aee89ead59f50dedcda58fb0e7e64c7ae688c`
   - `crates/voxy_app/examples/hair_bsdf_evidence/legacy_base.wgsl` `a9a2dcadc7fdc1c7aa6b04081165689b578ccb71f1c378c44d129c18c42bf1c6`
   - `crates/voxy_app/examples/hair_bsdf_evidence/legacy_tangent.wgsl` `a576c1517bf0263f207e0f145784b6792be09d3b49ce0f51a02e47892476afd8`
-  - `crates/voxy_render/src/fiber_surface.rs` `31ec7e2fb7a951a37ca4f19240990239a9f89ab823c48eca8884a755f2069173`
-  - `assets/characters/hair-controls.json` `3a5b470e683f78264ce7c6973a5bcd7d384dbc5738d67c8de4c0f8530ef0fc5a`
+  - `crates/voxy_render/src/fiber_surface.rs` `ee25e9869ed5a9469992b9fbb2c22aef9d450f2234c1db8c61bb55f7f0634902`
+  - `assets/characters/hair-controls.json` `582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a`
   - `Cargo.lock` `cd3d22d7a2d345cbda29e32c39a9a32dab137483d19e77d44a8705290cb7c620`
 
-Post-run self-check: `rendering: 0 mismatches, 60/60 outputs, external=0; prelit-hosts: 0 mismatches, 46/46 outputs, external=0; gpu-resident: 0 mismatches, 84/84 outputs, external=0 — all clean`
+**Evidence-time snapshot vs current tree (important):** this evidence was
+rendered before concurrent hair-session semantic edits made after the freeze
+(`hair_bsdf.wgsl`/`hair_bsdf.rs` per-fibre variation hash31→continuous sinusoids
+04:38; `female_hair_material.wgsl` screen-metric tangent 04:34;
+`hair_generator.rs` further edit; repo presets `soft-waves`/`braid` retuned;
+`hair_bsdf_tests.rs` test-only). Provenance `sources`/`inputs` hold the
+**evidence-time** hashes; `post_evidence_source_changes` /
+`post_evidence_input_changes` list the current-tree hashes and
+`evidence_matches_current_tree` is false. **This evidence does not claim parity
+with the current tree**; lead decides rerun vs revert. Purely doc/wording edits
+(report strings, README, docs, hash refresh) after the captures do not change
+pixels.
+
+Post-run provenance self-check: `OK: rendering: 0 source/output/input mismatches vs evidence-time snapshot, 64/64 outputs, evidence_matches_current_tree=False (6 src + 2 input post-evidence changes documented); prelit-hosts: 0 source/output/input mismatches vs evidence-time snapshot, 29/29 outputs, evidence_matches_current_tree=False (4 src + 0 input post-evidence changes documented); gpu-resident: 0 source/output/input mismatches vs evidence-time snapshot, 90/90 outputs, evidence_matches_current_tree=False (5 src + 0 input post-evidence changes documented); anatomy/HDR filtered=321, 0 in status; non_hair_external=25 (whole-tree status/diff hashes cover them; not filtered) — evidence predates concurrent semantic edits; not a current-tree parity claim`
 
 ## Reproduce
 
 ```sh
 cargo test --locked -p voxy_demos --lib hair_bsdf -- --nocapture
 cargo test --locked -p voxy_render --test hair_bsdf_shader
+cargo test --locked -p voxy_render --lib fiber_surface
 cargo test --locked -p voxy_demos --lib resident_groom_draw_matches_cpu_on_two_poses -- --ignored --nocapture
 cargo build --release --locked -p voxy_app --example hair_bsdf_evidence --example female_render
 target/release/examples/hair_bsdf_evidence \
   --out-dir docs/engine-status-2026-12-12/hair/evidence/rendering \
   --width 1920 --height 1080 --views front,side,back \
-  --preset assets/characters/hair-presets/bob-with-bangs.json \
+  --preset assets/characters/hair-presets/bob-with-curtain-bangs.json \
   --preset assets/characters/hair-presets/soft-waves.json \
-  --preset assets/characters/hair-presets/high-ponytail.json \
   --preset assets/characters/hair-presets/braid.json \
   --preset assets/characters/hair-presets/braided-crown.json \
-  --preset assets/characters/hair-presets/french-braid.json \
-  --preset assets/characters/hair-presets/dutch-braid.json \
-  --preset assets/characters/hair-presets/braided-bun.json \
-  --preset assets/characters/hair-presets/half-up-bun.json \
   --preset assets/characters/hair-presets/chignon.json \
-  --preset assets/characters/hair-presets/brown-to-blonde-ombre.json \
-  --preset assets/characters/hair-presets/salt-and-pepper.json
+  --preset assets/characters/hair-presets/bubble-ponytail.json \
+  --preset assets/characters/hair-presets/loose-tendrils.json \
+  --preset assets/characters/hair-presets/wolf-cut.json \
+  --preset assets/characters/hair-presets/brown-to-blonde-ombre.json
 ```
 
-Prelit host-path captures and GPU-resident parity commands are documented in
-`evidence/prelit-hosts/README.md` and `evidence/gpu-resident/README.md`
-(`female_render --secondary-motion [--gpu-hair-render] --snapshot`).
+GPU-resident and prelit commands are in their READMEs (`female_render
+--secondary-motion --gpu-hair-render --snapshot <png> --hair-preset <json>`;
+`--debug-exposure` for the alpha diagnostic; `--save-all` for every evidence
+pass).

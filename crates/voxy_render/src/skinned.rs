@@ -10,8 +10,7 @@ use glam::Mat4;
 
 #[cfg(test)]
 pub(crate) use gpu::object_uniform;
-#[cfg(test)]
-use gpu::split_fibre_draws;
+pub(crate) use gpu::split_fibre_draws;
 pub use gpu::{GpuSkinnedMesh, create_skin_layout, upload_skinned};
 pub(crate) use gpu::{ObjectUniform, create_skinned_pipeline};
 

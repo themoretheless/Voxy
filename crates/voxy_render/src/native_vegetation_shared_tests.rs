@@ -1,54 +1,7 @@
 use super::*;
 use crate::frame_upload_test_support as support;
 fn fixture(device: &wgpu::Device, queue: &wgpu::Queue, count: usize) -> NativeVegetation {
-    use crate::archive_scene::{ArchiveMaterial, ArchiveVertex};
-    let vertices = [[-0.2, 0., 0.], [0.2, 0., 0.], [0., 0.4, 0.]]
-        .map(|position| ArchiveVertex {
-            position,
-            normal: [0., 0., 1.],
-            tangent: [1., 0., 0., 1.],
-            uv: [0.; 2],
-        })
-        .to_vec();
-    NativeVegetation::new(
-        device,
-        queue,
-        wgpu::TextureFormat::Rgba8Unorm,
-        vec![
-            ArchiveImageSource::Rgba(
-                crate::ImageAsset::from_rgba(
-                    1,
-                    1,
-                    vec![120, 210, 80, 255],
-                    crate::ImageLimits::default(),
-                )
-                .unwrap(),
-            ),
-            ArchiveImageSource::Rgba(
-                crate::ImageAsset::from_rgba(
-                    1,
-                    1,
-                    vec![128, 128, 255, 255],
-                    crate::ImageLimits::default(),
-                )
-                .unwrap(),
-            ),
-        ],
-        vec![ArchiveMaterialSource {
-            parameters: ArchiveMaterial::metallic_roughness([0.2, 0.7, 0.3, 1.], 0., 0.5, 0., -1.),
-            images: [Some(0), None, Some(1), None],
-            double_sided: true,
-        }],
-        vec![ArchiveMeshSource {
-            vertices,
-            indices: vec![0, 1, 2],
-            instances: vec![ArchiveInstance::new(Mat4::IDENTITY); count],
-            material: 0,
-            center: Vec3::ZERO,
-        }],
-        (Vec3::splat(-1.), Vec3::ONE),
-    )
-    .unwrap()
+    super::fixture::cards(device, queue, count, wgpu::TextureFormat::Rgba8Unorm)
 }
 fn camera(frame: u32) -> Camera {
     Camera {
@@ -578,6 +531,8 @@ fn paired_full_frame_instances() {
                 full::camera().view_projection().unwrap(),
                 full::camera().eye,
                 false,
+                None,
+                None,
                 [None, None, None],
             );
         },
@@ -669,6 +624,8 @@ fn clipped_vegetation_matches_full_draw_pixels() {
                 vp,
                 Vec3::Z,
                 false,
+                None,
+                None,
                 [None, None, None],
             );
             support::capture(&mut encoder, &target, &readback, index as u64 * PIXELS);

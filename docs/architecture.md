@@ -161,6 +161,7 @@ flowchart BT
     voxy_player --> voxy_gameplay
     voxy_player --> voxy_scene
     voxy_ray_probe --> voxy_demos
+    voxy_ray_probe --> voxy_model
     voxy_ray_probe --> voxy_render
     voxy_render --> voxy_core
     voxy_render --> voxy_gpu_core

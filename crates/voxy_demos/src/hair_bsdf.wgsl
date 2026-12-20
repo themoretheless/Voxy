@@ -38,6 +38,11 @@
 //     attenuation T_f from strand density and optical depth attenuates the
 //     coherent TT lobe and feeds a broad multiple-scattering glow.
 //   * thin-fibre Kajiya-Kay diffuse plus hemispheric ambient/sky fill.
+//   * task-192 lighting depth: an injectable back/rim light (`HAIR_RIM_*`)
+//     adding transmission-weighted R/TT/TRT lobes and a broad forward-scattered
+//     translucent glow behind the fibre, and a calibrated horizon->zenith sky
+//     gradient (`HAIR_SKY_*`). Defaults are calibrated so the round-30 look is
+//     preserved (documented rim-on/off and sky-old/new A/B in rendering.md).
 //   * per-fibre exposure/AO from vertex `color.a` (contract: rgb = linear
 //     fibre colour, a = exposure/AO, uv.x = -7, uv.y = arc t; the CPU append
 //     stream emits AO in [0.15, 1.0] by default, `ao_strength = 0` or the
@@ -73,6 +78,19 @@ const HAIR_DIFFUSE_GAIN: f32 = 0.28;
 const HAIR_AMBIENT_GAIN: f32 = 0.70;
 const HAIR_MS_GAIN: f32 = 0.50;
 const HAIR_KEY_RADIANCE: vec3<f32> = vec3<f32>(2.50, 2.38, 2.22);
+// Task-192 lighting: back/rim light (direction points from the surface toward
+// the light; default is behind the character, above-right) and the calibrated
+// horizon->zenith sky gradient (legacy fill was horizon (0.10,0.11,0.13) ->
+// zenith (0.46,0.52,0.62) linear with gain 1.0).
+const HAIR_RIM_GAIN: f32 = 1.0; // 0 disables the rim/back light
+const HAIR_RIM_DIR: vec3<f32> = vec3<f32>(0.3495, 0.5493, -0.7590);
+const HAIR_RIM_RADIANCE: vec3<f32> = vec3<f32>(0.80, 0.88, 1.02);
+const HAIR_RIM_GLOW: f32 = 0.55; // broad forward-scattered translucency
+const HAIR_RIM_POWER: f32 = 2.0; // back-light angular exponent (dot(l,v))
+const HAIR_SKY_HORIZON: vec3<f32> = vec3<f32>(0.12, 0.125, 0.15);
+const HAIR_SKY_ZENITH: vec3<f32> = vec3<f32>(0.40, 0.50, 0.68);
+const HAIR_SKY_GRADIENT: f32 = 1.5; // >1 emphasises the zenith, 1 = legacy linear
+const HAIR_SKY_GAIN: f32 = 0.80;
 const HAIR_DUAL_FORWARD: f32 = 0.82;
 const HAIR_DUAL_DENSITY: f32 = 0.75;
 const HAIR_DUAL_DEPTH: f32 = 6.0;
@@ -211,6 +229,66 @@ fn hair_tone_shoulder(rgb: vec3<f32>) -> vec3<f32> {
     return clamp(rolled, vec3<f32>(0.0), vec3<f32>(0.98));
 }
 
+// --- back/rim light (task-192) ---------------------------------------------
+
+// Transmission-weighted back light: the same Marschner R/TT/TRT profiles as
+// the key light (cuticle tilt, longitudinal/azimuthal roughness, Fresnel,
+// pigment absorption; no elliptical glint) plus a broad forward-scattered
+// translucent glow. `l` points from the fragment toward the rim light; the
+// glow is strongest when that light is behind the fibre relative to the view
+// (`back = pow(0.5 - 0.5*dot(l,v), HAIR_RIM_POWER)`). The caller multiplies
+// the result by `HAIR_RIM_GAIN` and the vertex exposure/AO (which carries the
+// task-191 directional self-shadow), so occluded/back layers are attenuated.
+fn hair_rim_radiance(
+    t: vec3<f32>,
+    _n: vec3<f32>,
+    l: vec3<f32>,
+    v: vec3<f32>,
+    fibre_colour: vec3<f32>,
+    cuticle_tilt: f32,
+    long_roughness: f32,
+    az_roughness: f32,
+) -> vec3<f32> {
+    let tint = clamp(fibre_colour, vec3<f32>(0.0001), vec3<f32>(1.0));
+    let sin_theta_i = clamp(dot(t, l), -1.0, 0.9995);
+    let sin_theta_o = clamp(dot(t, v), -1.0, 0.9995);
+    let cos_theta_i = sqrt(max(1.0 - sin_theta_i * sin_theta_i, 0.0));
+    let cos_theta_o = sqrt(max(1.0 - sin_theta_o * sin_theta_o, 0.0));
+    let theta_h = 0.5 * (asin(sin_theta_i) + asin(sin_theta_o));
+    let beta_l = clamp(long_roughness, 0.02, 0.5);
+    let beta_n = clamp(az_roughness, 0.05, 1.0);
+    let lobes = hair_longitudinal_lobes(theta_h, cuticle_tilt, beta_l);
+    let lobe_peaks = vec3<f32>(beta_l, 0.5 * beta_l, 2.0 * beta_l) * HAIR_SQRT_2PI;
+    let ml = lobes * lobe_peaks;
+    let l_perp = l - t * sin_theta_i;
+    let v_perp = v - t * sin_theta_o;
+    let cos_dphi = dot(l_perp, v_perp) / max(length(l_perp) * length(v_perp), 1e-6);
+    let cos_half = sqrt(clamp(0.5 * (1.0 + cos_dphi), 0.0, 1.0));
+    let az = hair_azimuthal_n(cos_half, beta_n);
+    let az_peak = 1.0 / (beta_n * HAIR_SQRT_2PI);
+    let an = vec3<f32>(az.x / 0.25, az.y / az_peak, az.z / az_peak);
+    let fresnel = hair_fresnel(cos_theta_i);
+    let one_minus_f = 1.0 - fresnel;
+    let pigment = hair_pigment_from_colour(tint);
+    let sigma_a = hair_melanin_sigma_a(
+        pigment.x * HAIR_EUMELANIN_CONC,
+        pigment.y * HAIR_PHEOMELANIN_CONC,
+    );
+    let cuticle_filter = exp(-sigma_a * HAIR_CUTICLE_PATH_MM);
+    let trt_filter = exp(-sigma_a * HAIR_TRT_PATH_MM);
+    let r_lobe = ml.x * an.x * fresnel * cuticle_filter;
+    let tt_lobe = ml.y * an.y * one_minus_f * one_minus_f * tint * cuticle_filter;
+    let trt_lobe = ml.z * an.z * fresnel * one_minus_f * one_minus_f * trt_filter;
+    // Reflection is a minor part of a back light; transmission carries it.
+    let direct = HAIR_RIM_RADIANCE * cos_theta_i
+        * (r_lobe * HAIR_R_GAIN * 0.30 + tt_lobe * HAIR_TT_GAIN + trt_lobe * HAIR_TRT_GAIN);
+    let back = pow(clamp(0.5 - 0.5 * dot(l, v), 0.0, 1.0), HAIR_RIM_POWER);
+    let veil = 0.35 + 0.65 * pow(clamp(0.5 + 0.5 * dot(t, l), 0.0, 1.0), 1.5);
+    let glow = (tint * 0.85 + vec3<f32>(0.02)) * HAIR_RIM_RADIANCE
+        * HAIR_RIM_GLOW * back * veil * (0.35 + 0.65 * cos_theta_i * cos_theta_o);
+    return direct + glow;
+}
+
 // --- assembled BSDF --------------------------------------------------------
 
 // Evaluates linear radiance for one fibre fragment with explicit fibre
@@ -325,15 +403,25 @@ fn hair_bsdf_eval(
     // Hemispheric ambient/sky fill and multiple-scattering glow. The forward
     // attenuation T_f removes coherent transmission; the remaining energy is
     // approximated as a diffuse multiple-scattering term.
-    let sky = mix(
-        vec3<f32>(0.10, 0.11, 0.13),
-        vec3<f32>(0.46, 0.52, 0.62),
-        clamp(0.5 + 0.5 * n.y, 0.0, 1.0),
-    );
+    let sky_t0 = clamp(0.5 + 0.5 * n.y, 0.0, 1.0);
+    let sky_t = select(pow(sky_t0, HAIR_SKY_GRADIENT), sky_t0, abs(HAIR_SKY_GRADIENT - 1.0) < 1e-6);
+    let sky = mix(HAIR_SKY_HORIZON, HAIR_SKY_ZENITH, sky_t) * HAIR_SKY_GAIN;
     let ambient = tint * sky * HAIR_AMBIENT_GAIN;
     let multiple = (tint * 0.75 + vec3<f32>(0.02)) * sky * (1.0 - t_f) * HAIR_MS_GAIN;
 
-    let total = (direct + direct_diffuse + ambient + multiple) * ao;
+    // Back/rim light: transmission-weighted lobes + broad forward-scattered
+    // translucency (task-192). Consumes the same exposure/AO as the key path.
+    let rim = hair_rim_radiance(
+        t, n, hair_unit(HAIR_RIM_DIR), v, tint, cuticle_tilt, beta_l, beta_n,
+    ) * HAIR_RIM_GAIN;
+
+    // With the key behind the bundle, only exposed fibres receive a
+    // coherent beam. Redistribute the occluded fraction into a broad
+    // pigment-filtered fill instead of lighting each crossing in isolation.
+    let back = clamp(-dot(l, v) * 1.65, 0.0, 1.0);
+    let scatter = back * back * (3.0 - 2.0 * back) * (1.0 - t_f) * (1.0 - ao * ao);
+    let fill = tint * HAIR_KEY_RADIANCE * HAIR_MS_GAIN * 0.68;
+    let total = (mix(direct + direct_diffuse, fill, scatter) + ambient + multiple + rim) * ao;
     return max(total, vec3<f32>(0.0));
 }
 
@@ -350,13 +438,13 @@ fn hair_shade(
     arc: f32,
 ) -> vec3<f32> {
     let c = clamp(fibre_colour, vec3<f32>(0.0001), vec3<f32>(1.0));
-    let seed = vec3<f32>(c.r * 17.31, c.g * 29.73, c.b * 43.19)
-        + vec3<f32>(arc * 3.7, arc * 5.3, arc * 7.1);
-    let h1 = hair_hash31(seed + vec3<f32>(1.3, 2.7, 4.1));
-    let h2 = hair_hash31(seed + vec3<f32>(5.9, 8.3, 2.1));
-    let h3 = hair_hash31(seed + vec3<f32>(9.7, 3.1, 6.5));
-    let h4 = hair_hash31(seed + vec3<f32>(7.1, 11.3, 0.9));
-    // Cuticle tilt varies per fibre and slowly along the strand.
+    // Continuous material-space variation. Hashing interpolated arc
+    // coordinates causes subpixel sparkling even on a straight fibre.
+    let phase = dot(c, vec3<f32>(91.0, 157.0, 217.0));
+    let h1 = 0.5 + 0.5 * sin(phase * 1.0 + arc * 2.1);
+    let h2 = 0.5 + 0.5 * sin(phase * 1.7 + arc * 1.3);
+    let h3 = 0.5 + 0.5 * sin(phase * 2.3 + arc * 2.7);
+    let h4 = 0.5 + 0.5 * sin(phase * 3.1 + arc * 1.9);
     let tilt = HAIR_CUTICLE_TILT * (0.72 + 0.56 * h1) * (1.0 + 0.22 * sin(arc * 9.0 + h2 * 6.2831853));
     let long_roughness = HAIR_LONG_ROUGHNESS * (0.82 + 0.36 * h3);
     let az_roughness = HAIR_AZ_ROUGHNESS * (0.85 + 0.30 * h4);

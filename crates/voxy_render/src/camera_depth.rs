@@ -30,6 +30,17 @@ pub struct SceneDepthBounds {
 }
 
 impl SceneDepthBounds {
+    /// A single convex domain protects every triangle made from the source
+    /// vertices, including chords introduced by alternate index buffers.
+    /// A cluster of base triangles alone cannot guarantee that property.
+    #[must_use]
+    pub fn for_index_levels(mesh: &SceneMesh) -> Self {
+        let crate::SceneBounds { min, max } = crate::SceneBounds::from_mesh(mesh);
+        Self {
+            boxes: Box::new([Bounds { min, max }]),
+        }
+    }
+
     #[must_use]
     pub fn new(mesh: &SceneMesh) -> Self {
         let mut total = Bounds::EMPTY;

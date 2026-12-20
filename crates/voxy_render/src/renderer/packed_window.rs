@@ -141,6 +141,8 @@ impl PreparedLitWindow {
                 },
             );
             chunk_draws.push(pipelines::ChunkLayerDraws {
+                domain: super::voxel_visibility::Domain::new(mesh),
+                cell_size: 1,
                 origin: relative_origin,
                 opaque: opaque_start..cutout_start,
                 cutout: cutout_start..translucent_start,

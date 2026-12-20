@@ -1,4 +1,4 @@
-struct Transform { mvp: mat4x4<f32>, previous_mvp: mat4x4<f32>, camera: vec4<f32> }
+struct Transform { mvp: mat4x4<f32>, previous_mvp: mat4x4<f32>, camera: vec4<f32>, world: mat4x4<f32>, viewport: vec4<f32> }
 @group(0) @binding(0) var<uniform> transform: Transform;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
@@ -10,6 +10,7 @@ struct VertexOutput {
     @location(3) to_camera: vec3<f32>,
     @location(4) smooth_normal: vec3<f32>,
     @location(6) material_point:vec3<f32>,
+    @location(7) hair_visibility:f32,
     @location(5) @interpolate(flat) film_optics: vec4<f32>,
 }
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
@@ -18,10 +19,46 @@ struct VertexOutput {
     out.position = transform.mvp * vec4<f32>(position, 1.0);
     out.uv = uv;
     out.color = color;
+    // The base scalp straddles the face atlas and procedural skin.
+    // Restore local bind Z before interpolation, preserving the coordinates
+    // used by procedural skin relief. Surface lighting owns vertex RGBA.
+    out.material_point = material_point;
+    out.hair_visibility = 1.0;
+    if material_point.z < -2.5 && uv.x>=0.0 {
+        let packed = round(-material_point.z);
+        out.material_point.z = material_point.z + packed;
+        out.hair_visibility = 1.0-clamp((packed-2.0)/128.0,0.0,0.9375);
+    }
+    // Integrate thin facial fibres across a minimum projected footprint.
+    // Expand only in the image plane. Keep depth and the original surface
+    // derivatives, including at the eyelid. Legacy transforms have unit tint.
+    if uv.x == -0.25 && transform.viewport.y > 1.0 {
+        let radius = length(material_point);
+        if radius > 0.0 && radius < 0.001 {
+            let row_y = vec3<f32>(transform.mvp[0].y,transform.mvp[1].y,transform.mvp[2].y);
+            let diameter = radius * length(row_y) * transform.viewport.y / max(out.position.w,0.0001);
+            let brow = uv.y > 0.5;
+            let minimum = select(1.10,1.74,brow);
+            let scale = clamp(minimum/max(diameter,0.0001), 1.0, 28.0);
+            let radial = transform.mvp * vec4<f32>(material_point,0.0);
+            let offset = radial.xy - radial.w * out.position.xy / max(out.position.w,0.0001);
+            out.position = vec4<f32>(out.position.xy + (scale-1.0)*offset,out.position.zw);
+            let resolved = smoothstep(0.35,1.20,diameter);
+            // Keep attenuating tapered tips after the geometric cap is reached.
+            let area = min(1.0,diameter/minimum);
+            // Integrate optical depth through the unresolved short hairs.
+            // Brow roots overlap in a pixel, the two eyelash rows are sparse.
+            let thickness = mix(6.4,1.0,resolved);
+            let coverage = select(pow(area,0.49),1.0-pow(1.0-area,thickness),brow);
+            out.color.a = color.a * coverage;
+            if brow {
+                out.color = vec4<f32>(color.rgb + (1.0-resolved)*vec3<f32>(0.100,0.069,0.050),out.color.a);
+            }
+        }
+    }
     out.point = position;
     out.smooth_normal = normal;
     out.film_optics = film_optics;
-    out.material_point=material_point;
     out.to_camera = transform.camera.xyz-position;
     return out;
 }
@@ -46,6 +83,7 @@ const HAIR_DUAL_DENSITY: f32 = 0.75;
 const HAIR_DUAL_DEPTH: f32 = 6.0;
 const HAIR_SHOULDER_START: f32 = 0.42;
 const HAIR_SHOULDER_RANGE: f32 = 0.38;
+const EYE_DIRECTIONAL: f32 = 0.0;
 // <<< MATERIAL CONSTANTS
 
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32) -> f32 {
@@ -213,6 +251,28 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
     let point_dy=dpdy(in.point);
     let globe_dx=dpdx(in.color.rgb*2.0-vec3<f32>(1.0));
     let globe_dy=dpdy(in.color.rgb*2.0-vec3<f32>(1.0));
+    if in.uv.x > -0.4 && in.uv.x < -0.1 {
+        if texel.a*in.color.a<=0.0 { discard; }
+        // Opposite vertices on a brow or lash ring share a centre.
+        // Differentiate that centreline even when the raster footprint
+        // expands. Both lobes are invariant to the tangent sign.
+        let dx=point_dx-material_dx;
+        let dy=point_dy-material_dy;
+        let axis=select(dx,dy,dot(dy,dy)>dot(dx,dx));
+        let t=axis*inverseSqrt(max(1e-16,dot(axis,axis)));
+        let key=normalize(vec3<f32>(-0.5,0.7,1.0));
+        let fill=normalize(vec3<f32>(0.8,0.2,0.5));
+        let v=normalize(in.to_camera);
+        let c1=dot(t,key);
+        let c2=dot(t,fill);
+        let diffuse=0.18+0.45*sqrt(max(0.0,1.0-c1*c1))
+                        +0.15*sqrt(max(0.0,1.0-c2*c2));
+        let half_light=key+v;
+        let h=dot(t,half_light)*inverseSqrt(max(1e-7,dot(half_light,half_light)));
+        let sheen=select(0.021,0.014,in.uv.y>0.5)*exp(-h*h/(0.30*in.uv.y*in.uv.y));
+        let coverage=clamp(in.color.a,0.0,1.0);
+        return vec4<f32>(in.color.rgb*diffuse+vec3<f32>(sheen),coverage);
+    }
     // Opaque prelit fibres have their own material. They must not run skin
     // pore/pigment integration or be mistaken for a liquid film.
     // The opaque pipeline uses alpha blending, so vertex AO (color.a) must be
@@ -355,17 +415,6 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
     }
     let alpha=texel.a*in.color.a;
     if alpha<=0.0 {discard;}
-    if in.uv.x > -0.4 && in.uv.x < -0.1 {
-        // Lash shafts have no skin pores. Surface GGX is a first approximation,
-        // not a longitudinal/transmitted hair-scattering model.
-        let key=normalize(vec3<f32>(-0.5,0.7,1.0));
-        let fill=normalize(vec3<f32>(0.8,0.2,0.5));
-        let visibility=clamp(2.0*(in.color.a-0.5),0.0,1.0);
-        let diffuse=0.2+0.6*max(dot(normal,key),0.0)+0.2*max(dot(normal,fill),0.0);
-        let roughness=clamp(in.uv.y,0.25,0.8);
-        let highlight=ggx(normal,view,key,roughness)*visibility+0.2*ggx(normal,view,fill,roughness);
-        return vec4<f32>(in.color.rgb*diffuse+vec3<f32>(highlight),1.0);
-    }
     if in.uv.x < -1.15 && in.uv.x > -1.45 {
         let bind=vec2<f32>(((in.uv.x+1.4)/0.2-0.5)*0.032,(in.uv.y-0.5)*0.036);
         let p=bind/0.0009;
@@ -383,7 +432,7 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         normal=normalize(max(abs(det),0.000000000001)*normal-sign(det)*(dpdx(height)*r1+dpdy(height)*r2));
         let light=normalize(vec3<f32>(-0.5,0.7,1.0));
         let fill=normalize(vec3<f32>(0.8,0.2,0.5));
-        let visibility=clamp(2.0*(in.color.a-0.5),0.0,1.0);
+        let visibility=clamp(in.color.a,0.0,1.0);
         let diffuse=0.2+0.6*max(dot(normal,light),0.0)+0.2*max(dot(normal,fill),0.0);
         return vec4<f32>(in.color.rgb*diffuse+vec3<f32>(oral_area_highlight(normal,view,light,0.38)*visibility),1.0);
     }
@@ -443,7 +492,7 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
     if in.uv.x < -0.5 {
         let light=normalize(vec3<f32>(-0.5,0.7,1.0));
         let roughness=clamp(in.uv.y,0.15,0.9);
-        let visibility=clamp(2.0*(in.color.a-0.5),0.0,1.0);
+        let visibility=clamp(in.color.a,0.0,1.0);
         let highlight=oral_area_highlight(normal,view,light,roughness)*visibility;
         let fill=normalize(vec3<f32>(0.8,0.2,0.5));
         let irradiance=0.2+0.6*max(dot(normal,light),0.0)+0.2*max(dot(normal,fill),0.0);
@@ -457,7 +506,7 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         let eye_normal=normalize(in.color.rgb*2.0-vec3<f32>(1.0));
         let key=normalize(vec3<f32>(-0.5,0.7,1.0));
         let fill=normalize(vec3<f32>(0.8,0.2,0.5));
-        let visibility=clamp(2.0*(in.color.a-0.5),0.0,1.0);
+        let visibility=clamp(in.color.a,0.0,1.0);
         let sclera_irradiance=0.2+0.6*max(dot(eye_normal,key),0.0)*visibility+0.2*max(dot(eye_normal,fill),0.0);
         let reflection=corneal_catchlight(eye_normal,view,key,0.22,16.0)*visibility
             +corneal_catchlight(eye_normal,view,fill,0.30,3.0);
@@ -517,7 +566,7 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         let oil=clamp(parameters.g,0.0,1.0);
         let highlight=skin_area_highlight(normal,view,light,roughness,oil);
         // Optional ray visibility uses [0.5,1] without making opaque skin transparent.
-        let visibility=clamp(2.0*(in.color.a-0.5),0.0,1.0);
+        let visibility=clamp(in.color.a,0.0,1.0);
         let fill=normalize(vec3<f32>(0.8,0.2,0.5));
         let base_diffuse=0.2+0.6*max(dot(base_normal,light),0.0)+0.2*max(dot(base_normal,fill),0.0);
         // FaceWorks-inspired split: millimetre-filtered relief drives diffuse,
@@ -538,7 +587,17 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         // Correct the baked irradiance for filtered relief. Vertex ray visibility
         // remains coarse; this ratio does not trace shadows inside a crease.
         let diffuse_ratio=relief_diffuse/base_diffuse;
-        return vec4<f32>(texel.rgb*in.color.rgb*diffuse_ratio+vec3<f32>(1.0,0.96,0.92)*highlight*visibility,1.0);
+        // Subtle filtered pigment variation avoids a uniform plastic albedo.
+        let skin_footprint=max(length(material_dx),length(material_dy));
+        let coarse=skin_noise(in.material_point*105.0+vec3<f32>(3.1,7.7,1.9));
+        let medium=skin_noise(in.material_point*430.0+vec3<f32>(11.2,1.4,8.3));
+        let coarse_filter=1.0-smoothstep(0.002,0.007,skin_footprint);
+        let medium_filter=1.0-smoothstep(0.0005,0.002,skin_footprint);
+        let pigment=coarse*0.022*coarse_filter+medium*0.010*medium_filter;
+        let skin_color=texel.rgb*in.color.rgb
+            *(vec3<f32>(1.0)+pigment*vec3<f32>(0.75,-0.35,-0.55));
+        let lit = skin_color*diffuse_ratio+vec3<f32>(1.0,0.96,0.92)*highlight*visibility*0.86;
+        return vec4<f32>(lit*in.hair_visibility,1.0);
     }
     if all(in.uv==vec2<f32>(0.0)) || skin_metadata {
         // Procedural fallback for untextured skin. Analytic pixel-footprint
@@ -601,7 +660,9 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         let areola_tint=mix(vec3<f32>(1.0),vec3<f32>(0.72,0.49,0.46),coverage);
         let color=texel.rgb*in.color.rgb*pigmentation*areola_tint*(diffuse/max(original,0.2))
             +vec3<f32>(1.0,0.96,0.92)*specular;
-        return vec4<f32>(color,alpha);
+        return vec4<f32>(color*in.hair_visibility,alpha);
     }
-    return texel*in.color;
+    // Mixed atlas triangles at the temple reach the ordinary texture path.
+    // Their visibility interpolates across the same vertices as the skin.
+    return vec4<f32>(texel.rgb*in.color.rgb*in.hair_visibility,texel.a*in.color.a);
 }

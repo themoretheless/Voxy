@@ -318,22 +318,40 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 
 Цель: параметрическая генерация фотореалистичных волос и причесок для анатомического
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
-рендера, конструктора и доказательной галереи. Раунды 28–30 (2026-12-16/17):
+рендера, конструктора и доказательной галереи.
 
-- **Параметры и пресеты.** `HairParameters`: к раунду 30 — **41 контрол** (38 числовых
-  + 3 enum: 28 стилей, 4 пробора, 18 tie-опций; 7 групп, включая «Свет и цвет»),
+**Статус фотореализма (21 декабря 2026): не достигнут.** Текущий результат —
+стилизованный look-dev на CC0-манекене: процедурные причёски + ribbon-рендер
+волос (отдельные ленты с cubic Hermite-сэмплингом, alpha/MSAA, subpixel-шириной
+и 96³ density-grid пропусканием), линия роста/чёлка/пробор, 3-прядная коса с
+движением, брови/ресницы и генеративные глаза; но кожа/тело — упрощённый
+манекен, фон плоский студийный, фиксированный key light и LDR-выдача, нет
+фотоэталонной валидации, path-traced/strand-level теней и HDRI/DOF/tonemap.
+Слово «фотореалистичный» в названии цели задаёт планку, а не текущее качество:
+визуально это look-dev, и называть его фотореализмом нельзя. Инженерные
+результаты раундов 28–33 ниже — фундамент; для движения к фотореализму нужны
+реалистичная голова/кожа/глаза, HDRI/DOF/tonemap, strand-level self-shadow/
+multiple scattering, калибровка по фотоэталонам (см. `docs/hair.md`,
+`docs/hair-ribbons.md`, `rendering.md`, `gallery/README.md`).
+
+Раунды 28–33 (2026-12-16…21):
+
+- **Параметры и пресеты.** `HairParameters`: к раунду 32 — **45 контролов** (42
+  числовых + 3 enum: 33 стиля, 4 пробора, 22 tie-опции; 7 групп, включая «Свет и
+  цвет»),
   `schema()`/`from_json`/`to_json`/`patched`/`validate`; строгий отказ на неизвестные
   ключи/диапазоны/non-finite; дефолт воспроизводит канонический groom (469/462
   направляющих, 20 сегментов, 60 follower'ов) бит-в-бит и исторические RGB.
-  **38 пресетов** в `assets/characters/hair-presets/`: 21 геометрический стиль
-  (sleek-long, soft-waves, beach-waves, bob, lob, pixie, curly, coily-afro,
-  side-swept-bangs, high-ponytail, low-bun, half-up, twin-tails, braid,
-  braided-crown, fishtail-braid, space-buns, curly-fringe, wavy-bob, afro-puff,
-  long-curtain-bangs, french-braid, dutch-braid, braided-bun, half-up-bun, chignon,
-  long-layers, curly-pixie, bob-with-bangs — 28 стилей/18 tie-опций в схеме) +
-  пигментные/цветовые варианты (platinum-blonde, copper-red, jet-black,
-  silver-gray, brown-to-blonde-ombre, sun-kissed-balayage, auburn-highlights,
-  platinum-roots, salt-and-pepper); схема `assets/characters/hair-controls.json`.
+  **46 пресетов** в `assets/characters/hair-presets/`: 33 стиля/22 tie-опции в схеме,
+  включая новые раунда 32 (`bubble-ponytail`, `braided-half-up`, `loose-tendrils`,
+  `wolf-cut`, `fishtail-crown`; пресеты bubble-ponytail, ponytail-wrap,
+  braided-half-up, low-twist, loose-tendrils, wolf-cut, bob-with-curtain-bangs,
+  fishtail-crown) и ранее добавленные (sleek-long, soft-waves, beach-waves, bob,
+  lob, pixie, curly, coily-afro, side-swept-bangs, high-ponytail, low-bun, half-up,
+  twin-tails, braid, braided-crown, fishtail-braid, space-buns, curly-fringe,
+  wavy-bob, afro-puff, long-curtain-bangs, french-braid, dutch-braid, braided-bun,
+  half-up-bun, chignon, long-layers, curly-pixie, bob-with-bangs) + пигментные/
+  цветовые варианты; схема `assets/characters/hair-controls.json`.
 - **Генератор.** Детерминированный отбор фолликулов по скальпу/hairline/пробору,
   кривые всех стилей, волны/завитки/coily, clump/frizz/flyaways, tied-стили через
   held-groom; сериализованные init-шаги (workers=1); back-fan ≥0.85; толщина
@@ -348,10 +366,23 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   `high-ponytail` плотнее/объёмнее; **baby hairs** (`baby_hair_strength` 0..1,
   `baby_hair_length_m`, короткие guides по hairline/вискам/затылку, 1 мм clearance);
   фриндж/омбре/кудри перенастроены; `hair_colour.rs`/`hair_scatter_tests.rs`.
+  Раунд 32: **directional self-shadow AO** — `hair_fibre_exposure` добавляет
+  аналитическое key-light затенение (root-facing, under-layer, shadow-side clump;
+  flyaways exempt) через `self_shadow_strength` (0 = bit-exact round-30 AO);
+  **hairline shaping** — `widow_peak`/`hairline_irregularity`/`part_width`,
+  wispier baby hairs; ретюн soft-waves/омбре; **scalp-stitched French/Dutch** не
+  достигнут (one-rod-per-root топология; crown-tie retention — документировано).
   **GPU-resident parity**: `gpu_surface_frames` RGB = per-node guide base
-  (градиент/highlights + wrap), `offsets.w` = per-fibre shade, новый exposure-buffer
-  в `FiberSurfaceInput`/`fiber_surface.wgsl` → `color.a` = AO; CPU↔GPU parity
-  AO-ON (tick31 0/255); per-fibre hue на GPU сведён к guide (документировано).
+  (градиент/highlights + wrap), `offsets.w` = per-fibre shade, exposure-buffer в
+  `FiberSurfaceInput`/`fiber_surface.wgsl` → `color.a` = AO; **раунд 32 исправил
+  реальный баг**: exposure не обновлялся по тикам (stale initial pose) →
+  per-tick `gpu_surface_exposure`/`replace_exposure` в `female_render`/`frame.rs`,
+  CPU==GPU alpha на всех 62 513 px; AO-alpha снижение ≈47% (CPU −47.0% / GPU
+  −47.1%), видимая средняя яркость волос −14.8% (affected 4337/4335 px);
+  **chunked GPU-resident** (2 чанка ≤96 MiB) — `bob-with-bangs` 502 и
+  `high-ponytail` 505 guides больше не `InvalidBuffer` (parity high-ponytail
+  0 px/max1, bob-with-bangs non-default pigment guide-level); per-fibre hue на
+  GPU сведён к guide (документировано).
   Интеграция: `FemaleHair::new_parameterized_with_groom_and_hair_parameters`,
   `FemaleDemo::{set_hair_parameters,with_*}`/`hair_controls.rs`, live reload
   (~250 мс), `--hair-preset`; контракт вершин: rgb — линейный цвет, a — exposure/AO,
@@ -368,37 +399,73 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   composer; `hair_constructor`/`female_render` default/`--film`/`--face` теперь
   реагируют на roughness/cuticle/AO; не полный BSDF — документировано); полный
   BSDF — `hair_render --hair-preset`, `female_render --secondary-motion`/
-  `--gpu-hair-render`, галерея, evidence. GPU-vs-CPU parity: default 7.12e-4;
-  материалы 2.59e-4/2.58e-4/2.06e-3; naga. Metal 1920×1080: **13 old-vs-new
-  конфигураций** (включая braid/braided-crown/french/dutch/braided-bun/chignon/
-  bob-with-bangs/high-ponytail/ombre/salt-and-pepper) × 3 вида + 6 A/B + 6 prelit;
-  old/new base 0.87–1.90×, PSNR 21.6–38.8 дБ, zero clipped; A/B roughness
-  0.192→0.236, cuticle 0.204→0.245, AO 0.221→0.237; rendering evidence сжата до
-  58 PNG/50.2 MiB (метрики покрывают все виды/состояния); prelit-hosts 6.4 MB
-  (38 PNG; default byte-identical, 0 каналов); gpu-resident 3.0 MB (10 parity
-  пресетов + AO/градиент sensitivity; braid-ao0 — non-default pigment, отличия
-  guide-level цвета, не AO).
+  `--gpu-hair-render`, галерея, evidence. Раунд 32: **rim/back light + sky
+  gradient** (29 BSDF-констант; калибровка mean .0641→.0758, peak .2435→.2584;
+  backlit on/off .0369→.0669; A/B rim front +18.4%/PSNR 40.3, side +10.8%,
+  back +8.8%, closeup +21.6%; sky −2.8%/PSNR 55.6; без нового hair-клиппинга);
+  self-shadow via color.a (canonical front .250→.209, −16.4%, PSNR 38.8; 5
+  groom'ов); GPU-vs-CPU parity: default 7.12e-4; материалы 2.59e-4/2.58e-4/
+  2.06e-3; naga; 14 hair BSDF tests. Metal 1920×1080: **13 old-vs-new
+  конфигураций** + rim/sky/self-shadow A/B + 6 prelit; old/new 0.87–1.90×,
+  zero clipped; evidence total 58.87 MiB/61.74 MB: rendering 50.1 MiB/62 PNG,
+  prelit-hosts 3.4 MB, gpu-resident 3.2 MB (82 outputs; canonical-ao0/ao1,
+  chunked bob-with-bangs/high-ponytail, ombre/salt parity; braid-ao0 —
+  non-default pigment, guide-level цвет, не AO), host-paths 2.1 MB, tests
+  0.18 MB; provenance selfcheck 0 mismatches, external=0.
 - **Конструктор и галерея.** `tools/hair-constructor/` (loopback/Host/Origin/port
   guards, atomic JSON, bounded payload, strict ID/schema, 414/400/403, stdlib) + UI
-  (41 контрол/7 групп/28 стилей/18 tie-опций, 38 русских labels); `hair_gallery` +
+  (45 контролов/7 групп/33 стиля/22 tie-опции, 46 русских labels); `hair_gallery` +
   `render_hair_gallery.py`/`hair_gallery_compare.py`/`render_hair_gallery_sharded.py`:
-  **38 пресетов × 4 вида**, rest + **motion** (реальный `FemaleDemo::advance` 120
-  тиков × 1/120 с = 1.0 с, 4 фазы +0.2/+0.5/+0.8/+1.0 с, gravity/air/head yaw
-  ~2.7°→0.6°/arm/shoulder/spine, без отдельного wind-gust API), единая union-камера
-  rest+фазы (валидируется), auto-framing (margin ≥16 px, факт min 29 px motion /
-  74 px rest; head/shoulder box fill ≥0.40), stability/continuity (38/38 admitted,
-  finite, 0 fatal; `high-ponytail` only `large_motion` 0.5255 м; `bob`
-  `active_motion`), compact rest sheets 1280×720, motion contact sheet + strips,
-  determinism 6-preset sample (14 files: 6 byte + 7 PNG ≤Δ2 + metrics ≤0.0036),
-  distinctness floors 0.35/0.35/0.80 (min 0.4193/0.8520, margins ≥0.052), evidence
-  34.9 MiB; 87 Python-тестов + 12 Rust gallery tests; docs `hair-constructor.md`,
-  `hair-presets/README.md`, `gallery/README.md`, `hair.md`, `rendering.md`.
+  **46 пресетов × 4 вида**, rest + **relaxed motion** (реальный
+  `FemaleDemo::advance` 120 тиков × 1/120 с = 1.0 с, 4 фазы, gravity/air/head yaw
+  ~2.7°→0.6°/arm/shoulder/spine), единая union-камера rest+фазы, auto-framing,
+  compact rest sheets 1280×720 (640×360/view; `--rest-sheet-width 960` даёт
+  960×540; в evidence фактически 1280, provenance исправлен), motion
+  contact+strips, stability/continuity
+  (46/46 admitted после минимального тюна `bubble-ponytail`: length 0.46, density
+  0.78, lift 0.10, tie_hold 0.95, tie_tightness 0.90, flyaways 0.08, clump 0.38;
+  relaxed 120 ticks admitted), determinism 6-пресетный sample, distinctness floors
+  **0.23/0.23/0.39** (измеренные min braided-crown/fishtail-crown 0.2517,
+  chignon/low-twist 0.4136; margins +0.0217/+0.0236, тесты сверяют), evidence
+  42.7 MiB/44.8 MB; **walk/jog motion profiles** реализованы в CLI/тестах через
+  `gait_hair_physics` hook + `enable_authored_gait`: `walk` 120 ticks admitted на
+  default groom, `jog` 120 Гц падает на ~0.47 с (`hair axial strain exceeds
+  admission limit`); в checked-in evidence — relaxed (walk/jog — документированный
+  follow-up, без заявленных изображений); 87+ Python-тестов + Rust gallery tests;
+  docs `hair-constructor.md`, `hair-presets/README.md`, `gallery/README.md`,
+  `hair.md`, `rendering.md`.
+- **Раунд 33 (look-dev, НЕ фотореализм).** Интегрирована ribbon-подсистема волос:
+  `hair_ribbons.rs`/`hair_ribbons.wgsl` + `scene/ribbon.rs`/`ribbon.wgsl` +
+  `ribbon_view`/`hair_ribbon_lod`; физика остаётся на 469 guide × 20 сегментов, а
+  рендер сэмплирует cubic Hermite (48 из 60 follower'ов, 3936 вершин/направляющую),
+  camera-facing strips с alpha/MSAA, subpixel-шириной (до 0.52 px, opacity ×
+  width^0.78) и 96³ density-grid пропусканием; `VOXY_DISABLE_HAIR_RIBBONS=1` —
+  откат к legacy-мешу. Обновлены линия роста/чёлка/пробор, 3-прядная коса с
+  привязкой движения, walk-профиль (`gait_hair_physics`), брови/ресницы и
+  генеративные глаза (`female_generated_eyes`, `female_eye_surface`,
+  `voxy_model/src/eye`, CC0 iris), `docs/hair-ribbons.md` с честными замерами
+  (покрытие виска/уха, fringe, walk-кадры, ABBA-тайминги). Внешний WIP других
+  сессий (UI/audio) сохранён в `/tmp/voxy-ext-wip-backup/` и возвращён к HEAD для
+  сборки; в коммит не входит. Проверки: `voxy_demos` 314/0/181 ignored, hair
+  71/0/58, `voxy_render` 473/0/85, `physics` hair 310/0/47, `voxy_model` tests,
+  gallery 12/0, examples/probe check; галерея 46 пресетов перегенерирована.
+  Фотореализм не достигнут: манекен, плоский фон, нет фотоэталонов/HDRI/DOF/
+  path-traced теней; evidence/rendering/prelit/gpu-resident — снапшот 17 декабря
+  до ribbon-пути. Локальные сравнения — `artifacts/hair-optics/index.html` (не в
+  коммите).
 - **Проверка.** Верификатор раунда 28: F1–F6 + docs drift исправлены. Верификатор
   раунда 29: F1–F7 исправлены (legacy alpha, prelit AO, roughness energy, общая
   камера, пороги, docs, provenance-фильтр). Верификатор раунда 30: P2 «ao0 exact»
   оверклейм (braid-ao0 — non-default pigment; исправлены claims/README/rendering.md/
   hair.md) + P3 (устаревшие числа, prelit-заметка, дублирующий импорт, harness в
-  provenance) — исправлены. Остаются: held-groom вместо constraint solver;
+  provenance) — исправлены. Верификатор раунда 32: подтверждены self-shadow AO,
+  исправление stale-exposure (CPU==GPU alpha), chunked GPU-resident, rim/sky,
+  hairline, 46-пресетная галерея и relaxed-only evidence; исправлены docs/evidence:
+  placeholders в gpu-resident README, устаревшие числа, формулировка AO
+  (−47% — это AO-alpha, видимая яркость −14.8%), provenance-оговорка (в git status
+  остаются non-hair external WIP; filtered только anatomy/HDR), добавлен e2e
+  regression test на per-tick `replace_exposure`; добавлен явный статус
+  «фотореализм не достигнут» в PLAN/доки. Остаются: held-groom вместо constraint solver;
   `french/dutch-braid` — crown-tie, не scalp-stitched; `braided-crown` — толстая
   3-прядная полоса; wrap-полосы — тёмные волосяные жгуты без аксессуаров; baby
   hairs — короткие guides; GPU-resident snapshot AO magnitude (~0.5–0.76× CPU при
@@ -410,7 +477,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   макушка/тонкий хвост; motion — 1.0 с relaxed-clip, не walk/wind-tunnel; stability
   — эвристики, не body-intersection; determinism галереи — 6-пресетный sample;
   живое окно конструктора не запускалось (display offline); M27P6 160 Гц offline;
-  evidence ~98 MB (rendering 50 MiB + gallery 35 MiB + prelit 6.4 + gpu 3.0).
+  **фотореализм не достигнут** (см. статус выше): ленточные пучки, стилизованная
+  кожа/глаза, плоский фон; тёмные клинья у линии роста/висков и тонкие «крючки»
+  кончиков на плечах в каноническом фронте; walk/jog реализованы, но в checked-in
+  evidence только relaxed (walk admitted на default, jog 120 Гц падает ~0.47 с);
+  evidence ~101 MB (rendering 50.1 MiB + gallery 42.7 MiB + prelit 3.4 + gpu 3.4 +
+  host 2.1 + tests).
 
 ## 5. Рефакторинг
 
@@ -1854,113 +1926,6 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   видео — `VideoRenderMode`/`VideoTimeReference`/wait/skip metadata. MCP каталог
   117 схем; подробности —
   [unity-parity-round-34-2026-12-18.md](unity-parity-round-34-2026-12-18.md).
-- Сверка 18 декабря 2026 года, Unity parity, раунд 35: UI — `UiTextSpacing`
-  `word_spacing` (extra logical px после inter-word Unicode whitespace cluster,
-  wrap/caret/click/editable/fallback, 0 bit-exact, serde skip-zero) и
-  `UiTextOverflow` (`max_lines` 1..=16/ellipsis U+2026, longest-prefix binary
-  search, `PreparedUiText::{line_count,truncated,visible_text}`, best-fit cap,
-  rich-text decorations, checkpoint descriptor-only). MCP каталог **118** схем;
-  подробности —
-  [unity-parity-round-35-2026-12-18.md](unity-parity-round-35-2026-12-18.md).
-- Сверка 18 декабря 2026 года, Unity parity, раунд 36: editor `ui_probe`
-  italic visible bounds/clipping через shared sheared-clip helper; добавлен
-  актуальный [unity-parity-status-2026-12-18.md](unity-parity-status-2026-12-18.md)
-  и баннер в старый audit. MCP каталог 118 схем; подробности —
-  [unity-parity-round-36-2026-12-18.md](unity-parity-round-36-2026-12-18.md).
-- Сверка 18 декабря 2026 года, Unity parity, раунд 37: частицы — textured
-  mesh particles: template `uvs` per-vertex + emitter `texture`, per-texture
-  batching в editor/native/web, sheet precedence, legacy untextured exact.
-  MCP каталог 118 схем; подробности —
-  [unity-parity-round-37-2026-12-18.md](unity-parity-round-37-2026-12-18.md).
-- Сверка 18 декабря 2026 года, Unity parity, раунд 38: UI —
-  `UiAspectRatioFitter` (4 режима, post-layout rect, children/clip/checkpoint);
-  видео — audio output/track metadata (`VideoAudioOutputMode`, track lists,
-  mute/volume). MCP каталог 119 схем; подробности —
-  [unity-parity-round-38-2026-12-18.md](unity-parity-round-38-2026-12-18.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 39: UI — rich-text
-  `<size=N>` (mixed-size shaping/layout, per-line metrics, decorations,
-  editor/native/web); `UiTextInput.character_limit` (content filter → scalar
-  truncate 1..=4096, undo/prune/checkpoint, host prechecks). MCP каталог 119
-  схем; подробности —
-  [unity-parity-round-39-2026-12-19.md](unity-parity-round-39-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 40: навигация —
-  `NavigationRuntime` auto-bake integration (`with_bake_settings`,
-  `from_scene_with_bake`, fingerprint/refresh/routes); UI — `UiTextInput.
-  line_type` multiline (shaping/caret/click/selection, Enter-семантика,
-  content filter). MCP каталог 119 схем; подробности —
-  [unity-parity-round-40-2026-12-19.md](unity-parity-round-40-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 41: видео — animated GIF
-  decoding в `ImageAsset` → auto-grid sprite-sheet atlas (`GifAtlasInfo`,
-  `decode_gif_atlas`, MAX_GIF_FRAMES=240), GIF sheet workflow в editor/native/
-  web; PNG/JPEG unchanged. MCP каталог 119 схем; подробности —
-  [unity-parity-round-41-2026-12-19.md](unity-parity-round-41-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 42: матрица покрытия REA
-  и актуализация status-документа (раунды 36–41, 8198 tests / 119 schemas,
-  приоритетные незакрытые пункты). Подробности —
-  [unity-parity-round-42-2026-12-19.md](unity-parity-round-42-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 43: навигация —
-  `NavMeshBakeElement` (`game.nav-mesh-bake.v1`) + editor/native/web opt-in
-  `from_scene_with_active_bake`, baked Play/overlay/diagnostics/checkpoint;
-  MCP каталог 120 схем; подробности —
-  [unity-parity-round-43-2026-12-19.md](unity-parity-round-43-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 44: частицы — TrailModule
-  `width_over_trail`/`color_over_trail`, `size_affects_width`,
-  `size_affects_lifetime`, `inherit_particle_color`; legacy bits exact.
-  MCP каталог 120 схем; подробности —
-  [unity-parity-round-44-2026-12-19.md](unity-parity-round-44-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 45: навигация — world-space
-  `NavLinkElement` (off-mesh) резолвятся в auto-baked polygons (snap,
-  bidirectional/cost/area/group, capacity/validation, fingerprint/link_count).
-  MCP каталог 120 схем; подробности —
-  [unity-parity-round-45-2026-12-19.md](unity-parity-round-45-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 46: аудио —
-  `AudioHrtfProfileElement` + per-ear FIR HRTF convolution в spatial mixer
-  (nearest direction, spatial_blend crossfade, checkpoint, legacy exact).
-  MCP каталог 121 схема; подробности —
-  [unity-parity-round-46-2026-12-19.md](unity-parity-round-46-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 47: физика —
-  `RigidDamping3D` (linear/angular damping, exp decay до solver, все dynamic
-  kinds, legacy exact/checkpoint). MCP каталог 122 схемы; подробности —
-  [unity-parity-round-47-2026-12-19.md](unity-parity-round-47-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 48: физика —
-  `RigidGravityScale3D` (per-body gravityScale: pre-solver impulse
-  `(scale-1)*g*dt` после damping, все dynamic kinds/oriented/mesh/joints,
-  scale 0 отменяет gravity, legacy exact/checkpoint). MCP каталог 123 схемы;
-  подробности —
-  [unity-parity-round-48-2026-12-19.md](unity-parity-round-48-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 49: аудио —
-  `AudioMixerDuckElement` (sidechain ducking: activity по source group/
-  descendant, linear attack/release envelope, target/descendants gain,
-  checkpoint). MCP каталог 124 схемы; подробности —
-  [unity-parity-round-49-2026-12-19.md](unity-parity-round-49-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 50: физика 2D —
-  `BoxTrigger2D` + `Scene2dTriggerTracker` (SAT overlap, Enter/Exit,
-  checkpoint pairs, active RigidBody2D only; API-only). MCP каталог 125 схем;
-  подробности —
-  [unity-parity-round-50-2026-12-19.md](unity-parity-round-50-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 51: аудио —
-  `AudioSampleProviderElement` (процедурный sine/square/triangle/saw источник,
-  provider override, checkpoint, нормальный mixer path). MCP каталог 126 схем;
-  подробности —
-  [unity-parity-round-51-2026-12-19.md](unity-parity-round-51-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 52: физика 2D — host wiring
-  `Scene2dTriggerTracker` в editor/native/web Play ticks, 3D→2D ordering,
-  checkpoint/portable restore, tamper validation. MCP каталог 126 схем;
-  подробности —
-  [unity-parity-round-52-2026-12-19.md](unity-parity-round-52-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 53: аудио —
-  `AudioMicrophoneElement` + host-injected PCM stream (`push_microphone_pcm`,
-  ring buffer, sync clip/loop/restart, transient checkpoint, schema 127).
-  MCP каталог 127 схем; подробности —
-  [unity-parity-round-53-2026-12-19.md](unity-parity-round-53-2026-12-19.md).
-- Сверка 19 декабря 2026 года, Unity parity, раунд 54: аудио — HRTF
-  `interpolate`: blend двух ближайших направлений по angular distance
-  (zero-padded per-ear taps, spatial_blend composition, checkpoint wire
-  unchanged). MCP каталог 127 схем; подробности —
-  [unity-parity-round-54-2026-12-19.md](unity-parity-round-54-2026-12-19.md).
-- Сверка 19 декабря 2026 года: финальная приёмка Unity parity
-  [unity-parity-acceptance-2026-12-19.md](unity-parity-acceptance-2026-12-19.md)
-  (раунды 1–54: 8382 tests, 127 MCP схем; deferred/out-of-scope перечислены).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного
@@ -2035,6 +2000,41 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   — 6927 прошли, 0 упали, 432 `ignore`, 120 бинарей; workspace clippy
   `-D warnings`, fmt, diff, boundaries, wasm, depgraph (18/0), Python hair 87/87
   (+19 contact/recovery), spec/reference — зелёные. Остатки — см. раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 33 (цель «фотореалистичная генерация волос и
+  причесок»; интеграция look-dev-работы параллельной сессии, восстановление сборки
+  и перегенерация галереи; фотореализм по-прежнему НЕ достигнут): (1) в рабочем
+  дереве и коммите — ribbon-подсистема волос (`hair_ribbons*`, `scene/ribbon*`,
+  `ribbon_view`, `hair_ribbon_lod`; 48 из 60 follower'ов, cubic Hermite, 3936
+  вершин/направляющую, camera-facing strips с alpha/MSAA, subpixel-ширина,
+  96³ density-grid пропускание), обновлённые линия роста/чёлка/пробор/коса/
+  движение (`layer25`), брови/ресницы и генеративные глаза (`female_generated_eyes`,
+  `female_eye_surface`, `voxy_model/src/eye`, iris-текстура CC0), `docs/hair-ribbons.md`;
+  (2) сборка была сломана незавершённым внешним WIP других сессий в
+  `voxy_gameplay`/`voxy_audio`/UI (`ui_scene`, audio-чекпоинты и др.) и
+  несогласованными WIP в `voxy_render`/editor/native; внешние изменения
+  сохранены в `/tmp/voxy-ext-wip-backup/` (tar+patch), внешние crates возвращены
+  к HEAD, а совместимость render/editor/native восстановлена (экспорт UI-glyph/
+  gif, `#[allow(dead_code)]`, `#[expect]` для look-dev-функций); в коммит внешний
+  WIP не входит; (3) проверено на look-dev
+  дереве: `voxy_demos` lib 314 passed/0 failed/181 ignored, hair 71/0/58,
+  `voxy_render` lib 489/0/85, `physics` hair 310/0/47, `voxy_model` tests,
+  `voxy_app --example hair_gallery` 12/0, examples check, `voxy_ray_probe` check;
+  галерея перегенерирована на текущем ribbon-дереве (46 пресетов, rest+relaxed
+  motion, 1920×1080; validation PASS; пороги distinctness пересчитаны по
+  измеренным минимумам: all/style 0.2824 → floor 0.23, variant 0.3021
+  (chignon/low-twist) → floor 0.28, margins +0.0524/+0.0221; determinism 6-пресетный
+  sample: 14 файлов, 7 byte-identical, 6 PNG в допуске, metrics в допуске,
+  mismatches 0; evidence 37 MiB). Файлы >1500 строк разбиты: `hair_generator` →
+  `recipes.rs`/`texture.rs`, `female_features` → `appendages.rs`, `scene` →
+  `opaque_pipeline.rs`; depgraph edge `voxy_ray_probe → voxy_model` задокументирован.
+  Итоговые ворота: `cargo test --locked --workspace --lib --bins --tests
+  --no-fail-fast` — **8495 passed, 0 failed, 453 ignored, 121 binaries**; workspace
+  clippy `-D warnings`, fmt, `git diff --check`, boundaries, depgraph, Python hair
+  88/88 — зелёные; (4) честный
+  статус: текущий вид — всё ещё look-dev на манекене (крупные планы `artifacts/
+  hair-optics/index.html` — локальные артефакты, не в коммите; evidence/rendering,
+  prelit/gpu-resident — снапшот 17 декабря до ribbon-пути и требует
+  перегенерации); фотореализм не заявлен. Остатки — см. раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

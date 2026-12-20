@@ -15,7 +15,16 @@ fn gather_point(
     bundle: Vec3,
 ) -> Vec3 {
     let e = smoothstep(u);
-    let p = polar + (tie_polar - polar) * e;
+    // Sweep frontal roots over the crown instead of tracing a latitude
+    // across the temples. Preserve both endpoints and their tangents.
+    // Inlining can fuse a single-precision sine with another sin/cos
+    // pair. On arm64 the last bit can differ, which propagates through
+    // arc-length resampling and is amplified by initial contact projection.
+    // Round from double precision once before constructing the guide.
+    let front =
+        (f64::from(azim).sin() as f32).max(0.) * (-(f64::from(tie_azim).sin() as f32)).max(0.);
+    let crown = 4.0 * e * (1.0 - e) * front;
+    let p = (polar + (tie_polar - polar) * e) * (1.0 - 0.36 * crown);
     let a = azim + short_angle(azim, tie_azim) * e;
     let radial = direction(p, a);
     let scale = GATHER_SCALE + puff * (PI * u).sin() + 0.01 * lift;
@@ -310,9 +319,14 @@ pub(super) fn braid_curve(
         bundle,
         input.length,
     );
-    let tie = tie_point(tie_pol, tie_azim) + bundle;
+    let tie = tie_point(tie_pol, tie_azim);
     let tight = parameters.tie_tightness;
-    let plait_len = 0.080 - 0.024 * tight;
+    let compact = parameters.style == Hairstyle::Braid;
+    let plait_len = if compact {
+        0.178 - 0.023 * tight
+    } else {
+        0.185 - 0.035 * tight
+    };
     let amplitude = 0.015 + 0.010 * tight;
     let slot = ((input.index as f32 + 0.5) / input.count as f32).sqrt();
     // Explicit 3-strand interleave: strands are 120 degrees apart and weave
@@ -321,21 +335,46 @@ pub(super) fn braid_curve(
     // gaps between them rather than one solid tube.
     let strand = (input.index % 3) as f32;
     let strand_phase = strand * std::f32::consts::TAU / 3.0;
-    let phase = strand_phase + hash_stream(input.seed, 0x55, 0) * 0.30;
+    let phase =
+        strand_phase + hash_stream(input.seed, 0x55, 0) * if compact { 0.065 } else { 0.30 };
     let micro_angle = hash_stream(input.seed, 0x5A, 0) * std::f32::consts::TAU;
     let micro_radius = 0.0030 + 0.0030 * slot;
     let lateral_amp = amplitude * (0.60 + 0.40 * slot);
     let radial_amp = amplitude * (0.42 + 0.30 * slot);
+    // Use a filled cross section per lock and one common centreline.
+    // Varying helix radii by guide index made fibres cut through adjacent locks.
+    let (micro_radius, lateral_amp, radial_amp) = if compact {
+        (0.0055 * slot, 0.75 * amplitude, 0.51 * amplitude)
+    } else {
+        (micro_radius, lateral_amp, radial_amp)
+    };
     let tail_len = input.length - d_gather;
     let tail_samples = CURVE_SAMPLES - points.len() + 1;
     for i in 1..=tail_samples {
         let u = i as f32 / tail_samples as f32;
         let a = u * tail_len;
-        let center = tie + Vec3::new(0.0, -a, -0.010 - 0.025 * smoothstep(a / 0.15));
+        let center = tie
+            + bundle * (1.0 - smoothstep(a / 0.05))
+            + Vec3::new(0.0, -a, -0.010 - 0.025 * smoothstep(a / 0.15));
         let angle = TAU * a / plait_len + phase;
-        let taper = 1.0 - 0.55 * smoothstep((u - 0.82) / 0.18);
+        // All locks narrow at the same distance below the tie. Their
+        // individual arc budgets include different lengths of scalp hair.
+        let u = if compact {
+            a / (parameters.length_m * 0.68)
+        } else {
+            u
+        };
+        // Fewer guides reach the last third of a braid. Close the centres
+        // progressively there so the crossing locks still touch at the tip.
+        let taper = if compact {
+            1.0 - 0.58 * smoothstep((u - 0.42) / 0.58)
+        } else {
+            1.0 - 0.55 * smoothstep((u - 0.82) / 0.18)
+        };
         let lateral = lateral_amp * angle.sin() * taper + micro_radius * micro_angle.cos();
-        let radial = radial_amp * angle.cos() * taper + micro_radius * micro_angle.sin();
+        // A figure eight alternates depth at consecutive crossings.
+        // A single-frequency helix would twist all three locks together.
+        let radial = radial_amp * (2.0 * angle).sin() * taper + micro_radius * micro_angle.sin();
         points.push(center + Vec3::new(lateral, 0.0, radial));
     }
     CurveOutput {
@@ -845,6 +884,155 @@ pub(super) fn chignon_curve(
     CurveOutput::head_only(points, None)
 }
 
+/// Whether a root belongs to the free face-framing tendril group of
+/// `loose-tendrils` (front roots above the ear line, in front of the nape).
+fn is_tendril_root(root: Vec3, polar: f32) -> bool {
+    root.z > 0.03 && root.x.abs() < 0.10 && polar < 1.40
+}
+
+/// Segmented bubble ponytail: a high ponytail whose tail is made of alternating
+/// bulbs and constrictions (per-guide bundle radius bulges periodically along
+/// the tail) with a visible wrap band at the tie.
+pub(super) fn bubble_ponytail_curve(
+    parameters: &HairParameters,
+    recipe: &Recipe,
+    input: &GuideInput,
+) -> CurveOutput {
+    let tie_pol = tie_polar(input.tie_height);
+    let tie_azim = -FRAC_PI_2;
+    let d_gather = gather_distance(input.polar, input.azim, tie_pol, tie_azim);
+    let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
+    let puff = (1.0 - parameters.tie_tightness) * 0.12;
+    let tight = parameters.tie_tightness;
+    let bundle = bundle_offset(input, tie_pol, tie_azim, 0.004 + 0.012 * tight);
+    let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
+    if input.length <= d_gather + 0.02 {
+        gather_samples(
+            &mut points,
+            input,
+            tie_pol,
+            tie_azim,
+            d_gather,
+            puff,
+            lift,
+            bundle,
+            input.length,
+        );
+        return CurveOutput::head_only(points, Some(d_gather + 0.01));
+    }
+    gather_samples(
+        &mut points,
+        input,
+        tie_pol,
+        tie_azim,
+        d_gather,
+        puff,
+        lift,
+        bundle,
+        input.length,
+    );
+    let tail_len = input.length - d_gather;
+    let tie = tie_point(tie_pol, tie_azim) + bundle;
+    let outward = direction(tie_pol, tie_azim);
+    let (p1, p2, p3) = (
+        tie + outward * 0.045 + Vec3::new(0.0, 0.020, 0.0),
+        tie + outward * (0.080 + 0.020 * tight) + Vec3::new(0.0, -0.090, 0.0),
+        tie + outward * 0.072 + Vec3::new(0.0, -(tail_len + 0.10), 0.0),
+    );
+    let slot = ((input.index as f32 + 0.5) / input.count as f32).sqrt();
+    let angle = input.index as f32 * 2.399963 + hash_stream(input.seed, 0x66, 0) * 0.8;
+    let base_radius = (0.007 + 0.011 * tight) * (0.45 + 0.55 * slot);
+    let bubble_len = 0.105 - 0.020 * tight;
+    let tail_samples = CURVE_SAMPLES - points.len() + 1;
+    for i in 1..=tail_samples {
+        let u = i as f32 / tail_samples as f32;
+        let a = u * tail_len;
+        let center = cubic_bezier(tie, p1, p2, p3, u);
+        // Bulbs (1.0) alternate with constrictions (0.0) roughly every 10 cm;
+        // the guide fan expands/contracts with the bubble so the tail reads as
+        // a stack of rounded segments.
+        let phase = (a - d_gather - 0.02).max(0.0) / bubble_len;
+        let bubble = 0.42 + 0.58 * (0.5 + 0.5 * (TAU * phase).cos());
+        let taper = 1.0 - 0.45 * smoothstep((u - 0.84) / 0.16);
+        let radius = base_radius * bubble * taper;
+        points.push(center + Vec3::new(radius * angle.cos(), 0.0, radius * 0.75 * angle.sin()));
+    }
+    CurveOutput {
+        points,
+        texture_start: Some(d_gather + 0.01),
+        drape: Some((Vec3::new(0.0, 0.0, -1.0), d_gather + 0.015)),
+        resample_target: None,
+    }
+}
+
+/// Loose-tendrils updo: front/temple roots stay out as short wavy face-framing
+/// tendrils while the remaining hair gathers into a low loose chignon coil.
+pub(super) fn loose_tendrils_curve(
+    parameters: &HairParameters,
+    recipe: &Recipe,
+    input: &GuideInput,
+) -> CurveOutput {
+    if is_tendril_root(input.root, input.polar) {
+        let mut tendril = *input;
+        tendril.length = input.length.min(0.22);
+        tendril.fringe = false;
+        let mut curve = super::free_curve(parameters, recipe, &tendril);
+        curve.texture_start = None;
+        return curve;
+    }
+    chignon_curve(parameters, recipe, input)
+}
+
+/// Two-strand fishtail/herringbone braid wrapped around the crown band: explicit
+/// `index % 2` strands weave over/under with wider polar separation than the
+/// 3-strand crown, so the band reads as a herringbone plait.
+pub(super) fn fishtail_crown_curve(
+    parameters: &HairParameters,
+    recipe: &Recipe,
+    input: &GuideInput,
+) -> CurveOutput {
+    let guide_pol = input.polar;
+    let guide_azim = input.azim;
+    let band_polar = (1.05 - 0.35 * (input.tie_height - 0.75)).clamp(0.80, 1.35);
+    let tight = parameters.tie_tightness;
+    let plait_len = 0.084 - 0.022 * tight;
+    let slot = ((input.index as f32 + 0.5) / input.count as f32).sqrt();
+    let strand = (input.index % 2) as f32;
+    let strand_phase = strand * PI;
+    let phase = strand_phase
+        + input.index as f32 * 2.399963 * 0.16
+        + hash_stream(input.seed, 0x56, 0) * 0.30;
+    let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
+    let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
+    for i in 0..=CURVE_SAMPLES {
+        let d = input.length * i as f32 / CURVE_SAMPLES as f32;
+        let transition = (d / 0.012).min(1.0);
+        let approach = smoothstep(d / 0.06);
+        let polar_d = (guide_pol + (band_polar - guide_pol) * approach).clamp(0.35, 2.10);
+        let sweep_angle = ((d - 0.04).max(0.0)) / 0.105;
+        let azim_d = guide_azim + sweep_angle;
+        let wobble_arc = (d - 0.04).max(0.0);
+        let wobble = TAU * wobble_arc / plait_len + phase;
+        let wobble_gate = approach * smoothstep(wobble_arc / 0.05);
+        let ridge = 0.5 + 0.5 * wobble.cos();
+        let polar_amp = 0.062 + 0.034 * slot;
+        let polar_w = (polar_d + polar_amp * wobble.sin() * wobble_gate).clamp(0.35, 2.10);
+        let scale = 0.988
+            + strand * 0.010 * wobble_gate
+            + (0.045 + 0.030 * slot) * tight * ridge * wobble_gate
+            + 0.018 * lift;
+        let radial = direction(polar_w, azim_d);
+        let radial_offset = 0.004
+            + 0.010 * slot
+            + strand * 0.0050 * wobble_gate
+            + (0.016 + 0.010 * slot) * tight * ridge * wobble_gate
+            + lift * 0.012 * (1.0 - approach);
+        let point = envelope(polar_w, azim_d, scale) + radial * radial_offset;
+        points.push(input.root.lerp(point, transition));
+    }
+    CurveOutput::head_only(points, None)
+}
+
 /// Ring frame for a tie wrap: `(center, axis, base_radius)`.
 fn wrap_frame(
     tie: TieStyle,
@@ -868,7 +1056,19 @@ fn wrap_frame(
         TieStyle::Bun | TieStyle::LowBun | TieStyle::BraidedBun => {
             (t + radial * 0.032, radial, 0.026 + 0.004 * tight)
         }
-        TieStyle::Chignon => (t + radial * 0.038, radial, 0.030 + 0.004 * tight),
+        TieStyle::Chignon | TieStyle::LooseTendrils => {
+            (t + radial * 0.038, radial, 0.030 + 0.004 * tight)
+        }
+        TieStyle::BubblePonytail => {
+            let p1 = t + radial * 0.045 + Vec3::new(0.0, 0.020, 0.0);
+            let axis = (p1 - t).normalize_or_zero();
+            (t + axis * 0.016, axis, 0.016 + 0.004 * tight)
+        }
+        TieStyle::BraidedHalfUp => {
+            let p1 = t + radial * 0.045 + Vec3::new(0.0, 0.020, 0.0);
+            let axis = (p1 - t).normalize_or_zero();
+            (t + axis * 0.016, axis, 0.017 + 0.004 * tight)
+        }
         TieStyle::Braid | TieStyle::FishtailBraid => {
             let axis = Vec3::new(0.0, -1.0, -0.25).normalize();
             (t + axis * 0.016, axis, 0.015 + 0.004 * tight)
@@ -891,6 +1091,10 @@ fn wrap_frame(
 /// Plans the wrap/tie-band guides for a tied style: for each tie group the
 /// guides with the shortest gather distance become short wrap coils that encircle
 /// the gathered bundle at the tie (two staggered rows, full 360-degree coverage).
+#[expect(
+    clippy::too_many_lines,
+    reason = "wrap planning keeps the two staggered coil rows and tie geometry together"
+)]
 pub(super) fn plan_wraps(
     parameters: &HairParameters,
     recipe: &Recipe,
@@ -906,6 +1110,7 @@ pub(super) fn plan_wraps(
             | TieStyle::BraidedCrown
             | TieStyle::FrenchBraid
             | TieStyle::DutchBraid
+            | TieStyle::FishtailCrown
     ) {
         return plans;
     }
@@ -933,10 +1138,17 @@ pub(super) fn plan_wraps(
             | TieStyle::Braid
             | TieStyle::FishtailBraid
             | TieStyle::BraidedBun
-            | TieStyle::Chignon => (0u8, tie_polar(tie_height), -FRAC_PI_2, true),
-            TieStyle::HalfUp | TieStyle::HalfUpBun => {
+            | TieStyle::Chignon
+            | TieStyle::BubblePonytail => (0u8, tie_polar(tie_height), -FRAC_PI_2, true),
+            TieStyle::HalfUp | TieStyle::HalfUpBun | TieStyle::BraidedHalfUp => {
                 (0u8, tie_polar(tie_height), -FRAC_PI_2, polar < 0.95)
             }
+            TieStyle::LooseTendrils => (
+                0u8,
+                tie_polar(tie_height),
+                -FRAC_PI_2,
+                !is_tendril_root(follicle.root, polar),
+            ),
             TieStyle::TwinTails => (
                 if side > 0.0 { 1 } else { 2 },
                 (1.35 - 0.35 * (tie_height - 0.75)).clamp(1.05, 1.65),

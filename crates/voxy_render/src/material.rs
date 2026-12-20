@@ -78,6 +78,27 @@ pub struct MaterialSet {
 impl MaterialSet {
     #[must_use]
     pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, pack: &MaterialPack) -> Self {
+        Self::upload_levels(device, queue, pack, false)
+    }
+
+    // Automatic minification is limited to the engine's tiny built-in
+    // pixel tiles. Packs supplied by games keep their authored sampling,
+    // cutout and residency contracts.
+    pub(crate) fn builtin(device: &wgpu::Device, queue: &wgpu::Queue, pack: &MaterialPack) -> Self {
+        Self::upload_levels(device, queue, pack, crate::LodPolicy::automatic().is_some())
+    }
+
+    fn upload_levels(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pack: &MaterialPack,
+        minify: bool,
+    ) -> Self {
+        let levels = if minify {
+            pack.width.max(pack.height).ilog2() + 1
+        } else {
+            1
+        };
         let size = wgpu::Extent3d {
             width: pack.width,
             height: pack.height,
@@ -86,7 +107,7 @@ impl MaterialSet {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("voxy material texture array"),
             size,
-            mip_level_count: 1,
+            mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -94,29 +115,44 @@ impl MaterialSet {
             view_formats: &[],
         });
         for (layer_index, layer) in pack.layers.iter().enumerate() {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: u32::try_from(layer_index).unwrap_or(0),
+            let write = |mip_level, width, height, bytes: &[u8]| {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: u32::try_from(layer_index).unwrap_or(0),
+                        },
+                        aspect: wgpu::TextureAspect::All,
                     },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &layer.rgba8_srgb,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(pack.width * 4),
-                    rows_per_image: Some(pack.height),
-                },
-                wgpu::Extent3d {
-                    width: pack.width,
-                    height: pack.height,
-                    depth_or_array_layers: 1,
-                },
-            );
+                    bytes,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            };
+            write(0, pack.width, pack.height, &layer.rgba8_srgb);
+            if levels > 1 {
+                let image = crate::ImageAsset::from_rgba(
+                    pack.width,
+                    pack.height,
+                    layer.rgba8_srgb.to_vec(),
+                    crate::ImageLimits::default(),
+                )
+                .expect("built-in pixel tiles fit image limits");
+                for (index, mip) in image.mip_chain().iter().enumerate().skip(1) {
+                    write(index as u32, mip.width(), mip.height(), mip.rgba());
+                }
+            }
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("voxy material array view"),
@@ -129,8 +165,16 @@ impl MaterialSet {
             address_mode_v: wgpu::AddressMode::Repeat,
             address_mode_w: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            min_filter: if minify {
+                wgpu::FilterMode::Linear
+            } else {
+                wgpu::FilterMode::Nearest
+            },
+            mipmap_filter: if minify {
+                wgpu::MipmapFilterMode::Linear
+            } else {
+                wgpu::MipmapFilterMode::Nearest
+            },
             ..Default::default()
         });
         Self {
@@ -266,6 +310,19 @@ pub fn clearcoat_layer_attenuation(
 mod tests {
     use super::*;
 
+    #[test]
+    fn trilinear_minification_preserves_array_layers_and_explicit_sampler_contract() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let layer = MaterialLayer {
+            rgba8_srgb: Arc::from([128_u8; 8 * 4 * 4]),
+        };
+        let pack = MaterialPack::new(8, 4, vec![layer; 3]).unwrap();
+        let tiles = MaterialSet::upload_levels(&device, &queue, &pack, true);
+        assert_eq!(tiles.texture.mip_level_count(), 4);
+        assert_eq!(tiles.texture.depth_or_array_layers(), 3);
+        let exact = MaterialSet::upload(&device, &queue, &pack);
+        assert_eq!(exact.texture.mip_level_count(), 1);
+    }
     #[test]
     fn material_pack_validates_exact_rgba_layers() {
         let layer = MaterialLayer {

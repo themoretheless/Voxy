@@ -67,20 +67,14 @@ impl SceneCamera {
         if !view_min.is_finite() || !view_max.is_finite() {
             return Err(LodError::InvalidProjection);
         }
-        let columns = transform.to_cols_array_2d();
-        let one = columns[..3]
-            .iter()
-            .map(|column| column[..3].iter().map(|n| n.abs()).sum::<f64>())
-            .fold(0.0_f64, f64::max);
-        let infinity = (0..3)
-            .map(|row| {
-                columns[..3]
-                    .iter()
-                    .map(|column| column[row].abs())
-                    .sum::<f64>()
-            })
-            .fold(0.0_f64, f64::max);
-        let error_scale = (one * infinity).sqrt();
+        // Bound the largest eigenvalue of A^T A by its largest absolute
+        // row sum. This stays at one for a rigid orbit. Multiplying the
+        // row and column norms of A itself inflated a pure rotation by up
+        // to sqrt(3), making detail change just from rotating the camera.
+        let linear = glam::DMat3::from_mat4(transform);
+        let gram = linear.transpose() * linear;
+        let squared = (gram.abs() * glam::DVec3::ONE).max_element();
+        let error_scale = squared.sqrt() * (1. + 16. * f64::EPSILON);
         if !error_scale.is_finite() {
             return Err(LodError::InvalidProjection);
         }
@@ -121,6 +115,29 @@ pub fn screen_space_geometric_error_px(
 mod tests {
     use super::*;
     #[test]
+    fn rigid_orbits_preserve_scale_and_axis_stretch() {
+        for i in 0..72 {
+            let angle = i as f32 * std::f32::consts::TAU / 72.;
+            let camera = SceneCamera {
+                eye: Vec3::new(angle.cos(), 0.4, angle.sin()) * 6.,
+                target: Vec3::ZERO,
+                up: Vec3::Y,
+                projection: crate::SceneProjection::Perspective {
+                    vertical_fov: 1.,
+                    aspect: 1.,
+                    near: 0.01,
+                    far: 100.,
+                },
+            };
+            for scale in [Vec3::ONE, Vec3::new(-1., 1.5, 0.25)] {
+                let model = Mat4::from_rotation_z(0.7 * angle) * Mat4::from_scale(scale);
+                let bounds = camera.lod_bounds(model, -Vec3::ONE, Vec3::ONE).unwrap();
+                assert!((bounds.error_scale - f64::from(scale.abs().max_element())).abs() < 2e-6);
+            }
+        }
+    }
+
+    #[test]
     fn lod_bounds_transform_covers_shear_and_rejects_projective_models() {
         let camera = SceneCamera {
             eye: Vec3::ZERO,
@@ -138,7 +155,16 @@ mod tests {
         ]);
         let bounds = camera.lod_bounds(model, -Vec3::ONE, Vec3::ONE).unwrap();
         assert!(bounds.view_min.x < -2.0 && bounds.view_max.x > 2.0);
-        assert!(bounds.error_scale >= 2.0);
+        // For this shear the largest singular value is the golden ratio.
+        // The Gram row bound is sqrt(3). The older product of norms gave 2.
+        let stretch = 1_f64.midpoint(5_f64.sqrt());
+        assert!(bounds.error_scale >= stretch);
+        assert!((bounds.error_scale - 3_f64.sqrt()).abs() < 1e-12);
+        for direction in 0..360 {
+            let (y, x) = f64::from(direction).to_radians().sin_cos();
+            let v = glam::DVec3::new(x, y, 0.);
+            assert!(model.as_dmat4().transform_vector3(v).length() <= bounds.error_scale);
+        }
         assert!(
             camera
                 .lod_pixel_scale(bounds.view_min, bounds.view_max, [800, 800])

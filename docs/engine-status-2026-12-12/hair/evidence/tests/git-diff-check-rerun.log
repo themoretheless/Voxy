@@ -1,0 +1,7 @@
+# command: git diff --check
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-17T00:22:56Z
+# git head: d20f6f2ba855410108242332782db7bf3f7ba801
+# note: fresh rerun on the final tree after external concurrent edits settled
+
+diff-check-exit=0

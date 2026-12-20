@@ -132,44 +132,6 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 // (same formulas as voxel_photoreal.wgsl so far and near terrain match)
 // ============================================================================
 
-fn hash31(p3_in: vec3<f32>) -> f32 {
-    var p3 = fract(p3_in * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
-
-fn value_noise_3d(p: vec3<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
-    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
-    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
-    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
-    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
-    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
-    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
-    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
-    let nx00 = mix(n000, n100, u.x);
-    let nx10 = mix(n010, n110, u.x);
-    let nx01 = mix(n001, n101, u.x);
-    let nx11 = mix(n011, n111, u.x);
-    let nxy0 = mix(nx00, nx10, u.y);
-    let nxy1 = mix(nx01, nx11, u.y);
-    return mix(nxy0, nxy1, u.z);
-}
-
-fn fbm3(p_in: vec3<f32>) -> f32 {
-    var p = p_in;
-    var v = 0.0;
-    var amp = 0.5;
-    for (var i: i32 = 0; i < 4; i = i + 1) {
-        v += amp * value_noise_3d(p);
-        p = p * 2.07 + vec3<f32>(13.1, 7.7, 19.3);
-        amp *= 0.5;
-    }
-    return v;
-}
 
 fn gtao_multibounce(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
     let a = 2.0404 * albedo - 0.3324;
@@ -305,6 +267,7 @@ fn shade_far(input: VertexOutput) -> vec4<f32> {
     // stain and a 2-step dust cone instead of 4-octave FBM + 3x finite differences + 8
     // dust steps. Palette, puddles/clearcoat, reflection, flashlight and fog stay shared.
     let fast = camera.viewport.z > 0.5;
+    let footprint = terrain_footprint(input.world_pos, camera.viewport.z);
     let p_fine = input.world_pos * 6.5;
     var detail_fine = 0.0;
     var detail_micro = 0.5;
@@ -312,29 +275,23 @@ fn shade_far(input: VertexOutput) -> vec4<f32> {
     var detail_stain = 0.5;
     var fbm_grad = vec3<f32>(0.0);
     if (fast) {
-        detail_macro = value_noise_3d(input.world_pos * 0.42);
-        detail_fine = value_noise_3d(p_fine * 0.62);
+        detail_macro = terrain_noise(input.world_pos * 0.42, footprint * 0.42);
+        detail_fine = terrain_noise(p_fine * 0.62, footprint * (6.5 * 0.62));
         let lp = input.world_pos * 3.4;
-        let ln0 = value_noise_3d(lp);
+        let ln0 = terrain_noise(lp, footprint * 3.4);
         let leps = 0.09;
         fbm_grad = vec3<f32>(
-            value_noise_3d(lp + vec3<f32>(leps, 0.0, 0.0)) - ln0,
-            value_noise_3d(lp + vec3<f32>(0.0, leps, 0.0)) - ln0,
-            value_noise_3d(lp + vec3<f32>(0.0, 0.0, leps)) - ln0
+            terrain_noise(lp + vec3<f32>(leps, 0.0, 0.0), footprint * 3.4) - ln0,
+            terrain_noise(lp + vec3<f32>(0.0, leps, 0.0), footprint * 3.4) - ln0,
+            terrain_noise(lp + vec3<f32>(0.0, 0.0, leps), footprint * 3.4) - ln0
         ) / leps * 0.55;
     } else {
-        detail_fine = fbm3(p_fine);
-        detail_micro = value_noise_3d(input.world_pos * 26.0);
-        detail_macro = fbm3(input.world_pos * 0.42);
-        detail_stain = fbm3(input.world_pos * vec3<f32>(0.85, 2.2, 0.85));
-        let eps = 0.035;
-        let df_dx = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0)) - detail_fine)
-            + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(eps * 0.25, 0.0, 0.0)) * 26.0) - detail_micro);
-        let df_dy = (fbm3(p_fine + vec3<f32>(0.0, eps, 0.0)) - detail_fine)
-            + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, eps * 0.25, 0.0)) * 26.0) - detail_micro);
-        let df_dz = (fbm3(p_fine + vec3<f32>(0.0, 0.0, eps)) - detail_fine)
-            + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, 0.0, eps * 0.25)) * 26.0) - detail_micro);
-        fbm_grad = vec3<f32>(df_dx, df_dy, df_dz) / eps;
+        let sampled = terrain_detail(input.world_pos, footprint);
+        detail_fine = sampled.fine;
+        detail_micro = sampled.micro;
+        detail_macro = sampled.patches;
+        detail_stain = sampled.stain;
+        fbm_grad = sampled.gradient;
     }
 
     let tex_luma = dot(tex_sample.rgb, vec3<f32>(0.299, 0.587, 0.114));

@@ -1,7 +1,84 @@
-# command: cargo clippy --locked -p voxy_demos -p voxy_render -p voxy_app --all-targets -- -D warnings
+# command: cargo clippy --locked -p voxy_render -p voxy_demos --all-targets -- -D warnings
 # cwd: /Users/themoretheless/Documents/Sources/voxy
-# utc: 2026-12-16T22:59:14Z
-# git head: 57d62bcd3954a2a564ddcefada9901a5e1a1c030
+# utc: 2026-12-17T00:20:07Z
+# git head: d20f6f2ba855410108242332782db7bf3f7ba801
+# note: voxy_app excluded from this run because external voxy_gameplay/audio/editor WIP currently fails clippy; voxy_render+voxy_demos are the hair-owning crates.
 
     Blocking waiting for file lock on build directory
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.45s
+    Checking voxy_core v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_core)
+    Checking physics v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/physics)
+    Checking voxy_time v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_time)
+    Checking voxy_ui v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_ui)
+    Checking wgpu v30.0.1 (/Users/themoretheless/Documents/Sources/voxy/vendor/wgpu)
+    Checking voxy_animation v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_animation)
+    Checking voxy_navigation v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_navigation)
+    Checking voxy_input v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_input)
+    Checking voxy_audio v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_audio)
+    Checking voxy_ui_winit v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_ui_winit)
+    Checking voxy_world v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_world)
+    Checking voxy_scene v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_scene)
+    Checking voxy_lighting v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_lighting)
+    Checking voxy_mesher v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_mesher)
+    Checking voxy_gpu_core v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gpu_core)
+    Checking voxy_water v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_water)
+    Checking voxy_render v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_render)
+    Checking voxy_scene_host v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_scene_host)
+    Checking voxy_model v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_model)
+    Checking physics_bio v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/physics_bio)
+    Checking physics_voxel v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/physics_voxel)
+    Checking voxy_gameplay v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gameplay)
+    Checking voxy_cuda v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_cuda)
+    Checking voxy_gpu v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gpu)
+error: this argument (1 byte) is passed by reference, but would be more efficient if passed by value (limit: 8 byte)
+  --> crates/voxy_gameplay/src/ui_scene/image.rs:50:27
+   |
+50 | fn mode_is_default(value: &UiImageMode) -> bool {
+   |                           ^^^^^^^^^^^^ help: consider passing by value instead: `UiImageMode`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#trivially_copy_pass_by_ref
+   = note: `-D clippy::trivially-copy-pass-by-ref` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::trivially_copy_pass_by_ref)]`
+
+error: this argument (1 byte) is passed by reference, but would be more efficient if passed by value (limit: 8 byte)
+  --> crates/voxy_gameplay/src/ui_scene/image.rs:53:34
+   |
+53 | fn fill_method_is_default(value: &UiImageFillMethod) -> bool {
+   |                                  ^^^^^^^^^^^^^^^^^^ help: consider passing by value instead: `UiImageFillMethod`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#trivially_copy_pass_by_ref
+
+error: this argument (1 byte) is passed by reference, but would be more efficient if passed by value (limit: 8 byte)
+  --> crates/voxy_gameplay/src/ui_scene/image.rs:56:20
+   |
+56 | fn is_false(value: &bool) -> bool {
+   |                    ^^^^^ help: consider passing by value instead: `bool`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#trivially_copy_pass_by_ref
+
+error: this argument (1 byte) is passed by reference, but would be more efficient if passed by value (limit: 8 byte)
+  --> crates/voxy_gameplay/src/ui_scene/image.rs:59:19
+   |
+59 | fn is_true(value: &bool) -> bool {
+   |                   ^^^^^ help: consider passing by value instead: `bool`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#trivially_copy_pass_by_ref
+
+error: this argument (4 byte) is passed by reference, but would be more efficient if passed by value (limit: 8 byte)
+  --> crates/voxy_gameplay/src/ui_scene/image.rs:62:18
+   |
+62 | fn is_one(value: &f32) -> bool {
+   |                  ^^^^ help: consider passing by value instead: `f32`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#trivially_copy_pass_by_ref
+
+error: this argument (1 byte) is passed by reference, but would be more efficient if passed by value (limit: 8 byte)
+  --> crates/voxy_gameplay/src/ui_scene/image.rs:65:22
+   |
+65 | fn is_zero_u8(value: &u8) -> bool {
+   |                      ^^^ help: consider passing by value instead: `u8`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#trivially_copy_pass_by_ref
+
+error: could not compile `voxy_gameplay` (lib) due to 6 previous errors
+warning: build failed, waiting for other jobs to finish...
+EXIT=101

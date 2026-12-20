@@ -91,17 +91,28 @@ fn assemble_surface(
     points: &[[f32; 3]],
     triangles: &[[usize; 3]],
 ) -> Result<(Vec<f64>, Vec<(usize, usize, f64)>), &'static str> {
+    triangles
+        .len()
+        .checked_mul(3)
+        .ok_or("diffusion topology too large")?;
     let mut mass = vec![0.; points.len()];
-    let mut weights = Vec::with_capacity(
-        triangles
-            .len()
-            .checked_mul(3)
-            .ok_or("diffusion topology too large")?,
-    );
-    for t in triangles {
-        if t.iter().any(|i| *i >= points.len()) {
+    // Reserve one bucket per lower endpoint. Each bucket contains
+    // at most the degree of this vertex in the triangle list.
+    let mut offsets = vec![0usize; points.len() + 1];
+    for &[a, b, c] in triangles {
+        if a.max(b).max(c) >= points.len() {
             return Err("invalid diffusion triangle");
         }
+        for vertex in [a.min(b), b.min(c), c.min(a)] {
+            offsets[vertex + 1] += 1;
+        }
+    }
+    for i in 0..points.len() {
+        offsets[i + 1] += offsets[i];
+    }
+    let mut cursor = offsets[..points.len()].to_vec();
+    let mut weights = vec![(0usize, 0f64); offsets[points.len()]];
+    for t in triangles {
         let p = t.map(|i| points[i].map(f64::from));
         let ab: [f64; 3] = std::array::from_fn(|k| p[1][k] - p[0][k]);
         let ac: [f64; 3] = std::array::from_fn(|k| p[2][k] - p[0][k]);
@@ -126,7 +137,9 @@ fn assemble_surface(
             if length2 <= 0. {
                 return Err("zero diffusion edge");
             }
-            weights.push((a.min(b), a.max(b), 2. * area / (3. * length2)));
+            let slot = &mut cursor[a.min(b)];
+            weights[*slot] = (a.max(b), 2. * area / (3. * length2));
+            *slot += 1;
         }
     }
     if mass.iter().any(|x| *x <= 0.) {
@@ -134,14 +147,16 @@ fn assemble_surface(
     }
     // Stable grouping retains the original contribution order for every edge,
     // preserving floating-point sums while avoiding a tree insertion per face edge.
-    weights.sort_by_key(|&(a, b, _)| (a, b));
-    let mut edges: Vec<(usize, usize, f64)> = Vec::new();
-    for (a, b, w) in weights {
-        if let Some(last) = edges.last_mut().filter(|last| last.0 == a && last.1 == b) {
-            last.2 += w;
-        } else {
-            // Match the old zero-initialized accumulator, including signed zero.
-            edges.push((a, b, 0. + w));
+    let mut edges: Vec<(usize, usize, f64)> = Vec::with_capacity(weights.len() / 2);
+    for (a, window) in offsets.windows(2).enumerate() {
+        let bucket = &mut weights[window[0]..window[1]];
+        bucket.sort_by_key(|v| v.0);
+        for &(b, w) in bucket.iter() {
+            if let Some(last) = edges.last_mut().filter(|last| last.0 == a && last.1 == b) {
+                last.2 += w;
+            } else {
+                edges.push((a, b, 0. + w));
+            }
         }
     }
     Ok((mass, edges))
@@ -178,11 +193,12 @@ pub(super) fn gpu_parity_fixture(
         "scope":"Accepted physical stance runtime surface; active triangle vertices only"}),
     )
 }
-// Canonical rows retain each edge's original arithmetic direction and order.
-// Independent rows avoid repeatedly scattering both endpoints into the output vector.
+// Canonical rows retain the edge accumulation order at each endpoint.
+// Evaluate flux towards the local vertex to avoid branching on edge direction.
+// The matrix product and dot product share a single traversal.
 #[derive(Clone, Copy, Default)]
 struct Coupling {
-    neighbor_direction: usize,
+    neighbor: usize,
     weight: f64,
 }
 struct SurfaceRows {
@@ -209,31 +225,41 @@ impl SurfaceRows {
         let mut couplings = vec![Coupling::default(); offsets[count]];
         for &(a, b, w) in edges {
             couplings[cursors[a]] = Coupling {
-                neighbor_direction: b * 2,
+                neighbor: b,
                 weight: w,
             };
             cursors[a] += 1;
             couplings[cursors[b]] = Coupling {
-                neighbor_direction: a * 2 + 1,
+                neighbor: a,
                 weight: w,
             };
             cursors[b] += 1;
         }
         Ok(Self { offsets, couplings })
     }
-    fn apply(&self, mass: &[f64], lambda: f64, x: &[f64], y: &mut [f64]) {
+    fn apply(&self, mass: &[f64], lambda: f64, x: &[f64], y: &mut [f64]) -> f64 {
+        let mut product = 0.;
         for i in 0..mass.len() {
             let mut value = mass[i] * x[i];
-            for edge in &self.couplings[self.offsets[i]..self.offsets[i + 1]] {
-                let neighbor = edge.neighbor_direction / 2;
-                if edge.neighbor_direction % 2 == 0 {
-                    value += lambda * edge.weight * (x[i] - x[neighbor]);
-                } else {
-                    value -= lambda * edge.weight * (x[neighbor] - x[i]);
-                }
+            let row = &self.couplings[self.offsets[i]..self.offsets[i + 1]];
+            // Load several neighbours independently. Keep the four
+            // additions in the exact edge order, including the tail.
+            let xi = x[i];
+            let val = |c: &Coupling| lambda * c.weight * (xi - x[c.neighbor]);
+            let (groups, tail) = row.as_chunks::<4>();
+            for [a, b, c, d] in groups {
+                value += val(a);
+                value += val(b);
+                value += val(c);
+                value += val(d);
+            }
+            for c in tail {
+                value += val(c);
             }
             y[i] = value;
+            product += x[i] * value;
         }
+        product
     }
 }
 
@@ -245,7 +271,7 @@ fn diffuse_measured_initial(
     parallel: bool,
     initial: Option<&[[f64; 3]]>,
 ) -> Result<(Vec<[f64; 3]>, Timings), &'static str> {
-    diffuse_measured_initial_operator(points, triangles, source, radii_m, parallel, initial, false)
+    diffuse_measured_initial_operator(points, triangles, source, radii_m, parallel, initial, true)
 }
 #[expect(
     clippy::too_many_lines,
@@ -294,7 +320,7 @@ fn diffuse_measured_initial_operator(
         }
         let apply = |x: &[f64], y: &mut [f64]| {
             if let Some(rows) = &rows {
-                rows.apply(mass, lambda, x, y);
+                rows.apply(mass, lambda, x, y)
             } else {
                 for (value, (m, v)) in y.iter_mut().zip(mass.iter().zip(x)) {
                     *value = m * v;
@@ -304,6 +330,7 @@ fn diffuse_measured_initial_operator(
                     y[a] += flux;
                     y[b] -= flux;
                 }
+                x.iter().zip(y).map(|(x, y)| x * *y).sum::<f64>()
             }
         };
         let mut diagonal = mass.clone();
@@ -331,24 +358,29 @@ fn diffuse_measured_initial_operator(
         // history differs; a loose residual can straddle a rounding boundary.
         let tolerance = dot(&rhs, &rhs) * 1e-28;
         let mut rz = dot(&residual, &z);
+        let mut error2 = dot(&residual, &residual);
         for _ in 0..256 {
-            if dot(&residual, &residual) <= tolerance {
+            if error2 <= tolerance {
                 break;
             }
             iterations += 1;
-            apply(&direction, &mut ax);
+            let denominator = apply(&direction, &mut ax);
             let ad = &ax;
-            let denominator = dot(&direction, ad);
             if denominator <= 0. || !denominator.is_finite() {
                 return Err("invalid diffusion system");
             }
             let alpha = rz / denominator;
+            // Both reductions keep vertex order. Accumulate while the
+            // preconditioned residual is still live.
+            let mut next = 0.;
+            error2 = 0.;
             for i in 0..x.len() {
                 x[i] += alpha * direction[i];
                 residual[i] -= alpha * ad[i];
                 z[i] = residual[i] / diagonal[i];
+                next += residual[i] * z[i];
+                error2 += residual[i] * residual[i];
             }
-            let next = dot(&residual, &z);
             let beta = next / rz;
             for i in 0..x.len() {
                 direction[i] = z[i] + beta * direction[i];
@@ -429,6 +461,54 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn ordered_edges_and_fused_reductions_match_scatter_after_deformation() {
+        let mut points = [
+            [0., 0., 0.],
+            [0.01, 0., 0.],
+            [0.011, 0.008, 0.],
+            [0., 0.014, 0.],
+            [0.003, 0.007, 0.0005],
+        ];
+        let triangles = [[2, 4, 1], [4, 3, 0], [2, 3, 4], [1, 4, 0]];
+        let source = [
+            [0., 1., 0.2],
+            [0.1, 0.5, 1.],
+            [1., 0.06, 0.6],
+            [0.2, 0.9, 0.25],
+            [0.75, 0.5, 0.12],
+        ];
+        let mut initial: Option<Vec<[f64; 3]>> = None;
+        for z in [0.0005, 0.0009, 0.0013] {
+            points[4][2] = z;
+            let (_, edges) = super::assemble_surface(&points, &triangles).unwrap();
+            assert!(
+                edges
+                    .windows(2)
+                    .all(|p| (p[0].0, p[0].1) < (p[1].0, p[1].1))
+            );
+            let solve = |rows| {
+                super::diffuse_measured_initial_operator(
+                    &points,
+                    &triangles,
+                    &source,
+                    [0.004, 0.002, 0.001],
+                    false,
+                    initial.as_deref(),
+                    rows,
+                )
+                .unwrap()
+            };
+            let (reference, a) = solve(false);
+            let (actual, b) = solve(true);
+            assert_eq!(a.iterations, b.iterations);
+            for (a, b) in actual.iter().flatten().zip(reference.iter().flatten()) {
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+            initial = Some(actual);
+        }
+    }
+
     #[test]
     fn unused_render_vertices_do_not_change_the_surface_solution() {
         let p = [[0., 0., 0.], [0.01, 0., 0.], [0., 0.01, 0.]];

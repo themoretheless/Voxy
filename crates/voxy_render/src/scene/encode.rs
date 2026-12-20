@@ -111,6 +111,32 @@ impl SceneRenderer {
         }
     }
 
+    fn static_ranges(&self, draw: &SceneDraw<'_>) -> Option<super::clusters::Ranges> {
+        let clusters = draw.geometry.clusters.as_ref()?;
+        if draw.overlay || !self.uses_lambert_geometry() || draw.geometry.opaque_shader.is_some() {
+            return None;
+        }
+        let mvp = *draw.transform.current.lock().ok()?;
+        Some(clusters.ranges(mvp, draw.geometry.index_count))
+    }
+
+    /// Actual number of indexed draws and submitted triangles for a model
+    /// after range culling. Useful for diagnostics outside timed runs.
+    #[must_use]
+    pub fn model_draw_work(&self, draw: &SceneDraw<'_>) -> (usize, u64) {
+        self.static_ranges(draw)
+            .map_or((1, u64::from(draw.geometry.index_count / 3)), |ranges| {
+                (
+                    ranges.spans().len(),
+                    ranges
+                        .spans()
+                        .iter()
+                        .map(|&(a, b)| u64::from((b - a) / 3))
+                        .sum(),
+                )
+            })
+    }
+
     #[inline]
     fn bind_and_draw_geometry_stateful(
         &self,
@@ -133,7 +159,13 @@ impl SceneRenderer {
             draw.geometry.bind_vertex_and_index_streams(pass);
             state.geometry_key = Some(geom_key);
         }
-        pass.draw_indexed(0..draw.geometry.index_count, 0, 0..1);
+        if let Some(ranges) = self.static_ranges(draw) {
+            for &(start, end) in ranges.spans() {
+                pass.draw_indexed(start..end, 0, 0..1);
+            }
+        } else {
+            pass.draw_indexed(0..draw.geometry.index_count, 0, 0..1);
+        }
     }
 
     /// Reveals internals with their own depth buffer, preserving self-occlusion.

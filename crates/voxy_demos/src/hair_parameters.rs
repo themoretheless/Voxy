@@ -141,10 +141,20 @@ pub enum Hairstyle {
     HalfUpBun,
     /// Low, loose coiled chignon at the nape.
     Chignon,
+    /// Segmented bubble ponytail with alternating constrictions.
+    BubblePonytail,
+    /// Half-up: gathered top woven into a 3-strand braid tail, lower loose.
+    BraidedHalfUp,
+    /// Low loose updo with free face-framing tendrils.
+    LooseTendrils,
+    /// Shaggy layered wolf-cut.
+    WolfCut,
+    /// Two-strand fishtail/herringbone braid around the crown.
+    FishtailCrown,
 }
 impl Hairstyle {
     /// Every style in schema order.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 33] = [
         Self::ShortLayered,
         Self::Straight,
         Self::SleekLong,
@@ -173,6 +183,11 @@ impl Hairstyle {
         Self::BraidedBun,
         Self::HalfUpBun,
         Self::Chignon,
+        Self::BubblePonytail,
+        Self::BraidedHalfUp,
+        Self::LooseTendrils,
+        Self::WolfCut,
+        Self::FishtailCrown,
     ];
     /// Stable JSON/schema name.
     pub fn as_str(self) -> &'static str {
@@ -205,6 +220,11 @@ impl Hairstyle {
             Self::BraidedBun => "braided-bun",
             Self::HalfUpBun => "half-up-bun",
             Self::Chignon => "chignon",
+            Self::BubblePonytail => "bubble-ponytail",
+            Self::BraidedHalfUp => "braided-half-up",
+            Self::LooseTendrils => "loose-tendrils",
+            Self::WolfCut => "wolf-cut",
+            Self::FishtailCrown => "fishtail-crown",
         }
     }
     /// Parses a stable name.
@@ -233,6 +253,10 @@ impl Hairstyle {
             Self::BraidedBun => TieStyle::BraidedBun,
             Self::HalfUpBun => TieStyle::HalfUpBun,
             Self::Chignon => TieStyle::Chignon,
+            Self::BubblePonytail => TieStyle::BubblePonytail,
+            Self::BraidedHalfUp => TieStyle::BraidedHalfUp,
+            Self::LooseTendrils => TieStyle::LooseTendrils,
+            Self::FishtailCrown => TieStyle::FishtailCrown,
             _ => TieStyle::None,
         }
     }
@@ -281,10 +305,18 @@ pub enum TieStyle {
     HalfUpBun,
     /// Low loose chignon coil at the nape.
     Chignon,
+    /// Segmented bubble ponytail.
+    BubblePonytail,
+    /// Half-up with a 3-strand braid tail.
+    BraidedHalfUp,
+    /// Low loose updo with free tendrils.
+    LooseTendrils,
+    /// Two-strand fishtail braid around the crown.
+    FishtailCrown,
 }
 impl TieStyle {
     /// Every tie style in schema order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 22] = [
         Self::Auto,
         Self::None,
         Self::Ponytail,
@@ -303,6 +335,10 @@ impl TieStyle {
         Self::BraidedBun,
         Self::HalfUpBun,
         Self::Chignon,
+        Self::BubblePonytail,
+        Self::BraidedHalfUp,
+        Self::LooseTendrils,
+        Self::FishtailCrown,
     ];
     /// Stable JSON/schema name.
     pub fn as_str(self) -> &'static str {
@@ -325,6 +361,10 @@ impl TieStyle {
             Self::BraidedBun => "braided-bun",
             Self::HalfUpBun => "half-up-bun",
             Self::Chignon => "chignon",
+            Self::BubblePonytail => "bubble-ponytail",
+            Self::BraidedHalfUp => "braided-half-up",
+            Self::LooseTendrils => "loose-tendrils",
+            Self::FishtailCrown => "fishtail-crown",
         }
     }
     /// Parses a stable name.
@@ -469,6 +509,11 @@ const STYLE_OPTIONS: &[&str] = &[
     "braided-bun",
     "half-up-bun",
     "chignon",
+    "bubble-ponytail",
+    "braided-half-up",
+    "loose-tendrils",
+    "wolf-cut",
+    "fishtail-crown",
 ];
 const PARTING_OPTIONS: &[&str] = &["none", "center", "left", "right"];
 const TIE_OPTIONS: &[&str] = &[
@@ -490,6 +535,10 @@ const TIE_OPTIONS: &[&str] = &[
     "braided-bun",
     "half-up-bun",
     "chignon",
+    "bubble-ponytail",
+    "braided-half-up",
+    "loose-tendrils",
+    "fishtail-crown",
 ];
 
 const CONTROLS: &[Control] = &[
@@ -546,6 +595,16 @@ const CONTROLS: &[Control] = &[
         "",
     ),
     number(
+        "part_width",
+        "Линия роста и пробор",
+        "Ширина пробора",
+        0.5,
+        0.0,
+        1.0,
+        0.05,
+        "",
+    ),
+    number(
         "hairline_height",
         "Линия роста и пробор",
         "Высота линии роста",
@@ -560,6 +619,26 @@ const CONTROLS: &[Control] = &[
         "Линия роста и пробор",
         "Залысины у висков",
         0.5,
+        0.0,
+        1.0,
+        0.05,
+        "",
+    ),
+    number(
+        "widow_peak",
+        "Линия роста и пробор",
+        "Мысик на лбу",
+        0.5,
+        0.0,
+        1.0,
+        0.05,
+        "",
+    ),
+    number(
+        "hairline_irregularity",
+        "Линия роста и пробор",
+        "Неровность линии роста",
+        0.0,
         0.0,
         1.0,
         0.05,
@@ -794,6 +873,16 @@ const CONTROLS: &[Control] = &[
         "",
     ),
     number(
+        "self_shadow_strength",
+        "Свет и цвет",
+        "Направленное самозатенение",
+        1.0,
+        0.0,
+        1.0,
+        0.05,
+        "",
+    ),
+    number(
         "tip_eumelanin_delta",
         "Свет и цвет",
         "Сдвиг эумеланина к кончикам",
@@ -903,10 +992,18 @@ pub struct HairParameters {
     /// back to the crown). The exclusion band is evaluated for `z > 0.10 -
     /// 0.09 * parting_depth`.
     pub parting_depth: f32,
+    /// Part-line width (`0.5` canonical; scales the exclusion half-width by
+    /// `0.5 + part_width`, so `0` halves and `1` widens it 1.5×).
+    pub part_width: f32,
     /// Front hairline height (`0` low, `0.5` canonical, `1` high/receded).
     pub hairline_height: f32,
     /// Temple recession (`0` low temples, `0.5` canonical, `1` receded).
     pub temple_recession: f32,
+    /// Widow's-peak strength (`0.5` canonical straight hairline; `1` lowers the
+    /// centre front hairline into a V peak, `0` recedes the centre).
+    pub widow_peak: f32,
+    /// Deterministic hairline wobble in `0..=1` (`0` canonical smooth hairline).
+    pub hairline_irregularity: f32,
     /// Hairline baby-hair fuzz density (`0` disables, `1` maximum).
     pub baby_hair_strength: f32,
     /// Baby-hair guide length in metres.
@@ -959,6 +1056,10 @@ pub struct HairParameters {
     /// Strength of the baked per-fibre exposure/AO channel (`0` disables, all
     /// `color.a = 1.0`).
     pub ao_strength: f32,
+    /// Directional key-light self-shadow strength in `0..=1` (`0` reproduces
+    /// the round-30 AO exactly; default `1.0` adds key-light guide/clump
+    /// occlusion to the existing root/back/low/inner AO).
+    pub self_shadow_strength: f32,
     /// Eumelanin shift from root to tip (negative lightens the tips).
     pub tip_eumelanin_delta: f32,
     /// Pheomelanin shift from root to tip.
@@ -985,8 +1086,11 @@ impl Default for HairParameters {
             layering: 0.30,
             parting: Parting::None,
             parting_depth: 0.5,
+            part_width: 0.5,
             hairline_height: 0.5,
             temple_recession: 0.5,
+            widow_peak: 0.5,
+            hairline_irregularity: 0.0,
             baby_hair_strength: 0.0,
             baby_hair_length_m: 0.026,
             fringe_length_m: 0.05,
@@ -1012,6 +1116,7 @@ impl Default for HairParameters {
             roughness: 0.35,
             cuticle: 0.50,
             ao_strength: 1.0,
+            self_shadow_strength: 1.0,
             tip_eumelanin_delta: 0.0,
             tip_pheomelanin_delta: 0.0,
             tip_gray_delta: 0.0,
@@ -1032,8 +1137,11 @@ impl HairParameters {
             "volume_lift" => self.volume_lift,
             "layering" => self.layering,
             "parting_depth" => self.parting_depth,
+            "part_width" => self.part_width,
             "hairline_height" => self.hairline_height,
             "temple_recession" => self.temple_recession,
+            "widow_peak" => self.widow_peak,
+            "hairline_irregularity" => self.hairline_irregularity,
             "baby_hair_strength" => self.baby_hair_strength,
             "baby_hair_length_m" => self.baby_hair_length_m,
             "fringe_length_m" => self.fringe_length_m,
@@ -1058,6 +1166,7 @@ impl HairParameters {
             "roughness" => self.roughness,
             "cuticle" => self.cuticle,
             "ao_strength" => self.ao_strength,
+            "self_shadow_strength" => self.self_shadow_strength,
             "tip_eumelanin_delta" => self.tip_eumelanin_delta,
             "tip_pheomelanin_delta" => self.tip_pheomelanin_delta,
             "tip_gray_delta" => self.tip_gray_delta,
@@ -1084,8 +1193,11 @@ impl HairParameters {
             "volume_lift" => self.volume_lift = value,
             "layering" => self.layering = value,
             "parting_depth" => self.parting_depth = value,
+            "part_width" => self.part_width = value,
             "hairline_height" => self.hairline_height = value,
             "temple_recession" => self.temple_recession = value,
+            "widow_peak" => self.widow_peak = value,
+            "hairline_irregularity" => self.hairline_irregularity = value,
             "baby_hair_strength" => self.baby_hair_strength = value,
             "baby_hair_length_m" => self.baby_hair_length_m = value,
             "fringe_length_m" => self.fringe_length_m = value,
@@ -1110,6 +1222,7 @@ impl HairParameters {
             "roughness" => self.roughness = value,
             "cuticle" => self.cuticle = value,
             "ao_strength" => self.ao_strength = value,
+            "self_shadow_strength" => self.self_shadow_strength = value,
             "tip_eumelanin_delta" => self.tip_eumelanin_delta = value,
             "tip_pheomelanin_delta" => self.tip_pheomelanin_delta = value,
             "tip_gray_delta" => self.tip_gray_delta = value,
@@ -1282,8 +1395,11 @@ impl HairParameters {
             && self.layering == defaults.layering
             && self.parting == defaults.parting
             && self.parting_depth == defaults.parting_depth
+            && self.part_width == defaults.part_width
             && self.hairline_height == defaults.hairline_height
             && self.temple_recession == defaults.temple_recession
+            && self.widow_peak == defaults.widow_peak
+            && self.hairline_irregularity == defaults.hairline_irregularity
             && self.baby_hair_strength == defaults.baby_hair_strength
             && self.fringe_length_m == defaults.fringe_length_m
             && self.fringe_width_m == defaults.fringe_width_m

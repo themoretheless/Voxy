@@ -1,5 +1,5 @@
 //! Hardware-ray shadows and short-range ambient visibility on the character mesh.
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use voxy_render::{
     RayScene, RaySegment, RayVisibilityPipeline, SceneCamera, SceneDraw, SceneMesh,
     SceneProjection, SceneRenderer, TextureFilter, TextureSampling,
@@ -16,6 +16,28 @@ pub fn render(
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut preview = voxy_demos::FacePreview::new()?;
     let arguments: Vec<_> = std::env::args().collect();
+    // The generated anatomical eyes replace the legacy globes unless a bind-space
+    // lid study, which has no posed head, or an explicit comparison asks otherwise.
+    let lid_surface = arguments.iter().any(|a| a == "--lid-surface");
+    let generated_eyes = !lid_surface && !arguments.iter().any(|a| a == "--legacy-eyes");
+    let eye_inspection = arguments.iter().any(|a| a == "--generated-eye-context");
+    let directional_eyes = arguments.iter().any(|a| a == "--eye-directional");
+    let value = |flag: &str| {
+        arguments
+            .iter()
+            .position(|a| a == flag)
+            .and_then(|index| arguments.get(index + 1))
+    };
+    let scale = match value("--scale") {
+        Some(scale) => scale
+            .parse::<u32>()
+            .ok()
+            .filter(|scale| (1..=4).contains(scale))
+            .ok_or("--scale requires an integer from 1 to 4")?,
+        None => 1,
+    };
+    let (width, height) = (576 * scale, 768 * scale);
+    let output = value("--output").cloned();
     let mut base_parameters = voxy_demos::face_parameters::FaceParameters::default();
     if let Some(index) = arguments.iter().position(|a| a == "--face-preset") {
         if arguments.iter().any(|a| a == "--lid-surface") {
@@ -46,13 +68,20 @@ pub fn render(
             "let macro_light=0.2+0.6*max(dot(base_normal,light),0.0)*visibility+0.2*max(dot(base_normal,fill),0.0); return vec4<f32>(vec3<f32>(0.62,0.48,0.40)*macro_light+vec3<f32>(skin_area_highlight(base_normal,view,light,0.6,0.0)*visibility),1.0);");
     }
     pollster::block_on(renderer.reload_shader(device, &shader))?;
-    let (width, height, pixels) = preview.material_texture();
+    if eye_inspection && output.is_none() {
+        std::fs::create_dir_all(if directional_eyes {
+            "artifacts/eye-realism-after/face-directional"
+        } else {
+            "artifacts/eye-realism-after/face-soft"
+        })?;
+    }
+    let (atlas_width, atlas_height, pixels) = preview.material_texture();
     let clay = std::env::args().any(|a| a == "--lid-clay");
     let neutral_texture = clay.then(|| {
-        let mut pixels = vec![255; (width * height * 4) as usize];
-        for y in 0..height {
-            for x in width / 2..width {
-                let offset = ((y * width + x) * 4) as usize;
+        let mut pixels = vec![255; (atlas_width * atlas_height * 4) as usize];
+        for y in 0..atlas_height {
+            for x in atlas_width / 2..atlas_width {
+                let offset = ((y * atlas_width + x) * 4) as usize;
                 // sRGB-encoded constant roughness, zero oil, constant height.
                 pixels[offset..offset + 4].copy_from_slice(&[243, 0, 188, 255]);
             }
@@ -63,8 +92,8 @@ pub fn render(
     let mut texture = renderer.upload_texture_with_sampling(
         device,
         queue,
-        width,
-        height,
+        atlas_width,
+        atlas_height,
         pixels,
         TextureSampling {
             min_filter: TextureFilter::Linear,
@@ -83,8 +112,8 @@ pub fn render(
     let age_transition = age_strong_transition || arguments.iter().any(|a| a == "--age-transition");
     let skin_finish_transition = arguments.iter().any(|a| a == "--skin-finish-transition");
     let skin_depth_transition = arguments.iter().any(|a| a == "--skin-depth-transition");
-    let lid_surface = std::env::args().any(|a| a == "--lid-surface");
-    let eye_closeup = lid_surface || std::env::args().any(|a| a == "--eye-closeup");
+    let eye_closeup =
+        lid_surface || eye_inspection || std::env::args().any(|a| a == "--eye-closeup");
     let eye_side = std::env::args().any(|a| a == "--eye-side");
     let skin_closeup = arguments.iter().any(|a| a == "--skin-closeup");
     let camera = SceneCamera {
@@ -132,34 +161,59 @@ pub fn render(
     };
     let transform = renderer.create_transform(device, camera.view_projection()?)?;
     transform.update_view_position(queue, camera.eye)?;
+    // The viewport lets the material widen brow and lash fibres that are thinner
+    // than a pixel to a resolvable footprint, as the main renderer does.
+    transform.update_scene_material(
+        queue,
+        Mat4::IDENTITY,
+        [width as f32, height as f32, 1., 1.],
+        [0., 0., 1., 0.],
+    )?;
+    let mut generated = if generated_eyes {
+        Some(super::eye_context::EyeContext::new(
+            &renderer,
+            device,
+            queue,
+            &preview.eye_frame(),
+            directional_eyes,
+            arguments.iter().any(|a| a == "--estimated-eye-light"),
+        )?)
+    } else {
+        None
+    };
+    let size = [width, height];
     let color = target(
         device,
         wgpu::TextureFormat::Rgba8UnormSrgb,
         wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         1,
+        size,
     );
     let depth = target(
         device,
         wgpu::TextureFormat::Depth32Float,
         wgpu::TextureUsages::RENDER_ATTACHMENT,
         4,
+        size,
     );
     let msaa_color = target(
         device,
         wgpu::TextureFormat::Rgba8UnormSrgb,
         wgpu::TextureUsages::RENDER_ATTACHMENT,
         4,
+        size,
     );
     let visibility = RayVisibilityPipeline::new(device)?;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("face PNG"),
-        size: 768 * 2304,
+        size: u64::from(width) * u64::from(height) * 4,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mouth = std::env::args().any(|a| a == "--mouth");
     let mut frames = Vec::new();
-    let times = if pupil_transition
+    let times = if eye_inspection
+        || pupil_transition
         || oral_transition
         || tongue_transition
         || brow_transition
@@ -175,6 +229,13 @@ pub fn render(
         [0., 0.9, 3.]
     };
     for (frame, time) in times.into_iter().enumerate() {
+        let camera = if eye_inspection {
+            super::eye_context::camera(camera, frame, eye_side)
+        } else {
+            camera
+        };
+        transform.update(queue, camera.view_projection()?)?;
+        transform.update_view_position(queue, camera.eye)?;
         if age_transition {
             let amount = [0., 0.5, 1.][frame];
             let young: serde_json::Value = serde_json::from_str(include_str!(
@@ -233,9 +294,9 @@ pub fn render(
                     };
                     (srgb * 255.).round() as u8
                 };
-                for y in 0..height {
-                    for x in width / 2..width {
-                        let offset = ((y * width + x) * 4) as usize;
+                for y in 0..atlas_height {
+                    for x in atlas_width / 2..atlas_width {
+                        let offset = ((y * atlas_width + x) * 4) as usize;
                         finish_pixels[offset] = encode(roughness);
                         finish_pixels[offset + 1] = encode(oil);
                     }
@@ -244,8 +305,8 @@ pub fn render(
             texture = renderer.upload_texture_with_sampling(
                 device,
                 queue,
-                width,
-                height,
+                atlas_width,
+                atlas_height,
                 &finish_pixels,
                 TextureSampling {
                     min_filter: TextureFilter::Linear,
@@ -302,7 +363,15 @@ pub fn render(
                 },
             )?
         };
+        let mesh = if generated_eyes {
+            super::eye_context::without_legacy_globes(&mesh)?
+        } else {
+            mesh
+        };
         let mut traced = ray_shade(device, queue, &visibility, &mesh)?;
+        if let Some(generated) = &mut generated {
+            generated.update(device, queue, &visibility, &preview.eye_frame(), &mesh)?;
+        }
         if frame == 2 && std::env::var("VOXY_FACE_DIAGNOSTIC_MOUTH_SECTION").as_deref() == Ok("1") {
             let triangles: Vec<_> = mesh
                 .indices()
@@ -402,6 +471,15 @@ pub fn render(
         }
         let geometry = renderer.upload_mesh(device, &traced)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut draws = vec![SceneDraw {
+            geometry: &geometry,
+            transform: &transform,
+            texture: &texture,
+            overlay: false,
+        }];
+        if let Some(generated) = &generated {
+            generated.append_draws(&transform, &mut draws);
+        }
         renderer.encode_msaa4(
             &mut encoder,
             &msaa_color.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -413,12 +491,7 @@ pub fn render(
                 b: 0.033,
                 a: 1.,
             },
-            &[SceneDraw {
-                geometry: &geometry,
-                transform: &transform,
-                texture: &texture,
-                overlay: false,
-            }],
+            &draws,
         )?;
         encoder.copy_texture_to_buffer(
             color.as_image_copy(),
@@ -426,8 +499,8 @@ pub fn render(
                 buffer: &readback,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(2304),
-                    rows_per_image: Some(768),
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
                 },
             },
             color.size(),
@@ -438,7 +511,7 @@ pub fn render(
     if let Some(error) = pollster::block_on(scope.pop()) {
         return Err(error.into());
     }
-    let path = save_strip(&frames, mouth)?;
+    let path = save_strip(&frames, mouth, size, output.as_deref())?;
     println!("CHARACTER HARDWARE RAY PASS: 3 poses; {path}");
     Ok(())
 }
@@ -448,7 +521,11 @@ const AO_SAMPLES: usize = 4;
 const RAYS_PER_VERTEX: usize = KEY_SAMPLES + FILL_SAMPLES + AO_SAMPLES;
 
 /// Deterministic disk quadrature for a finite angular-size studio light.
-fn area_light_directions(axis: Vec3, radius: f32, count: usize) -> Result<Vec<Vec3>, &'static str> {
+pub(super) fn area_light_directions(
+    axis: Vec3,
+    radius: f32,
+    count: usize,
+) -> Result<Vec<Vec3>, &'static str> {
     let count =
         u16::try_from(count).map_err(|_| "studio light sample count exceeds exact range")?;
     if count == 0 {
@@ -631,7 +708,11 @@ fn ray_shade(
             for value in &mut vertex.color[..3] {
                 *value *= ratio;
             }
-            if uv.x < -0.1 || ((0.025..=0.475).contains(&uv.x) && (0.05..=0.95).contains(&uv.y)) {
+            // Alpha is the coverage of a fibre, and must not carry visibility.
+            let fibre = uv.x == -0.25;
+            if (uv.x < -0.1 && !fibre)
+                || ((0.025..=0.475).contains(&uv.x) && (0.05..=0.95).contains(&uv.y))
+            {
                 vertex.color[3] = 0.5 + 0.5 * key_visibility;
             }
             if uv.x == -1. {
@@ -652,7 +733,7 @@ fn ray_shade(
     }
     Ok(result)
 }
-fn submit_read(
+pub(super) fn submit_read(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     encoder: wgpu::CommandEncoder,
@@ -681,12 +762,13 @@ fn target(
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
     samples: u32,
+    [width, height]: [u32; 2],
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("character target"),
         size: wgpu::Extent3d {
-            width: 576,
-            height: 768,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -698,14 +780,28 @@ fn target(
     })
 }
 
-fn save_strip(frames: &[Vec<u8>], mouth: bool) -> Result<&'static str, Box<dyn std::error::Error>> {
-    let mut strip = Vec::new();
-    for row in 0..768 {
+fn save_strip(
+    frames: &[Vec<u8>],
+    mouth: bool,
+    [width, height]: [u32; 2],
+    output: Option<&str>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let row_bytes = width as usize * 4;
+    let mut strip = Vec::with_capacity(row_bytes * height as usize * frames.len());
+    for row in 0..height as usize {
         for frame in frames {
-            strip.extend_from_slice(&frame[row * 2304..(row + 1) * 2304]);
+            strip.extend_from_slice(&frame[row * row_bytes..(row + 1) * row_bytes]);
         }
     }
-    let path = if std::env::args().any(|a| a == "--lid-surface") {
+    let path = if let Some(output) = output {
+        output
+    } else if std::env::args().any(|a| a == "--generated-eye-context") {
+        if std::env::args().any(|a| a == "--eye-directional") {
+            "artifacts/eye-realism-after/face-directional/eye-context.png"
+        } else {
+            "artifacts/eye-realism-after/face-soft/eye-context.png"
+        }
+    } else if std::env::args().any(|a| a == "--lid-surface") {
         if std::env::args().any(|a| a == "--lid-head") {
             if std::env::args().any(|a| a == "--lid-flat-color") {
                 "/tmp/voxy-lid-head-flat-color.png"
@@ -760,8 +856,14 @@ fn save_strip(frames: &[Vec<u8>], mouth: bool) -> Result<&'static str, Box<dyn s
     } else {
         "/tmp/voxy-face-ray-preview.png"
     };
-    image::save_buffer(path, &strip, 1728, 768, image::ColorType::Rgba8)?;
-    Ok(path)
+    image::save_buffer(
+        path,
+        &strip,
+        width * u32::try_from(frames.len())?,
+        height,
+        image::ColorType::Rgba8,
+    )?;
+    Ok(path.to_owned())
 }
 
 fn decode_visibility(bytes: &[u8]) -> Result<(Vec<f32>, usize), Box<dyn std::error::Error>> {

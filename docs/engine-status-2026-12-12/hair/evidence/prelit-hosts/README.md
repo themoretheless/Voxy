@@ -7,6 +7,18 @@ Offscreen Metal checks for the prelit hair material response now wired into
 `female_prelit_shader_with_params`) injects the same `HairMaterial` constants as
 the composed BSDF into a marked `MATERIAL CONSTANTS` block.
 
+**Round-32 refresh (task-191/192):** recaptured on the frozen 46-preset tree.
+The A/B presets pin `self_shadow_strength = 0` (and new hairline controls at
+defaults) so the prelit material response is isolated and the round-30 identity
+holds (`default` reproduces `226fcf36…`); with the task-191 default
+`self_shadow_strength = 1` the per-fibre exposure/AO now also carries
+directional self-shadow, which the prelit opaque-AO branch consumes through
+`color.a`. That default self-shadow AO is evidenced in
+`evidence/rendering/` (self-shadow A/B) and `evidence/gpu-resident/`. The
+task-192 rim/back-light and sky-gradient constants are BSDF constants; the
+prelit approximation does not use them (it remains opaque AO + analytic
+roughness/cuticle sheen, not the full BSDF).
+
 ## Prelit formula (opaque, alpha = 1.0)
 
 Inside the `uv.x == -7` hair branch of `female_material.wgsl`:
@@ -66,11 +78,13 @@ Default byte-identity: `default-identity/` captures the pre-change debug
 `female_render` output (`pre-task188-capture.png`, copper-red r=0.30/c=0.60/ao=1
 through the old flat prelit formula) and the new default-material capture
 (`new-default-capture.png`, r=0.35/c=0.50/ao=1): both files SHA-256
-`226fcf36977475d5…`, 0 differing channels. The final release
-`default/default.png` is also byte-identical (`226fcf36977475d5…`, 0 channels
-differ); earlier intermediate rebuilds differed by 8-9 channels at 1/255
-(build-profile FP only), resolved on the final rebuild. Release captures are
-used for all metrics.
+`226fcf36977475d5…`, 0 differing channels. Round-32 release
+`default/default.png` (self_shadow_strength=0 pinned) differs from the
+pre-change capture on only 3 channels at 1/255 (`0908084f…` vs `226fcf36…`;
+build-profile FP after task-191 regenerated the groom) — materially the same
+image. The round-30 final rebuild was byte-identical; earlier intermediate
+round-32 rebuilds differed by 8-9 channels at 1/255, resolved. Release
+captures are used for all metrics.
 
 ## Metrics (`metrics.json`)
 
@@ -95,9 +109,9 @@ Rec.709 on sRGB 0..255; clipped = any channel ≥ 250/255. Default path
   +15.3% (44,892 >3, 38,071 >8), c10 +4.0% (39,037 >3, 10,829 >8), c90 +11.8%
   (44,174 >3, 21,892 >8), ao0 +5.0% (45,898 >3, 6,525 >8); max diff 116, max
   channel 172, 0 clipped.
-- Pair A/B deltas (default path): roughness low→high `+18.5%` (3,130 affected
-  px, max diff 44), cuticle low→high `+11.3%` (4,217 px, max 39), AO on→off
-  `+5.3%` (4,205 px, max 30); `--film` and `--face` pairs in `metrics.json`.
+- Pair A/B deltas (default path): roughness low→high `+18.6%` (3,126 affected
+  px, max diff 44), cuticle low→high `+11.3%` (4,214 px, max 39), AO on→off
+  `+5.3%` (4,209 px, max 30); `--film` and `--face` pairs in `metrics.json`.
 - Cuticle also shifts the warm/cool balance: mean R/B on the default mask
   `5.42` default; `c=0.90` `3.34` vs `c=0.10` `3.64` and `r=0.80` `2.88`
   (warm/cool tint plus neutral sheen); `--face` shows the same ordering.

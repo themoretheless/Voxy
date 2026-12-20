@@ -32,6 +32,11 @@ pub struct SkinnedLodResidency {
 pub(crate) struct Level {
     pub index: wgpu::Buffer,
     pub mesh: SkinnedMesh,
+    // The active range lists live on GpuSkinnedMesh. Inactive levels
+    // keep their own partitions, so switching never splits triangles or
+    // leaves stale base ranges pointing past a smaller index buffer.
+    opaque: Vec<std::ops::Range<u32>>,
+    fibres: Vec<std::ops::Range<u32>>,
 }
 #[derive(Debug)]
 pub(crate) struct GpuSkinnedLod {
@@ -73,6 +78,8 @@ impl GpuSkinnedLod {
         levels[0] = Some(Level {
             index: gpu.index.clone(),
             mesh: mesh.clone(),
+            opaque: Vec::new(),
+            fibres: Vec::new(),
         });
         Ok((
             gpu,
@@ -120,7 +127,13 @@ impl GpuSkinnedLod {
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        self.levels[level] = Some(Level { index, mesh });
+        let (opaque, fibres) = crate::skinned::split_fibre_draws(&mesh);
+        self.levels[level] = Some(Level {
+            index,
+            mesh,
+            opaque,
+            fibres,
+        });
         self.bytes += bytes;
         Ok(true)
     }
@@ -156,14 +169,20 @@ impl GpuSkinnedLod {
         gpu: &mut GpuSkinnedMesh,
         motion: &mut Option<crate::skinned_motion::ResidentSkinnedMotion>,
     ) -> Result<bool, SkinnedLodGpuError> {
-        let resident = self
-            .levels
-            .get(level)
-            .and_then(Option::as_ref)
-            .ok_or(SkinnedLodGpuError::InvalidLevel)?;
+        if self.levels.get(level).is_none_or(Option::is_none) {
+            return Err(SkinnedLodGpuError::InvalidLevel);
+        }
         if self.selected == level {
             return Ok(false);
         }
+        let previous = self.levels[self.selected]
+            .as_mut()
+            .ok_or(SkinnedLodGpuError::InvalidLevel)?;
+        previous.opaque = std::mem::take(&mut gpu.opaque_ranges);
+        previous.fibres = std::mem::take(&mut gpu.fibre_ranges);
+        let resident = self.levels[level].as_mut().expect("checked resident level");
+        gpu.opaque_ranges = std::mem::take(&mut resident.opaque);
+        gpu.fibre_ranges = std::mem::take(&mut resident.fibres);
         gpu.index = resident.index.clone();
         gpu.index_count = self.pose.levels()[level].index_count;
         self.selected = level;

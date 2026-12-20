@@ -1,6 +1,6 @@
 # command: cargo fmt --all -- --check
 # cwd: /Users/themoretheless/Documents/Sources/voxy
-# utc: 2026-12-16T22:57:26Z
-# git head: 57d62bcd3954a2a564ddcefada9901a5e1a1c030 (dirty=494)
+# utc: 2026-12-17T00:19:14Z
+# git head: d20f6f2ba855410108242332782db7bf3f7ba801 (dirty=810)
 
 fmt diffs: 0

@@ -8,7 +8,7 @@ pub mod orbit {
 
     /// Pitch is clamped symmetrically so the orbit never flips over the poles.
     pub const ORBIT_PITCH_LIMIT: f32 = 1.2;
-    /// Farthest orbit distance any viewer allows.
+    /// Default far limit for linear orbit controls and hand close-ups.
     pub const ORBIT_MAX_DISTANCE: f32 = 5.0;
     /// Orbit limits and the zoom step scale for the hand close-up versus the whole body.
     #[must_use]
@@ -69,9 +69,13 @@ pub mod fem_demo;
 pub mod fem_surface;
 pub mod female_complexion;
 pub mod female_demo;
+pub mod female_eye_occlusion;
+pub mod female_eye_surface;
+pub mod female_eye_tissue;
 pub mod female_eyes;
 pub mod female_face;
 pub mod female_features;
+pub mod female_generated_eyes;
 pub mod female_hair;
 pub mod female_lids;
 pub mod female_pelvic;

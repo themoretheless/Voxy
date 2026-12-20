@@ -84,3 +84,74 @@ fn worker_preparation_preserves_default_welded_shading_and_authored_streams() {
     assert_eq!(authored.authored_normals.as_ref(), Some(&normals));
     assert_eq!(authored.material_coordinates.as_ref(), Some(&coordinates));
 }
+
+#[test]
+fn moving_streams_restore_caches_and_partition_contract_on_return() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let quad = SceneMesh::quad([1.; 4]);
+    let posed = quad
+        .clone()
+        .with_normals(vec![[1., 0., 0.]; 4])
+        .unwrap()
+        .with_material_coordinates(vec![[0., 0.25, 0.]; 4])
+        .unwrap();
+    let mut geometry = renderer.upload_mesh(&device, &quad).unwrap();
+    let initial = geometry.shadow_key();
+    geometry.update_moving_surface(&queue, &posed).unwrap();
+    assert_ne!(geometry.shadow_key(), initial);
+    assert!(geometry.normal_cache.positions.is_empty());
+    assert!(geometry.normal_cache.normals.is_empty());
+    assert!(geometry.coordinate_cache.is_empty());
+    geometry.update_index_partition(&queue, &[2, 1, 0]).unwrap();
+    geometry
+        .update_shared_vertex_streams(&queue, &posed)
+        .unwrap();
+    assert_eq!(geometry.index_count(), 3);
+    assert_eq!(
+        geometry.normal_cache.normals,
+        posed.authored_normals().unwrap()
+    );
+    assert_eq!(
+        geometry.coordinate_cache,
+        posed.explicit_material_coordinates().unwrap()
+    );
+
+    let mut moved = posed.clone();
+    moved.indices.swap(0, 1);
+    geometry.update_moving_surface(&queue, &moved).unwrap();
+    assert_eq!(geometry.index_count(), 6);
+    assert_eq!(geometry.normal_cache.indices, moved.indices);
+    let changed = geometry.shadow_key();
+    let large = SceneMesh::new(vec![quad.vertices[0]; 5], vec![0, 1, 4]).unwrap();
+    assert_eq!(
+        geometry.update_moving_surface(&queue, &large),
+        Err(SceneError::GeometryCapacityExceeded)
+    );
+    assert_eq!(geometry.shadow_key(), changed);
+    geometry.update_moving_surface(&queue, &quad).unwrap();
+    assert_eq!(geometry.normal_cache.normals, smooth_normals(&quad));
+    assert_eq!(geometry.normal_cache.indices, quad.indices);
+    assert_eq!(geometry.normal_cache.positions.len(), 4);
+}
+
+#[test]
+fn moving_publication_retains_the_camera_subset_only_for_stable_indices() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut mesh = SceneMesh::quad([1.; 4]).with_prepared_upload_streams();
+    let mut owner = renderer.upload_mesh(&device, &mesh).unwrap();
+    assert!(!owner.update_moving_partition(&queue, &mesh).unwrap());
+    owner
+        .update_index_partition(&queue, &mesh.indices()[..3])
+        .unwrap();
+    mesh.vertices[2].position[2] = 0.2;
+    assert!(owner.update_moving_partition(&queue, &mesh).unwrap());
+    assert_eq!(owner.index_count(), 3);
+    assert!(owner.coordinate_cache.is_empty());
+    assert!(owner.normal_cache.normals.is_empty());
+    mesh.indices.swap(0, 1);
+    assert!(!owner.update_moving_partition(&queue, &mesh).unwrap());
+    assert_eq!(owner.index_count(), 6);
+    assert_eq!(owner.normal_cache.indices, mesh.indices);
+}

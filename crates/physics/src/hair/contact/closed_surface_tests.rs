@@ -290,3 +290,90 @@ fn surface_vertex_is_ambiguous_and_nonfinite_queries_are_rejected() {
     assert_eq!(mesh.contains_closed_surface([0., 0., 0.]).unwrap(), None);
     assert!(mesh.contains_closed_surface([f64::NAN, 0., 0.]).is_err());
 }
+
+#[test]
+fn welded_feature_fans_follow_each_refitted_pose_and_substep() {
+    // The fourth vertex of the last face is a duplicate across a render seam.
+    let start = [
+        [0.; 3],
+        [1., 0., 0.],
+        [0., 1., 0.],
+        [0., 0., 1.],
+        [0., 0., 1.],
+    ];
+    let end = [
+        [0.1, -0.1, 0.],
+        [1.5, 0.1, 0.],
+        [0.2, 0.9, -0.1],
+        [0.1, 0.4, 1.1],
+        [0.1, 0.4, 1.1],
+    ];
+    let mut rest =
+        TriangleMesh::new(&start, &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 4]]).unwrap();
+    rest.enable_closed_feature_normals().unwrap();
+    let mut posed = rest.clone();
+    posed.refit_with_timestep(&end, 0.02).unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        rest.feature_normals.as_ref().unwrap(),
+        posed.feature_normals.as_ref().unwrap()
+    ));
+    assert!(!rest.has_validated_endpoint(2));
+    assert!(posed.has_validated_endpoint(2));
+    let mut sample = rest.clone();
+    let mut scratch = Vec::new();
+    let check = |mesh: &TriangleMesh| {
+        let normals = mesh.feature_normals.as_ref().unwrap();
+        for (face, tri) in mesh.triangles.iter().enumerate() {
+            assert_eq!(
+                normals.normal(&mesh.triangles, face, ClosestFeature::Face),
+                unit(tri.normal)
+            );
+            for corner in 0..3 {
+                let p = tri.p[corner];
+                let next = (corner + 1) % 3;
+                let q = tri.p[next];
+                let mut vertex = [0.; 3];
+                let mut edge = [0.; 3];
+                for t in &mesh.triangles {
+                    let Some(j) = t.p.iter().position(|&x| x == p) else {
+                        continue;
+                    };
+                    let a = sub(t.p[(j + 1) % 3], p);
+                    let b = sub(t.p[(j + 2) % 3], p);
+                    let angle = len(cross(a, b)).atan2(dot(a, b));
+                    vertex = add(vertex, mul(t.normal, angle));
+                    if t.p.contains(&q) {
+                        edge = add(edge, t.normal);
+                    }
+                }
+                assert_eq!(
+                    normals.normal(&mesh.triangles, face, ClosestFeature::Vertex(corner)),
+                    unit(vertex)
+                );
+                assert_eq!(
+                    normals.normal(
+                        &mesh.triangles,
+                        face,
+                        ClosestFeature::Edge(corner.min(next), corner.max(next))
+                    ),
+                    unit(edge)
+                );
+            }
+        }
+    };
+    sample
+        .sample_motion_interval(&posed, 0., 0.5, &mut scratch)
+        .unwrap();
+    check(&sample);
+    sample
+        .sample_motion_interval(&posed, 0.5, 1., &mut scratch)
+        .unwrap();
+    check(&rest);
+    check(&posed);
+    check(&sample);
+    for (a, b) in sample.triangles.iter().zip(&posed.triangles) {
+        assert_eq!(a.p, b.p);
+        assert_eq!(a.velocity, b.velocity);
+        assert_eq!(a.normal, b.normal);
+    }
+}

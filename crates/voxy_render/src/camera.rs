@@ -66,6 +66,18 @@ impl OrbitView {
             && self.pitch.abs() <= 1.5
     }
 
+    /// Adjusts the live camera while preserving its target and projection.
+    /// Returns whether the distance changed. Ignores invalid input.
+    pub fn scale_distance(&mut self, factor: f32) -> bool {
+        if !self.valid() || !factor.is_finite() || factor <= 0. {
+            return false;
+        }
+        let next = (self.distance * factor).clamp(0.01, 10_000.);
+        let changed = self.distance.to_bits() != next.to_bits();
+        self.distance = next;
+        changed
+    }
+
     /// Resolves the authored orbit view for the given viewport size.
     /// # Errors
     /// Rejects invalid view settings and viewport dimensions.
@@ -411,6 +423,35 @@ fn scene_sphere_selection_keeps_tangent_and_rejects_bad_bounds() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_affects_only_the_orbit_distance_and_respects_document_limits() {
+        for perspective in [false, true] {
+            let mut view = OrbitView {
+                legacy: false,
+                perspective,
+                ..Default::default()
+            };
+            let target = view.target;
+            for invalid in [0., -2., f32::NAN, f32::INFINITY] {
+                assert!(!view.scale_distance(invalid));
+            }
+            assert!(view.scale_distance(0.5));
+            assert_eq!(view.distance.to_bits(), 1_f32.to_bits());
+            for (factor, expected) in [(1e-20, 0.01_f32), (f32::MAX, 10_000.)] {
+                assert!(view.scale_distance(factor));
+                assert_eq!(view.distance.to_bits(), expected.to_bits());
+                assert!(!view.scale_distance(factor));
+                let camera = view.scene_camera(Vec2::splat(1024.)).unwrap().unwrap();
+                assert_eq!(camera.target, target);
+                assert_eq!(
+                    matches!(camera.projection, SceneProjection::Perspective { .. }),
+                    perspective
+                );
+                assert!(camera.view_projection().is_ok());
+            }
+        }
+    }
 
     fn camera(projection: SceneProjection) -> SceneCamera {
         SceneCamera {

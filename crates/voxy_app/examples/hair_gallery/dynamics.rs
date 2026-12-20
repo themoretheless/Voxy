@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 use voxy_demos::female_demo::FemaleDemo;
 use voxy_demos::hair_parameters::{HairParameters, HairSurfaceMaterial};
+use voxy_demos::humanoid_locomotion::LocomotionClip;
 use voxy_render::{FiberSurfaceFrame, SceneMesh};
 
 pub(super) const DEFAULT_TICKS: usize = 24;
@@ -34,7 +35,11 @@ pub(super) const HEAD_CENTER: [f32; 3] = [0.0, 0.72, 0.04];
 // Stability heuristic bounds. These are conservative "no explosion / no obvious
 // body penetration" checks around the solver's own contact admission; they are
 // not a body-surface intersection query.
-const ROOT_DRIFT_MAX_M: f64 = 0.06;
+pub(super) const ROOT_DRIFT_MAX_M: f64 = 0.06;
+/// Gait profiles (walk/jog) translate the head/pelvis in place by several
+/// centimetres over a 1 s cycle; root displacement is measured against the
+/// gait t=0 groom, so allow the in-place body travel before calling it drift.
+const GAIT_ROOT_DRIFT_MAX_M: f64 = 0.25;
 const NODE_DISPLACEMENT_MAX_M: f64 = 0.75;
 const LARGE_MOTION_WARN_M: f64 = 0.45;
 const GUIDE_LENGTH_RATIO_MIN: f64 = 0.5;
@@ -172,6 +177,7 @@ pub(super) fn guide_metrics(
     nodes_per_guide: usize,
     admitted: bool,
     error: Option<String>,
+    root_drift_max_m: f64,
 ) -> StabilityMetrics {
     let mut flags = Vec::new();
     if !admitted {
@@ -244,7 +250,7 @@ pub(super) fn guide_metrics(
     let root_displacement = dispersion(&root_displacements);
     let tip_displacement = dispersion(&tip_displacements);
     let node_displacement = dispersion(&node_displacements);
-    if root_displacement.max_m > ROOT_DRIFT_MAX_M {
+    if root_displacement.max_m > root_drift_max_m {
         flags.push("root_drift".to_owned());
     }
     if node_displacement.max_m > NODE_DISPLACEMENT_MAX_M {
@@ -342,6 +348,7 @@ pub(super) fn settle_dynamics(
         nodes_per_guide,
         admitted,
         error.clone(),
+        ROOT_DRIFT_MAX_M,
     );
     Ok(SettledDynamics {
         material,
@@ -360,8 +367,95 @@ pub(super) struct MotionPhaseSpec {
     pub ticks: usize,
 }
 
+/// Motion profile captured by the gallery: the round-30 relaxed idle-clip
+/// gesture, or a real in-place authored walk/jog gait whose skeletal pose is
+/// coupled to the hair solver (`gait_hair_physics`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum MotionProfile {
+    Relaxed,
+    Walk,
+    Jog,
+}
+
+impl MotionProfile {
+    pub(super) fn parse(name: &str) -> Option<Self> {
+        match name {
+            "relaxed" => Some(Self::Relaxed),
+            "walk" => Some(Self::Walk),
+            "jog" => Some(Self::Jog),
+            _ => None,
+        }
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Relaxed => "relaxed",
+            Self::Walk => "walk",
+            Self::Jog => "jog",
+        }
+    }
+
+    /// Clip time at which the 1 s sequence starts: relaxed idle motion starts
+    /// near maximum head yaw/arm raise; authored gaits start at clip t=0.
+    pub(super) fn start_time_seconds(self) -> f64 {
+        match self {
+            Self::Relaxed => DEFAULT_MOTION_START_SECONDS,
+            Self::Walk | Self::Jog => 0.0,
+        }
+    }
+
+    pub(super) fn gait_clip(self) -> Option<LocomotionClip> {
+        match self {
+            Self::Relaxed => None,
+            Self::Walk => Some(LocomotionClip::Walk),
+            Self::Jog => Some(LocomotionClip::Jog),
+        }
+    }
+
+    pub(super) fn mode(self) -> &'static str {
+        match self {
+            Self::Relaxed => "relaxed_idle_clip",
+            Self::Walk => "authored_gait_walk_in_place",
+            Self::Jog => "authored_gait_jog_in_place",
+        }
+    }
+
+    pub(super) fn motion(self) -> &'static str {
+        match self {
+            Self::Relaxed => {
+                "relaxed rig idle clip over 1.8..2.8 s: head yaw turns from ~+0.0476 rad (~+2.7 deg) to ~+0.0104 rad (~+0.6 deg) (a ~2.1 deg turn toward centre), right arm raises to its hold, spine/chest sway and shoulder/upper-arm gesture; rest groom is canonical t=0 (head yaw 0)"
+            }
+            Self::Walk => {
+                "real authored Walk gait (quaternius humanoid locomotion, in place, no world translation) over clip 0..1.0 s: full-body walk cycle (leg/arm swing, pelvis bob/rotation, spine/head counter-rotation); the published skeletal pose drives hair roots (head matrix) and the posed body collider every tick; rest groom is the canonical t=0 groom"
+            }
+            Self::Jog => {
+                "real authored Jog gait (quaternius humanoid locomotion, in place, no world translation) over clip 0..1.0 s: faster, higher-amplitude run cycle with stronger arm swing and pelvis bob; the published skeletal pose drives hair roots (head matrix) and the posed body collider every tick; rest groom is the canonical t=0 groom"
+            }
+        }
+    }
+
+    pub(super) fn root_drift_max_m(self) -> f64 {
+        match self {
+            Self::Relaxed => ROOT_DRIFT_MAX_M,
+            Self::Walk | Self::Jog => GAIT_ROOT_DRIFT_MAX_M,
+        }
+    }
+
+    pub(super) fn solver(self) -> &'static str {
+        match self {
+            Self::Relaxed => {
+                "FemaleDemo::advance: Cosserat hair (CPU) + elastic skin solver, contacts/self-contact enabled"
+            }
+            Self::Walk | Self::Jog => {
+                "FemaleDemo::advance with animation_only=true + enable_authored_gait(Walk/Jog) + gait_hair_physics=true: one transactional hair solve per tick against the freshly published skeletal pose (roots follow head; posed body collider); no elastic skin solver, no world translation"
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct MotionSpec {
+    pub profile: MotionProfile,
     pub start_time_seconds: f64,
     pub duration_seconds: f64,
     pub dt_seconds: f64,
@@ -371,6 +465,7 @@ pub(super) struct MotionSpec {
 
 impl MotionSpec {
     pub(super) fn new(
+        profile: MotionProfile,
         start_time: f64,
         duration: f64,
         dt: f64,
@@ -378,6 +473,9 @@ impl MotionSpec {
     ) -> Result<Self, String> {
         if !start_time.is_finite() || !(0.0..=6.0).contains(&start_time) {
             return Err("--motion-start must be in 0..=6 seconds".to_owned());
+        }
+        if profile != MotionProfile::Relaxed && start_time != 0.0 {
+            return Err("walk/jog motion always starts at gait clip t=0".to_owned());
         }
         if !duration.is_finite() || !(0.2..=3.0).contains(&duration) {
             return Err("--motion-duration must be in 0.2..=3.0 seconds".to_owned());
@@ -413,6 +511,7 @@ impl MotionSpec {
             });
         }
         Ok(Self {
+            profile,
             start_time_seconds: start_time,
             duration_seconds: duration,
             dt_seconds: dt,
@@ -431,6 +530,8 @@ impl MotionSpec {
 
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct MotionConfig {
+    pub profile: &'static str,
+    pub mode: &'static str,
     pub start_time_seconds: f64,
     pub duration_seconds: f64,
     pub dt_seconds: f64,
@@ -445,15 +546,17 @@ pub(super) struct MotionConfig {
 impl MotionConfig {
     pub(super) fn new(spec: &MotionSpec) -> Self {
         Self {
+            profile: spec.profile.name(),
+            mode: spec.profile.mode(),
             start_time_seconds: spec.start_time_seconds,
             duration_seconds: spec.duration_seconds,
             dt_seconds: spec.dt_seconds,
             ticks: spec.ticks,
             phases: spec.phases.clone(),
             gravity_m_s2: 9.81,
-            air: "built-in sinusoidal air drag [0.05*sin(1.7t), 0, 0.02*sin(2.3t)] m/s (gentle; no separate gust API)",
-            motion: "relaxed rig idle clip over 1.8..2.8 s: head yaw turns from ~+0.0476 rad (~+2.7 deg) to ~+0.0104 rad (~+0.6 deg) (a ~2.1 deg turn toward centre), right arm raises to its hold, spine/chest sway and shoulder/upper-arm gesture; rest groom is canonical t=0 (head yaw 0)",
-            solver: "FemaleDemo::advance: Cosserat hair (CPU) + elastic skin solver, contacts/self-contact enabled",
+            air: "built-in sinusoidal air drag [0.05*sin(1.7t), 0, 0.02*sin(2.3t)] m/s acting on hair (gentle; no separate gust API); gait profiles are in-place and add no world translation",
+            motion: spec.profile.motion(),
+            solver: spec.profile.solver(),
         }
     }
 }
@@ -467,6 +570,12 @@ pub(super) struct SimulatedPhase {
 }
 
 pub(super) struct MotionSimulation {
+    /// Composed hair material captured from the simulation demo before it is
+    /// dropped (gait profiles own a per-preset demo).
+    pub material: HairSurfaceMaterial,
+    /// Canonical rest groom for relaxed, gait t=0 groom for walk/jog; stability
+    /// and continuity are measured against this baseline.
+    pub baseline_guides: Vec<Vec3>,
     pub phases: Vec<SimulatedPhase>,
     pub admitted: bool,
     pub error: Option<String>,
@@ -480,18 +589,65 @@ pub(super) struct MotionSimulation {
 /// air oscillation and the relaxed rig clip's head/arm/spine motion all act on
 /// the solver. Mesh snapshots are kept in memory until the shared union camera
 /// plan is known, so one simulation pass is enough for both framing and capture.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one continuous advance loop collects phases, admission, guide metrics and mesh snapshots so the relaxed and gait paths stay auditable together"
+)]
 pub(super) fn simulate_motion(
-    demo: &mut FemaleDemo,
+    relaxed_demo: Option<&mut FemaleDemo>,
+    spec: &MotionSpec,
     entry_id: &str,
     entry_text: &str,
-    spec: &MotionSpec,
 ) -> Result<MotionSimulation, Box<dyn std::error::Error>> {
     let parameters = HairParameters::from_json(entry_text)
         .map_err(|error| format!("preset {entry_id}: {error}"))?;
-    demo.preview_pose(spec.start_time_seconds);
-    demo.set_hair_parameters(parameters)
-        .map_err(|error| format!("preset {entry_id}: {error}"))?;
+    let mut gait_demo: Option<FemaleDemo> = None;
+    let demo: &mut FemaleDemo = match spec.profile {
+        MotionProfile::Relaxed => {
+            let demo = relaxed_demo
+                .ok_or_else(|| format!("preset {entry_id}: relaxed motion demo was not created"))?;
+            demo.preview_pose(spec.start_time_seconds);
+            demo.set_hair_parameters(parameters)
+                .map_err(|error| format!("preset {entry_id}: {error}"))?;
+            demo
+        }
+        MotionProfile::Walk | MotionProfile::Jog => {
+            let clip = spec
+                .profile
+                .gait_clip()
+                .ok_or("walk/jog profile is missing its authored gait clip")?;
+            let mut fresh = FemaleDemo::new()
+                .map_err(|error| format!("preset {entry_id}: gait demo: {error}"))?;
+            // Authored gait requires animation_only + t=0/steps=0; the
+            // gait_hair_physics opt-in makes each advance() step the hair
+            // solver against the freshly published skeletal pose (the gait
+            // preview itself never modifies the hair system).
+            fresh.animation_only = true;
+            fresh.simulate_hair = true;
+            fresh.show_hair = true;
+            fresh.secondary_only = false;
+            fresh.gait_hair_physics = true;
+            // The groom is built canonically (hairline fitting needs the
+            // upright body), then its guide roots are moved exactly onto the
+            // authored gait t=0 scalp targets; otherwise the first gait tick
+            // snaps every root by the whole walk/jog pose offset and fails
+            // axial-strain admission.
+            let canonical_head = fresh.hair_head_pose();
+            fresh
+                .set_hair_parameters(parameters)
+                .map_err(|error| format!("preset {entry_id}: {error}"))?;
+            fresh
+                .enable_authored_gait(clip)
+                .map_err(|error| format!("preset {entry_id}: enable authored gait: {error}"))?;
+            fresh
+                .align_initial_hair_to_gait_pose(canonical_head)
+                .map_err(|error| format!("preset {entry_id}: align gait groom: {error}"))?;
+            gait_demo.insert(fresh)
+        }
+    };
+    let material = demo.hair_surface_material();
     let rest_frames = demo.gpu_hair_surface_frames();
+    let baseline_guides = guide_positions(&rest_frames);
     let guides = demo.hair_guide_count();
     let nodes_per_guide = if guides > 0 && rest_frames.len().is_multiple_of(guides) {
         rest_frames.len() / guides
@@ -506,15 +662,29 @@ pub(super) fn simulate_motion(
     let mut phases: Vec<SimulatedPhase> = Vec::with_capacity(spec.phases.len());
     for tick in 1..=spec.ticks {
         if advancing && let Err(failure) = demo.advance(spec.dt_seconds) {
+            eprintln!(
+                "MOTION_FAILURE profile={} id={entry_id} tick={tick} error={failure}",
+                spec.profile.name()
+            );
             admitted = false;
             error = Some(failure.to_owned());
             advancing = false;
+        }
+        if std::env::var_os("VOXY_GAIT_DEBUG").is_some() && tick <= 4 {
+            let frames = demo.gpu_hair_surface_frames();
+            let root = frames.first().map(|frame| frame.position_arc);
+            let mid = frames.get(frames.len() / 2).map(|frame| frame.position_arc);
+            eprintln!(
+                "GAITDBG profile={} tick={tick} t={:.4} root={root:?} mid={mid:?}",
+                spec.profile.name(),
+                demo.simulation_time()
+            );
         }
         while let Some(phase_spec) = spec.phases.get(next_phase)
             && phase_spec.ticks == tick
         {
             let frames = demo.gpu_hair_surface_frames();
-            let mesh = demo.mesh()?;
+            let mesh = demo.mesh_with_hair_ribbons()?;
             phases.push(SimulatedPhase {
                 spec: phase_spec.clone(),
                 guides: guide_positions(&frames),
@@ -528,13 +698,16 @@ pub(super) fn simulate_motion(
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     let avg_step_ms = elapsed_ms / spec.ticks.max(1) as f64;
     println!(
-        "MOTION id={entry_id} ticks={} start_s={:.3} simulated_s={:.3} settle_ms={elapsed_ms:.1} avg_step_ms={avg_step_ms:.2} admitted={admitted} phases={}",
+        "MOTION profile={} id={entry_id} ticks={} start_s={:.3} simulated_s={:.3} settle_ms={elapsed_ms:.1} avg_step_ms={avg_step_ms:.2} admitted={admitted} phases={}",
+        spec.profile.name(),
         spec.ticks,
         spec.start_time_seconds,
         spec.duration_seconds,
         phases.len()
     );
     Ok(MotionSimulation {
+        material,
+        baseline_guides,
         phases,
         admitted,
         error,
@@ -604,6 +777,7 @@ pub(super) struct MotionPresetMetrics {
 
 const STAGNATION_LAST_INTERVAL_MEAN_M: f64 = 0.0005;
 const MOTION_NOTES: &str = "Multi-phase motion is one continuous real FemaleDemo::advance run (gravity, built-in sinusoidal air, relaxed-clip head turn + arm/shoulder gesture); per-phase stability is measured against the canonical rest groom. Continuity compares consecutive phases: state is `settling` when the last interval's mean node displacement <= 1.05x the first interval's, `stagnant` below 0.5 mm, `active_motion` otherwise, `unstable` if any stability flag is fatal. These are heuristics around the solver's own contact admission, not a body-surface intersection query, and 1 s is not a long walk/wind-tunnel test.";
+const GAIT_NOTES: &str = "Multi-phase motion is one continuous real FemaleDemo::advance run in animation_only mode with an authored in-place Walk/Jog gait and gait_hair_physics=true (hair roots follow the published head matrix, collider uses the posed body; no world translation, no elastic skin solve); per-phase stability is measured against the gait t=0 groom (not the canonical rest groom), with the root-drift bound widened to 0.25 m for in-place head/pelvis travel. Continuity compares consecutive phases: state is `settling` when the last interval's mean node displacement <= 1.05x the first interval's, `stagnant` below 0.5 mm, `active_motion` otherwise, `unstable` if any stability flag is fatal. These are heuristics around the solver's own contact admission, not a body-surface intersection query, and 1 s is not a long walk/run/wind-tunnel test.";
 
 /// Builds per-phase stability, continuity and aggregate motion metrics.
 #[expect(
@@ -614,7 +788,9 @@ pub(super) fn motion_metrics(
     rest_guides: &[Vec3],
     phases: &[(&[Vec3], bool, Option<String>)],
     nodes_per_guide: usize,
+    profile: MotionProfile,
 ) -> (Vec<StabilityMetrics>, MotionContinuity, MotionSummary) {
+    let root_drift_max_m = profile.root_drift_max_m();
     let stability: Vec<StabilityMetrics> = phases
         .iter()
         .map(|(guides, admitted, error)| {
@@ -624,6 +800,7 @@ pub(super) fn motion_metrics(
                 nodes_per_guide,
                 *admitted,
                 error.clone(),
+                root_drift_max_m,
             )
         })
         .collect();
@@ -696,13 +873,17 @@ pub(super) fn motion_metrics(
     } else {
         "active_motion"
     };
+    let notes = match profile {
+        MotionProfile::Relaxed => MOTION_NOTES,
+        MotionProfile::Walk | MotionProfile::Jog => GAIT_NOTES,
+    };
     let continuity = MotionContinuity {
         inter_phase_node_displacement_m: inter_phase,
         first_interval_mean_m: round(first_interval_mean_m),
         last_interval_mean_m: round(last_interval_mean_m),
         decay_ratio,
         state,
-        notes: MOTION_NOTES,
+        notes,
     };
     let summary = MotionSummary {
         phase_count: stability.len(),
@@ -720,7 +901,7 @@ pub(super) fn motion_metrics(
             0.0
         },
         guide_length_ratio_max: round(ratio_max),
-        notes: MOTION_NOTES,
+        notes,
     };
     (stability, continuity, summary)
 }
@@ -754,7 +935,7 @@ mod tests {
     #[test]
     fn identical_rest_and_settled_has_zero_motion_and_no_flags() {
         let (rest, _) = straight_guides(10, 0.4, Vec3::ZERO, 1.0);
-        let metrics = guide_metrics(&rest, &rest, NODES, true, None);
+        let metrics = guide_metrics(&rest, &rest, NODES, true, None, ROOT_DRIFT_MAX_M);
         assert!(metrics.admitted);
         assert!(metrics.finite);
         assert!(!metrics.exploded);
@@ -771,7 +952,7 @@ mod tests {
             .iter()
             .map(|p| *p + Vec3::new(0.01, 0.0, 0.0))
             .collect();
-        let metrics = guide_metrics(&rest, &settled, NODES, true, None);
+        let metrics = guide_metrics(&rest, &settled, NODES, true, None, ROOT_DRIFT_MAX_M);
         assert!(!metrics.exploded, "{:?}", metrics.flags);
         assert!((metrics.root_displacement_m.mean_m - 0.01).abs() < 1e-5);
         assert!((metrics.node_displacement_m.max_m - 0.01).abs() < 1e-5);
@@ -781,7 +962,7 @@ mod tests {
     fn explosions_stretch_and_bounds_are_flagged() {
         let (rest, _) = straight_guides(10, 0.4, Vec3::ZERO, 1.0);
         let far: Vec<Vec3> = rest.iter().map(|p| *p + Vec3::new(0.0, 0.0, 1.2)).collect();
-        let metrics = guide_metrics(&rest, &far, NODES, true, None);
+        let metrics = guide_metrics(&rest, &far, NODES, true, None, ROOT_DRIFT_MAX_M);
         assert!(metrics.exploded);
         assert!(metrics.flags.contains(&"far_from_head".to_owned()));
         assert!(
@@ -790,14 +971,14 @@ mod tests {
                 .contains(&"large_node_displacement".to_owned())
         );
         let (_, stretched) = straight_guides(10, 0.4, Vec3::ZERO, 2.5);
-        let metrics = guide_metrics(&rest, &stretched, NODES, true, None);
+        let metrics = guide_metrics(&rest, &stretched, NODES, true, None, ROOT_DRIFT_MAX_M);
         assert!(metrics.exploded);
         assert!(metrics.flags.contains(&"guide_stretch".to_owned()));
         let (_, drifted) = straight_guides(10, 0.4, Vec3::new(0.2, 0.0, 0.0), 1.0);
-        let metrics = guide_metrics(&rest, &drifted, NODES, true, None);
+        let metrics = guide_metrics(&rest, &drifted, NODES, true, None, ROOT_DRIFT_MAX_M);
         assert!(metrics.flags.contains(&"root_drift".to_owned()));
         let (_, low) = straight_guides(10, 1.4, Vec3::ZERO, 1.0);
-        let metrics = guide_metrics(&rest, &low, NODES, true, None);
+        let metrics = guide_metrics(&rest, &low, NODES, true, None, ROOT_DRIFT_MAX_M);
         assert!(metrics.flags.contains(&"below_body".to_owned()));
     }
 
@@ -826,7 +1007,14 @@ mod tests {
 
     #[test]
     fn motion_spec_validates_offsets_and_builds_labels_and_ticks() {
-        let spec = MotionSpec::new(1.8, 1.0, 1.0 / 120.0, &[0.2, 0.5, 0.8, 1.0]).expect("spec");
+        let spec = MotionSpec::new(
+            MotionProfile::Relaxed,
+            1.8,
+            1.0,
+            1.0 / 120.0,
+            &[0.2, 0.5, 0.8, 1.0],
+        )
+        .expect("spec");
         assert_eq!(spec.ticks, 120);
         assert_eq!(spec.labels(), vec!["+0.2s", "+0.5s", "+0.8s", "+1.0s"]);
         let ticks: Vec<usize> = spec.phases.iter().map(|phase| phase.ticks).collect();
@@ -842,7 +1030,14 @@ mod tests {
             (1.8, 1.0, vec![0.2, 0.1]),
         ] {
             assert!(
-                MotionSpec::new(bad_start, bad_duration, 1.0 / 120.0, &bad_offsets).is_err(),
+                MotionSpec::new(
+                    MotionProfile::Relaxed,
+                    bad_start,
+                    bad_duration,
+                    1.0 / 120.0,
+                    &bad_offsets,
+                )
+                .is_err(),
                 "expected rejection for start={bad_start} duration={bad_duration} offsets={bad_offsets:?}"
             );
         }
@@ -868,7 +1063,8 @@ mod tests {
             (phase2.as_slice(), true, None),
             (phase3.as_slice(), true, None),
         ];
-        let (stability, continuity, summary) = motion_metrics(&rest, &phases, NODES);
+        let (stability, continuity, summary) =
+            motion_metrics(&rest, &phases, NODES, MotionProfile::Relaxed);
         assert_eq!(stability.len(), 3);
         assert_eq!(summary.phase_count, 3);
         assert!(summary.all_finite);
@@ -885,13 +1081,15 @@ mod tests {
         let (rest, _) = straight_guides(10, 0.4, Vec3::ZERO, 1.0);
         let far: Vec<Vec3> = rest.iter().map(|p| *p + Vec3::new(0.0, 0.0, 1.2)).collect();
         let phases = [(rest.as_slice(), true, None), (far.as_slice(), true, None)];
-        let (_, continuity, summary) = motion_metrics(&rest, &phases, NODES);
+        let (_, continuity, summary) =
+            motion_metrics(&rest, &phases, NODES, MotionProfile::Relaxed);
         assert!(summary.exploded);
         assert!(summary.flags.contains(&"far_from_head".to_owned()));
         assert_eq!(continuity.state, "unstable");
         // Identical phases -> stagnant.
         let phases = [(rest.as_slice(), true, None), (rest.as_slice(), true, None)];
-        let (_, continuity, summary) = motion_metrics(&rest, &phases, NODES);
+        let (_, continuity, summary) =
+            motion_metrics(&rest, &phases, NODES, MotionProfile::Relaxed);
         assert!(!summary.exploded);
         assert_eq!(continuity.state, "stagnant");
         // Growing step sizes -> active motion.
@@ -908,12 +1106,12 @@ mod tests {
             (first.as_slice(), true, None),
             (second.as_slice(), true, None),
         ];
-        let (_, continuity, _) = motion_metrics(&rest, &phases, NODES);
+        let (_, continuity, _) = motion_metrics(&rest, &phases, NODES, MotionProfile::Relaxed);
         assert!(continuity.last_interval_mean_m > continuity.first_interval_mean_m);
         assert_eq!(continuity.state, "active_motion");
         // Admission failure propagates as a fatal flag.
         let phases = [(rest.as_slice(), false, Some("solver rejected".to_owned()))];
-        let (_, _, summary) = motion_metrics(&rest, &phases, NODES);
+        let (_, _, summary) = motion_metrics(&rest, &phases, NODES, MotionProfile::Relaxed);
         assert!(summary.exploded);
         assert!(summary.flags.contains(&"not_admitted".to_owned()));
     }
@@ -927,10 +1125,11 @@ mod tests {
             NODES,
             false,
             Some("solver rejected".to_owned()),
+            ROOT_DRIFT_MAX_M,
         );
         assert!(metrics.exploded);
         assert!(metrics.flags.contains(&"not_admitted".to_owned()));
-        let metrics = guide_metrics(&rest[..5], &rest[..5], NODES, true, None);
+        let metrics = guide_metrics(&rest[..5], &rest[..5], NODES, true, None, ROOT_DRIFT_MAX_M);
         assert!(metrics.exploded);
         assert!(metrics.flags.contains(&"invalid_guide_topology".to_owned()));
     }

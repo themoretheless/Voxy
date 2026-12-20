@@ -15,7 +15,6 @@ use super::{
     contact_label, sheet,
 };
 use std::collections::BTreeMap;
-use voxy_demos::hair_parameters::HairSurfaceMaterial;
 
 /// Hash of the hair-only vertices (uv.x == -7): position, uv and colour.
 ///
@@ -49,6 +48,7 @@ pub(super) struct MotionRender {
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "capture pipeline parameters mirror the other gallery render helpers"
 )]
 pub(super) fn render_motion(
@@ -56,23 +56,27 @@ pub(super) fn render_motion(
     options: &Options,
     background: [u8; 3],
     entry: &PresetEntry,
-    material: &HairSurfaceMaterial,
-    rest_guides: &[glam::Vec3],
     simulation: MotionSimulation,
     spec: &MotionSpec,
     cameras: &CameraPlan,
+    capture_images: bool,
 ) -> Result<MotionRender, Box<dyn std::error::Error>> {
     let Some(last_phase) = simulation.phases.last() else {
         return Err(format!("preset {}: motion simulation captured no phases", entry.id).into());
     };
     let hair_mesh_blake3 = hair_mesh_digest(&last_phase.mesh);
+    let material = &simulation.material;
     let phase_inputs: Vec<(&[glam::Vec3], bool, Option<String>)> = simulation
         .phases
         .iter()
         .map(|phase| (phase.guides.as_slice(), phase.admitted, phase.error.clone()))
         .collect();
-    let (stabilities, continuity, summary) =
-        dynamics::motion_metrics(rest_guides, &phase_inputs, simulation.nodes_per_guide);
+    let (stabilities, continuity, summary) = dynamics::motion_metrics(
+        &simulation.baseline_guides,
+        &phase_inputs,
+        simulation.nodes_per_guide,
+        spec.profile,
+    );
     let view_names: Vec<String> = options
         .views
         .iter()
@@ -84,7 +88,20 @@ pub(super) fn render_motion(
     let mut phase_thumbs: Vec<Vec<Vec<u8>>> = Vec::with_capacity(simulation.phases.len());
     let mut contact_thumbs: Vec<Vec<u8>> = Vec::with_capacity(simulation.phases.len());
     let mut phase_labels: Vec<String> = Vec::with_capacity(simulation.phases.len());
-    for (phase, stability) in simulation.phases.iter().zip(stabilities) {
+    for (index, (phase, stability)) in simulation.phases.iter().zip(stabilities).enumerate() {
+        if !capture_images {
+            // Simulation-only profile (e.g. jog): stability/continuity metrics
+            // are recorded, but no frames are rendered, stored or measured.
+            phases_out.push(MotionPhaseMetrics {
+                label: phase.spec.label.clone(),
+                offset_seconds: phase.spec.offset_seconds,
+                time_seconds: phase.spec.time_seconds,
+                ticks: phase.spec.ticks,
+                stability,
+                views: BTreeMap::new(),
+            });
+            continue;
+        }
         let ctx = CaptureContext {
             gpu,
             options,
@@ -92,7 +109,12 @@ pub(super) fn render_motion(
             entry,
             material,
         };
-        let captured = capture_views(&ctx, &phase.mesh, cameras, CaptureKind::Motion)?;
+        let captured = capture_views(
+            &ctx,
+            &phase.mesh,
+            cameras,
+            CaptureKind::Motion(spec.profile, index),
+        )?;
         let (composite, _, _) =
             sheet::compose_preset_sheet(&captured.contact_thumbs, &[], cell_width, cell_height, 2);
         contact_thumbs.push(composite);
@@ -107,13 +129,17 @@ pub(super) fn render_motion(
             views: captured.views,
         });
     }
-    let (strip, strip_width, strip_height) = sheet::compose_motion_strip(
-        &phase_thumbs,
-        &view_names,
-        &phase_labels,
-        cell_width,
-        cell_height,
-    );
+    let (strip, strip_width, strip_height) = if capture_images {
+        sheet::compose_motion_strip(
+            &phase_thumbs,
+            &view_names,
+            &phase_labels,
+            cell_width,
+            cell_height,
+        )
+    } else {
+        (Vec::new(), 0, 0)
+    };
     let camera_infos: BTreeMap<String, super::framing::CameraInfo> = cameras
         .iter()
         .map(|(name, (_, info))| (name.clone(), *info))

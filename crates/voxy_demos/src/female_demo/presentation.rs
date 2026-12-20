@@ -302,8 +302,21 @@ impl FemaleDemo {
     pub fn gpu_hair_surface_frames(&self) -> Vec<voxy_render::FiberSurfaceFrame> {
         self.hair.gpu_surface_frames()
     }
+    /// Current-pose per-follower exposure/AO stream; resident hosts refresh the
+    /// GPU `color.a` buffer with this each tick (exposure is pose dependent).
+    pub fn gpu_hair_surface_exposure(&self) -> Vec<f32> {
+        self.hair.gpu_surface_exposure()
+    }
+    // Authored gait can run just the hair solver in animation-only mode.
+    // Those rods already include the skeletal pose, as in full simulation.
+    pub(crate) fn hair_in_posed_space(&self) -> bool {
+        self.simulate_hair
+            && (!self.animation_only
+                || (self.gait_hair_physics && self.grounded_playback.is_some()))
+    }
+
     pub fn gpu_hair_surface_transform(&self) -> glam::Mat4 {
-        if self.animation_only || !self.simulate_hair {
+        if !self.hair_in_posed_space() {
             self.hair_physics_head_matrix(self.time)
         } else {
             glam::Mat4::IDENTITY
@@ -715,7 +728,7 @@ impl FemaleDemo {
             .apply_wrinkles(&mut vertices[..self.body_vertices]);
         mark("clone_and_wrinkles");
         if self.show_complexion && !self.show_skin && !self.show_strain {
-            crate::female_complexion::apply(
+            self.relief_cache.borrow_mut().apply(
                 &mut vertices[..self.body_vertices],
                 &self.normals[..self.body_vertices],
             );
@@ -1079,13 +1092,7 @@ impl FemaleDemo {
             if i >= self.body_vertices {
                 v.uv = crate::female_eyes::uv(Vec3::from_array(self.vertices[i].position));
                 if crate::female_eyes::is_eye_uv(v.uv) {
-                    // OBJ corner splits must not turn the globe into flat-shaded patches.
-                    let bind = Vec3::from_array(self.vertices[i].position);
-                    let radial = (bind - crate::female_eyes::center(bind.x)).normalize();
-                    let n = head
-                        .transform_vector3(eye_pose.eye_rotation(bind.x) * radial)
-                        .normalize();
-                    v.color = [0.5 + 0.5 * n.x, 0.5 + 0.5 * n.y, 0.5 + 0.5 * n.z, 1.];
+                    v.color = super::secondary_eyes::globe_color(&self.vertices[i], head, eye_pose);
                 } else {
                     v.color = [0.78 * lighting, 0.79 * lighting, 0.75 * lighting, 1.];
                 }
@@ -1164,6 +1171,7 @@ impl FemaleDemo {
                 .collect();
         }
         mark("vertex_lighting");
+        let feature_start = vertices.len();
         let posed_face = vertices[..self.body_vertices].to_vec();
         self.features.append_configured_with_bindings(
             &posed_face,
@@ -1198,7 +1206,7 @@ impl FemaleDemo {
         }
         let hair_end = vertices.len();
         let hair_index_end = indices.len();
-        if self.animation_only || !self.simulate_hair {
+        if !self.hair_in_posed_space() {
             let head = self.hair_physics_head_matrix(self.time);
             for vertex in &mut vertices[hair_start..] {
                 vertex.position = head
@@ -1308,10 +1316,38 @@ impl FemaleDemo {
             .value("pupil_diameter_mm")
             .unwrap_or(4.05)
             * 0.0005;
+        let face_pose = self.face_pose();
         for (coordinate, vertex) in coordinates.iter_mut().zip(&vertices) {
             if crate::female_eyes::is_eye_uv(vertex.uv) {
-                *coordinate = [0., 0., pupil_radius];
+                // X carries the animated lid aperture without overloading the
+                // vertex-alpha lighting visibility or the pupil radius in Z.
+                *coordinate = [
+                    face_pose.blink_for_side(vertex.position[0]),
+                    0.,
+                    pupil_radius,
+                ];
             }
+        }
+        // Store the offset from the shaft centre for raster coverage only.
+        // The physical skin/lid attachment and tube contacts use the original mesh.
+        let mut cursor = feature_start;
+        while cursor < face_end {
+            let sides = match vertices[cursor].uv {
+                [-0.25, 0.59] => 4,
+                [-0.25, 0.45] => 6,
+                _ => {
+                    cursor += 1;
+                    continue;
+                }
+            };
+            let ring = &vertices[cursor..cursor + sides];
+            let centre = (Vec3::from_array(ring[0].position)
+                + Vec3::from_array(ring[sides / 2].position))
+                * 0.5;
+            for (dst, v) in coordinates[cursor..cursor + sides].iter_mut().zip(ring) {
+                *dst = (Vec3::from_array(v.position) - centre).to_array();
+            }
+            cursor += sides;
         }
         // Hair radial normals come directly from the solved Cosserat frame, and
         // pelvic manifold normals come directly from the 129x193 grid evaluation.

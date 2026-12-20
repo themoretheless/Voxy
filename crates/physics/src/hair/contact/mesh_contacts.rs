@@ -336,20 +336,20 @@ pub(super) fn gather_mesh_contacts(
                 if i == 0 && t < 0.15 {
                     continue;
                 }
-                let contact_normal = mesh.contact_normal(id, p);
                 let delta = sub(p, q);
                 let distance = len(delta);
                 if mesh.feature_normals.is_some() && distance < 1e-10 {
                     crossings.push(t);
                 }
+                if distance > query_radius {
+                    continue;
+                }
+                let contact_normal = mesh.contact_normal(id, p);
                 let signed = if dot(delta, contact_normal) < 0. {
                     -distance
                 } else {
                     distance
                 };
-                if distance > query_radius {
-                    continue;
-                }
                 // Choose nearest surface, not every tessellation face independently.
                 let normal = triangle_distance_gradient(tri, p, q, signed, contact_normal, 1e-10);
                 if contact.as_ref().is_none_or(|c| {

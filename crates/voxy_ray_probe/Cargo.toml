@@ -7,11 +7,12 @@ rust-version.workspace = true
 
 [features]
 default = ["face-demo"]
-face-demo = ["dep:voxy_demos"]
+face-demo = ["dep:voxy_demos", "dep:voxy_model"]
 
 [dependencies]
 bytemuck.workspace = true
 voxy_demos = { path = "../voxy_demos", optional = true }
+voxy_model = { path = "../voxy_model", optional = true }
 image = { workspace = true, features = ["png"] }
 voxy_render = { path = "../voxy_render" }
 wgpu.workspace = true

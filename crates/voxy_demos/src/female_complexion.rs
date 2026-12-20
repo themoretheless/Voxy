@@ -180,7 +180,14 @@ pub fn sample(p: Vec2, layers: SkinLayers) -> Surface {
     let face = smooth(0.60, 0.625, p.y)
         * (1. - smooth(0.785, 0.805, p.y))
         * (1. - smooth(0.072, 0.095, p.x.abs()));
-    let pore = spot(p, 0.00085, 0.00019, 17, 0.88);
+    // Vary follicle depth locally and soften their relief on thin skin.
+    let socket = ellipse(
+        Vec2::new(p.x.abs(), p.y),
+        Vec2::new(0.033, 0.713),
+        Vec2::new(0.029, 0.018),
+    );
+    let grain = pigment_noise(p, 0.0012, 813);
+    let pore = spot(p, 0.00085, 0.00019, 17, 0.88) * (0.55 + 0.75 * grain) * (1. - 0.74 * socket);
     tint(
         &mut out,
         Vec3::splat(0.82),
@@ -204,6 +211,16 @@ pub fn sample(p: Vec2, layers: SkinLayers) -> Surface {
         Vec3::new(0.72, 0.67, 0.56),
         0.075 * mottling * face * layers.pigmentation,
     );
+    // Vascular colour varies independently of the pore pits and freckles.
+    let flush = (pigment_noise(p, 0.0042, 927) - 0.5) * 0.16 + (grain - 0.5) * 0.065;
+    let absorption = Vec3::new(0.20, 0.65, 0.58) * (0.113 + flush) * face * layers.pigmentation;
+    out.tint *= Vec3::ONE - absorption;
+    tint(
+        &mut out,
+        Vec3::new(0.84, 0.65, 0.68),
+        socket * 0.38 * layers.pigmentation,
+    );
+    out.roughness += (grain - 0.5) * 0.10 * face * layers.pores;
     out.roughness += (mottling - 0.5) * 0.055 * face * layers.pigmentation;
     let freckle = freckles(p);
     tint(
@@ -308,6 +325,39 @@ fn fine_lines(out: &mut Surface, p: Vec2, layers: SkinLayers) {
         );
         out.height -= 0.00005 * line * layers.wrinkles;
     }
+    // The upper fold arches toward the temple. Keep the groove narrower
+    // than its soft pigment shadow and fade both before the canthi.
+    let u = (p.x.abs() - 0.034) / 0.017;
+    if u.abs() < 1. && (0.710..0.729).contains(&p.y) {
+        let arch = 1. - u * u;
+        let breakup = pigment_noise(p, 0.003, 837) - 0.5;
+        let y = 0.7135 + 0.0105 * arch + 0.0012 * u + 0.0006 * breakup;
+        let distance = (p.y - y).abs();
+        let strength = smooth(0., 0.65, arch) * layers.wrinkles * (0.86 + 0.25 * breakup);
+        let groove = 1. - smooth(0., 0.00055, distance);
+        let shadow = 1. - smooth(0., 0.0022, distance);
+        out.microheight -= 0.000_085 * strength * groove;
+        tint(
+            out,
+            Vec3::new(0.66, 0.48, 0.43),
+            strength * (0.42 * groove + 0.32 * shadow),
+        );
+    }
+    // A soft infraorbital crease below the lower lid, fading into the cheek.
+    let across = (p.x.abs() - 0.033) / 0.016;
+    let envelope = (1. - across * across).max(0.).powi(2);
+    if envelope > 0. && (0.699..0.710).contains(&p.y) {
+        let irregularity = pigment_noise(p, 0.0025, 431) - 0.5;
+        let arc = 0.7028 + 0.004 * across * across + 0.00055 * irregularity;
+        let distance = (p.y - arc).abs();
+        let fold = envelope * layers.wrinkles * (0.8 + 0.4 * irregularity);
+        out.microheight -= 0.000_050 * fold * (1. - smooth(0., 0.0006, distance));
+        tint(
+            out,
+            Vec3::new(0.79, 0.67, 0.64),
+            fold * (1. - smooth(0., 0.001, distance)) * 0.46,
+        );
+    }
     for side in [-1., 1.] {
         for slope in [-0.3, 0., 0.3] {
             let x = side * p.x;
@@ -354,16 +404,85 @@ pub fn uv(p: Vec3) -> [f32; 2] {
 }
 /// Bind texture coordinates and relief to the original surface, before animation.
 pub fn apply(vertices: &mut [voxy_render::SceneVertex], normals: &[Vec3]) {
+    apply_relief(vertices, normals, |p| {
+        sample(p, SkinLayers::default()).height
+    });
+}
+
+// A skin vertex is resampled only if its bind-space lookup actually changes.
+// Cache the scalar height, never the displaced position or the animated normal.
+// Only the vertices inside the face atlas need a slot.
+#[derive(Debug, Default)]
+pub(crate) struct ReliefCache(Vec<([u32; 2], f32)>);
+
+impl ReliefCache {
+    pub(crate) fn apply(&mut self, vertices: &mut [voxy_render::SceneVertex], normals: &[Vec3]) {
+        let mut slot = 0;
+        apply_relief(vertices, normals, |p| {
+            let key = p.to_array().map(f32::to_bits);
+            let height = if let Some(&(old, height)) = self.0.get(slot)
+                && old == key
+            {
+                height
+            } else {
+                let height = sample(p, SkinLayers::default()).height;
+                if slot == self.0.len() {
+                    self.0.push((key, height));
+                } else {
+                    self.0[slot] = (key, height);
+                }
+                height
+            };
+            slot += 1;
+            height
+        });
+        self.0.truncate(slot);
+    }
+}
+
+fn apply_relief(
+    vertices: &mut [voxy_render::SceneVertex],
+    normals: &[Vec3],
+    mut height: impl FnMut(Vec2) -> f32,
+) {
     assert_eq!(vertices.len(), normals.len());
     for (vertex, normal) in vertices.iter_mut().zip(normals) {
         let p = Vec3::from_array(vertex.position);
         vertex.uv = uv(p);
         if vertex.uv != WHITE_UV {
-            let height = sample(Vec2::new(p.x, p.y), SkinLayers::default()).height;
+            let height = height(Vec2::new(p.x, p.y));
             vertex.position = (p + normal * height).to_array();
         }
     }
 }
+
+#[test]
+fn relief_reuses_only_matching_samples_and_follows_the_live_normal() {
+    let mut cache = ReliefCache::default();
+    for (x, z, normal) in [
+        (0.021, 0.12, Vec3::Z),
+        (0.021, 0.13, Vec3::X),
+        (0.021, 0.08, Vec3::X),
+        (-0.012, 0.12, Vec3::Y),
+        (-0.014, 0.12, Vec3::Y),
+    ] {
+        let mut actual =
+            [[x, 0.704, z], [0.015, 0.73, 0.115]].map(|position| voxy_render::SceneVertex {
+                position,
+                uv: [0.; 2],
+                color: [1.; 4],
+            });
+        let mut expected = actual;
+        let normals = [normal, Vec3::Z];
+        cache.apply(&mut actual, &normals);
+        apply(&mut expected, &normals);
+        for (a, b) in actual.iter().zip(&expected) {
+            assert_eq!(a.position.map(f32::to_bits), b.position.map(f32::to_bits));
+            assert_eq!(a.uv, b.uv);
+        }
+    }
+}
+
 /// White border keeps eyes, hair, body and diagnostic overlays untinted.
 // 2048-pixel coordinates and clamped byte colors.
 pub fn atlas() -> &'static [u8] {
@@ -855,6 +974,23 @@ mod tests {
             }
             assert!(changed > 20, "layer {layer} had only {changed} samples");
         }
+    }
+    #[test]
+    fn lid_pores_are_shallower_than_cheek_pores() {
+        let mut layers = off();
+        layers.pores = 1.;
+        let relief = |y| {
+            (0..100)
+                .flat_map(|i| {
+                    (0..100)
+                        .map(move |j| Vec2::new(0.028 + i as f32 * 0.0001, y + j as f32 * 0.0001))
+                })
+                .map(|p| -sample(p, layers).microheight)
+                .sum::<f32>()
+        };
+        let lid = relief(0.708);
+        let cheek = relief(0.677);
+        assert!(lid > 0. && lid < cheek * 0.6, "lid={lid}, cheek={cheek}");
     }
     #[test]
     fn neutral_surface_and_nonface_mapping_are_untouched() {

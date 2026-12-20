@@ -1,14 +1,14 @@
 //! Full-density fibre geometry from solved local frames; physics remains caller-owned.
 use crate::SceneError;
 #[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct FiberSurfaceFrame {
     pub position_arc: [f32; 4],
     pub u_red: [f32; 4],
     pub v_green: [f32; 4],
     pub w_blue: [f32; 4],
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FiberSurfaceInput {
     words: Vec<u32>,
     output_word: usize,
@@ -188,6 +188,35 @@ impl FiberSurfaceInput {
         Ok(bytemuck::cast_slice(&self.words[start..end]))
     }
 
+    pub(crate) fn offsets(&self) -> &[[f32; 4]] {
+        bytemuck::cast_slice(&self.words[self.words[3] as usize..self.words[7] as usize])
+    }
+    pub(crate) fn radius(&self) -> f32 {
+        f32::from_bits(self.words[5])
+    }
+
+    pub(crate) fn frames(&self) -> &[FiberSurfaceFrame] {
+        bytemuck::cast_slice(&self.words[self.words[2] as usize..self.words[3] as usize])
+    }
+
+    /// Enclose every vertex the scatter kernel can emit around each frame,
+    /// including the maximal untapered radial displacement. The accepted
+    /// basis differs from orthonormal by < 0.001 in operator norm (bounds
+    /// on squared lengths, u.v, and w - u x v above). Never sample followers.
+    pub(crate) fn station_radii(&self) -> Vec<f32> {
+        let radius = f64::from(self.radius());
+        self.offsets()
+            .chunks_exact(self.followers() as usize)
+            .map(|station| {
+                let squared = station
+                    .iter()
+                    .map(|offset| glam::Vec3::from_slice(offset).as_dvec3().length_squared())
+                    .fold(0.0, f64::max);
+                (1.001 * (squared.sqrt() + radius)) as f32
+            })
+            .collect()
+    }
+
     /// Object pose is applied after local follower/radial expansion, matching CPU order.
     pub fn transform_byte_offset(&self) -> u64 {
         u64::from(self.words[7]) * 4
@@ -216,6 +245,120 @@ impl FiberSurfaceInput {
         }
         Ok(&bytes[self.output_word * 4..])
     }
+    /// Frame count in this input (guides x nodes for the full groom, or the
+    /// local frame count for a chunk).
+    #[must_use]
+    pub fn frame_count(&self) -> usize {
+        ((self.words[3] - self.words[2]) / 16) as usize
+    }
+    /// Followers per frame (60 for the production groom).
+    #[must_use]
+    pub fn followers(&self) -> u32 {
+        self.words[1]
+    }
+    /// Byte offset of the optional per-follower exposure/AO stream, if present.
+    #[must_use]
+    pub fn exposure_byte_offset(&self) -> Option<u64> {
+        let word = self.words[8] as usize;
+        (word != 0).then(|| (word * 4) as u64)
+    }
+    /// Number of per-follower exposure/AO values (0 for the legacy opaque path).
+    #[must_use]
+    pub fn exposure_len(&self) -> usize {
+        if self.words[8] == 0 {
+            0
+        } else {
+            self.vertex_count as usize / 4
+        }
+    }
+    /// Atomically replaces only the dynamic per-follower exposure/AO stream
+    /// (`color.a`) with the current-pose values. Same admission as
+    /// [`Self::new_with_exposure`]: finite values in `0..=1`, exact length.
+    /// Fails on the legacy opaque path (no exposure stream present).
+    pub fn replace_exposure(&mut self, exposure: &[f32]) -> Result<&[u8], SceneError> {
+        let start = self.words[8] as usize;
+        if start == 0 || exposure.len() != self.exposure_len() {
+            return Err(SceneError::InvalidGeometry);
+        }
+        if exposure
+            .iter()
+            .any(|x| !x.is_finite() || !(0.0..=1.0).contains(x))
+        {
+            return Err(SceneError::InvalidGeometry);
+        }
+        let end = start + exposure.len();
+        self.words[start..end].copy_from_slice(bytemuck::cast_slice(exposure));
+        Ok(bytemuck::cast_slice(&self.words[start..end]))
+    }
+    /// Split this input into self-contained chunks whose buffer size stays
+    /// within `max_bytes` (at least one frame per chunk). Each chunk holds a
+    /// contiguous frame range with local frames, offsets, exposure and output
+    /// words, so the scatter shader and a transfer created against the chunk
+    /// can run independently and write to `vertex_base + local_vertex` in one
+    /// shared draw geometry. Used to keep large grooms (>= ~500 guides) below
+    /// the 128 MiB Metal storage-binding limit without changing density or the
+    /// shader ABI.
+    pub fn split_chunks(&self, max_bytes: usize) -> Result<Vec<FiberSurfaceInput>, SceneError> {
+        let followers = self.words[1] as usize;
+        let frames_start = self.words[2] as usize;
+        let frames_end = self.words[3] as usize;
+        let offsets_start = self.words[3] as usize;
+        let transform_start = self.words[7] as usize;
+        let exposure_start = self.words[8] as usize;
+        if followers == 0
+            || frames_end <= frames_start
+            || !(frames_end - frames_start).is_multiple_of(16)
+        {
+            return Err(SceneError::InvalidGeometry);
+        }
+        let frame_count = (frames_end - frames_start) / 16;
+        let exposure_present = exposure_start != 0;
+        let exposure_len = if exposure_present {
+            self.vertex_count as usize / 4
+        } else {
+            0
+        };
+        let offsets_end = offsets_start + frame_count * followers * 4;
+        if offsets_end > self.words.len()
+            || (exposure_present && exposure_start + exposure_len > self.words.len())
+        {
+            return Err(SceneError::InvalidGeometry);
+        }
+        // Per-frame words: 16 frame + 4*followers offsets + followers exposure
+        // + 48*followers output.
+        let per_frame_words =
+            16 + followers * 4 + if exposure_present { followers } else { 0 } + followers * 4 * 12;
+        let max_frames = (max_bytes / (per_frame_words * 4)).max(1);
+        let frames: Vec<FiberSurfaceFrame> =
+            bytemuck::cast_slice(&self.words[frames_start..frames_end]).to_vec();
+        let offsets: Vec<[f32; 4]> =
+            bytemuck::cast_slice(&self.words[offsets_start..offsets_end]).to_vec();
+        let exposure: Vec<f32> = if exposure_present {
+            bytemuck::cast_slice(&self.words[exposure_start..exposure_start + exposure_len])
+                .to_vec()
+        } else {
+            Vec::new()
+        };
+        let radius = f32::from_bits(self.words[5]);
+        let taper = f32::from_bits(self.words[6]);
+        let _ = transform_start;
+        let mut chunks = Vec::new();
+        let mut first = 0usize;
+        while first < frame_count {
+            let last = (first + max_frames).min(frame_count);
+            let chunk = Self::build(
+                &frames[first..last],
+                followers as u32,
+                &offsets[first * followers..last * followers],
+                radius,
+                taper,
+                exposure_present.then(|| &exposure[first * followers..last * followers]),
+            )?;
+            chunks.push(chunk);
+            first = last;
+        }
+        Ok(chunks)
+    }
     /// Per-follower exposure/AO value when the input was built with
     /// [`Self::new_with_exposure`]; `None` for the legacy opaque path or an
     /// out-of-range follower index.
@@ -231,6 +374,9 @@ impl FiberSurfaceInput {
     }
 }
 pub const FIBER_SURFACE_SHADER: &str = include_str!("fiber_surface.wgsl");
+/// Default per-chunk buffer budget for [`FiberSurfaceInput::split_chunks`]: 96 MiB
+/// stays below Metal's 128 MiB `max_storage_buffer_binding_size` with headroom.
+pub const FIBER_SURFACE_CHUNK_BYTES: usize = 96 * 1024 * 1024;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +455,80 @@ mod tests {
             &resident.bytes()[offset + 64..],
             &before_pose[offset + 64..]
         );
+    }
+    #[test]
+    fn exposure_refresh_and_chunk_split_preserve_local_streams() {
+        let frame = |y: f32| FiberSurfaceFrame {
+            position_arc: [0., y, 0., 0.5],
+            u_red: [1., 0., 0., 0.1],
+            v_green: [0., 1., 0., 0.2],
+            w_blue: [0., 0., 1., 0.3],
+        };
+        let frames = [frame(0.), frame(1.), frame(2.)];
+        let offsets: Vec<[f32; 4]> = (0..6).map(|i| [0., 0., 0., 1. + i as f32]).collect();
+        let exposure = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
+        let mut input =
+            FiberSurfaceInput::new_with_exposure(&frames, 2, &offsets, 0.0003, 0.6, &exposure)
+                .unwrap();
+        let offset = input.exposure_byte_offset().unwrap();
+        assert_eq!(input.exposure_len(), 6);
+        assert_eq!(input.frame_count(), 3);
+        assert_eq!(input.followers(), 2);
+        assert_eq!(input.words[offset as usize / 4], exposure[0].to_bits());
+        // Dynamic exposure refresh: valid values replace atomically, invalid
+        // length / non-finite / out-of-range values are rejected without writes.
+        let before = input.bytes().to_vec();
+        assert!(input.replace_exposure(&[0.5; 5]).is_err());
+        assert!(input.replace_exposure(&[f32::NAN; 6]).is_err());
+        assert!(input.replace_exposure(&[1.5; 6]).is_err());
+        assert_eq!(input.bytes(), before);
+        let refreshed = [0.9; 6];
+        let written = input.replace_exposure(&refreshed).unwrap().len();
+        assert_eq!(written, 24);
+        assert_eq!(input.exposure_value(0), Some(0.9));
+        assert_eq!(input.exposure_value(5), Some(0.9));
+        assert_eq!(
+            &input.bytes()[..offset as usize],
+            &before[..offset as usize]
+        );
+        assert_eq!(
+            &input.bytes()[offset as usize + 24..],
+            &before[offset as usize + 24..]
+        );
+        // Legacy opaque inputs have no exposure stream to refresh or split with.
+        let legacy = FiberSurfaceInput::new(&frames, 2, &offsets, 0.0003, 0.6).unwrap();
+        assert_eq!(legacy.exposure_byte_offset(), None);
+        assert_eq!(legacy.exposure_len(), 0);
+        let mut legacy = legacy;
+        assert!(legacy.replace_exposure(&exposure).is_err());
+        // Chunk split: one frame per chunk (small budget) keeps local
+        // frames/offsets/exposure/output and reproduces the full stream.
+        let chunks = input.split_chunks(1).unwrap();
+        assert_eq!(chunks.len(), 3);
+        let mut seen = Vec::new();
+        for (index, chunk) in chunks.iter().enumerate() {
+            assert_eq!(chunk.frame_count(), 1);
+            assert_eq!(chunk.followers(), 2);
+            assert_eq!(chunk.vertex_count(), 8);
+            assert_eq!(chunk.output(chunk.bytes()).unwrap().len(), 8 * 12 * 4);
+            assert!(chunk.exposure_byte_offset().is_some());
+            assert_eq!(chunk.exposure_value(0), Some(0.9));
+            assert_eq!(chunk.exposure_value(1), Some(0.9));
+            // Local offset word: original follower offsets for this frame.
+            let local_offset = f32::from_bits(chunk.words[chunk.words[3] as usize + 3]);
+            assert_eq!(local_offset, 1. + (index * 2) as f32);
+            seen.push(chunk.exposure_value(1).unwrap());
+        }
+        assert_eq!(seen.len(), 3);
+        // Two-frame budget groups [2, 1] and keeps the exposure split aligned.
+        let chunks = input.split_chunks(976).unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].frame_count(), 2);
+        assert_eq!(chunks[1].frame_count(), 1);
+        assert_eq!(chunks[1].exposure_value(0), Some(0.9));
+        let mut chunk = chunks[1].clone();
+        assert!(chunk.replace_exposure(&[0.1, 0.2]).is_ok());
+        assert_eq!(chunk.exposure_value(0), Some(0.1));
     }
 }
 

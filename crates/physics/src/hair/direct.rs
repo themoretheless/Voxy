@@ -116,7 +116,11 @@ mod tests {
                 super::super::ContactSource::Mesh(0),
             );
             let (mut free_matrix, mut free_rhs) = assemble(&mut free, 1. / 240.).unwrap();
-            let (mut matrix, mut rhs) = assemble(&mut contact, 1. / 240.).unwrap();
+            let RodStep {
+                mut matrix,
+                mut rhs,
+                correction,
+            } = assemble_step(&mut contact, 1. / 240.).unwrap();
             if predicted > 0. {
                 assert_eq!(
                     matrix, free_matrix,
@@ -127,6 +131,7 @@ mod tests {
             let end = rhs.len() - 3;
             cholesky(&mut free_matrix, &mut free_rhs, 6..end);
             cholesky(&mut matrix, &mut rhs, 6..end);
+            assert_eq!(correction.unwrap(), rhs, "reuse must match a fresh solve");
             if predicted < 0. {
                 assert!(
                     rhs[6] > free_rhs[6],
@@ -299,20 +304,23 @@ fn constraint(
     }
 }
 pub(super) fn cholesky(matrix: &mut [f64], rhs: &mut [f64], active: std::ops::Range<usize>) {
-    let first = active.start;
-    let end = active.end;
-    for i in first..end {
-        let start = i.saturating_sub(BAND - 1).max(first);
-        for j in start..=i {
-            let mut sum = matrix[i * BAND + i - j];
-            for k in start.max(j.saturating_sub(BAND - 1))..j {
-                sum -= matrix[i * BAND + i - k] * matrix[j * BAND + j - k];
+    // Right-looking band Cholesky. A pivot contributes a rank-one update
+    // to at most eight contiguous row prefixes. Apply pivots in ascending
+    // order so each entry sees the original subtraction order.
+    let mut column = [0.; BAND];
+    for k in active.clone() {
+        let diagonal = matrix[k * BAND].max(1e-30).sqrt();
+        matrix[k * BAND] = diagonal;
+        let count = BAND.min(active.end - k);
+        for offset in 1..count {
+            let index = (k + offset) * BAND + offset;
+            let value = matrix[index] / diagonal;
+            matrix[index] = value;
+            column[offset] = value;
+            let row = &mut matrix[index - offset..index];
+            for (entry, &other) in row.iter_mut().zip(column[1..=offset].iter().rev()) {
+                *entry -= value * other;
             }
-            matrix[i * BAND + i - j] = if i == j {
-                sum.max(1e-30).sqrt()
-            } else {
-                sum / matrix[j * BAND]
-            };
         }
     }
     solve_factored(matrix, rhs, active);
@@ -369,11 +377,23 @@ pub(super) fn solve_upper_factored(
         ) / matrix[i * BAND];
     }
 }
+
+pub(super) fn assemble(rod: &mut HairRod, dt: f64) -> Result<(Vec<f64>, Vec<f64>), &'static str> {
+    let system = assemble_step(rod, dt)?;
+    Ok((system.matrix, system.rhs))
+}
+
+struct RodStep {
+    matrix: Vec<f64>,
+    rhs: Vec<f64>,
+    correction: Option<Vec<f64>>,
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"
 )]
-pub(super) fn assemble(rod: &mut HairRod, dt: f64) -> Result<(Vec<f64>, Vec<f64>), &'static str> {
+fn assemble_step(rod: &mut HairRod, dt: f64) -> Result<RodStep, &'static str> {
     let n = rod.x.len() * 6;
     let mut matrix = std::mem::take(&mut rod.solve_matrix);
     matrix.resize(n * BAND, 0.);
@@ -505,7 +525,9 @@ pub(super) fn assemble(rod: &mut HairRod, dt: f64) -> Result<(Vec<f64>, Vec<f64>
             });
         }
     }
-    if !planes.is_empty() {
+    let correction = if planes.is_empty() {
+        None
+    } else {
         let solution = contact_active_set::solve_contact_set(&matrix, &rhs, 6..n - 3, &planes)?;
         for (plane, active) in planes.iter().zip(solution.active) {
             if active {
@@ -518,17 +540,31 @@ pub(super) fn assemble(rod: &mut HairRod, dt: f64) -> Result<(Vec<f64>, Vec<f64>
                 );
             }
         }
-    }
-    Ok((matrix, rhs))
+        // Both convergence exits in solve_contact_set return the exact
+        // Cholesky solve for the active planes assembled above (or the free
+        // solution when none close). Retain that result for the CPU step.
+        Some(solution.correction)
+    };
+    Ok(RodStep {
+        matrix,
+        rhs,
+        correction,
+    })
 }
 
 pub(super) fn solve(rod: &mut HairRod, dt: f64) -> Result<(), &'static str> {
-    let n = rod.x.len() * 6;
-    let (mut matrix, mut rhs) = assemble(rod, dt)?;
-    let gradient = rhs.clone();
-    // Root DOFs are fixed and uncoupled; the final station has no segment frame.
-    cholesky(&mut matrix, &mut rhs, 6..n - 3);
-    apply_correction(rod, &rhs, dt, &gradient)?;
+    let RodStep {
+        mut matrix,
+        rhs,
+        correction,
+    } = assemble_step(rod, dt)?;
+    let step = correction.unwrap_or_else(|| {
+        // Root DOFs are fixed; the final station has no segment frame.
+        let mut step = rhs.clone();
+        cholesky(&mut matrix, &mut step, 6..rhs.len() - 3);
+        step
+    });
+    apply_correction(rod, &step, dt, &rhs)?;
     rod.solve_matrix = matrix;
     rod.solve_rhs = rhs;
     Ok(())
@@ -608,4 +644,44 @@ pub(super) fn apply_correction(
         );
     }
     Err("hair elastic line search failed")
+}
+
+#[test]
+fn band_updates_preserve_subtraction_order_and_inactive_rows() {
+    for active in [0..1, 1..8, 6..15, 6..123] {
+        let mut original: Vec<_> = (0..126 * BAND)
+            .map(|i| {
+                if i % BAND == 0 {
+                    4.0
+                } else {
+                    ((i * 439) % 101) as f64 / 300. - 0.16
+                }
+            })
+            .collect();
+        let mut expected: Vec<_> = (0..126).map(|i| (i as f64).sin()).collect();
+        let mut actual = expected.clone();
+        let mut factor = original.clone();
+        cholesky(&mut factor, &mut actual, active.clone());
+        let matrix = &mut original;
+        let first = active.start;
+        let end = active.end;
+        for i in first..end {
+            let start = i.saturating_sub(BAND - 1).max(first);
+            for j in start..=i {
+                let mut sum = matrix[i * BAND + i - j];
+                for k in start.max(j.saturating_sub(BAND - 1))..j {
+                    sum -= matrix[i * BAND + i - k] * matrix[j * BAND + j - k];
+                }
+                matrix[i * BAND + i - j] = if i == j {
+                    sum.max(1e-30).sqrt()
+                } else {
+                    sum / matrix[j * BAND]
+                };
+            }
+        }
+
+        solve_factored(matrix, &mut expected, active);
+        assert_eq!(factor, original);
+        assert_eq!(actual, expected);
+    }
 }

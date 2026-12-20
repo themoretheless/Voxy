@@ -29,7 +29,12 @@ mod instancing;
 mod lambert;
 #[cfg(test)]
 mod lambert_tests;
+mod opaque_pipeline;
 mod resources;
+mod ribbon;
+pub use ribbon::{SceneRibbonSample, SceneRibbonTransfer};
+mod tubes;
+pub use tubes::SceneTubeView;
 
 #[cfg(test)]
 use encode::validate_view_regions;
@@ -147,6 +152,7 @@ pub struct SceneRenderer {
     texture_layout: wgpu::BindGroupLayout,
     color_format: wgpu::TextureFormat,
     shader_source: String,
+    lambert_geometry: bool,
     shader_revision: u64,
     shadow: Option<crate::shadow_visibility::ShadowBindings>,
     environment: Option<crate::environment_lighting::EnvironmentBindings>,
@@ -288,6 +294,7 @@ impl SceneRenderer {
             texture_layout,
             color_format: format,
             shader_source: source.to_owned(),
+            lambert_geometry: shadow.is_some() || source == LAMBERT_SCENE_SHADER,
             shader_revision: 0,
             shadow,
             environment: None,
@@ -721,9 +728,17 @@ impl SceneRenderer {
         self.overlay_pipeline = p.overlay;
         self.transparent_pipeline = p.transparent;
         self.msaa_pipelines = p.msaa;
+        self.lambert_geometry = source == LAMBERT_SCENE_SHADER;
         self.shader_source = source;
         self.shader_revision = self.shader_revision.saturating_add(1);
         true
+    }
+
+    /// Only the built-in Lambert variants guarantee the position and alpha
+    /// semantics assumed by the model visibility pass.
+    #[must_use]
+    pub const fn uses_lambert_geometry(&self) -> bool {
+        self.lambert_geometry
     }
 
     #[must_use]
@@ -897,105 +912,6 @@ impl SceneRenderer {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn create_single_opaque_pipeline(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        transform_layout: &wgpu::BindGroupLayout,
-        texture_layout: &wgpu::BindGroupLayout,
-        shader: &wgpu::ShaderModule,
-        sample_count: u32,
-        shadow_layout: Option<&wgpu::BindGroupLayout>,
-        environment_layout: Option<&wgpu::BindGroupLayout>,
-        has_tangents: bool,
-        reverse_z: bool,
-    ) -> wgpu::RenderPipeline {
-        let mut layouts = vec![Some(transform_layout), Some(texture_layout)];
-        if shadow_layout.is_some() || environment_layout.is_some() {
-            layouts.push(shadow_layout);
-        }
-        if let Some(environment) = environment_layout {
-            layouts.push(Some(environment));
-        }
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("scene custom opaque layout"),
-            bind_group_layouts: &layouts,
-            immediate_size: 0,
-        });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4];
-        let normal_attributes = wgpu::vertex_attr_array![3 => Float32x3];
-        let coordinate_attributes = wgpu::vertex_attr_array![5 => Float32x3];
-        let material_attributes = wgpu::vertex_attr_array![4 => Float32x4];
-        let tangent_attributes = wgpu::vertex_attr_array![6 => Float32x4];
-        let mut vertex_buffers = vec![
-            Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<SceneVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &attributes,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: 12,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &normal_attributes,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: 16,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &material_attributes,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: 12,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &coordinate_attributes,
-            }),
-        ];
-        if has_tangents {
-            vertex_buffers.push(Some(wgpu::VertexBufferLayout {
-                array_stride: 16,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &tangent_attributes,
-            }));
-        }
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("geometry opaque pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &vertex_buffers,
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(if reverse_z {
-                    wgpu::CompareFunction::GreaterEqual
-                } else {
-                    wgpu::CompareFunction::LessEqual
-                }),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: sample_count,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    }
-
     /// Logical buffer bytes required by a validated mesh upload. Includes the
     /// normal/material-coordinate buffers and fixed material parameters.
     #[must_use]
@@ -1092,6 +1008,23 @@ impl SceneRenderer {
         self.upload_mesh_with_usage(device, mesh, wgpu::BufferUsages::empty())
     }
 
+    /// Immutable model drawing. Large meshes retain a compact hierarchy
+    /// over consecutive index ranges for the built-in Lambert camera pass.
+    /// Compute deformation, overlays and shadow draws keep separate paths.
+    /// # Errors
+    /// Propagates mesh validation and device allocation failures.
+    pub fn upload_static_model(
+        &self,
+        device: &wgpu::Device,
+        mesh: &SceneMesh,
+    ) -> Result<SceneGeometry, SceneError> {
+        let mut geometry = self.upload_mesh(device, mesh)?;
+        if crate::VisibilityMode::configured() != crate::VisibilityMode::Off {
+            geometry.clusters = clusters::Clusters::build(mesh);
+        }
+        Ok(geometry)
+    }
+
     /// Fixed topology with vertex and normal storage writable by admitted compute work.
     pub fn upload_compute_mesh(
         &self,
@@ -1143,7 +1076,25 @@ impl SceneRenderer {
         {
             return Err(SceneError::InvalidGeometry);
         }
-        let mut geometry = self.upload_mesh_with_usage(device, mesh, usage)?;
+        // The optional fibre selector rewrites only this tangent mesh's
+        // index stream. Do not request writable indices for ordinary assets.
+        let index_usage = if std::mem::size_of_val(mesh.indices()) as u64
+            <= device.limits().max_storage_buffer_binding_size
+        {
+            usage
+        } else {
+            wgpu::BufferUsages::empty()
+        };
+        let mut geometry = self
+            .upload_mesh_buffer_batch(
+                device,
+                mesh,
+                &[mesh.indices()],
+                [usage, wgpu::BufferUsages::empty(), index_usage],
+                &[],
+            )?
+            .geometries
+            .remove(0);
         let bytes = bytemuck::cast_slice(tangents);
         let mut buffers = crate::ComputeMemoryBudget::for_device(device)
             .allocate_buffer_batch(&[ManagedBufferDescriptor {
@@ -1207,6 +1158,7 @@ impl SceneRenderer {
             return Err(SceneError::InvalidGeometry);
         }
         let view = SceneGeometry {
+            clusters: None,
             identity: next_geometry_identity(),
             revision: 0,
             device: target.device.clone(),
@@ -1252,7 +1204,17 @@ impl SceneRenderer {
         additional_vertex_usage: wgpu::BufferUsages,
     ) -> Result<Vec<SceneGeometry>, SceneError> {
         Ok(self
-            .upload_mesh_buffer_batch(device, mesh, variants, additional_vertex_usage, &[])?
+            .upload_mesh_buffer_batch(
+                device,
+                mesh,
+                variants,
+                [
+                    additional_vertex_usage,
+                    wgpu::BufferUsages::empty(),
+                    wgpu::BufferUsages::empty(),
+                ],
+                &[],
+            )?
             .geometries)
     }
 
@@ -1261,7 +1223,7 @@ impl SceneRenderer {
         device: &wgpu::Device,
         mesh: &SceneMesh,
         variants: &[&[u32]],
-        additional_vertex_usage: wgpu::BufferUsages,
+        [additional_vertex_usage, coordinate_usage, index_usage]: [wgpu::BufferUsages; 3],
         additional_buffers: &[voxy_gpu_core::ManagedBufferDescriptor<'_>],
     ) -> Result<UploadedGeometryBatch, SceneError> {
         use voxy_gpu_core::ManagedBufferDescriptor;
@@ -1294,7 +1256,7 @@ impl SceneRenderer {
         let usages = [
             vertex_usage | additional_vertex_usage,
             vertex_usage | additional_vertex_usage,
-            vertex_usage,
+            vertex_usage | coordinate_usage,
             vertex_usage,
         ];
         let mut descriptors: Vec<_> = (0..4)
@@ -1309,7 +1271,7 @@ impl SceneRenderer {
             label: "scene indices",
             size: indices.len() as u64 * 4,
             contents: Some(bytemuck::cast_slice(indices)),
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST | index_usage,
         }));
         descriptors.extend_from_slice(additional_buffers);
         let mut buffers = crate::ComputeMemoryBudget::for_device(device)
@@ -1329,6 +1291,7 @@ impl SceneRenderer {
             .map(|(indices, source)| {
                 let (normal_cache, coordinate_cache) = cache.take().unwrap_or_default();
                 SceneGeometry {
+                    clusters: None,
                     device: device.clone(),
                     vertices: vertices.clone(),
                     normals: normals.clone(),
@@ -1423,6 +1386,7 @@ impl SceneRenderer {
             .map_err(scene_memory_error)?
             .map(std::sync::Arc::new);
         Ok(SceneGeometry {
+            clusters: None,
             device: device.clone(),
             vertices,
             normals,
@@ -1449,10 +1413,12 @@ impl SceneRenderer {
 #[path = "scene/multi_view_tests.rs"]
 mod multi_view_tests;
 
+mod auto_lod;
+mod clusters;
 mod lod_geometry;
 #[cfg(test)]
 mod tests;
-pub use lod_geometry::{SceneLodGeometry, SceneLodHistory};
+pub use lod_geometry::{SceneLodGeometry, SceneLodHistory, SceneLodRequest};
 mod skinning;
 pub use skinning::{
     SceneSkinError, SceneSkinInstance, SceneSkinLodLevel, SceneSkinPose, SceneSkinSource,

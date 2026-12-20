@@ -5,6 +5,7 @@ use crate::DemoError;
 use glam::Vec3;
 use physics_bio::secondary_motion::{Config as SecondaryConfig, ContactPlane, SecondaryMotion};
 mod hair_controls;
+pub(crate) mod secondary_eyes;
 #[path = "skin_light_diffusion.rs"]
 mod skin_light_diffusion;
 #[path = "surface_normals.rs"]
@@ -51,6 +52,7 @@ pub struct FemaleDemo {
     pub surface_diffusion_enabled: bool,
     pub resident_surface_light: bool,
     transmission_cache: std::cell::RefCell<crate::female_transmission::Cache>,
+    relief_cache: std::cell::RefCell<crate::female_complexion::ReliefCache>,
     surface_light_guess: std::cell::RefCell<Option<Vec<[f64; 3]>>>,
     surface_light_input: std::cell::RefCell<Option<SurfaceLightInput>>,
     surface_light_normals: std::cell::RefCell<Vec<[f32; 3]>>,
@@ -106,6 +108,11 @@ pub struct FemaleDemo {
     last_pelvic_vertex_range: std::cell::Cell<[usize; 2]>,
     pub rig_pose_only: bool,
     pub animation_only: bool,
+    /// Opt-in: when `animation_only` + authored grounded gait (walk/jog/...)
+    /// are active, step the hair solver once per `advance` against the freshly
+    /// published gait pose (roots follow the head; collider uses the posed
+    /// body). Default `false` keeps skeleton-preview callers hair-free.
+    pub gait_hair_physics: bool,
     grounded_playback: Option<crate::humanoid_locomotion::GroundedPlayback>,
     physical_stance: Option<crate::female_physical_stance::PhysicalStance>,
     regions: Vec<crate::volume_regions::Region>,
@@ -607,6 +614,7 @@ impl FemaleDemo {
             surface_diffusion_enabled: true,
             resident_surface_light: false,
             transmission_cache: Default::default(),
+            relief_cache: Default::default(),
             surface_light_guess: Default::default(),
             surface_light_input: Default::default(),
             surface_light_normals: Default::default(),
@@ -659,6 +667,7 @@ impl FemaleDemo {
             last_pelvic_vertex_range: std::cell::Cell::new([0, 0]),
             rig_pose_only: false,
             animation_only: false,
+            gait_hair_physics: false,
             grounded_playback: None,
             physical_stance: None,
             secondary: std::array::from_fn(|i| {
@@ -925,6 +934,19 @@ impl FemaleDemo {
         }
         pose
     }
+    /// Head transform, gaze, pupil and lid closure for the generated eyes at the
+    /// current pose; the same values that place the legacy globes.
+    #[must_use]
+    pub fn eye_frame(&self) -> crate::female_generated_eyes::EyeFrame {
+        crate::female_generated_eyes::EyeFrame::from_pose(
+            self.hair_head_matrix(self.time),
+            self.face_pose(),
+            self.face_parameters
+                .value("pupil_diameter_mm")
+                .unwrap_or(4.05)
+                * 0.0005,
+        )
+    }
 }
 
 mod presentation;
@@ -981,14 +1003,26 @@ impl FemaleDemo {
         result
     }
     pub fn advance(&mut self, dt: f64) -> Result<(), &'static str> {
-        self.advance_impl(dt, None)
+        self.advance_impl(dt, None, None)
     }
     pub fn advance_with_hair_solver(
         &mut self,
         dt: f64,
         solver: &mut (dyn physics::hair::HairLinearSolver + Send),
     ) -> Result<(), &'static str> {
-        self.advance_impl(dt, Some(solver))
+        self.advance_impl(dt, Some(solver), None)
+    }
+    // On a grounded animation the rig has already sampled this exact
+    // pose before the independent groom solve. Let a synchronous native
+    // scene build its CPU-lit body during that solve, without queuing
+    // another frame or advancing either clock again.
+    pub(crate) fn advance_with_gait_body(
+        &mut self,
+        dt: f64,
+    ) -> Result<Option<Result<voxy_render::SceneMesh, voxy_render::SceneError>>, &'static str> {
+        let mut body = None;
+        self.advance_impl(dt, None, Some(&mut body))?;
+        Ok(body)
     }
     #[expect(
         clippy::too_many_lines,
@@ -998,6 +1032,7 @@ impl FemaleDemo {
         &mut self,
         dt: f64,
         mut hair_solver: Option<&mut (dyn physics::hair::HairLinearSolver + Send)>,
+        gait_body: Option<&mut Option<Result<voxy_render::SceneMesh, voxy_render::SceneError>>>,
     ) -> Result<(), &'static str> {
         if self.rig_pose_only {
             return Err("pose-only rig preview cannot advance physical state");
@@ -1118,6 +1153,28 @@ impl FemaleDemo {
                 self.advance_cold_response(dt)?;
                 self.time += dt;
                 self.animation_time = self.time;
+                if self.gait_hair_physics && self.grounded_playback.is_some() && self.simulate_hair
+                {
+                    let head = self.hair_physics_head_matrix(self.time);
+                    if let Some(body) = gait_body {
+                        let posed = self.hair_collider_pose(self.time);
+                        let hair = &self.hair;
+                        let time = self.time;
+                        let collider = &posed[..self.body_vertices];
+                        let (staged, mesh) = std::thread::scope(|scope| {
+                            let job =
+                                scope.spawn(physics::hair::inherit_contact_frame(move || {
+                                    hair.prepare_advance(dt, time, head, collider)
+                                }));
+                            let mesh = self.mesh_without_hair();
+                            (job.join().expect("gait solver panicked"), mesh)
+                        });
+                        self.hair.publish_prepared(staged?);
+                        *body = Some(mesh);
+                    } else {
+                        self.advance_hair(dt, self.time, head)?;
+                    }
+                }
                 if self.film.is_some() && dt > 0. {
                     if dt > 0.1 {
                         return Err("film animation timestep exceeds 0.1 seconds");
@@ -1554,7 +1611,10 @@ mod tests {
                 .iter()
                 .filter(|v| v.uv == [-0.25, 0.45])
                 .collect();
-            assert_eq!(lashes.len(), 144 * 102);
+            assert_eq!(
+                lashes.len(),
+                2 * crate::female_features::LASHES_PER_SIDE * 102
+            );
             let mut curves = Vec::new();
             let mut distal_crossings = 0;
             let mut root_crossings = 0;
@@ -4177,6 +4237,51 @@ mod authored_jump_integration_tests {
             &demo.rig.authored_jump_source().unwrap()
         ));
     }
+    #[test]
+    #[cfg_attr(
+        not(feature = "slow-tests"),
+        ignore = "slow: authored gait asset parse in debug"
+    )]
+    fn gait_hair_physics_opt_in_steps_hair_under_authored_gait() {
+        use crate::humanoid_locomotion::LocomotionClip;
+        let snapshot = |frames: &[voxy_render::FiberSurfaceFrame]| {
+            frames
+                .iter()
+                .map(|frame| (frame.position_arc, frame.u_red, frame.v_green, frame.w_blue))
+                .collect::<Vec<_>>()
+        };
+        // One gait binding, two ticks: default (false) must leave hair untouched;
+        // opting in steps the solver against the freshly published gait pose.
+        let mut gait = FemaleDemo::new().unwrap();
+        gait.animation_only = true;
+        assert!(!gait.gait_hair_physics);
+        gait.enable_authored_gait(LocomotionClip::Walk).unwrap();
+        let before = snapshot(&gait.gpu_hair_surface_frames());
+        gait.advance(1. / 120.).unwrap();
+        assert!(!gait.hair_in_posed_space());
+        assert_eq!(gait.gpu_hair_surface_transform(), gait.hair_head_pose());
+        let after_skeleton_only = snapshot(&gait.gpu_hair_surface_frames());
+        assert_eq!(
+            before, after_skeleton_only,
+            "gait_hair_physics=false must leave hair untouched"
+        );
+        assert_eq!(gait.steps, 0);
+        gait.gait_hair_physics = true;
+        let before_opt_in = snapshot(&gait.gpu_hair_surface_frames());
+        gait.advance(1. / 120.).unwrap();
+        assert!(gait.hair_in_posed_space());
+        assert_eq!(gait.gpu_hair_surface_transform(), glam::Mat4::IDENTITY);
+        let after_opt_in = snapshot(&gait.gpu_hair_surface_frames());
+        assert_ne!(
+            before_opt_in, after_opt_in,
+            "gait_hair_physics=true must advance the hair solver"
+        );
+        assert_eq!(
+            gait.steps, 0,
+            "gait hair stepping must not claim nonlinear physical steps"
+        );
+    }
+
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn grounded_preview_keeps_shared_source_when_replacing_the_body() {

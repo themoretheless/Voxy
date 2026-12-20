@@ -165,10 +165,64 @@ pub fn hair_fibre_base_color(parameters: &HairParameters, guide: usize, t: f32) 
     pigment_rgb(eumelanin, pheomelanin, gray)
 }
 
+/// Key-light direction for directional self-shadow (model space, front-upper-
+/// left; matches the BSDF/film key light). Normalised at compile time.
+pub const KEY_LIGHT_DIR: [f32; 3] = [-0.397_998_17, 0.696_496_8, 0.596_997_25];
+/// Head centre used to derive the direction from a guide root to the key light
+/// (same anatomical centre as the generator's scalp frame).
+const SHADOW_HEAD_CENTRE: [f32; 3] = [0.0, 0.72, 0.04];
+
+/// Deterministic directional key-light self-shadow in `0..=1` (no jitter, no
+/// radial variation): fibres whose guide roots face away from the key light,
+/// fibres lower/under upper guide layers, and fibre clumps on the shadow side
+/// of each guide bundle are attenuated. `0` = fully lit.
+fn directional_self_shadow(
+    parameters: &HairParameters,
+    fibre: usize,
+    root: [f32; 3],
+    outer: f32,
+) -> f32 {
+    let rel = [
+        root[0] - SHADOW_HEAD_CENTRE[0],
+        root[1] - SHADOW_HEAD_CENTRE[1],
+        root[2] - SHADOW_HEAD_CENTRE[2],
+    ];
+    let length = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2])
+        .sqrt()
+        .max(1e-6);
+    let facing =
+        ((rel[0] * KEY_LIGHT_DIR[0] + rel[1] * KEY_LIGHT_DIR[1] + rel[2] * KEY_LIGHT_DIR[2])
+            / length)
+            .clamp(-1.0, 1.0);
+    // 0 on the key-light side, 1 on the opposite (back/shadow) side.
+    let key_shadow = 0.5 - 0.5 * facing;
+    // Clumps on the shadow half of a guide bundle are occluded by the lit half.
+    let n_clumps = clump_count(parameters);
+    let clump_shadow = if n_clumps > 1 {
+        let clump = fibre % n_clumps;
+        0.5 - 0.5 * (clump as f32 / (n_clumps - 1) as f32 * 2.0 - 1.0)
+    } else {
+        0.5
+    };
+    // Lower guides sit under upper layers (hair behind/under another guide).
+    let under = smooth01((0.82 - root[1]) / 0.10);
+    let directional =
+        0.50 * key_shadow + 0.20 * clump_shadow + 0.18 * under + 0.12 * key_shadow * under;
+    // Outer/flyaway fibres rise above the shadowing layers and are exempt at
+    // full flyaway spread (outer = 1), preserving the round-30 flyaway AO.
+    directional * (1.0 - outer)
+}
+
 /// Per-fibre exposure/AO in `[0.15, 1.0]`: root darkening near the scalp, lower
 /// exposure on back and low/under layers and on inner follower fibres, full
 /// exposure on outer/flyaway fibres. Deterministic; `ao_strength = 0` returns
 /// exactly `1.0`.
+///
+/// Since round 32 this also bakes a directional key-light self-shadow
+/// (`parameters.self_shadow_strength`, default `1.0`): fibres on the back/shadow
+/// side of the head, clumps on the shadow side of a guide bundle and guides
+/// lower/under upper layers are attenuated relative to lit/front/outer fibres.
+/// `self_shadow_strength = 0` reproduces the round-30 AO bit-for-bit.
 #[must_use]
 pub fn hair_fibre_exposure(
     parameters: &HairParameters,
@@ -190,7 +244,25 @@ pub fn hair_fibre_exposure(
         * (1.0 - 0.75 * outer);
     let inner = 0.22 * (1.0 - radius.min(1.0)) * (1.0 - 0.75 * outer);
     let jitter = (colour_hash(guide, fibre, 21) - 0.5) * 0.06;
-    let occlusion = (root_dark + layer + inner + jitter).clamp(0.0, 0.85);
+    let base_occlusion = (root_dark + layer + inner + jitter).clamp(0.0, 0.85);
+    let self_strength = parameters.self_shadow_strength.clamp(0.0, 1.0);
+    if self_strength <= 0.0 {
+        // Bit-exact round-30 AO: no directional term is evaluated.
+        return (1.0 - strength * base_occlusion).clamp(0.15, 1.0);
+    }
+    // Inside the plait, adjacent fibres come from opposite sides of
+    // the scalp. Fade out their unrelated follicle shadows and retain
+    // local core occlusion, with fill from neighbouring locks.
+    if parameters.style == Hairstyle::Braid && parameters.resolved_tie() == TieStyle::Braid {
+        let gather = self_strength * smooth01((t - 0.18) / 0.32);
+        let scalp = (base_occlusion
+            + 0.70 * self_strength * directional_self_shadow(parameters, fibre, root, outer))
+        .min(0.85);
+        let lock = 0.19 + 0.70 * inner + 0.12 * self_strength * (1.0 - outer) + jitter;
+        return (1.0 - strength * (scalp + gather * (lock - scalp))).clamp(0.15, 1.0);
+    }
+    let extra = self_strength * directional_self_shadow(parameters, fibre, root, outer);
+    let occlusion = (base_occlusion + 0.70 * extra).clamp(0.0, 0.85);
     (1.0 - strength * occlusion).clamp(0.15, 1.0)
 }
 

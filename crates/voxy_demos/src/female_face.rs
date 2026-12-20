@@ -152,6 +152,15 @@ fn forehead_fold_depth(p: Vec3) -> f32 {
 }
 
 const LID_SAMPLES: usize = 129;
+/// Height that separates upper from lower lid skin in the open bind pose.
+const LID_SEAM_Y: f32 = 0.7104;
+
+/// Height at which the closed lids meet. The upper lid does most of the travel, so
+/// the line hangs from the canthi towards the lower lid.
+pub(crate) fn lid_closure_line(x: f32) -> f32 {
+    let along = ((x.abs() - 0.0215) / 0.0240).clamp(0., 1.);
+    LID_SEAM_Y - 0.0015 * 4. * along * (1. - along)
+}
 
 /// Bind-space aperture samples from triangle/vertical-plane intersections.
 #[derive(Debug)]
@@ -163,7 +172,7 @@ pub struct LidContour {
 }
 impl LidContour {
     pub fn new(vertices: &[SceneVertex], indices: &[u32]) -> Self {
-        let mut edges = [[[0.7104; 2]; LID_SAMPLES]; 2];
+        let mut edges = [[[LID_SEAM_Y; 2]; LID_SAMPLES]; 2];
         for (side_index, side) in [1., -1.].into_iter().enumerate() {
             for (sample, pair) in edges[side_index].iter_mut().enumerate() {
                 let x = side * (0.019 + 0.028 * sample as f32 / (LID_SAMPLES - 1) as f32);
@@ -198,7 +207,7 @@ impl LidContour {
                         if p.z < front - 0.0015 {
                             continue;
                         }
-                        if p.y < 0.7104 {
+                        if p.y < LID_SEAM_Y {
                             lower = lower.max(p.y);
                         } else {
                             upper = upper.min(p.y);
@@ -281,6 +290,21 @@ impl LidContour {
         std::array::from_fn(|axis| edges[index][axis] * (1. - t) + edges[index + 1][axis] * t)
     }
 }
+/// Forward motion of closed lid skin at the canthi, where the thick lid margins would
+/// otherwise meet around an open pit. Skin near the closure line is drawn most of the
+/// way out to the depth of the lids beside it, so layers keep their order.
+fn canthus_fill(p: Vec3, from_line: f32, z: f32) -> f32 {
+    let x = p.x.abs();
+    let inner = smooth(0.0195, 0.0212, x) * (1. - smooth(0.0240, 0.0275, x));
+    let outer = smooth(0.0405, 0.0430, x) * (1. - smooth(0.0450, 0.0470, x));
+    let depth = if x < 0.033 {
+        0.1297 + 0.55 * (x - 0.0205)
+    } else {
+        0.1284 - 1.5 * (x - 0.0435)
+    };
+    let near = (-(from_line / 0.0010).powi(2)).exp() * smooth(0.119, 0.1235, p.z);
+    0.85 * (depth - z).clamp(0., 0.004) * near * inner.max(outer)
+}
 pub fn deform_with_contour(
     vertices: &mut [SceneVertex],
     body_vertices: usize,
@@ -312,6 +336,9 @@ fn deform_with_contour_impl(
             .map(|&i| Vec3::from_array(vertices[i].position))
             .collect()
     });
+    let eye_surface = crate::female_generated_eyes::EyeSurface::fitted();
+    let gaze_axes =
+        crate::female_generated_eyes::SIDES.map(|side| pose.eye_rotation(side) * Vec3::Z);
     for (index, vertex) in vertices.iter_mut().enumerate() {
         let p = Vec3::from_array(vertex.position);
         let blink = pose.blink_for_side(p.x);
@@ -365,7 +392,8 @@ fn deform_with_contour_impl(
             let lid =
                 (1. - smooth(0.014, 0.025, dx)) * (1. - smooth(0.007, 0.022, dy.abs())) * depth;
             let narrowed = blink + (1. - blink) * squint;
-            let seam = 0.7104;
+            let seam = LID_SEAM_Y;
+            let closure = lid_closure_line(p.x);
             let lid_shift = if let Some(contour) = contour {
                 let edge = contour.at(p.x);
                 let upper = p.y >= seam;
@@ -391,9 +419,9 @@ fn deform_with_contour_impl(
                 let horizontal =
                     smooth(0.018, 0.021, p.x.abs()) * (1. - smooth(0.045, 0.048, p.x.abs()));
                 let target = if outside > 0. {
-                    p.y + (seam - boundary) * falloff
+                    p.y + (closure - boundary) * falloff
                 } else {
-                    seam
+                    closure
                 };
                 (target - p.y) * lid * narrowed * horizontal
             } else {
@@ -430,6 +458,9 @@ fn deform_with_contour_impl(
                 // skin from the spherical constraint instead of bulging its fold.
                 let glide = 1. - smooth(0.0015, 0.004, distance);
                 delta.z += (target_z - p.z) * lid * narrowed * glide;
+                if p.x * side > 0. {
+                    delta.z += canthus_fill(p, moved_y - closure, p.z + delta.z) * blink * blink;
+                }
             } else {
                 delta.z += (sphere_z - p.z).max(0.) * lid * narrowed;
             }
@@ -451,7 +482,14 @@ fn deform_with_contour_impl(
         let frown_lines = (-((p.x.abs() - 0.004) / 0.0013).powi(2)).exp();
         delta.z -= 0.00035 * glabella * (-brow).max(0.) * frown_lines;
         delta += mouth_displacement(p, jaw);
-        vertex.position = (p + delta * front).to_array();
+        let mut posed = p + delta * front;
+        // Lids travel straight toward the seam; slide them over the globe and the
+        // corneal bulge instead of through them, including a cornea turned by gaze.
+        let center = crate::female_eyes::center(p.x);
+        if p.distance_squared(center) < 0.02 * 0.02 {
+            posed = eye_surface.clear(p, posed, center, gaze_axes[usize::from(p.x < 0.)]);
+        }
+        vertex.position = posed.to_array();
     }
     if let (Some(c), Some(rest)) = (contour, tension_rest) {
         let mut compression = vec![0.; rest.len()];
@@ -733,9 +771,10 @@ pub mod tests {
                 for ids in indices.chunks_exact(3) {
                     let triangle: [voxy_render::SceneVertex; 3] =
                         std::array::from_fn(|k| vertices[ids[k] as usize]);
-                    if triangle.iter().all(|v| {
-                        v.uv == [-1., 0.24] && v.position[1] > 0.69 && v.position[1] < 0.74
-                    }) {
+                    if triangle
+                        .iter()
+                        .all(|v| v.uv[0] == -1. && v.position[1] > 0.69 && v.position[1] < 0.74)
+                    {
                         rim_triangles.push(triangle.map(|v| Vec3::from_array(v.position)));
                     }
                 }

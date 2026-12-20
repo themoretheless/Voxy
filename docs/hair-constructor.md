@@ -6,17 +6,34 @@ loopback, принимает JSON-пресет, проверяет его по �
 рядом нативный просмотр перечитывает пресет на следующем кадре и перестраивает только
 причёску.
 
-Схема содержит 41 регулятор в 7 группах:
+## Статус фотореализма и ограничения
+
+**Текущий результат — стилизованный процедурный look-dev на CC0-манекене, а не фотореалистичная
+генерация.** BSDF волос физически обоснован (двухлопастная Kajiya–Kay-модель, направленное
+самозатенение/AO, rim/sky-свет), а гроумы считаются Cosserat-солвером, но фото-референсного
+сравнения, валидации на реальных фотографиях и измеримого заявления о фотореализме нет:
+галерея — look-dev/регрессионное evidence, а не доказательство фотореалистичности. В раунде 32
+визуально остаются: тёмные клинья у линии роста/корней чёлки (укладка линии роста — процедурная
+правка скальп-полосы, не по-фолликульная модель), тонкие крючки на концах длинных прядей,
+крупные «трубчатые» пучки в косах/пучках (плетение читается как связка, а не отдельные пряди),
+плоский студийный фон с простым нейтральным CC0-бюстом (без HDRI/одежды/сцены), длинные
+выбившиеся пряди у `high-ponytail`/`ponytail-wrap` на +0.5/+0.8 с и кроп `close-up`.
+Walk/jog-профили реализованы в CLI и тестах, но в проверенном evidence только `relaxed`
+(полный 46-пресетный walk-прогон не уложился в таймбокс, jog на 120 Гц не прошёл допуск
+~0.47 с); это задокументированный задел, а не проверенный результат. Подробнее — в
+[README галереи](engine-status-2026-12-12/hair/gallery/README.md).
+
+Схема содержит 45 регуляторов в 7 группах:
 
 | Группа | Регуляторы |
 | --- | --- |
-| Причёска | `style` (28 архетипов: добавлены `french-braid`, `dutch-braid`, `braided-bun`, `half-up-bun`, `chignon`), `length_m` (0.06–0.85 м), `density` (0.35–1.7×), `volume_lift`, `layering` |
-| Линия роста и пробор | `parting` (none/center/left/right), `parting_depth`, `hairline_height`, `temple_recession`, `baby_hair_strength` (0–1), `baby_hair_length_m` (0.008–0.05 м) |
+| Причёска | `style` (33 архетипа: в раунде 30 добавлены `french-braid`, `dutch-braid`, `braided-bun`, `half-up-bun`, `chignon`, в раунде 32 — `bubble-ponytail`, `braided-half-up`, `loose-tendrils`, `wolf-cut`, `fishtail-crown`), `length_m` (0.06–0.85 м), `density` (0.35–1.7×), `volume_lift`, `layering` |
+| Линия роста и пробор | `parting` (none/center/left/right), `parting_depth`, `part_width` (0–1, 0.5 канонично), `hairline_height`, `temple_recession`, `widow_peak` (0–1, 0.5 канонично), `hairline_irregularity` (0–1, 0 канонично), `baby_hair_strength` (0–1), `baby_hair_length_m` (0.008–0.05 м) |
 | Чёлка | `fringe_length_m` (0 — без чёлки), `fringe_width_m`, `fringe_side_sweep` (−1…1) |
 | Текстура | `wave_amplitude_m`, `wave_frequency` (cycles/m), `curl_radius_m`, `curl_tightness`, `frizz`, `flyaways`, `clump_strength`, `clump_size` |
-| Причёски с завязкой | `tie_style` (18 вариантов: auto/none/ponytail/high-ponytail/low-ponytail/bun/low-bun/half-up/twin-tails/braid/braided-crown/fishtail-braid/space-buns/french-braid/dutch-braid/braided-bun/half-up-bun/chignon), `tie_height`, `tie_tightness`, `tie_hold`, `wrap_band_darkness` (0–1, затемнение волокон обмотки) |
+| Причёски с завязкой | `tie_style` (22 варианта: auto/none/ponytail/high-ponytail/low-ponytail/bun/low-bun/half-up/twin-tails/braid/braided-crown/fishtail-braid/space-buns/french-braid/dutch-braid/braided-bun/half-up-bun/chignon/bubble-ponytail/braided-half-up/loose-tendrils/fishtail-crown), `tie_height`, `tie_tightness`, `tie_hold`, `wrap_band_darkness` (0–1, затемнение волокон обмотки) |
 | Волос | `strand_thickness_mm`, `eumelanin`, `pheomelanin`, `gray`, `roughness`, `cuticle` |
-| Свет и цвет | `ao_strength` (0–1), `tip_eumelanin_delta` (−0.8…0.8), `tip_pheomelanin_delta` (−0.8…0.8), `tip_gray_delta` (−1…1), `highlight_strength`, `highlight_frequency` (0–12 cycles), `lowlight_strength`, `color_variation` |
+| Свет и цвет | `ao_strength` (0–1), `self_shadow_strength` (0–1, 1.0 канонично; 0 = AO раунда 30), `tip_eumelanin_delta` (−0.8…0.8), `tip_pheomelanin_delta` (−0.8…0.8), `tip_gray_delta` (−1…1), `highlight_strength`, `highlight_frequency` (0–12 cycles), `lowlight_strength`, `color_variation` |
 
 Полный список с диапазонами, шагами, единицами и русскими подписями — в
 `assets/characters/hair-controls.json`. Семантика: `style` задаёт архетип и базовые кривые,
@@ -109,10 +126,14 @@ python3 tools/hair-constructor/server.py --preset /tmp/my-hair.json --port 0
   вне диапазона отклоняются с текстом ошибки, текущий корректный пресет не меняется.
 - **Сохранить в библиотеку.** Открывает диалог с идентификатором пресета (строчные латинские
   буквы, цифры, `-` и `_`, до 48 символов) и атомарно создаёт/перезаписывает
-  `assets/characters/hair-presets/<id>.json`. Библиотека содержит 38 пресетов (24
-используемых архетипа), включая новые `french-braid`, `dutch-braid`, `braided-bun`,
-`half-up-bun`, `chignon`, `bob-with-bangs`, `curly-pixie`, `long-layers`, пушок у линии
-роста (`baby_hair_*`) и затемнение обмоток (`wrap_band_darkness`).
+  `assets/characters/hair-presets/<id>.json`. Библиотека содержит 46 пресетов (29
+используемых архетипов; в схеме 33), включая новые раунда 32 `bubble-ponytail`,
+`ponytail-wrap`, `braided-half-up`, `low-twist`, `loose-tendrils`, `wolf-cut`,
+`bob-with-curtain-bangs`, `fishtail-crown`, а также `french-braid`, `dutch-braid`,
+`braided-bun`, `half-up-bun`, `chignon`, `bob-with-bangs`, `curly-pixie`, `long-layers`,
+пушок у линии роста (`baby_hair_*`), форму линии роста/пробора (`part_width`, `widow_peak`,
+`hairline_irregularity`), направленное самозатенение (`self_shadow_strength`) и затемнение
+обмоток (`wrap_band_darkness`).
 - **Ошибки валидации.** Ошибка показывается баннером и подсветкой поля; она снимается при
   исправлении значения, загрузке/сбросе или успешном сохранении. Клиент не отправляет
   заведомо недопустимые числа, а сервер независимо повторяет проверку.
@@ -188,29 +209,71 @@ M27P6) используйте оффскрин-галерею и тесты — 
 ## Фотогалерея и доказательства
 
 ```sh
-python3 tools/render_hair_gallery.py --verify-determinism
+python3 tools/render_hair_gallery.py --verify-determinism \
+  --motion-profile relaxed --motion-image-profiles relaxed
 ```
+
+В текущем evidence раунда 32: `relaxed` — полные изображения (contact sheet + полосы,
+rest-листы `sheets/<id>.png` 1280×720) и метрики для всех 46 пресетов. Профили `walk` и `jog` реализованы в CLI
+(`--motion-profile relaxed,walk,jog`) и проверены на коротких/целевых прогонах: `walk`
+проходит 120 тиков × 1/120 с на базовом гроуме (in-place authored gait; baseline — gait t=0,
+root drift ≤0.25 м; шаг волос против опубликованной позы), но полный 46-пресетный
+walk-прогон не уложился в таймбокс раунда (тяжёлые кудрявые/плетёные гроумы с walk-контактами
+идут в разы дольше relaxed), а `jog` на 120 Гц нестабилен (первый отказ ~t=0.47 с на
+базовом гроуме: `hair axial strain exceeds admission limit`). Поэтому финальный evidence
+раунда 32 содержит `relaxed` для всех 46 пресетов, а gait-профили остаются
+задокументированным ограничением/заделом (код, CLI, тесты допуска и честные метрики при
+запуске `--motion-profile walk`); см. «Ограничения».
 
 Скрипт собирает/запускает `crates/voxy_app/examples/hair_gallery.rs`, который оффскрин
 рендерит каждый пресет в четырёх ракурсах (front, side, back, close-up) на 1920×1080 через
-Metal/wgpu с фотореалистичным BSDF волос (`hair_bsdf.wgsl` + `female_hair_material.wgsl`), считает
-метрики (покрытие, яркость/блики, силуэт/bbox/плотность) на полноразмерных кадрах, строит
-контактный лист и проверяет различимость стилей. Результаты и README с провенансом:
-`docs/engine-status-2026-12-12/hair/gallery/`. По умолчанию в evidence сохраняются
-per-preset листы 2×2 (`sheets/<id>.png`, 1920×1080, каждый ракурс — точный 2×2 downscale
-960×540); `--layout split` сохраняет полноразмерные кадры по отдельности. Все метрики
-считаются на полноразмерных кадрах 1920×1080 до downscale. Повторный полный рендер
-сверяется попиксельно (`--verify-determinism`): геометрия (blake3 меша), параметры и
-числовые метрики детерминированы, а возможные единичные пиксельные отличия GPU
-(≤0.001% пикселей, Δ канала ≤40/255; обычно 0–2 пикселя) фиксируются в
-`provenance.json` и README. Перед захватом каждый ракурс делает один прогревочный
-проход body+hair, чтобы убрать первый-проходный разброс Metal. Маска волос строится по
-отдельному проходу без тела, поэтому включает и волосы, скрытые телом/головой; яркость и
-блики для таких пикселей сэмплируются с обычного прохода (там может быть кожа/тело) — это
-видимость «геометрии волос без окклюзии телом», а не финальная видимая площадь; подробнее
-в README галереи. Тесты допуска и устойчивости гроумов (`representative_presets_*`,
-admission/settle, медленные reload-тесты) помечены `#[ignore]` и требуют
-`--features slow-tests` (`cargo test --locked -p voxy_demos --lib --features slow-tests hair -- --ignored`).
+Metal/wgpu с физически обоснованным (physically based) BSDF волос (`hair_bsdf.wgsl` + `female_hair_material.wgsl`),
+считает метрики (покрытие, яркость/блики, силуэт/bbox/плотность) на полноразмерных кадрах,
+строит контактные листы и проверяет различимость стилей. Режимы: `--mode both` (по
+умолчанию) — rest + dynamics, `--mode rest` — только rest; `--dynamics-mode
+motion|settle|both`; `--framing auto|fixed`; `--motion-profile relaxed,walk,jog` (по
+умолчанию `relaxed`) и `--motion-image-profiles` (подмножество профилей, для которых
+рендерятся и сохраняются кадры/листы/полосы; остальные — simulation-only метрики).
+Результаты и README с провенансом: `docs/engine-status-2026-12-12/hair/gallery/`.
+
+Профили движения (1.0 с, 120 тиков × 1/120 с, 4 фазы 0.2/0.5/0.8/1.0 с × 4 ракурса):
+- `relaxed` — прежний idle-жест: t=1.8→2.8 с, поворот головы ≈+2.7°→≈+0.6°, подъём руки,
+  sway позвоночника/плеча; гравитация и встроенный синусоидальный воздух; база сравнения —
+  канонический rest.
+- `walk`/`jog` — реальный authored gait (`enable_authored_gait(LocomotionClip::Walk/Jog)`)
+  в `animation_only`-демо: тело движется по скелетной позе (in-place, без переноса в мире,
+  без elastic skin solver), а `gait_hair_physics=true` заставляет каждый `advance` делать
+  один транзакционный шаг волос против опубликованной позы (корни следуют за матрицей
+  головы, коллайдер — поза тела). Канонический гроум строится заранее, затем корни
+  направляющих выравниваются точно на scalp-цели gait t=0 (`align_initial_hair_to_gait_pose`),
+  чтобы первый тик не «дёргал» корни. База устойчивости — гроум gait t=0; допуск root drift
+  расширен до 0.25 м на in-place движение головы/таза. `walk` сохраняет контактные листы и
+  полосы (`motion/walk/…`), `jog` — simulation-only (устойчивость/непрерывность без кадров).
+  Это не ходьба по миру, не wind-tunnel и не проверка пересечения с телом; 1 с — короткое
+  окно.
+
+Один union-план камер на ракурс фитится по rest + settle + всем фазам всех включённых
+профилей + коробке голова/плечи с запасом 12% и переиспользуется для rest, settle и всех
+image-профилей (валидируется равенством камер). В evidence сохраняются: rest-контактный лист
+(`contact-sheet.png`), rest-листы `sheets/<id>.png` 1280×720 (640×360/ракурс; `--rest-sheet-width
+1920` возвращает 960×540), motion-листы `motion/<profile>/contact-sheet.png` (строки —
+пресеты, столбцы — фазы, ячейка 2×2 видов 480×270) и полосы
+`motion/<profile>/strips/<id>.png` (4 вида × 4 фазы, ячейка 240×135; 1038×566); полные кадры
+фаз измеряются, но не хранятся. Все метрики считаются на полноразмерных кадрах 1920×1080 до
+downscale. Повторный рендер сверяется попиксельно (`--verify-determinism`, для скорости —
+`--determinism-presets a,b,…`): per-preset листы/полосы/метрики/миниатюры сравниваются,
+глобальные контактные листы не перерисовываются (композиции) и документируются; геометрия
+(blake3 меша), параметры и числовые метрики детерминированы, а возможные единичные
+пиксельные отличия GPU/потоков (≤0.1% пикселей rest-листа, Δ≤40/255; для компактных
+motion-полос ≤2% пикселей, Δ≤8/255; метрики — по полям) фиксируются в `provenance.json` и
+README. Перед захватом каждый ракурс делает один прогревочный проход body+hair, чтобы убрать
+первый-проходный разброс Metal. Маска волос строится по отдельному проходу без тела, поэтому
+включает и волосы, скрытые телом/головой; яркость и блики для таких пикселей сэмплируются с
+обычного прохода (там может быть кожа/тело) — это видимость «геометрии волос без окклюзии
+телом», а не финальная видимая площадь; подробнее в README галереи. Тесты допуска и
+устойчивости гроумов (`representative_presets_*`, admission/settle, медленные reload-тесты)
+помечены `#[ignore]` и требуют `--features slow-tests`
+(`cargo test --locked -p voxy_demos --lib --features slow-tests hair -- --ignored`).
 
 ## Проверка
 
@@ -248,13 +311,17 @@ cargo build --locked -p voxy_app --example hair_constructor --example hair_galle
   (`hair_constructor`, `female_render` по умолчанию/film) работают непрозрачное AO и
   аналитический sheen/глянец по `roughness`/`cuticle` (не полный BSDF). GPU-резидентный
   scatter теперь передаёт per-fibre AO/цвет (задача 187).
-- Dynamics в галерее — многофазное движение 1.0 с (120 тиков × 1/120 с от t=1.8 с:
-  гравитация, слабый встроенный воздух, поворот головы ≈2.7°→0.6° (≈2.1°), подъём руки и жест
-  плеча/позвоночника из idle-клипа) либо короткое оседание 0.2 с (`--dynamics-mode
-  settle`). Отдельного API для порыва ветра/кивка головы нет; это не wind-tunnel, не
-  ходьба и не длительная симуляция. Метрики устойчивости/непрерывности — эвристики
-  (границы/растяжение/смещение/допуск солвера, межузловые интервалы), а не проверка
-  пересечения с поверхностью тела; визуальный обзор motion-листа/полос дополняет их.
+- Motion в галерее — 1.0 с (120 тиков × 1/120 с, 4 фазы × 4 ракурса) в профилях
+  `relaxed` (idle-жест: поворот головы ≈2.7°→0.6°, подъём руки, sway плеча/позвоночника;
+  гравитация, встроенный воздух) и `walk`/`jog` (реальный authored gait на месте:
+  in-place без переноса в мире, скелетная поза без elastic skin solver, шаг волос против
+  опубликованной позы; база — gait t=0, root drift ≤0.25 м). `jog` — simulation-only
+  (без кадров). Отдельного API для порыва ветра/кивка головы нет; это не wind-tunnel, не
+  ходьба по миру и не длительная симуляция; 1 с — короткое окно. Метрики
+  устойчивости/непрерывности — эвристики (границы/растяжение/смещение/допуск солвера,
+  межузловые интервалы), а не проверка пересечения с поверхностью тела; визуальный обзор
+  motion-листов/полос дополняет их. Короткое оседание 0.2 с доступно через
+  `--dynamics-mode settle`.
 - Авто-кадрирование меняет масштаб между стилями: coverage/bbox в пикселях несравнимы
   напрямую между длинными и короткими причёсками; rest и все фазы движения внутри стиля
   используют одну и ту же камеру и сравнимы. `--framing fixed` возвращает единые камеры

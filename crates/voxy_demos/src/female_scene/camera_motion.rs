@@ -34,8 +34,27 @@ impl CameraMotion {
     pub(super) fn zoom(&mut self, current: [f32; 3], amount: f32, hand: bool) {
         let (limits, scale) = viewer(hand);
         let s = self.state(current);
+        // Retain linear input in reach of the character. Beyond that,
+        // integrate the wheel on a logarithmic scale so opposite scrolls
+        // cancel exactly even across the transition. The derivative at
+        // the join is 1. Keep the hand close-up's original range.
+        const JOIN: f32 = 3.5;
+        const FAR: f32 = 48.;
         let mut goal = OrbitController::new(s.target[0], s.target[1], s.target[2]);
-        goal.zoom(amount * scale, &limits);
+        if hand {
+            goal.zoom(amount * scale, &limits);
+        } else {
+            let z = if goal.distance <= JOIN {
+                goal.distance
+            } else {
+                JOIN * (1. + (goal.distance / JOIN).ln())
+            } + amount * scale;
+            goal.distance = if z <= JOIN {
+                z.max(limits.distance.0)
+            } else {
+                (JOIN * (z / JOIN - 1.).exp()).min(FAR)
+            };
+        }
         s.target[2] = goal.distance;
     }
     pub(super) fn advance(&mut self, current: [f32; 3], dt: f32, hand: bool) -> [f32; 3] {
@@ -110,6 +129,22 @@ mod tests {
         c.zoom(p, 0.5, false);
         assert_eq!(c.state(p).target[2], (goal[2] + 0.5 * 1.0).clamp(0.7, 5.0));
     }
+    #[test]
+    fn wide_zoom_round_trips_and_hand_focus_keeps_its_limit() {
+        let mut c = CameraMotion::default();
+        let p = [0., 0., 2.4];
+        c.zoom(p, 7., false);
+        assert!(c.state(p).target[2] > 15.);
+        c.zoom(p, -7., false);
+        assert!((c.state(p).target[2] - p[2]).abs() < 0.00001);
+        c.zoom(p, 1000., false);
+        assert_eq!(c.state(p).target[2], 48.);
+        c.zoom(p, 1000., true);
+        assert_eq!(c.state(p).target[2], 5.);
+        c.zoom(p, -1000., false);
+        assert_eq!(c.state(p).target[2], 0.7);
+    }
+
     #[test]
     fn held_input_stops_on_release_and_external_view_change_resynchronizes() {
         let mut c = CameraMotion::default();

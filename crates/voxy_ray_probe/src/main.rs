@@ -5,6 +5,8 @@ mod aabb_candidates;
 mod captured_aabbs;
 mod captured_narrow;
 #[cfg(feature = "face-demo")]
+mod eye_context;
+#[cfg(feature = "face-demo")]
 mod face;
 mod integer_product_audit;
 mod material_sides_audit;

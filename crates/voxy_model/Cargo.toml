@@ -22,6 +22,7 @@ serde.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
 pollster.workspace = true
 wgpu = { workspace = true, features = ["noop"] }
+half.workspace = true
 voxy_gpu_core = { path = "../voxy_gpu_core" }
 
 [lints]

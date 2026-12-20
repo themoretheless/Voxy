@@ -33,6 +33,7 @@ pub struct SceneSkinner {
 }
 #[derive(Debug)]
 pub struct SceneSkinSource {
+    envelope: crate::visibility::skin::SkinEnvelope,
     device: wgpu::Device,
     #[doc(hidden)]
     pub mesh: Arc<SkinnedMesh>,
@@ -255,7 +256,12 @@ impl SceneSkinner {
             .into_iter();
         let buffer = buffers.next().expect("source descriptor");
         let morph = morph.map(|m| (m, buffers.next().expect("morph descriptor")));
+        let envelope = crate::visibility::skin::SkinEnvelope::new(
+            &mesh,
+            morph.as_ref().map(|(source, _)| source.as_ref()),
+        );
         Ok(Arc::new(SceneSkinSource {
+            envelope,
             device: self.device.clone(),
             mesh,
             buffer,
@@ -384,7 +390,11 @@ impl SceneSkinner {
                 &self.device,
                 &mesh,
                 &[mesh.indices()],
-                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                [
+                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                    wgpu::BufferUsages::empty(),
+                    wgpu::BufferUsages::empty(),
+                ],
                 &descriptors,
             )
             .map_err(SceneSkinError::Scene)?;
@@ -602,6 +612,7 @@ impl SceneSkinner {
         let base = &instance.geometry;
         Ok(SceneSkinLodLevel {
             geometry: SceneGeometry {
+                clusters: None,
                 device: self.device.clone(),
                 vertices: base.vertices.clone(),
                 normals: base.normals.clone(),
@@ -699,6 +710,13 @@ impl SceneSkinSource {
     }
 }
 impl SceneSkinInstance {
+    /// Conservative model-space domain for a palette and the matching current
+    /// morph weights. A missing domain requires an unculled draw.
+    #[must_use]
+    pub fn bounds_for_pose(&self, joints: &[Mat4], weights: &[f32]) -> Option<crate::SceneBounds> {
+        self.source.envelope.posed(joints, weights)
+    }
+
     pub fn geometry(&self) -> &SceneGeometry {
         &self.geometry
     }

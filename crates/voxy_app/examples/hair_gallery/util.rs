@@ -2,7 +2,7 @@
 //! submodules (kept in a separate file for the 1500-line Rust source budget).
 
 use super::PresetEntry;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Label drawn on contact sheets and per-preset strips.
 pub(super) fn contact_label(entry: &PresetEntry) -> String {
@@ -38,4 +38,28 @@ pub(super) fn relative_to_out(out_dir: &Path, path: &Path) -> String {
         |_| path.display().to_string(),
         |relative| relative.to_string_lossy().into_owned(),
     )
+}
+
+/// Evidence directory for one motion profile: `<out>/motion/<profile>/`.
+pub(super) fn motion_profile_dir(
+    out_dir: &Path,
+    profile: crate::dynamics::MotionProfile,
+) -> PathBuf {
+    out_dir.join("motion").join(profile.name())
+}
+
+/// Motion contact sheet for an image profile: `motion/<profile>/contact-sheet.png`.
+pub(super) fn motion_contact_sheet_path(
+    out_dir: &Path,
+    profile: crate::dynamics::MotionProfile,
+) -> PathBuf {
+    motion_profile_dir(out_dir, profile).join("contact-sheet.png")
+}
+
+/// Per-preset motion strips directory for an image profile with strips.
+pub(super) fn motion_strips_dir_path(
+    out_dir: &Path,
+    profile: crate::dynamics::MotionProfile,
+) -> PathBuf {
+    motion_profile_dir(out_dir, profile).join("strips")
 }

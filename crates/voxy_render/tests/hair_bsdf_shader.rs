@@ -6,6 +6,7 @@
 //! dev-dependency, which keeps `Cargo.lock` unchanged.
 const BSDF: &str = include_str!("../../voxy_demos/src/hair_bsdf.wgsl");
 const BASE: &str = include_str!("../../voxy_demos/src/female_hair_material.wgsl");
+const RIBBONS: &str = include_str!("../../voxy_demos/src/hair_ribbons.wgsl");
 const TANGENT: &str = include_str!("../../voxy_demos/src/female_hair_material_tangent.wgsl");
 const PRELIT: &str = include_str!("../../voxy_demos/src/female_material.wgsl");
 
@@ -36,6 +37,15 @@ fn hair_bsdf_and_both_materials_parse_and_validate() {
         "HAIR_AMBIENT_GAIN",
         "HAIR_MS_GAIN",
         "HAIR_KEY_RADIANCE",
+        "HAIR_RIM_GAIN",
+        "HAIR_RIM_DIR",
+        "HAIR_RIM_RADIANCE",
+        "HAIR_RIM_GLOW",
+        "HAIR_RIM_POWER",
+        "HAIR_SKY_HORIZON",
+        "HAIR_SKY_ZENITH",
+        "HAIR_SKY_GRADIENT",
+        "HAIR_SKY_GAIN",
         "HAIR_DUAL_FORWARD",
         "HAIR_DUAL_DENSITY",
         "HAIR_DUAL_DEPTH",
@@ -48,10 +58,17 @@ fn hair_bsdf_and_both_materials_parse_and_validate() {
             "{name} must be declared once in the template"
         );
     }
-    // Default-material shaders carry the round-28 constants verbatim.
+    // Default-material shaders carry the default constants verbatim, including
+    // the task-192 rim/back-light and sky-gradient calibration.
     for source in [format!("{BSDF}\n{BASE}"), format!("{BSDF}\n{TANGENT}")] {
         assert!(source.contains("const HAIR_AO_STRENGTH: f32 = 1.0;"));
         assert!(source.contains("const HAIR_GLINT_STRENGTH: f32 = 1.0;"));
+        assert!(source.contains("const HAIR_RIM_GAIN: f32 = 1.0;"));
+        assert!(
+            source.contains("const HAIR_RIM_DIR: vec3<f32> = vec3<f32>(0.3495, 0.5493, -0.7590);")
+        );
+        assert!(source.contains("const HAIR_SKY_GRADIENT: f32 = 1.5;"));
+        assert!(source.contains("const HAIR_SKY_GAIN: f32 = 0.80;"));
     }
     // The prelit host material (`female_material.wgsl`) carries the same
     // marked block for the task-188 analytic hair response; its standalone
@@ -97,6 +114,7 @@ fn hair_bsdf_and_both_materials_parse_and_validate() {
     assert_ne!(prelit_patched, PRELIT);
     let composed = [
         ("hair_bsdf", BSDF.to_owned()),
+        ("hair_ribbons", format!("{BSDF}\n{RIBBONS}")),
         ("female_hair_material", format!("{BSDF}\n{BASE}")),
         ("female_hair_material_tangent", format!("{BSDF}\n{TANGENT}")),
         ("female_material_prelit", PRELIT.to_owned()),

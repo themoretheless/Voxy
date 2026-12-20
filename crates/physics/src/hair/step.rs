@@ -175,24 +175,40 @@ impl HairSystem {
         for substep in 0..substeps {
             let substep_started = observed_frame.map(|_| std::time::Instant::now());
             let meshes = if let Some(sampled) = &mut sampled_meshes {
-                for ((sample, source), vertices) in sampled
-                    .iter_mut()
-                    .zip(meshes)
-                    .zip(sampled_vertices.as_mut().expect("sampled collider scratch"))
-                {
-                    sample.sample_motion_interval(
-                        source,
-                        substep as f64 / substeps as f64,
-                        (substep + 1) as f64 / substeps as f64,
-                        vertices,
-                    )?;
-                }
                 for rod in &mut self.rods {
                     for cache in &mut rod.clearance_cache {
                         cache.fill(None);
                     }
                 }
-                sampled.as_slice()
+                // The preceding sample validated this interval's start.
+                // Endpoint-only contacts never read previous_p or the interval
+                // duration. Borrow the already refitted final pose and its
+                // original surface velocities instead of rebuilding it.
+                if substep > 0
+                    && substep + 1 == substeps
+                    && !self.continuous_mesh_admission
+                    && !self.joint_contact_positions
+                    && !self.swept_strand_positions
+                    && meshes
+                        .iter()
+                        .all(|mesh| mesh.has_validated_endpoint(substeps))
+                {
+                    meshes
+                } else {
+                    for ((sample, source), vertices) in sampled
+                        .iter_mut()
+                        .zip(meshes)
+                        .zip(sampled_vertices.as_mut().expect("sampled collider scratch"))
+                    {
+                        sample.sample_motion_interval(
+                            source,
+                            substep as f64 / substeps as f64,
+                            (substep + 1) as f64 / substeps as f64,
+                            vertices,
+                        )?;
+                    }
+                    sampled.as_slice()
+                }
             } else {
                 meshes
             };
@@ -332,41 +348,55 @@ impl HairSystem {
                         }
                     }
                 } else {
-                    let chunk = self.rods.len().div_ceil(self.workers);
+                    // Roots are spatially ordered. A contiguous side or nape
+                    // range can have far more collider work than a top range.
+                    // Drain smaller independent jobs before the ordered contact pass.
+                    let threads = self.workers.min(self.rods.len());
+                    let chunk = self.rods.len().div_ceil(threads * 6);
+                    let chunks = std::sync::Mutex::new(self.rods.chunks_mut(chunk).enumerate());
                     let trace_rod = self.trace_rod;
                     let profiles = std::thread::scope(|scope| {
                         let mut workers = Vec::new();
-                        for (chunk_index, rods) in self.rods.chunks_mut(chunk).enumerate() {
+                        for _ in 0..threads {
+                            let chunks = &chunks;
                             workers.push(scope.spawn(move || {
                                 let mut profile = HairStepProfile::default();
                                 let mut trace = Vec::new();
-                                for (local_index, rod) in rods.iter_mut().enumerate() {
-                                    for iteration in first..end {
-                                        let started = profiling.then(std::time::Instant::now);
-                                        rod.solve(dt, iteration % 2 != 0)?;
-                                        let index = chunk_index * chunk + local_index;
-                                        if trace_rod == Some(index) {
-                                            trace.push(HairPhaseDiagnostic::capture(
-                                                "structural",
-                                                substep,
-                                                iteration,
-                                                index,
-                                                rod,
-                                            ));
-                                        }
-                                        if let Some(started) = started {
-                                            profile.structural_ms +=
-                                                started.elapsed().as_secs_f64() * 1000.;
-                                        }
-                                        let started = profiling.then(std::time::Instant::now);
-                                        if joint_positions {
-                                            contact::refresh_mesh_constraints(rod, meshes, radius);
-                                        } else {
-                                            contact::mesh_contacts(rod, meshes, radius);
-                                        }
-                                        if let Some(started) = started {
-                                            profile.mesh_contacts_ms +=
-                                                started.elapsed().as_secs_f64() * 1000.;
+                                loop {
+                                    let Some((chunk_index, rods)) = chunks.lock().unwrap().next()
+                                    else {
+                                        break;
+                                    };
+                                    for (local_index, rod) in rods.iter_mut().enumerate() {
+                                        for iteration in first..end {
+                                            let started = profiling.then(std::time::Instant::now);
+                                            rod.solve(dt, iteration % 2 != 0)?;
+                                            let index = chunk_index * chunk + local_index;
+                                            if trace_rod == Some(index) {
+                                                trace.push(HairPhaseDiagnostic::capture(
+                                                    "structural",
+                                                    substep,
+                                                    iteration,
+                                                    index,
+                                                    rod,
+                                                ));
+                                            }
+                                            if let Some(started) = started {
+                                                profile.structural_ms +=
+                                                    started.elapsed().as_secs_f64() * 1000.;
+                                            }
+                                            let started = profiling.then(std::time::Instant::now);
+                                            if joint_positions {
+                                                contact::refresh_mesh_constraints(
+                                                    rod, meshes, radius,
+                                                );
+                                            } else {
+                                                contact::mesh_contacts(rod, meshes, radius);
+                                            }
+                                            if let Some(started) = started {
+                                                profile.mesh_contacts_ms +=
+                                                    started.elapsed().as_secs_f64() * 1000.;
+                                            }
                                         }
                                     }
                                 }
@@ -476,7 +506,11 @@ impl HairSystem {
                             )?;
                         }
                     } else {
-                        strand_responses.extend(contact::self_contacts(&mut self.rods, radius));
+                        strand_responses.extend(contact::project_strands(
+                            &mut self.rods,
+                            radius,
+                            self.workers,
+                        ));
                     }
                     if let Some(started) = started {
                         self.last_profile.self_contacts_ms +=
@@ -555,10 +589,11 @@ impl HairSystem {
             }
             if self.self_collision {
                 let started = profiling.then(std::time::Instant::now);
-                strand_responses = contact::refresh_strand_responses(
+                strand_responses = contact::refresh_strand_responses_with_workers(
                     &mut self.rods,
                     self.contact_radius,
                     &strand_responses,
+                    self.workers,
                 );
                 if let Some(started) = started {
                     self.last_profile.self_contacts_ms += started.elapsed().as_secs_f64() * 1000.;

@@ -27,7 +27,7 @@ impl Renderer {
         output_view: &wgpu::TextureView,
         frame_id: u64,
     ) {
-        self.encode_bodycam_passes_with_scene(encoder, output_view, frame_id, None);
+        self.encode_bodycam_passes_with_scene(encoder, output_view, frame_id, None, None);
     }
 
     #[expect(
@@ -40,6 +40,7 @@ impl Renderer {
         output_view: &wgpu::TextureView,
         frame_id: u64,
         scene_overlay: Option<(&crate::SceneRenderer, &[crate::SceneDraw<'_>])>,
+        timestamps: Option<crate::FrameTimestamps<'_>>,
     ) {
         self.bodycam_post
             .update_from_rig(&self.queue, &self.bodycam_rig, frame_id);
@@ -53,8 +54,10 @@ impl Renderer {
             self.bodycam_flashlight_dir,
             self.bodycam_wetness,
         );
-        uniform.viewport[2] = if self.far_photoreal_fast { 1.0 } else { 0.0 };
-        uniform.viewport[3] = if self.near_photoreal_fast { 1.0 } else { 0.0 };
+        let tolerance = crate::LodPolicy::automatic().map_or(0., |p| p.target_pixels as f32);
+        let detail = |fast: bool| if fast { 1. + tolerance } else { -tolerance };
+        uniform.viewport[2] = detail(self.far_photoreal_fast);
+        uniform.viewport[3] = detail(self.near_photoreal_fast);
         uniform.subject_spheres = self.bodycam_subject_spheres;
         let camera_group = if let Some(shared) = &self.shared_photoreal_camera {
             shared.select(
@@ -71,6 +74,10 @@ impl Renderer {
             );
             self.photoreal_camera_bind_group.clone()
         };
+        let view_projection =
+            perspective_camera_view_projection(render_width, render_height, self.camera);
+        let ([visible, far], actors, plant_walls) =
+            self.visible_chunks(view_projection, [render_width, render_height]);
         {
             // CIE Overcast Sky linear HDR zenith/horizon skybox clear color
             let hdr_sky_clear = wgpu::Color {
@@ -98,25 +105,20 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: self
-                    .frame_timing
-                    .as_ref()
-                    .and_then(|timing| timing.writes(0)),
+                timestamp_writes: timestamps
+                    .and_then(|t| t.writes(true, true))
+                    .or_else(|| self.frame_timing.as_ref().and_then(|t| t.writes(0))),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let view_projection =
-                perspective_camera_view_projection(render_width, render_height, self.camera);
             if !self.far_draws.is_empty() {
-                super::pipelines::encode_far_layers(
+                super::pipelines::encode_voxel_layers(
                     &mut pass,
                     &self.far_photoreal_pipeline,
                     &camera_group,
                     &self.material_bind_group,
                     &self.far_quad_buffer,
-                    &self.far_draws,
-                    view_projection,
-                    self.camera.eye,
+                    &far,
                     false,
                 );
             }
@@ -127,22 +129,20 @@ impl Renderer {
                     &camera_group,
                     &self.material_bind_group,
                     &self.quad_buffer,
-                    &self.chunk_draws,
-                    view_projection,
-                    self.camera.eye,
+                    &visible,
                     false,
                 );
             }
-            if let Some(skinned) = &self.skinned {
+            if actors.visible()
+                && let Some(skinned) = &self.skinned
+            {
                 pass.set_pipeline(&self.photoreal_skinned_pipeline);
                 pass.set_bind_group(0, &camera_group, &[]);
                 pass.set_bind_group(1, &self.material_bind_group, &[]);
                 pass.set_bind_group(2, &skinned.bind_group, &[]);
                 pass.set_vertex_buffer(0, skinned.vertex.slice(..));
                 pass.set_index_buffer(skinned.index.slice(..), wgpu::IndexFormat::Uint32);
-                for range in &skinned.opaque_ranges {
-                    pass.draw_indexed(range.clone(), 0, 0..1);
-                }
+                actors.hdr(&mut pass, skinned, false);
             }
             if let Some(indirect) = &self.indirect_mesh {
                 pass.set_pipeline(&self.photoreal_indirect_pipeline);
@@ -152,15 +152,13 @@ impl Renderer {
                 pass.draw_indirect(&indirect.indirect_buffer, 0);
             }
             if !self.far_draws.is_empty() {
-                super::pipelines::encode_far_layers(
+                super::pipelines::encode_voxel_layers(
                     &mut pass,
                     &self.far_photoreal_pipeline,
                     &camera_group,
                     &self.material_bind_group,
                     &self.far_quad_buffer,
-                    &self.far_draws,
-                    view_projection,
-                    self.camera.eye,
+                    &far,
                     true,
                 );
             }
@@ -171,13 +169,12 @@ impl Renderer {
                     &camera_group,
                     &self.material_bind_group,
                     &self.quad_buffer,
-                    &self.chunk_draws,
-                    view_projection,
-                    self.camera.eye,
+                    &visible,
                     true,
                 );
             }
-            if let Some(skinned) = &self.skinned
+            if actors.visible()
+                && let Some(skinned) = &self.skinned
                 && !skinned.fibre_ranges.is_empty()
             {
                 pass.set_pipeline(&self.photoreal_fibre_pipeline);
@@ -186,9 +183,7 @@ impl Renderer {
                 pass.set_bind_group(2, &skinned.bind_group, &[]);
                 pass.set_vertex_buffer(0, skinned.vertex.slice(..));
                 pass.set_index_buffer(skinned.index.slice(..), wgpu::IndexFormat::Uint32);
-                for range in &skinned.fibre_ranges {
-                    pass.draw_indexed(range.clone(), 0, 0..1);
-                }
+                actors.hdr(&mut pass, skinned, true);
             }
         }
         if let Some(plants) = &self.native_vegetation {
@@ -198,9 +193,11 @@ impl Renderer {
                 encoder,
                 self.bodycam_post.hdr_view(),
                 self.bodycam_post.depth_view(),
-                perspective_camera_view_projection(render_width, render_height, self.camera),
+                view_projection,
                 self.camera.eye,
                 true,
+                None,
+                plant_walls.as_ref(),
                 self.vegetation_timestamps(),
             );
         }
@@ -213,6 +210,34 @@ impl Renderer {
             );
         }
         self.bodycam_post.encode(encoder, output_view);
+    }
+
+    /// Queue one perspective frame without readback. GPU timestamps measure the
+    /// HDR scene pass. The submission includes the optical post-processing pass.
+    /// Wait with [`Self::wait_resident_offscreen`] before resolving the batch.
+    /// # Errors
+    /// Rejects a lost device, suspended renderer or a window target.
+    pub fn submit_bodycam_offscreen(
+        &mut self,
+        frame_id: u64,
+        timestamps: Option<crate::FrameTimestamps<'_>>,
+    ) -> Result<wgpu::SubmissionIndex, RendererError> {
+        self.check_device()?;
+        let super::target::Target::Memory(view) = &self.surface else {
+            return Err(RendererError::UnsupportedSurface);
+        };
+        if self.state == SurfaceState::Suspended {
+            return Err(RendererError::UnsupportedSurface);
+        }
+        let view = view.clone();
+        self.refresh_skinned_lod(true)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Voxy perspective offscreen encoder"),
+            });
+        self.encode_bodycam_passes_with_scene(&mut encoder, &view, frame_id, None, timestamps);
+        Ok(self.queue.submit([encoder.finish()]))
     }
 
     /// Enable or disable the photorealistic *Bodycam* / *Unrecord* rendering mode
@@ -326,6 +351,9 @@ impl Renderer {
         output_view: &wgpu::TextureView,
         frame_id: u64,
     ) {
+        // This low-level encoder has no error return. Keep the last
+        // validated level if the caller supplies a degenerate camera.
+        let _ = self.refresh_skinned_lod(true);
         self.encode_bodycam_passes(encoder, output_view, frame_id);
     }
 
@@ -379,16 +407,22 @@ impl Renderer {
         frame_id: u64,
         wind_time: f32,
     ) -> Result<([(u32, u32, Vec<u8>); 2], [u32; 2]), RendererError> {
-        let vp = super::camera_math::camera_view_projection(
-            self.config.width,
-            self.config.height,
-            self.camera,
-        );
+        let vp = if self.bodycam_enabled {
+            let (w, h) = self.bodycam_post.render_size();
+            perspective_camera_view_projection(w, h, self.camera)
+        } else {
+            super::camera_math::camera_view_projection(
+                self.config.width,
+                self.config.height,
+                self.camera,
+            )
+        };
         let counts = self
             .native_vegetation
             .as_ref()
-            .filter(|_| !self.bodycam_enabled)
-            .and_then(|plants| plants.shadow_capture_caster_counts(vp))
+            .and_then(|plants| {
+                plants.shadow_capture_caster_counts(vp, self.vegetation_receiver_heights())
+            })
             .ok_or(RendererError::InvalidCamera)?;
         let mut capture = |culling| {
             if let Some(plants) = &mut self.native_vegetation {
@@ -423,6 +457,7 @@ impl Renderer {
         bodycam: bool,
     ) -> Result<(u32, u32, Vec<u8>), RendererError> {
         self.check_device()?;
+        self.refresh_skinned_lod(bodycam)?;
         let width = self.config.width.max(1);
         let height = self.config.height.max(1);
         let format = self.config.format;
@@ -457,7 +492,13 @@ impl Renderer {
                 label: Some("Voxy bodycam snapshot encoder"),
             });
         if bodycam {
-            self.encode_bodycam_passes_with_scene(&mut encoder, &view, frame_id, scene_overlay);
+            self.encode_bodycam_passes_with_scene(
+                &mut encoder,
+                &view,
+                frame_id,
+                scene_overlay,
+                None,
+            );
         } else {
             self.encode_resident_voxels(&mut encoder, &view);
         }
@@ -522,6 +563,7 @@ impl Renderer {
         draws: &[crate::SceneDraw<'_>],
     ) -> Result<RenderOutcome, RendererError> {
         self.check_device()?;
+        self.refresh_skinned_lod(true)?;
         if self.state == SurfaceState::Suspended {
             return Ok(RenderOutcome::Suspended);
         }
@@ -551,7 +593,13 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Voxy bodycam + scene frame encoder"),
             });
-        self.encode_bodycam_passes_with_scene(&mut encoder, &view, frame_id, Some((scene, draws)));
+        self.encode_bodycam_passes_with_scene(
+            &mut encoder,
+            &view,
+            frame_id,
+            Some((scene, draws)),
+            None,
+        );
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
         self.resident_presented_frames = frame_id;
@@ -578,6 +626,7 @@ impl Renderer {
         instanced: Option<(&crate::SceneInstancer, &[crate::SceneInstancedDraw<'_>])>,
     ) -> Result<RenderOutcome, RendererError> {
         self.check_device()?;
+        self.refresh_skinned_lod(self.bodycam_enabled)?;
         if self.state == SurfaceState::Suspended {
             return Ok(RenderOutcome::Suspended);
         }
@@ -608,7 +657,13 @@ impl Renderer {
                 label: Some("Voxy unified render graph encoder"),
             });
         if self.bodycam_enabled {
-            self.encode_bodycam_passes_with_scene(&mut encoder, &output_view, frame_id, scene);
+            self.encode_bodycam_passes_with_scene(
+                &mut encoder,
+                &output_view,
+                frame_id,
+                scene,
+                None,
+            );
             if let Some((instancer, draws)) = instanced {
                 instancer.encode_over(
                     &mut encoder,

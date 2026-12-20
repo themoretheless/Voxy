@@ -121,6 +121,17 @@ impl Renderer {
         &mut self,
         timestamps: Option<crate::FrameTimestamps<'_>>,
     ) -> Result<(), RendererError> {
+        let submission = self.submit_resident_offscreen(timestamps)?;
+        self.wait_resident_offscreen(submission)
+    }
+
+    /// Queue one terrain frame. Keep the queue bounded and drain before resolving timestamps.
+    /// # Errors
+    /// Rejects suspended, lost or window-backed renderers.
+    pub fn submit_resident_offscreen(
+        &mut self,
+        timestamps: Option<crate::FrameTimestamps<'_>>,
+    ) -> Result<wgpu::SubmissionIndex, RendererError> {
         self.check_device()?;
         let Target::Memory(view) = &self.surface else {
             return Err(RendererError::UnsupportedSurface);
@@ -128,6 +139,8 @@ impl Renderer {
         if self.state == SurfaceState::Suspended {
             return Err(RendererError::UnsupportedSurface);
         }
+        let view = view.clone();
+        self.refresh_skinned_lod(false)?;
         let timestamp_writes = timestamps.and_then(|timing| timing.writes(true, true));
         let mut encoder = self
             .device
@@ -136,13 +149,22 @@ impl Renderer {
             });
         self.encode_resident_voxels_to_targets(
             &mut encoder,
-            view,
+            &view,
             &self.depth_view,
             true,
             timestamp_writes,
             [None, None, None],
         );
-        let submission = self.queue.submit([encoder.finish()]);
+        Ok(self.queue.submit([encoder.finish()]))
+    }
+
+    /// Wait up to five seconds for a frame submitted by this renderer.
+    /// # Errors
+    /// Reports missed deadlines or device loss.
+    pub fn wait_resident_offscreen(
+        &self,
+        submission: wgpu::SubmissionIndex,
+    ) -> Result<(), RendererError> {
         self.device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submission),

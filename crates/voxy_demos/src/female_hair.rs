@@ -21,11 +21,31 @@ pub struct FemaleHair {
     targets: Vec<Vec3>,
     collider: TriangleMesh,
     render_offsets: Vec<Vec<Vec3>>,
+    // Rebuilding a physical rod for a gait changes its stress-free positions
+    // and the reference axis of parallel transport. The hairstyle is still
+    // authored in the original scalp frame.
+    groom_bind: Option<GaitBind>,
+    groom_cache: ribbons::GroomCache,
     render_indices: Vec<u32>,
     /// Per-guide wrap/tie-band flag (empty for the canonical groom).
     wrap_guides: Vec<bool>,
     parameters: HairParameters,
 }
+#[derive(Debug)]
+struct GaitBind {
+    curves: Vec<Vec<[f64; 3]>>,
+    head: Quat,
+}
+
+fn relative_root_rotation(head: Mat4, gait: Option<&GaitBind>) -> Quat {
+    let orientation = Quat::from_mat4(&head).normalize();
+    // RootPose is relative to the rod's stress-free frame. A rebased
+    // rod already includes the initial gait rotation.
+    gait.map_or(orientation, |bind| {
+        (orientation * bind.head.conjugate()).normalize()
+    })
+}
+
 // Only mutable simulation state travels through preparation. Groom/render data
 // remains owned by FemaleHair and is never copied for a coupled transaction.
 #[derive(Debug)]
@@ -41,6 +61,84 @@ pub(crate) struct FemaleHairCheckpoint {
     system: physics::hair::HairSystemCheckpoint,
     collider: physics::hair::TriangleMeshCheckpoint,
     targets: Vec<[f32; 3]>,
+}
+
+// A bare local offset is not invariant to reinitializing a director
+// from the tangent. Express the rotated old offset in the new frame once,
+// including the last ring (which shares its predecessor's frame).
+fn rebase_followers(old: &HairRod, new: &HairRod, delta: Quat, offsets: &mut [Vec3]) {
+    let rotation = |q: [f64; 4]| Quat::from_array(q.map(|x| x as f32));
+    for (j, ring) in offsets.chunks_exact_mut(FOLLOWERS).enumerate() {
+        let k = j.min(old.orientations().len() - 1);
+        let basis =
+            (rotation(new.orientations()[k]).conjugate() * delta * rotation(old.orientations()[k]))
+                .normalize();
+        for v in ring {
+            *v = basis * *v;
+        }
+    }
+}
+
+// Leave capacity for scene preparation and the graphics driver on
+// larger machines. Strand pairs are still resolved in guide order.
+fn guide_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(12))
+}
+
+fn install_tie(
+    system: &mut HairSystem,
+    params: &HairParameters,
+    wraps: &[bool],
+) -> Result<(), &'static str> {
+    use crate::hair_parameters::{Hairstyle, TieStyle};
+    let braid = params.style == Hairstyle::Braid && params.resolved_tie() == TieStyle::Braid;
+    let tail = matches!(
+        params.style,
+        Hairstyle::HighPonytail | Hairstyle::LowPonytail
+    ) && matches!(
+        params.resolved_tie(),
+        TieStyle::LowPonytail | TieStyle::HighPonytail | TieStyle::Ponytail
+    );
+    if !(braid || tail) || params.tie_hold <= 0. {
+        return Ok(());
+    }
+    // A stiff strand still has no connection to a band. Hold the scalp
+    // section in the moving head frame, then let it leave the tie freely.
+    // The shorter bend into a high band needs a faster external response
+    // than the gradual turn at the nape. The rates are in radians/second.
+    let rate = (if braid { 400. } else { 760. }) * f64::from(params.tie_hold);
+    let tie = hair_generator::tie_origin(params).as_dvec3();
+    let rates = system
+        .rods()
+        .iter()
+        .zip(wraps)
+        .map(|(rod, &wrap)| {
+            let stations = rod.rest_positions();
+            if !wrap && rod.rest_lengths().iter().sum::<f64>() < 0.1 {
+                return Vec::new();
+            }
+            // Use arc distance past the nearest knot. Height alone would also
+            // bind low follicles and the returning turn of a high ponytail.
+            let closest = stations
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| (i, (glam::DVec3::from_array(p) - tie).length_squared()))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap()
+                .0;
+            let mut row = vec![0.; stations.len()];
+            let mut d = 0f64;
+            for i in 1..stations.len() {
+                if !wrap && i > closest {
+                    d += rod.rest_lengths()[i - 1];
+                }
+                let k = ((d - 0.025) / 0.070).clamp(0., 1.);
+                row[i] = rate * (1. - k * k * (3. - 2. * k));
+            }
+            row
+        })
+        .collect();
+    system.set_root_frame_springs(rates)
 }
 
 impl FemaleHair {
@@ -244,7 +342,7 @@ impl FemaleHair {
         system.profiling = std::env::var_os("VOXY_HAIR_PROFILE").is_some();
         system.iterations = 6;
         system.substeps = 2;
-        system.workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        system.workers = guide_workers();
         let rest_roots: Vec<_> = roots
             .iter()
             .map(|p| RootPose {
@@ -332,6 +430,8 @@ impl FemaleHair {
             root_bindings,
             collider,
             render_offsets,
+            groom_bind: None,
+            groom_cache: ribbons::GroomCache::default(),
             wrap_guides: Vec::new(),
             parameters: HairParameters::default(),
         })
@@ -446,17 +546,47 @@ impl FemaleHair {
                 rotation: [0.0, 0.0, 0.0, 1.0],
             })
             .collect();
-        for _ in 0..4 {
+        let settle = |system: &mut HairSystem| {
             system.step(
                 1.0 / 120.0,
                 &rest_roots,
                 [0.0; 3],
                 [0.0; 3],
                 std::slice::from_ref(&collider),
-            )?;
+            )
+        };
+        for _ in 0..4 {
+            settle(&mut system)?;
         }
+        // A tight high ponytail can still be relaxing against the band.
+        // Continue the same zero-load solve only while it exceeds the
+        // runtime strain bound. Keep the best complete state on oscillation.
+        if hair_parameters.style == crate::hair_parameters::Hairstyle::HighPonytail {
+            let strain = |s: &HairSystem| {
+                s.rods()
+                    .iter()
+                    .map(HairRod::max_relative_stretch)
+                    .fold(0., f64::max)
+            };
+            let mut best = strain(&system);
+            if best >= 0.05 {
+                let mut trial = system.clone();
+                for _ in 0..8 {
+                    settle(&mut trial)?;
+                    let next = strain(&trial);
+                    if next < best {
+                        system.clone_from(&trial);
+                        best = next;
+                        if best < 0.05 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        install_tie(&mut system, &hair_parameters, &wrap_guides)?;
         system.sample_collider_motion = true;
-        system.workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        system.workers = guide_workers();
         let render_offsets =
             hair_generator::render_follower_offsets(system.rods(), &collider, &hair_parameters)?;
         println!(
@@ -492,6 +622,8 @@ impl FemaleHair {
             root_bindings,
             collider,
             render_offsets,
+            groom_bind: None,
+            groom_cache: ribbons::GroomCache::default(),
             wrap_guides,
             parameters: hair_parameters,
         })
@@ -544,7 +676,7 @@ impl FemaleHair {
             )?;
         }
         system.sample_collider_motion = true;
-        system.workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        system.workers = guide_workers();
         hair.render_offsets =
             hair_generator::render_follower_offsets(system.rods(), &hair.collider, parameters)?;
         hair.system = system;
@@ -627,7 +759,9 @@ impl FemaleHair {
         body: &[SceneVertex],
         solver: Option<&mut dyn physics::hair::HairLinearSolver>,
     ) -> Result<PreparedHairStep, &'static str> {
-        let rotation = Quat::from_mat4(&head).normalize().to_array().map(f64::from);
+        let rotation = relative_root_rotation(head, self.groom_bind.as_ref())
+            .to_array()
+            .map(f64::from);
         if self.root_bindings.iter().any(|(i, _)| *i >= body.len()) {
             return Err("missing scalp binding vertex");
         }
@@ -776,6 +910,108 @@ impl FemaleHair {
         Ok(staged)
     }
 
+    /// Root targets for the current head matrix and posed body, using the same
+    /// binding formula as `prepare_impl`.
+    fn root_targets(&self, head: Mat4, body: &[SceneVertex]) -> Result<Vec<Vec3>, &'static str> {
+        if self.root_bindings.iter().any(|(i, _)| *i >= body.len()) {
+            return Err("missing scalp binding vertex");
+        }
+        Ok(self
+            .root_bindings
+            .iter()
+            .map(|(i, offset)| {
+                Vec3::from_array(body[*i].position) + head.transform_vector3(*offset)
+            })
+            .collect())
+    }
+
+    /// Moves every initial guide rigidly so its root lands exactly on the
+    /// current pose's scalp target (used by gait hair physics to start at the
+    /// authored gait t=0 pose: scalp vertices can deform non-rigidly with the
+    /// neck/spine, so a single global transform leaves root mismatches that
+    /// fail first-step admission). Guide lengths/shapes are preserved and the
+    /// solver starts at rest (zero velocity).
+    pub fn align_initial_roots_to_pose(
+        &mut self,
+        head: Mat4,
+        canonical_head: Mat4,
+        body: &[SceneVertex],
+    ) -> Result<(), &'static str> {
+        let targets = self.root_targets(head, body)?;
+        if targets.len() != self.system.rods().len() {
+            return Err("hair root target count differs from guides");
+        }
+        // Rotate each guide by the head-pose delta before landing its root on
+        // the gait target: the first step's root rotation target is the gait
+        // head orientation, so a canonical-orientation guide would be twisted
+        // abruptly at the root (large axial strain) if left unrotated.
+        let rotation_delta = Quat::from_mat4(&head) * Quat::from_mat4(&canonical_head).inverse();
+        let curves: Vec<Vec<[f64; 3]>> = self
+            .system
+            .rods()
+            .iter()
+            .zip(&targets)
+            .map(|(rod, target)| {
+                let points = rod.positions();
+                let root = Vec3::new(
+                    points[0][0] as f32,
+                    points[0][1] as f32,
+                    points[0][2] as f32,
+                );
+                points
+                    .iter()
+                    .map(|point| {
+                        let relative =
+                            Vec3::new(point[0] as f32, point[1] as f32, point[2] as f32) - root;
+                        let moved = *target + rotation_delta * relative;
+                        [f64::from(moved.x), f64::from(moved.y), f64::from(moved.z)]
+                    })
+                    .collect()
+            })
+            .collect();
+        let system = self.system.rebased(curves)?;
+        // Stage the collider too. A rejected body must leave the physical
+        // roots, the rest frame and the displayed offsets in the same pose.
+        let mut collider = self.collider.clone();
+        // Rebase the animated body collider at the gait t=0 pose with zero
+        // surface velocity (two refits: the first moves p->posed, the second
+        // makes previous=p=posed). Otherwise the first gait tick computes
+        // surface velocity from the canonical bind collider to the posed body
+        // (tens of m/s), which kicks hair contacts and fails axial admission.
+        let positions: Vec<[f64; 3]> = body
+            .iter()
+            .map(|vertex| vertex.position.map(f64::from))
+            .collect();
+        let step = 1.0 / 120.0;
+        collider.refit_with_timestep(&positions, step)?;
+        collider.refit_with_timestep(&positions, step)?;
+        let orientation = Quat::from_mat4(&head).normalize();
+        self.groom_cache.reset();
+        let bind = self.groom_bind.get_or_insert_with(|| GaitBind {
+            curves: self
+                .system
+                .rods()
+                .iter()
+                .map(|r| r.rest_positions().to_vec())
+                .collect(),
+            head: orientation,
+        });
+        bind.head = orientation;
+        for ((old, new), offsets) in self
+            .system
+            .rods()
+            .iter()
+            .zip(system.rods())
+            .zip(&mut self.render_offsets)
+        {
+            rebase_followers(old, new, rotation_delta, offsets);
+        }
+        self.system = system;
+        self.targets = targets;
+        self.collider = collider;
+        Ok(())
+    }
+
     pub fn exchange_prepared(&mut self, staged: &mut PreparedHairStep) {
         std::mem::swap(&mut self.system, &mut staged.system);
         std::mem::swap(&mut self.collider, &mut staged.collider);
@@ -899,34 +1135,77 @@ impl FemaleHair {
         }
         frames
     }
+    /// Current-pose per-follower exposure/AO stream (`color.a`): the same
+    /// `hair_fibre_exposure` values the CPU `append` stream emits, including
+    /// task-191 directional self-shadow (pose/root dependent). Resident hosts
+    /// must refresh the GPU exposure buffer with this each tick — exposure is
+    /// not static under animation.
+    pub fn gpu_surface_exposure(&self) -> Vec<f32> {
+        let count = self.render_offsets.iter().map(Vec::len).sum::<usize>();
+        let mut exposure = vec![0.; count];
+        let rods = self.system.rods();
+        // Only the guide-local root and immutable follower offsets are
+        // read. Use disjoint ranges in scatter order, even for mixed lengths.
+        let fill = |first: usize, guides: &[HairRod], output: &mut [f32]| {
+            let mut slots = output.iter_mut();
+            for (h, rod) in guides.iter().enumerate() {
+                let i = first + h;
+                let root = rod.positions()[0].map(|x| x as f32);
+                let nodes = rod.positions().len();
+                for (j, ring) in self.render_offsets[i].chunks_exact(FOLLOWERS).enumerate() {
+                    let t = j as f32 / (nodes - 1) as f32;
+                    for (fibre, o) in ring.iter().enumerate() {
+                        *slots.next().expect("pre-sized follower output") =
+                            hair_fibre_exposure(&self.parameters, i, fibre, t, o.length(), root);
+                    }
+                }
+            }
+            debug_assert_eq!(slots.len(), 0);
+        };
+        let workers = guide_workers().min(8).min(count / 32_768);
+        if workers < 2 {
+            fill(0, rods, &mut exposure);
+        } else {
+            std::thread::scope(|scope| {
+                let mut rest = exposure.as_mut_slice();
+                let batch = rods.len().div_ceil(workers);
+                for (index, group) in rods.chunks(batch).enumerate() {
+                    let first = index * batch;
+                    let size = self.render_offsets[first..first + group.len()]
+                        .iter()
+                        .map(Vec::len)
+                        .sum();
+                    let (part, tail) = rest.split_at_mut(size);
+                    rest = tail;
+                    if rest.is_empty() {
+                        fill(first, group, part);
+                    } else {
+                        let fill = &fill;
+                        scope.spawn(move || fill(first, group, part));
+                    }
+                }
+            });
+        }
+        exposure
+    }
     /// Full-density GPU scatter input: `offsets.w` is the canonical per-fibre
-    /// guide shade; the new exposure buffer carries per-fibre AO (`color.a`),
+    /// guide shade; the exposure buffer carries per-fibre AO (`color.a`),
     /// computed with the same `hair_fibre_exposure` as the CPU stream.
     pub fn gpu_surface_input(
         &self,
     ) -> Result<voxy_render::FiberSurfaceInput, voxy_render::SceneError> {
         let frames = self.gpu_surface_frames();
         let mut offsets = Vec::new();
-        let mut exposure = Vec::new();
         for (i, rod) in self.system.rods().iter().enumerate() {
-            let root = rod.positions()[0].map(|x| x as f32);
             let nodes = rod.positions().len();
             for j in 0..nodes {
-                let t = j as f32 / (nodes - 1) as f32;
                 for fibre in 0..FOLLOWERS {
                     let o = self.render_offsets[i][j * FOLLOWERS + fibre];
                     offsets.push([o.x, o.y, o.z, 0.8 + ((i + fibre) % 7) as f32 * 0.04]);
-                    exposure.push(hair_fibre_exposure(
-                        &self.parameters,
-                        i,
-                        fibre,
-                        t,
-                        o.length(),
-                        root,
-                    ));
                 }
             }
         }
+        let exposure = self.gpu_surface_exposure();
         voxy_render::FiberSurfaceInput::new_with_exposure(
             &frames,
             FOLLOWERS as u32,
@@ -2452,4 +2731,17 @@ pub fn marschner_longitudinal_lobes(
         gauss(-cuticle_tilt_rad, 0.5 * b),
         gauss(-3.0 * cuticle_tilt_rad, 2.0 * b),
     ]
+}
+
+#[path = "hair_ribbons.rs"]
+mod ribbons;
+pub(crate) use ribbons::{Density as RibbonDensity, RibbonBounds, RibbonDetail, ribbon_bounds};
+
+/// Camera-facing ribbon pipeline paired with FemaleDemo::hair_ribbon_mesh.
+pub fn ribbon_shader(material: &crate::HairMaterial) -> String {
+    format!(
+        "{}\n{}",
+        crate::hair_bsdf_shader_with_params(material),
+        include_str!("hair_ribbons.wgsl")
+    )
 }

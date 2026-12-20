@@ -101,6 +101,10 @@ impl RodContact {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct HairRod {
     rest_x: Vec<V>,
+    /// Per-node angular frequency in rad/s for combs, bands and other
+    /// compliant attachments in the moving root frame. Empty for free rods.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    root_springs: Vec<f64>,
     x: Vec<V>,
     velocity: Vec<V>,
     q: Vec<Q>,
@@ -201,6 +205,7 @@ impl HairRod {
             old_q: q.clone(),
             rest_q: q.clone(),
             rest_x: points.clone(),
+            root_springs: Vec::new(),
             x: points,
             q,
             velocity: vec![[0.; 3]; n],
@@ -283,13 +288,19 @@ impl HairRod {
         if points.len() != self.rest_x.len() {
             return Err("hair rebase changes node count");
         }
-        Self::new(points, self.material)
+        let mut rod = Self::new(points, self.material)?;
+        rod.root_springs.clone_from(&self.root_springs);
+        Ok(rod)
     }
     pub fn positions(&self) -> &[V] {
         &self.x
     }
     pub fn orientations(&self) -> &[Q] {
         &self.q
+    }
+    /// Stress-free segment directors in the same frame as `rest_positions`.
+    pub fn rest_orientations(&self) -> &[Q] {
+        &self.rest_q
     }
     pub fn rest_lengths(&self) -> &[f64] {
         &self.lengths
@@ -357,6 +368,29 @@ impl HairRod {
         Ok(())
     }
 
+    // Integrate the critically damped external force against a moving
+    // target with backward Euler. Its velocity is the difference of the
+    // two target poses, not the absolute speed of the rod. This prediction
+    // still goes through the full elastic solve and contact admission.
+    fn predict_root_springs(&mut self, dt: f64, root: RootPose) {
+        let previous = qunit(qm(self.old_q[0], conj(self.rest_q[0])));
+        for (i, &omega) in self.root_springs.iter().enumerate().skip(1) {
+            if omega == 0. {
+                continue;
+            }
+            let arm = sub(self.rest_x[i], self.rest_x[0]);
+            let start = add(self.old_x[0], rotate(previous, arm));
+            let end = add(root.position, rotate(root.rotation, arm));
+            // (1 + w*dt)^2 v' = v + 2 w*dt u + (w*dt)^2 (target - x)/dt.
+            // Normalize the coefficients before squaring the frequency.
+            let a = 1. / (1. + omega * dt);
+            let b = 1. - a;
+            let transfer = mul(sub(end, start), 2. * a * b / dt);
+            let pull = mul(sub(end, self.old_x[i]), b * b / dt);
+            self.velocity[i] = add(mul(self.velocity[i], a * a), add(pull, transfer));
+            self.x[i] = add(self.old_x[i], mul(self.velocity[i], dt));
+        }
+    }
     fn predict(&mut self, dt: f64, root: RootPose, gravity: V, air: V) {
         self.old_x.clone_from(&self.x);
         self.old_q.clone_from(&self.q);
@@ -379,6 +413,9 @@ impl HairRod {
         for i in 1..self.q.len() {
             self.omega[i] = mul(self.omega[i], damping);
             apply(&mut self.q[i], mul(self.omega[i], dt));
+        }
+        if !self.root_springs.is_empty() {
+            self.predict_root_springs(dt, root);
         }
         self.predicted_x.clone_from(&self.x);
         self.predicted_q.clone_from(&self.q);
@@ -805,6 +842,29 @@ impl HairSystem {
     pub fn last_step_substeps(&self) -> usize {
         self.last_step_substeps
     }
+
+    /// Applies an optional row of spring frequencies in radians per second
+    /// to each guide. Empty rows disable the force. A rebase preserves the
+    /// rates while replacing their rest targets. Each nonempty row has one
+    /// finite nonnegative rate per node. Its prescribed root must have rate
+    /// zero. Invalid input leaves every rod's existing settings unchanged.
+    pub fn set_root_frame_springs(&mut self, rates: Vec<Vec<f64>>) -> Result<(), &'static str> {
+        if rates.len() != self.rods.len()
+            || rates.iter().zip(&self.rods).any(|(row, rod)| {
+                !row.is_empty()
+                    && (row.len() != rod.x.len()
+                        || row[0] != 0.
+                        || row.iter().any(|x| !x.is_finite() || *x < 0.))
+            })
+        {
+            return Err("invalid hair root-frame spring rates");
+        }
+        for (rod, row) in self.rods.iter_mut().zip(rates) {
+            rod.root_springs = row;
+        }
+        Ok(())
+    }
+
     pub fn rods(&self) -> &[HairRod] {
         &self.rods
     }
@@ -1279,6 +1339,105 @@ pub fn cosserat_rod_bending_twist_energy(
             + bend_stiffness[1] * dk1 * dk1
             + twist_stiffness * dw * dw);
     energy.is_finite().then_some(energy)
+}
+
+#[cfg(test)]
+mod root_spring_tests {
+    use super::*;
+
+    fn rod() -> HairRod {
+        HairRod::new(
+            vec![[0.; 3], [0.01, 0., 0.], [0.02, 0., 0.]],
+            HairMaterial {
+                air_drag: 0.,
+                damping: 0.,
+                ..HairMaterial::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn implicit_motion_uses_the_moving_target_and_leaves_the_drape_free() {
+        let mut guide = rod();
+        let h = 1. / 240.;
+        guide.root_springs = vec![0., 1. / h, 0.];
+        let original = guide.x.clone();
+        let root = RootPose {
+            position: [0.002, 0.001, -0.003],
+            rotation: exp([0., 0., 0.4]),
+        };
+        // Unit w*dt gives the rest attraction one quarter and the
+        // target-velocity transfer one half of the change in target.
+        let target = add(root.position, rotate(root.rotation, original[1]));
+        let expected = add(original[1], mul(sub(target, original[1]), 0.75));
+        guide.predict(h, root, [0.; 3], [0.; 3]);
+        assert_eq!(guide.x[0], root.position);
+        assert!(len(sub(guide.x[1], expected)) < 1e-14);
+        assert_eq!(guide.x[2], original[2]);
+        assert_eq!(guide.predicted_x, guide.x);
+    }
+
+    #[test]
+    fn comoving_root_does_not_brake_a_translating_strand() {
+        let mut guide = rod();
+        let h = 1. / 480.;
+        let v = [0.17, -0.065, 0.31];
+        guide.velocity.fill(v);
+        guide.root_springs = vec![0., 800., 128.];
+        for frame in 1..=6 {
+            guide.predict(
+                h,
+                RootPose {
+                    position: mul(v, frame as f64 * h),
+                    rotation: [0., 0., 0., 1.],
+                },
+                [0.; 3],
+                [0.; 3],
+            );
+            for (i, &p) in guide.positions().iter().enumerate() {
+                let expected = add(guide.rest_x[i], mul(v, frame as f64 * h));
+                assert!(len(sub(p, expected)) < 1e-14);
+            }
+        }
+    }
+
+    #[test]
+    fn spring_rows_are_atomic_optional_and_follow_the_rebased_curve() {
+        let mut system = HairSystem::new(vec![rod(), rod()]).unwrap();
+        let rates = vec![0., 300., 40.];
+        system
+            .set_root_frame_springs(vec![rates.clone(), vec![]])
+            .unwrap();
+        for bad in [
+            vec![0.],
+            vec![1., 0., 0.],
+            vec![0., -1., 0.],
+            vec![0., 1., f64::NAN],
+            vec![0., f64::INFINITY, 0.],
+        ] {
+            assert!(system.set_root_frame_springs(vec![vec![], bad]).is_err());
+        }
+        assert!(system.set_root_frame_springs(vec![vec![]]).is_err());
+        let rotated = vec![[0.; 3], [0., 0.01, 0.], [0., 0.02, 0.]];
+        let mut next = system
+            .rebased(vec![rotated.clone(), rotated.clone()])
+            .unwrap();
+        assert_eq!(next.rods[0].root_springs, rates);
+        assert!(next.rods[1].root_springs.is_empty());
+        next.rods[0].predict(
+            1. / 240.,
+            RootPose {
+                position: [0.; 3],
+                rotation: [0., 0., 0., 1.],
+            },
+            [0.; 3],
+            [0.; 3],
+        );
+        for (&p, &q) in next.rods[0].positions().iter().zip(&rotated) {
+            assert!(len(sub(p, q)) < 1e-14);
+        }
+    }
 }
 
 #[cfg(test)]

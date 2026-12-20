@@ -34,7 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = option_path("--output")?.unwrap_or("/tmp/voxy-cosserat-hair.png");
     // Compose the hair BSDF from the active preset's HairSurfaceMaterial
     // (roughness/cuticle), matching the female_render secondary path.
-    let hair_material_shader = voxy_demos::hair_material_shader(&model.hair_surface_material());
+    let hair_material_shader = voxy_demos::female_hair::ribbon_shader(
+        &voxy_demos::HairMaterial::from_surface_material(&model.hair_surface_material()),
+    );
     let instance = GraphicsOptions::default().create_instance();
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
@@ -55,6 +57,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let transform = renderer.create_transform(&device, camera.view_projection()?)?;
     transform.update_view_position(&queue, camera.eye)?;
+    transform.update_scene_material(
+        &queue,
+        glam::Mat4::IDENTITY,
+        [576., 768., 1., 1.],
+        [0., 0., 1., 0.],
+    )?;
     pollster::block_on(renderer.reload_shader(&device, female_eyes::MATERIAL_SHADER))?;
     let texture = renderer.upload_texture_with_sampling(
         &device,
@@ -88,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // secondary path: the body keeps the default material, hair uses
     // hair_bsdf.wgsl + female_hair_material.wgsl with injected material
     // constants so `--hair-preset` roughness/cuticle are visible here.
-    let initial_mesh = model.mesh()?;
+    let initial_mesh = model.mesh_with_hair_ribbons()?;
     let (initial_body, initial_hair) = full_model_worker::partition_hair(&initial_mesh)?;
     let mut partitions = renderer.upload_shared_mesh_partitions(&device, &initial_mesh)?;
     let mut hair_geometry = partitions.pop().ok_or("missing hair partition")?;
@@ -107,7 +115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 model.advance(1. / 60.)?;
             }
         }
-        let mesh = model.mesh()?;
+        let mesh = model.mesh_with_hair_ribbons()?;
         let (body_indices, hair_indices) = full_model_worker::partition_hair(&mesh)?;
         // The partition handles share one vertex buffer; updating the body
         // handle updates positions/normals/colour/AO for both draws.

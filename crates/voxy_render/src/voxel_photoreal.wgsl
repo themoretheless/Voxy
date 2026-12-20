@@ -95,30 +95,38 @@ struct PhotorealVertexOutput {
     @location(10) fibre_cross_section: f32,
 };
 
-fn sample_light_cell(slot: u32, local_air: vec3<i32>) -> vec2<f32> {
-    let voxel = vec3<u32>(clamp(local_air, vec3<i32>(0), vec3<i32>(31)));
-    let index = voxel.x + 32u * (voxel.z + 32u * voxel.y);
-    let word = light_words[chunk_meta[slot].light_info.x + index / 4u];
-    let packed = (word >> ((index & 3u) * 8u)) & 0xffu;
-    return vec2<f32>(f32(packed >> 4u), f32(packed & 0x0fu)) / 15.0;
+fn light_address(slot: u32, v: vec3<u32>) -> u32 {
+    return chunk_meta[slot].light_info.x * 4u + v.x + 32u * (v.z + 32u * v.y);
 }
 
-// Continuous 3D trilinear interpolation of the baked voxel light field (sky + block light).
-// Eliminates Gouraud vertex banding across large greedy-meshed concrete walls & floors!
+fn unpack_light(index: u32) -> vec2<f32> {
+    let packed = light_words[index / 4u] >> ((index & 3u) * 8u);
+    return vec2<f32>(f32((packed >> 4u) & 15u), f32(packed & 15u)) / 15.0;
+}
+
+fn sample_light_cell(slot: u32, local_air: vec3<i32>) -> vec2<f32> {
+    let v = vec3<u32>(clamp(local_air, vec3<i32>(0), vec3<i32>(31)));
+    return unpack_light(light_address(slot, v));
+}
+
+// All eight taps use the same base cell. Clipping the strides once also
+// prevents interpolation into a neighbouring chunk's packed light volume.
 fn sample_light_trilinear(slot: u32, local_pos: vec3<f32>) -> vec2<f32> {
     let p = clamp(local_pos - vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(31.0));
-    let base = vec3<i32>(floor(p));
+    let base = vec3<u32>(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
+    let step = select(vec3<u32>(1u, 1024u, 32u), vec3<u32>(0u), base == vec3<u32>(31u));
+    let i = light_address(slot, base);
 
-    let l000 = sample_light_cell(slot, base + vec3<i32>(0, 0, 0));
-    let l100 = sample_light_cell(slot, base + vec3<i32>(1, 0, 0));
-    let l010 = sample_light_cell(slot, base + vec3<i32>(0, 1, 0));
-    let l110 = sample_light_cell(slot, base + vec3<i32>(1, 1, 0));
-    let l001 = sample_light_cell(slot, base + vec3<i32>(0, 0, 1));
-    let l101 = sample_light_cell(slot, base + vec3<i32>(1, 0, 1));
-    let l011 = sample_light_cell(slot, base + vec3<i32>(0, 1, 1));
-    let l111 = sample_light_cell(slot, base + vec3<i32>(1, 1, 1));
+    let l000 = unpack_light(i);
+    let l100 = unpack_light(i + step.x);
+    let l010 = unpack_light(i + step.y);
+    let l110 = unpack_light(i + step.x + step.y);
+    let l001 = unpack_light(i + step.z);
+    let l101 = unpack_light(i + step.x + step.z);
+    let l011 = unpack_light(i + step.y + step.z);
+    let l111 = unpack_light(i + step.x + step.y + step.z);
 
     let lx00 = mix(l000, l100, u.x);
     let lx10 = mix(l010, l110, u.x);
@@ -150,10 +158,16 @@ fn trace_voxel_light_shadow(slot: u32, start_air_pos: vec3<f32>, ray_dir: vec3<f
         if (any(p < vec3<f32>(0.5)) || any(p > vec3<f32>(31.0))) {
             break;
         }
+        // The closest sample contributes at least (1/2)^3 after cubic
+        // interpolation. With 11/15 energy it alone saturates the 0.085
+        // transmission threshold, so the other seven taps cannot matter.
+        let nearest = unpack_light(light_address(slot, vec3<u32>(p)));
+        if (nearest.x + nearest.y > 0.70) { continue; }
         let s = sample_light_trilinear(slot, p);
         let total_energy = s.x + s.y;
         // Solid occluder cells inside the chunk have zero light energy
         let cell_transmittance = smoothstep(0.005, 0.085, total_energy);
+        if (cell_transmittance == 0.0) { return 0.18; }
         shadow = min(shadow, mix(0.18, 1.0, cell_transmittance));
     }
     return shadow;
@@ -281,7 +295,7 @@ fn transported_normal(world: mat4x4<f32>, original: vec3<f32>) -> vec3<f32> {
 }
 
 @vertex
-fn vs_skinned(input: SkinnedInput) -> PhotorealVertexOutput {
+fn vs_skinned(input: SkinnedInput, @builtin(instance_index) density_q8: u32) -> PhotorealVertexOutput {
     let skin = joints[input.joint.x] * input.weight.x
         + joints[input.joint.y] * input.weight.y
         + joints[input.joint.z] * input.weight.z
@@ -324,7 +338,10 @@ fn vs_skinned(input: SkinnedInput) -> PhotorealVertexOutput {
             let physical_pixels=physical_width*pixels_per_metre;
             let expanded_pixels=max(physical_pixels,0.65);
             output.position=vec4<f32>(output.position.xy+side*ndc_step*((expanded_pixels-physical_pixels)/pixels_per_metre)*output.position.w,output.position.zw);
-            output.fibre_cross_section=side*expanded_pixels/max(physical_pixels,1e-5);
+            // The area-sampled groom carries its retained density through
+            // first_instance. Keep the same raster guard at every level.
+            let density=max(f32(density_q8)/256.0,1.0);
+            output.fibre_cross_section=side*expanded_pixels/max(physical_pixels*density,1e-5);
             output.fibre_direction=normalize((world*vec4<f32>(tangent,0.0)).xyz);
         }
     }
@@ -335,44 +352,6 @@ fn vs_skinned(input: SkinnedInput) -> PhotorealVertexOutput {
 // Procedural Micro-Surface Detail & Hashes
 // ============================================================================
 
-fn hash31(p3_in: vec3<f32>) -> f32 {
-    var p3 = fract(p3_in * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
-
-fn value_noise_3d(p: vec3<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
-    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
-    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
-    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
-    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
-    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
-    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
-    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
-    let nx00 = mix(n000, n100, u.x);
-    let nx10 = mix(n010, n110, u.x);
-    let nx01 = mix(n001, n101, u.x);
-    let nx11 = mix(n011, n111, u.x);
-    let nxy0 = mix(nx00, nx10, u.y);
-    let nxy1 = mix(nx01, nx11, u.y);
-    return mix(nxy0, nxy1, u.z);
-}
-
-fn fbm3(p_in: vec3<f32>) -> f32 {
-    var p = p_in;
-    var v = 0.0;
-    var amp = 0.5;
-    for (var i: i32 = 0; i < 4; i = i + 1) {
-        v += amp * value_noise_3d(p);
-        p = p * 2.07 + vec3<f32>(13.1, 7.7, 19.3);
-        amp *= 0.5;
-    }
-    return v;
-}
 
 // ============================================================================
 // Physical BRDF, Multi-Bounce AO & Specular Anti-Aliasing
@@ -552,6 +531,7 @@ fn shade_photoreal(input: PhotorealVertexOutput) -> vec4<f32> {
     // wetness, wet clearcoat, sky reflection, flashlight and fog stay shared with full.
     let near_fast = camera.viewport.w > 0.5;
     // World-space multi-scale FBM detail (concrete aggregate pores, weathered patches, water stains)
+    let footprint = select(0.0, terrain_footprint(input.world_pos, camera.viewport.w), input.chunk_slot != 0xffffffffu);
     let p_fine = input.world_pos * 6.5;
     let eps = 0.035;
     var detail_fine: f32;
@@ -560,27 +540,21 @@ fn shade_photoreal(input: PhotorealVertexOutput) -> vec4<f32> {
     var detail_stain: f32;
     var fbm_grad: vec3<f32>;
     if (near_fast) {
-        detail_fine = value_noise_3d(p_fine);
+        detail_fine = terrain_noise(p_fine, footprint * 6.5);
         detail_micro = 0.5;
-        detail_macro = value_noise_3d(input.world_pos * 0.42);
+        detail_macro = terrain_noise(input.world_pos * 0.42, footprint * 0.42);
         detail_stain = 0.5;
-        let dx = value_noise_3d(p_fine + vec3<f32>(eps, 0.0, 0.0)) - detail_fine;
-        let dy = value_noise_3d(p_fine + vec3<f32>(0.0, eps, 0.0)) - detail_fine;
-        let dz = value_noise_3d(p_fine + vec3<f32>(0.0, 0.0, eps)) - detail_fine;
+        let dx = terrain_noise(p_fine + vec3<f32>(eps, 0.0, 0.0), footprint * 6.5) - detail_fine;
+        let dy = terrain_noise(p_fine + vec3<f32>(0.0, eps, 0.0), footprint * 6.5) - detail_fine;
+        let dz = terrain_noise(p_fine + vec3<f32>(0.0, 0.0, eps), footprint * 6.5) - detail_fine;
         fbm_grad = vec3<f32>(dx, dy, dz) / eps;
     } else {
-        detail_fine = fbm3(p_fine);
-        detail_micro = value_noise_3d(input.world_pos * 26.0);
-        detail_macro = fbm3(input.world_pos * 0.42);
-        detail_stain = fbm3(input.world_pos * vec3<f32>(0.85, 2.2, 0.85));
-        // Analytical 3D gradient of fine + micro FBM noise (artifact-free across greedy-meshed quad boundaries!)
-        let df_dx = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0)) - detail_fine)
-                  + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(eps * 0.25, 0.0, 0.0)) * 26.0) - detail_micro);
-        let df_dy = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0).yxz) - detail_fine)
-                  + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, eps * 0.25, 0.0)) * 26.0) - detail_micro);
-        let df_dz = (fbm3(p_fine + vec3<f32>(0.0, 0.0, eps)) - detail_fine)
-                  + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, 0.0, eps * 0.25)) * 26.0) - detail_micro);
-        fbm_grad = vec3<f32>(df_dx, df_dy, df_dz) / eps;
+        let sampled = terrain_detail(input.world_pos, footprint);
+        detail_fine = sampled.fine;
+        detail_micro = sampled.micro;
+        detail_macro = sampled.patches;
+        detail_stain = sampled.stain;
+        fbm_grad = sampled.gradient;
     }
 
     // Terrain IDs 1–3 are rock, grass and soil. Their continuous world-space

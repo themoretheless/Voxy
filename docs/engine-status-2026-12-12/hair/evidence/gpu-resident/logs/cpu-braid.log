@@ -3,6 +3,6 @@ HAIR: 469 Cosserat guides, 20 segments each; E=4 GPa, fiber diameter=80 um; anim
 Facial render mouth opening: 340 seal triangles
 HAIR: 451 Cosserat guides (style braid), 20 segments each; 60 followers/guide; authored held=true
 Model smoke on AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
-SECONDARY SAMPLE: frame=0 simulated_s=0.250000 advance_ms=21330.835
-Mesh update CPU: median 289.15 ms, max 289.15 ms
+SECONDARY SAMPLE: frame=0 simulated_s=0.250000 advance_ms=33152.683
+Mesh update CPU: median 559.30 ms, max 559.30 ms
 PASS: snapshot saved to docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/braid.png

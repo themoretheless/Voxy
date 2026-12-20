@@ -1,58 +1,61 @@
 # command: cargo test --locked -p voxy_render -p voxy_demos --lib
 # cwd: /Users/themoretheless/Documents/Sources/voxy
-# utc: 2026-12-16T22:54:22Z
-# git head: 57d62bcd3954a2a564ddcefada9901a5e1a1c030 (dirty=498)
+# utc: 2026-12-17T00:14:45Z
+# git head: d20f6f2ba855410108242332782db7bf3f7ba801 (dirty=797)
 
-   Compiling wgpu-hal v30.0.1 (/Users/themoretheless/Documents/Sources/voxy/vendor/wgpu-hal)
-   Compiling voxy_gameplay v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gameplay)
-   Compiling wgpu-core-deps-apple v30.0.1
-   Compiling wgpu-core v30.0.1
-   Compiling wgpu v30.0.1 (/Users/themoretheless/Documents/Sources/voxy/vendor/wgpu)
-   Compiling voxy_gpu_core v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gpu_core)
-   Compiling voxy_water v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_water)
+    Blocking waiting for file lock on build directory
    Compiling voxy_render v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_render)
-   Compiling voxy_cuda v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_cuda)
+warning: unused import: `extract_scene_ui`
+ --> crates/voxy_gameplay/src/ui_runtime.rs:4:82
+  |
+4 |     SceneUiLocalizedExtras, SceneUiSnapshot, UiControl, UiControlKind, UiScroll, extract_scene_ui,
+  |                                                                                  ^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
    Compiling voxy_gpu v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gpu)
+warning: `voxy_gameplay` (lib) generated 1 warning (run `cargo fix --lib -p voxy_gameplay` to apply 1 suggestion)
    Compiling voxy_scene_host v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_scene_host)
    Compiling voxy_model v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_model)
    Compiling voxy_demos v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_demos)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 28.53s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 27s
      Running unittests src/lib.rs (target/debug/deps/voxy_demos-29e9aff62a33371a)
 
-running 447 tests
-test body_parameters::cold_response_tests::integration_is_independent_of_time_partition_and_recovers ... ok
+running 451 tests
 test body_parameters::tests::height_and_soles_follow_parameters ... ok
-test body_parameters::cold_response_tests::invalid_input_is_atomic_and_extreme_steps_remain_bounded ... ok
+test body_parameters::cold_response_tests::integration_is_independent_of_time_partition_and_recovers ... ok
 test body_parameters::segment_tests::segment_proportions_preserve_stature_and_joint_continuity ... ok
 test body_parameters::tests::local_sizes_and_limb_lengths_change_geometry ... ok
 test diagnostic_legend::tests::viridis_colormap_spans_dark_purple_to_bright_yellow ... ok
+test body_parameters::cold_response_tests::invalid_input_is_atomic_and_extreme_steps_remain_bounded ... ok
 test body_parameters::asymmetry_tests::unilateral_morph_changes_only_selected_side ... ok
+test body_parameters::detail_tests::default_projecting_relief_survives_on_both_sides_and_cold_adds_height ... ok
 test body_parameters::asymmetry_tests::cold_response_is_local_and_validated ... ok
 test body_parameters::areola_side_tests::sides_are_independent_and_combined_radius_is_bounded ... ok
-test body_parameters::detail_tests::default_projecting_relief_survives_on_both_sides_and_cold_adds_height ... ok
-test body_parameters::tests::json_rejects_bad_inputs ... ok
 test body_parameters::areola_tests::pigment_radius_changes_colour_without_changing_geometry ... ok
+test body_parameters::tests::json_rejects_bad_inputs ... ok
 test female_complexion::tests::atlas_parallel_matches_serial ... ignored, compares full atlas bytes and reports serial/parallel elapsed time
-test body_parameters::segment_tests::each_new_parameter_changes_its_region_and_roundtrips ... ok
 test body_parameters::detail_tests::detail_types_have_opposite_relief_and_leave_remote_surface_alone ... ok
-test female_complexion::tests::blemishes_have_signed_relief ... ok
-test female_complexion::tests::lipstick_color_preserves_relief_and_finish_and_respects_zero_intensity ... ok
 test body_parameters::detail_tests::nipple_sides_change_independently_and_combined_dimensions_are_bounded ... ok
+test female_complexion::tests::blemishes_have_signed_relief ... ok
 test female_complexion::tests::freckle_search_is_continuous_at_cell_boundaries ... ok
-test face_parameters::tests::side_controls_preserve_opposite_side_and_midline ... ok
-test face_parameters::tests::rejects_invalid_patch_atomically ... ok
-test face_parameters::tests::reference_identity_locality_and_independent_controls ... ok
-test female_complexion::tests::neutral_surface_and_nonface_mapping_are_untouched ... ok
+test female_complexion::tests::lipstick_color_preserves_relief_and_finish_and_respects_zero_intensity ... ok
+test body_parameters::segment_tests::each_new_parameter_changes_its_region_and_roundtrips ... ok
 test female_complexion::tests::makeup_regions_are_independent ... ok
+test female_complexion::tests::neutral_surface_and_nonface_mapping_are_untouched ... ok
 test female_complexion::tests::real_atlas_background_polling ... ignored, builds real background skin atlas and measures polling latency
+test face_parameters::tests::reference_identity_locality_and_independent_controls ... ok
+test face_parameters::tests::rejects_invalid_patch_atomically ... ok
 test female_demo::authored_jump_integration_tests::authored_jump_full_coupled_cycle_qualification ... ignored, full 720-frame authored jump with original skin and 469-guide groom
 test female_demo::authored_jump_integration_tests::authored_jump_initialization_preserves_rest_and_advances_coupled_skin_hair ... ignored, slow: --features slow-tests
 test female_demo::authored_jump_integration_tests::coupled_authored_jump_real_gpu_five_fallback_parity ... ignored, requires real GPU; paired full-density first frame with selective precision fallback
+test face_parameters::tests::side_controls_preserve_opposite_side_and_midline ... ok
 test female_demo::authored_jump_integration_tests::coupled_authored_jump_real_gpu_hair_default_first_frame ... ignored, real GPU and original full-density coupled authored jump in default runtime contact mode
 test female_demo::authored_jump_integration_tests::coupled_authored_jump_real_gpu_hair_first_frame ... ignored, real GPU and original full-density coupled authored jump with continuous contacts
 test female_demo::authored_jump_integration_tests::coupled_authored_jump_real_gpu_hair_two_frames ... ignored, real GPU, full-density continuous-contact authored jump including the difficult second frame
 test female_demo::authored_jump_integration_tests::coupled_authored_jump_real_gpu_refinement_readback_parity ... ignored, requires real GPU; paired first frame of the full-density continuous-contact jump
 test female_demo::authored_jump_integration_tests::coupled_hair_backend_preserves_publication_and_native_retry ... ignored, slow: --features slow-tests
+test female_demo::authored_jump_integration_tests::gait_hair_physics_opt_in_steps_hair_under_authored_gait ... ignored, slow: authored gait asset parse in debug
 test female_demo::authored_jump_integration_tests::grounded_preview_keeps_shared_source_when_replacing_the_body ... ignored, slow: --features slow-tests
 test female_demo::authored_jump_integration_tests::jump_checkpoint_repeats_next_authored_frame ... ignored, slow: --features slow-tests
 test female_demo::authored_jump_integration_tests::jump_checkpoint_repeats_next_continuous_authored_frame ... ignored, full-density continuous contacts can take several minutes per frame
@@ -82,7 +85,6 @@ test female_demo::parameter_skin_rebase_tests::parameter_edit_rebases_shell_with
 test female_demo::parameter_skin_rebase_tests::pupil_parameter_changes_only_eye_metadata_not_geometry_or_skin ... ignored, slow: --features slow-tests
 test female_demo::parameter_skin_rebase_tests::skin_material_coordinates_stay_attached_across_morph_and_animation ... ignored, slow: --features slow-tests
 test female_demo::parameterized_hair_tests::edited_groom_and_collider_advance_in_the_same_space ... ignored, slow: --features slow-tests
-test fem_surface::tissue_surface_tests::current_layered_tissue_surface_tracks_solver_pose_without_mutating_it ... ok
 test female_demo::repaired_pose_export_tests::export_repaired_body_pose_surfaces ... ignored, exports actual repaired render surface for static posed collision audit
 test female_demo::resident_groom_render_tests::full_body_gpu_shell_transfer_matches_cpu_and_clears_previous_deformation ... ignored, actual prepared body sparse physical shell GPU transfer qualification
 test female_demo::resident_groom_render_tests::full_rig_and_shell_gpu_composition_matches_cpu_pose ... ignored, actual full CPU rig plus physical shell versus composed GPU stages
@@ -93,21 +95,24 @@ test female_demo::resident_groom_render_tests::resident_groom_extraction_gpu_tim
 test female_demo::same_source_film_morph_tests::appearance_only_edit_preserves_live_physics_and_film ... ignored, slow: --features slow-tests
 test female_demo::same_source_film_morph_tests::morphed_film_updates_immediately_without_resetting_time_or_mass ... ignored, slow: --features slow-tests
 test female_demo::skin_light_diffusion::benchmark::actual_body_diffusion_profile ... ignored, release profiling on the imported body
+test fem_surface::tissue_surface_tests::current_layered_tissue_surface_tracks_solver_pose_without_mutating_it ... ok
 test female_demo::skin_light_diffusion::tests::independent_matrix_rows_match_canonical_scatter_bit_for_bit ... ok
+test female_demo::skin_light_diffusion::tests::constant_light_and_invalid_inputs ... ok
 test female_demo::skin_light_diffusion::tests::nonlocal_transport_preserves_energy_and_channel_order ... ok
 test female_complexion::tests::pores_cross_cell_edges_without_clipping ... ok
-test female_demo::skin_light_diffusion::tests::constant_light_and_invalid_inputs ... ok
+test female_complexion::tests::atlas_update_does_not_wait_and_discards_stale_results ... ok
 test female_demo::source_switch_geometry_tests::switched_film_uses_morphed_geometry_in_the_first_frame ... ignored, slow: --features slow-tests
 test female_demo::surface_normals::tests::actual_body_transport_profile ... ignored, release performance measurement on actual body
-test female_demo::surface_normals::tests::follows_rotation_and_nonuniform_affine_stretch ... ok
 test female_demo::skin_light_diffusion::tests::unused_render_vertices_do_not_change_the_surface_solution ... ok
+test female_demo::surface_normals::tests::follows_rotation_and_nonuniform_affine_stretch ... ok
+test female_demo::surface_normals::tests::preserves_authored_normals_at_rest_after_nonuniform_refinement ... ok
+test female_demo::skin_light_diffusion::tests::spatial_units_and_area_weighted_energy_are_consistent ... ok
 test female_demo::tests::animation_preview_uses_elapsed_time_without_skin_solver ... ignored, slow: --features slow-tests
 test female_demo::tests::audit_lash_skin_crossings ... ignored, exports actual lash centerlines and strict skin crossings
 test female_demo::tests::camera_gaze_converges_from_both_eye_centers ... ignored, slow: --features slow-tests
 test female_demo::tests::complexion_follows_face_animation_and_leaves_eyes_untinted ... ignored, slow: --features slow-tests
 test female_demo::tests::delayed_full_model_frame_matches_six_fixed_physics_steps ... ignored, slow: --features slow-tests
 test female_demo::tests::export_hair_linear_systems ... ignored, export full-model native systems for GPU qualification
-test female_demo::surface_normals::tests::preserves_authored_normals_at_rest_after_nonuniform_refinement ... ok
 test female_demo::tests::film_substrate_matches_rendered_body_without_visual_work ... ignored, slow: --features slow-tests
 test female_demo::tests::forehead_wrinkle_relief_follows_brow_pose_without_reapplying_mask ... ignored, slow: --features slow-tests
 test female_demo::tests::full_character_follows_elapsed_frame_time ... ignored, slow: --features slow-tests
@@ -124,35 +129,33 @@ test female_demo::tests::real_mesh_loads_and_skin_deforms_rendered_surface ... i
 test female_demo::tests::rejected_skin_step_preserves_secondary_regions_and_attachment_state ... ignored, slow: --features slow-tests
 test female_demo::tests::secondary_face_and_hair_colliders_share_the_rendered_head_pose ... ignored, slow: --features slow-tests
 test female_demo::tests::secondary_motion_changes_actual_model_vertices ... ignored, slow: --features slow-tests
-test female_demo::skin_light_diffusion::tests::spatial_units_and_area_weighted_energy_are_consistent ... ok
 test female_demo::tests::surface_light_control_changes_irradiance_without_rebuilding_diffusion_or_geometry ... ignored, slow: --features slow-tests
 test female_demo::warm_light_tests::actual_blink_warm_light_matches_cold ... ignored, checks warm/cold lighting on real posed render geometry
-test female_complexion::tests::atlas_update_does_not_wait_and_discards_stale_results ... ok
-test female_demo::skin_light_diffusion::tests::warm_start_reconverges_for_changed_shape_and_light ... ok
 test female_eyes::tests::equator_keeps_a_single_material_and_continuous_sclera_coordinates ... ok
+test female_eyes::tests::fibers_close_across_angular_seam ... ok
+test female_eyes::tests::pupil_iris_and_sclera_have_distinct_materials ... ok
 test female_face::tests::audit_lid_globe_coverage ... ignored, writes sampled actual-globe/skin depth visibility
 test female_face::tests::audit_lid_self_intersections ... ignored, writes strict transverse skin intersection measurements
 test female_face::tests::audit_lid_triangle_orientation ... ignored, writes the bind/posed triangle audit for manual inspection
-test female_eyes::tests::fibers_close_across_angular_seam ... ok
-test female_eyes::tests::pupil_iris_and_sclera_have_distinct_materials ... ok
-test female_face::tests::expression_channels_have_distinct_timing_and_gaze_holds ... ok
 test female_face::tests::blink_sides_are_bounded_offset_and_manually_close_together ... ok
+test female_face::tests::expression_channels_have_distinct_timing_and_gaze_holds ... ok
+test female_demo::skin_light_diffusion::tests::warm_start_reconverges_for_changed_shape_and_light ... ok
 test female_face::tests::frown_draws_inner_brows_inward_without_changing_neutral_or_outer_points ... ok
 test female_face::tests::jaw_opens_lower_lip_without_folding_it_or_dragging_upper_lip ... ok
 test female_face::tests::loop_is_continuous_and_blinks_close_then_reopen ... ok
 test female_face::tests::gaze_preserves_eyeball_shape ... ok
 test female_face::tests::tension_ignores_rigid_motion_and_stretch_and_measures_compression ... ok
-test female_eyes::tests::refinement_preserves_globe_radius_and_valid_topology ... ok
+test female_face::tests::transverse_intersection_diagnostic_rejects_touches_and_separation ... ok
 test female_face::tests::zero_influence_rejection_matches_full_expression_bitwise ... ignored, actual body and eyes exact expression optimization qualification
 test female_features::inertial_lash_regression::full_face_contact_refit_matches_fresh_build_across_poses ... ignored, actual full face feature cache parity across deformation and motion
 test female_features::inertial_lash_regression::lashes_respond_to_acceleration_and_settle_without_moving_the_attachment ... ok
-test female_face::tests::transverse_intersection_diagnostic_rejects_touches_and_separation ... ok
 test female_features::tests::actual_closed_lash_contact_does_not_form_sharp_segment_reversals ... ignored, slow: --features slow-tests
 test female_features::tests::actual_follicles_have_distributed_surface_anchors ... ignored, slow: --features slow-tests
 test female_features::tests::actual_lash_curls_never_reverse_the_open_lid_root_tangent ... ignored, slow: --features slow-tests
 test female_features::tests::actual_upper_lash_tips_point_down_at_full_closure ... ignored, slow: --features slow-tests
 test female_features::tests::attachments_follow_surface_and_topology_is_stable ... ignored, slow: --features slow-tests
 test female_features::tests::blink_rotates_lash_shape_without_shortening_it ... ok
+test female_eyes::tests::refinement_preserves_globe_radius_and_valid_topology ... ok
 test female_features::tests::buccal_aperture_keeps_upper_edge_and_corners_fixed ... ok
 test female_features::tests::closed_lash_rotation_limits_fold_twist_and_preserves_head_motion ... ok
 test female_features::tests::crown_contact_excludes_fissure_space_but_keeps_cusps_and_cervical_face ... ok
@@ -174,62 +177,63 @@ test biomechanics_demo::tests::renders_loaded_specimens_without_inversion ... ok
 test female_hair::generator_tests::every_preset_admits_without_penetration_and_stays_bounded ... ignored, slow: --features slow-tests
 test female_hair::generator_tests::every_preset_settles_for_a_few_ticks ... ignored, slow: --features slow-tests
 test face_parameters::tests::local_feature_masks_preserve_remote_anatomy_on_the_actual_mesh ... ok
-test body_parameters::detail_tests::imported_surface_contains_vertices_changed_by_detail_morphs ... ok
-test female_face::tests::forehead_moves_with_brows_and_restores_without_accumulation ... ok
 test female_face::tests::expressions_are_local_and_neutral_is_identity ... ok
 test female_hair::generator_tests::preset_assets_are_complete_validated_and_distinct ... ok
+test body_parameters::detail_tests::imported_surface_contains_vertices_changed_by_detail_morphs ... ok
+test female_face::tests::forehead_moves_with_brows_and_restores_without_accumulation ... ok
 test female_features::tests::opening_preserves_the_rest_of_the_source_mesh ... ok
 test female_demo::surface_normals::tests::cached_actual_body_matches_uncached_transport ... ok
 test face_parameters::tests::catalog_matches_ui_and_every_shape_control_changes_real_surface ... ok
 test female_complexion::tests::parameterized_creases_preserve_pigmentation_and_change_microheight ... ok
 test female_complexion::tests::skin_finish_controls_preserve_pigment_relief_and_alpha ... ok
 test female_face::tests::source_aperture_contour_tracks_both_rims_and_preserves_lid_band ... ok
-test female_hair::generator_tests::free_and_tied_styles_settle_without_instability ... ok
 test female_complexion::tests::all_layers_have_independent_visible_effects ... ok
+test female_hair::generator_tests::free_and_tied_styles_settle_without_instability ... ok
 test female_complexion::tests::layer_controls_change_atlas_without_changing_eye_pigment ... ok
-test female_hair::tests::complete_rig_loop_preserves_hair_and_scalp_bindings ... ignored, slow: --features slow-tests
 test female_hair::generator_tests::generation_is_deterministic ... ok
-test female_hair::tests::authored_fringe_respects_requested_arc_length ... ok
-test female_hair::tests::export_hair_contact_replay_rest_curve ... ignored, export stress-free guide metadata for captured contact replay
+test female_hair::tests::complete_rig_loop_preserves_hair_and_scalp_bindings ... ignored, slow: --features slow-tests
 test female_hair::generator_tests::scatter_tests::append_lod_preserves_ao_alpha_and_colour ... ok
 test female_hair::generator_tests::scatter_tests::baby_hairs_add_short_hairline_guides ... ok
-test female_hair::tests::gpu_linear_solver_tracks_full_model_jump_with_contacts ... ignored, native GPU full-model dynamics qualification
+test female_hair::tests::export_hair_contact_replay_rest_curve ... ignored, export stress-free guide metadata for captured contact replay
+test female_hair::tests::authored_fringe_respects_requested_arc_length ... ok
 test female_hair::tests::accelerator_failure_preserves_targets_collider_and_guides ... ok
-test female_hair::tests::real_surface_contacts_and_moving_root_keep_mesh_capacity ... ignored, slow: --features slow-tests
+test female_hair::tests::gpu_linear_solver_tracks_full_model_jump_with_contacts ... ignored, native GPU full-model dynamics qualification
 test female_hair::tests::collider_preserves_lower_body_surface ... ok
+test female_hair::tests::real_surface_contacts_and_moving_root_keep_mesh_capacity ... ignored, slow: --features slow-tests
+test female_hair::generator_tests::back_centre_is_covered_without_gap ... ok
 test female_lids::tests::added_neutral_lid_nodes_follow_source_depth ... ignored, slow: --features slow-tests
 test female_lids::tests::audit_adaptive_closure_faces ... ignored, manual exterior seam face-normal audit
 test female_lids::tests::audit_exterior_seam_normals ... ignored, manual exterior seam face-normal audit
 test female_lids::tests::audit_globe_support_displacement ... ignored, manual neutral globe-support displacement audit
 test female_lids::tests::audit_replacement_boundary_subdivision ... ignored, manual replacement boundary topology audit
 test female_hair::tests::full_resolution_basis_transport_matches_quaternion_reference ... ok
-test female_hair::generator_tests::back_centre_is_covered_without_gap ... ok
+test female_hair::tests::contact_refinement_retry_restarts_original_groom_and_keeps_configuration ... ok
 test female_lids::tests::continuous_lids_keep_borders_and_close_on_one_shared_edge ... ignored, slow: --features slow-tests
-test female_hair::tests::resting_groom_contacts_preserve_lengths ... ok
+test female_hair::tests::fitted_prepared_groom_has_valid_initial_state ... ok
 test female_lids::tests::replacement_body_preserves_source_positions_and_constant_indices ... ignored, slow: --features slow-tests
 test female_lids::tests::skin_region_subtraction_preserves_area_for_both_windings_and_corner_cells ... ok
 test female_pelvic::tests::pelvic_anatomy_binds_and_sculpts_clitoris_sphincters_and_prolapse_on_female_model ... ignored, slow: --features slow-tests
 test female_physical_stance::tests::zmp_stability_margin_is_positive_inside_support_and_negative_under_high_acceleration ... ok
-test female_hair::tests::contact_refinement_retry_restarts_original_groom_and_keeps_configuration ... ok
-test female_rig::humanoid_locomotion_tests::actual_body_accepts_quaternius_locomotion_profile_and_keeps_leg_lengths ... ignored, slow: --features slow-tests
-test female_hair::tests::fitted_prepared_groom_has_valid_initial_state ... ok
 test female_hair::tests::cache_order_retains_every_full_resolution_triangle ... ok
-test female_hair::tests::guide_surface_normals_preserve_full_geometry_and_frame_orientation ... ok
+test female_rig::humanoid_locomotion_tests::actual_body_accepts_quaternius_locomotion_profile_and_keeps_leg_lengths ... ignored, slow: --features slow-tests
+test female_hair::tests::resting_groom_contacts_preserve_lengths ... ok
+test female_hair::generator_tests::scatter_tests::photoreal_colour_and_ao_reach_the_vertex_stream ... ok
+test biomechanics_demo::tests::all_load_stages_reach_equilibrium ... ok
+test female_rig::humanoid_locomotion_tests::gait_controller_locks_planted_feet_on_the_real_rig_across_walk_and_jog ... ok
 test female_rig::humanoid_locomotion_tests::graph_locomotion_matches_grounded_playback_at_rest_and_blends_gaits_by_speed ... ok
-test female_hair::generator_tests::photoreal_colour_and_ao_reach_the_vertex_stream ... ok
-test female_hair::generator_tests::scatter_tests::gpu_scatter_carries_ao_gradient_and_wrap_darkening ... ok
+test female_rig::humanoid_locomotion_tests::actual_authored_gaits_admit_support_relative_plants_without_changing_bone_metric ... ok
 test female_rig::jump_rig_tests::gpu_jump_matches_actual_body_and_rigid_trailing_hair ... ignored, requires an actual GPU; complete body DQ skinning and displacement readback
 test female_rig::jump_rig_tests::gpu_physical_stance_matches_accepted_cpu_body ... ignored, requires an actual GPU; accepted character stance palette and full body readback
+test female_hair::tests::diagnostic_checkpoint_restores_caches_and_repeats_next_step_exactly ... ok
 test female_rig::humanoid_locomotion_tests::grounded_preview_drives_actual_body_and_head_from_the_same_authored_pose ... ok
-test female_rig::humanoid_locomotion_tests::gait_controller_locks_planted_feet_on_the_real_rig_across_walk_and_jog ... ok
 test female_rig::humanoid_locomotion_tests::humanoid_profiles_reproduce_the_hand_authored_quaternius_mapping ... ok
 test female_rig::tests::anatomical_joint_axes_are_orthonormal_palmar_and_mirrored ... ok
 test female_rig::tests::arms_do_not_pull_torso_or_opposite_limbs ... ok
 test female_rig::tests::cylinder_grasp_joint_search ... ignored, Offline search for feasible cylinder grasp joint targets
-test female_hair::tests::diagnostic_checkpoint_restores_caches_and_repeats_next_step_exactly ... ok
-test female_rig::humanoid_locomotion_tests::prepared_quaternius_jog_closes_the_cycle_and_preserves_original_motion_and_other_clips ... ok
+test female_hair::tests::guide_surface_normals_preserve_full_geometry_and_frame_orientation ... ok
+test female_rig::tests::actual_model_bind_pose_loop_and_arm_motion ... ok
 test female_rig::tests::gesture_holds_and_loop_have_no_visible_velocity_jump ... ok
-test female_rig::humanoid_locomotion_tests::actual_authored_gaits_admit_support_relative_plants_without_changing_bone_metric ... ok
+test female_rig::humanoid_locomotion_tests::prepared_quaternius_jog_closes_the_cycle_and_preserves_original_motion_and_other_clips ... ok
 test female_rig::tests::grasp_distal_fingers_do_not_cross ... ignored, slow: --features slow-tests
 test female_rig::tests::grasp_fingertip_surface_follows_distal_bones ... ignored, slow: --features slow-tests
 test female_rig::tests::grasp_skin_surface_stays_outside_object ... ignored, slow: --features slow-tests
@@ -247,13 +251,13 @@ test female_rig::tests::thumb_web_area_only_diagnostic ... ignored, Offline area
 test female_rig::tests::thumb_web_does_not_form_a_sharp_new_crease ... ignored, slow: --features slow-tests
 test female_rig::tests::thumb_web_edge_only_diagnostic ... ignored, Offline edge-only skin correction diagnostic
 test female_rig::tests::thumb_web_uncorrected_crease_diagnostic ... ignored, Offline skinning-versus-surface-correction diagnostic
-test female_rig::tests::actual_model_bind_pose_loop_and_arm_motion ... ok
 test female_rig::tests::imported_grasp_mesh_bvh_classification_matches_winding ... ok
-test biomechanics_demo::tests::all_load_stages_reach_equilibrium ... ok
+test female_hair::generator_tests::scatter_tests::gpu_scatter_carries_ao_gradient_and_wrap_darkening ... ok
 test female_rig::tests::actual_model_hips_knees_and_ankles_move_independently ... ok
 test female_rig::jump_rig_tests::jump_legs_plant_feet_bend_knees_and_keep_bone_lengths ... ok
+test female_rig::tests::every_finger_joint_articulates_actual_mesh_without_moving_other_hand ... ok
 test female_rig::thumb_tip_contact_tests::closed_thumb_tip_contacts_cylinder_and_sphere ... ignored, slow: --features slow-tests
-test female_rig::thumb_tip_contact_tests::actual_body_foot_surface_candidates_use_dominant_skin_weights ... ok
+test female_hair::generator_tests::representative_presets_build_admit_and_stay_bounded ... ok
 test female_scene::camera_motion::tests::camera_response_is_continuous_monotone_and_frame_rate_independent ... ok
 test female_scene::camera_motion::tests::drag_and_wheel_move_the_goal_by_the_previous_numbers ... ok
 test female_scene::camera_motion::tests::held_input_stops_on_release_and_external_view_change_resynchronizes ... ok
@@ -307,8 +311,8 @@ test gpu_hair_solver::tests::gpu_shared_response_batches_preserve_mixed_shapes_a
 test gpu_hair_solver::tests::gpu_transport_benchmark_full_guide_count ... ignored, requires a real GPU; transport benchmark is not render FPS
 test gpu_hair_solver::tests::structural_same_input_audit_preserves_results_and_existing_evidence ... ok
 test gpu_liquid::tests::gpu_application_liquid_backend_steps_and_recovers_from_budget_rejection ... ignored, requires actual GPU; application adapter and deliberate memory-budget rejection
+test female_rig::thumb_tip_contact_tests::actual_body_foot_surface_candidates_use_dominant_skin_weights ... ok
 test gravity_demo::tests::planet_showcase_walks_inverted_and_jumps ... ok
-test gravity_demo::tests::showcase_runs_both_modes_with_stable_mesh_capacity ... ok
 test hair_bsdf::tests::assembled_shading_orders_pigment_geometry_and_exposure ... ok
 test hair_bsdf::tests::component_profiles_and_shoulder_are_bounded ... ok
 test hair_bsdf::tests::glint_dual_scattering_and_fresnel_match_references ... ok
@@ -319,8 +323,9 @@ test hair_bsdf::tests::material_mapping_and_composer_are_consistent ... ok
 test hair_bsdf::tests::melanin_absorption_matches_reference_and_spectral_order ... ok
 test hair_bsdf::tests::pigment_inversion_recovers_published_presets ... ok
 test hair_bsdf::tests::prelit_shader_default_is_byte_identical_and_injects_constants ... ok
+test hair_bsdf::tests::rim_backlight_and_sky_gradient_are_calibrated_and_bounded ... ok
 test hair_bsdf::tests::roughness_does_not_boost_high_r_energy ... ok
-test female_rig::tests::every_finger_joint_articulates_actual_mesh_without_moving_other_hand ... ok
+test gravity_demo::tests::showcase_runs_both_modes_with_stable_mesh_capacity ... ok
 test female_rig::thumb_tip_contact_tests::actual_reference_feet_solve_against_accepted_physical_support ... ok
 test hair_generator::unit_tests::deterministic_hashes_and_texture_are_stable ... ok
 test hair_generator::unit_tests::guide_material_matches_canonical_defaults_and_hold_boost ... ok
@@ -334,17 +339,18 @@ test hair_parameters::tests::fibre_encoding_default_and_variant ... ok
 test hair_parameters::tests::json_roundtrip_and_patching_are_atomic ... ok
 test hair_parameters::tests::pigment_monotonicity_and_gray_desaturation ... ok
 test hair_parameters::tests::round30_styles_controls_and_baby_helpers ... ok
+test hair_parameters::tests::self_shadow_ao_ordering_strength_and_legacy_exactness ... ok
 test hair_parameters::tests::tie_controls_are_inert_on_untied_styles_and_helpers_are_ordered ... ok
 test hair_parameters::tests::tie_resolution_and_guide_bounds ... ok
 test humanoid_locomotion::froude_tests::froude_gait_cadence_scales_monotonically_with_speed ... ok
 test jump_motion::tests::launch_flight_landing_are_continuous_and_ballistic ... ok
-test liquid_demo::tests::both_reservoirs_spread_and_surface_stays_within_reserved_capacity ... ok
+test female_rig::tests::full_cycle_surface_quality ... ok
 test liquid_demo::tests::corrupted_finite_source_mass_rejects_before_publishing_fluid ... ok
 test liquid_demo::tests::corrupted_mass_inventory_rejects_entire_nominal_frame ... ok
-test liquid_demo::tests::finite_source_impacts_preserve_species_ledgers_and_exhaustion_is_atomic ... ok
+test liquid_demo::tests::both_reservoirs_spread_and_surface_stays_within_reserved_capacity ... ok
 test liquid_demo::tests::finite_source_visual_demo_emits_recoils_and_preserves_failed_frame ... ok
 test liquid_demo::tests::measure_native_liquid_transaction_cost ... ignored, manual timing control; no performance threshold
-test hair_bsdf::tests::wgsl_material_parameters_match_cpu_on_gpu ... ok
+test hair_generator::unit_tests::parting_and_hairline_mask_scalp_correctly ... ok
 test liquid_demo::tests::native_liquid_failure_preserves_both_reservoirs_and_clock ... ok
 test liquid_demo::tests::optical_film_conversion_omits_only_zero_quantized_height ... ok
 test medium_optics::tests::medium_extinction_feeds_the_render_input_and_matches_the_cpu_depth ... ok
@@ -353,9 +359,9 @@ test model_presentation::tests::saved_parameters_are_distinguished_from_presente
 test orbit::tests::viewer_limits_reproduce_the_previous_numbers ... ok
 test rig_skinning::tests::blended_rotation_preserves_joint_radius ... ok
 test rig_skinning::tests::fully_folded_hinge_has_a_finite_descent_direction ... ok
-test rig_skinning::tests::hinge_gradient_mirrors_as_a_position_displacement ... ok
+test liquid_demo::tests::finite_source_impacts_preserve_species_ledgers_and_exhaustion_is_atomic ... ok
 test rig_skinning::tests::rigid_translation_and_antipodal_quaternions_agree ... ok
-test female_rig::tests::full_cycle_surface_quality ... ok
+test rig_skinning::tests::hinge_gradient_mirrors_as_a_position_displacement ... ok
 test surface_film_preview::atomic_frame_profile::actual_body_atomic_frame_profile ... ignored, paired release full-body geometry/source/transport benchmark
 test surface_film_preview::body_remap_tests::actual_body_correspondence_preserves_mass_in_both_directions ... ignored, slow: --features slow-tests
 test surface_film_preview::body_remap_tests::current_refined_body_transfer_preserves_wet_foot_source_history ... ignored, requires generated unadopted refinement assets; full-model transfer check
@@ -373,7 +379,7 @@ test surface_film_preview::invalid_advance_tests::rejected_film_substep_restores
 test surface_film_preview::tests::body_deformation_with_sources_preserves_mass_budget ... ignored, full body moving-surface source mass-budget study
 test surface_film_preview::tests::body_gravity_transport_spatial_refinement ... ignored, expensive full-body spatial refinement study
 test surface_film_preview::tests::body_mesh_temporal_convergence_and_mass_budget ... ignored, full body temporal convergence study; writes measured report
-test hair_generator::unit_tests::parting_and_hairline_mask_scalp_correctly ... ok
+test hair_bsdf::tests::wgsl_material_parameters_match_cpu_on_gpu ... ok
 test surface_film_preview::tests::clipped_brush_distribution_converges_under_refinement ... ok
 test surface_film_preview::tests::configured_contact_angle_changes_potential_without_seeding_mass ... ok
 test surface_film_preview::tests::independent_sources_add_the_sum_of_their_mass_inputs ... ok
@@ -413,21 +419,21 @@ test tissue_demo::tests::body_walk_jump_and_settle ... ignored, slow: --features
 test tissue_demo::tests::bound_skin_follows_physical_node_and_keeps_exterior_vertices ... ok
 test tissue_demo::tests::conduction_changes_heat_distribution_without_changing_mechanics ... ok
 test tissue_demo::tests::contact_fixture_roundtrip_preserves_ccd_and_does_not_mutate_body ... ok
-test female_hair::generator_tests::representative_presets_build_admit_and_stay_bounded ... ok
+test surface_film_preview::tests::body_morph_surface_area_quality_matrix ... ok
 test tissue_demo::tests::distinct_regional_contact_domains_commit_together_and_reject_swaps ... ok
 test tissue_demo::tests::external_palette_failure_preserves_frame_clock_and_shifted_reference ... ok
 test tissue_demo::tests::failed_last_bone_keeps_all_tissue_states ... ok
 test tissue_demo::tests::failed_rejection_observation_preserves_error_and_state ... ok
 test tissue_demo::tests::failed_second_refinement_child_rolls_back_successful_first_child ... ok
-test tissue_demo::tests::frame_surface_binding_and_motion_are_atomic ... ok
+test strands_demo::tests::animated_mesh_keeps_its_capacity_over_ten_seconds ... ok
 test tissue_demo::tests::identity_bone_preserves_fem_attachment_precision ... ok
 test tissue_demo::tests::imported_rig_support_motion_refines_without_weakening_admission ... ignored, slow: --features slow-tests
-test tissue_demo::tests::invalid_frame_duration_preserves_clock_and_all_modes ... ok
+test tissue_demo::tests::frame_surface_binding_and_motion_are_atomic ... ok
 test tissue_demo::tests::mannequin_regions_have_si_dimensions_and_volume_derived_mass ... ok
+test tissue_demo::tests::invalid_frame_duration_preserves_clock_and_all_modes ... ok
 test tissue_demo::tests::parallel_contact_second_frame_failure_preserves_clock_and_all_regions ... ok
-test strands_demo::tests::animated_mesh_keeps_its_capacity_over_ten_seconds ... ok
 test tissue_demo::tests::physical_boundary_binds_without_shrinkage_and_follows_affine_motion ... ok
-test surface_film_preview::tests::body_morph_surface_area_quality_matrix ... ok
+test female_lids::tests::closed_surface_occludes_the_globe_front_over_the_iris_region ... ok
 test tissue_demo::tests::second_substep_failure_rolls_back_complete_frame_and_recovers ... ok
 test tissue_demo::tests::skeletal_limbs_move_and_child_pivots_remain_connected ... ok
 test tissue_demo::tests::skin_binding_rejects_overlap_reassigned_joint_and_singular_pose ... ok
@@ -437,9 +443,9 @@ test tissue_diagnostics::tests::affine_surface_measures_and_invalid_geometry_are
 test view_settings::tests::mode_validation_and_roundtrip ... ok
 test tissue_demo::tests::parallel_regions_match_serial_state_and_preserve_error_order_and_rollback ... ok
 test tissue_demo::tests::demo_runs_ten_seconds ... ok
-test female_lids::tests::closed_surface_occludes_the_globe_front_over_the_iris_region ... ok
-test volume_regions::parameterized_tests::rebuilding_cages_changes_physical_rest_geometry_and_preserves_unloaded_surface ... ok
+test female_lids::tests::outer_transition_row_follows_the_source_skin_profile ... ok
 test volume_regions::collider_rebase_regression::fixed_mass_height_changes_keep_torso_proxy_outside_pins ... ok
+test volume_regions::parameterized_tests::tiny_height_edit_keeps_cage_inertia_continuous ... ok
 test wet_fem_preview::tests::admitted_fragment_motion_reaches_mesh_and_preserves_other_owners ... ok
 test wet_fem_preview::tests::already_dry_equilibrium_accepts_without_changing_physical_state ... ok
 test wet_fem_preview::tests::drying_preserves_broken_topology_and_rolls_back_invalid_prior_inventory ... ok
@@ -448,189 +454,184 @@ test wet_fem_preview::tests::partial_drying_loaded_transaction_moves_and_rolls_b
 test wet_fem_preview::tests::partial_drying_motion_convergence ... ignored, manual native partial-drying motion timestep qualification
 test wet_fem_preview::tests::partial_drying_motion_time_scaled_convergence ... ignored, manual native partial-drying time-scaled energy qualification
 test wet_fem_preview::tests::wet_activity_equilibrium_preserves_accepted_physical_state ... ok
-test xray_demo::tests::contraction_deforms_surface_without_changing_topology ... ok
+test volume_regions::parameterized_tests::rebuilding_cages_changes_physical_rest_geometry_and_preserves_unloaded_surface ... ok
 test xray_demo::tests::hounsfield_window_transfer_maps_air_water_and_bone ... ok
-test female_lids::tests::outer_transition_row_follows_the_source_skin_profile ... ok
+test xray_demo::tests::contraction_deforms_surface_without_changing_topology ... ok
 test xray_demo::tests::local_reveal_masks_only_part_of_the_ring ... ok
-test volume_regions::parameterized_tests::tiny_height_edit_keeps_cage_inertia_continuous ... ok
 test volume_regions::gpu_transfer_regression::sparse_gpu_weights_match_existing_region_transfer_after_dynamics ... ok
 test xray_demo::tests::imported_body_is_used_as_shell_and_ring_is_scaled_into_pelvis ... ok
 test female_rig::thumb_tip_contact_tests::real_gait_skin_foot_envelope_compares_actual_deformation_to_rigid_reference ... ok
-test liquid_demo::tests::native_jets_spray_deposit_and_preserve_mass_and_reset_mode ... ok
 test volume_regions::tests::real_model_regions_preserve_volume_and_recover_after_load ... ok
+test liquid_demo::tests::native_jets_spray_deposit_and_preserve_mass_and_reset_mode ... ok
 test tissue_demo::tests::rotating_bones_drive_pins_and_free_tissue_response ... ok
-test female_rig::thumb_tip_contact_tests::actual_two_foot_owner_stages_contact_pose_and_skin_in_one_tick ... ok
 test female_rig::thumb_tip_contact_tests::actual_two_foot_owner_releases_and_reacquires_after_platform_drop ... ok
-test female_hair::generator_tests::default_parameters_are_bit_identical_to_canonical_groom has been running for over 60 seconds
+test female_rig::thumb_tip_contact_tests::actual_two_foot_owner_stages_contact_pose_and_skin_in_one_tick ... ok
 test female_rig::thumb_tip_contact_tests::actual_two_foot_owner_tracks_moving_rotating_platform ... ok
-test female_hair::generator_tests::default_parameters_are_bit_identical_to_canonical_groom ... ok
-test female_hair::generator_tests::style_signatures_are_measurable has been running for over 60 seconds
-test female_rig::tests::grasp_closure_preserves_surface_and_moves_fingertips ... ok
+test female_hair::generator_tests::scatter_tests::hairline_shaping_controls_and_wispy_baby_hairs ... ok
 test female_hair::generator_tests::style_signatures_are_measurable ... ok
-test female_hair::generator_tests::tied_styles_build_wrap_bands_and_plait has been running for over 60 seconds
+test female_rig::tests::grasp_closure_preserves_surface_and_moves_fingertips ... ok
+test female_hair::generator_tests::default_parameters_are_bit_identical_to_canonical_groom ... ok
 test surface_film_preview::unsupported_body_remap_tests::unsupported_wet_surface_rejects_without_dropping_mass ... ok
 test female_hair::generator_tests::tied_styles_build_wrap_bands_and_plait ... ok
 
-test result: ok. 277 passed; 0 failed; 170 ignored; 0 measured; 0 filtered out; finished in 89.72s
+test result: ok. 280 passed; 0 failed; 171 ignored; 0 measured; 0 filtered out; finished in 60.82s
 
      Running unittests src/lib.rs (target/debug/deps/voxy_render-e6dd2db991d3bb30)
 
-running 494 tests
-test archive_depth_bounds::hiz_mip_tests::select_hiz_mip_level_scales_logarithmically_and_clamps_to_max ... ok
-test archive_culling::sphere_aabb_tests::mara_mcguire_sphere_projection_brackets_screen_center_and_rejects_near_clip ... ok
-test archive_gpu_timing::gi_tests::includes_gi_in_total_and_ignores_stale_display ... ok
-test archive_gpu_timing::gi_tests::optional_stages_are_absent ... ok
-test archive_gpu_timing::gi_tests::invalid_gi_samples_rejected ... ok
+running 495 tests
 test archive_gpu_timing::optional_stage_tests::inactive_gi_never_resolves_stale_or_unwritten_optional_counters ... ok
-test archive_gpu_timing::phase_tests::invalid_shapes_rejected ... ok
-test archive_gpu_timing::phase_tests::sums_each_stage_without_assuming_serial_execution ... ok
-test archive_gpu_timing::ray_tests::invalid_reflections_rejected ... ok
-test archive_gpu_timing::ray_tests::includes_reflections_in_frame_span ... ok
-test archive_gpu_timing::ray_tests::absent_reflections_are_not_zero_samples ... ok
+test archive_culling::sphere_aabb_tests::mara_mcguire_sphere_projection_brackets_screen_center_and_rejects_near_clip ... ok
+test archive_depth_bounds::hiz_mip_tests::select_hiz_mip_level_scales_logarithmically_and_clamps_to_max ... ok
 test archive_gpu_timing::tests::bad_periods_are_invalid ... ok
-test archive_gpu_timing::tests::overlap_can_exceed_span_when_summed ... ok
-test archive_gpu_timing::gi_tests::compute_and_fragment_intervals_can_overlap ... ok
-test archive_gpu_timing::tests::overlapping_passes ... ok
-test archive_scene::compute_gi::world_resolve::consumer_pair::metal_tests::raw_hdr_comparison_detects_low_bits_and_nonfinite ... ignored, exclusive Metal GPU, fresh VOXY_CONSUMER_PAIR_PROOF required
 test archive_gpu_timing::tests::reversed_pair_is_invalid ... ok
-test archive_gpu_timing::tests::sequential ... ok
+test archive_gpu_timing::tests::overlapping_passes ... ok
+test archive_gpu_timing::gi_tests::optional_stages_are_absent ... ok
+test archive_gpu_timing::tests::overlap_can_exceed_span_when_summed ... ok
 test archive_gpu_timing::tests::stale_display_end_falls_back_to_shading_span ... ok
 test archive_gpu_timing::tests::unset_or_error_results_are_invalid ... ok
-test archive_scene::compute_gi::world_resolve::consumer_profile::sorted_layout::tests::full_width_strips_fit_without_truncating_words ... ok
-test archive_scene::compute_gi::world_resolve::consumer_pair::tests::complete_partition_rejects_gaps_overlaps_and_bounds ... ok
-test archive_scene::compute_gi::stages::tests::small_limits_preserve_pixels_by_smaller_chunks ... ok
-test archive_scene::compute_gi::stages::tests::full_precision_chunks_fit_default_binding ... ok
+test archive_gpu_timing::ray_tests::absent_reflections_are_not_zero_samples ... ok
+test archive_gpu_timing::tests::sequential ... ok
 test archive_scene::compute_gi::jacobian_tests::restir_jacobian_shift_is_unit_for_identical_geometry_and_clamped ... ok
+test archive_scene::compute_gi::world_resolve::consumer_pair::metal_tests::raw_hdr_comparison_detects_low_bits_and_nonfinite ... ignored, exclusive Metal GPU, fresh VOXY_CONSUMER_PAIR_PROOF required
+test archive_scene::compute_gi::stages::tests::full_precision_chunks_fit_default_binding ... ok
+test archive_gpu_timing::gi_tests::includes_gi_in_total_and_ignores_stale_display ... ok
+test archive_gpu_timing::phase_tests::invalid_shapes_rejected ... ok
+test archive_gpu_timing::gi_tests::compute_and_fragment_intervals_can_overlap ... ok
+test archive_gpu_timing::ray_tests::includes_reflections_in_frame_span ... ok
+test archive_gpu_timing::phase_tests::sums_each_stage_without_assuming_serial_execution ... ok
+test archive_scene::compute_gi::stages::tests::small_limits_preserve_pixels_by_smaller_chunks ... ok
+test archive_gpu_timing::ray_tests::invalid_reflections_rejected ... ok
+test archive_gpu_timing::gi_tests::invalid_gi_samples_rejected ... ok
 test archive_scene::compute_gi::world_resolve::consumer_profile::sorted_layout::tests::reject_empty_oversized_or_unaddressable_allocations ... ok
-test archive_scene::compute_gi::world_resolve::consumer_profile::tests::workspace_retains_full_records_within_each_binding ... ok
-test archive_scene::compute_gi::world_resolve::tests::input_capture_is_once_unless_a_template_was_selected ... ok
+test archive_scene::compute_gi::world_resolve::consumer_profile::sorted_layout::tests::full_width_strips_fit_without_truncating_words ... ok
 test archive_scene::probe_timing::bake_tests::single_submission_probe_bake_matches_separate_submissions ... ignored, requires a physical Metal GPU
-test archive_scene::compute_gi::world_resolve::tests::visibility_summary_counts_only_full_retry_reasons ... ok
-test archive_scene::compute_gi::world_resolve::consumer_pair::tests::comparison_shader_validates ... ok
-test archive_frustum::tests::vectorized_selection_equals_scalar_including_boundary_cases ... ok
+test archive_scene::compute_gi::world_resolve::consumer_profile::tests::workspace_retains_full_records_within_each_binding ... ok
 test archive_scene::refine_crossover::tests::every_gpu_sampling_phase_is_balanced ... ok
-test archive_scene::refine_crossover::tests::probe_bake_never_uses_an_alternate ... ok
 test archive_scene::refine_crossover::tests::complementary_routes_cover_identical_states ... ok
 test archive_scene::refine_crossover::tests::only_single_candidate_mode_is_an_absolute_run ... ok
-test archive_gpu_timing::phase_tests::unique_complete_slots ... ok
+test archive_scene::compute_gi::world_resolve::tests::input_capture_is_once_unless_a_template_was_selected ... ok
+test archive_scene::refine_crossover::tests::probe_bake_never_uses_an_alternate ... ok
 test archive_scene::tests::camera_layout_matches_shader ... ok
+test archive_scene::compute_gi::world_resolve::consumer_pair::tests::complete_partition_rejects_gaps_overlaps_and_bounds ... ok
 test archive_scene::tests::reflective_presets_route_to_expected_passes ... ok
 test archive_scene::tests::transmission_depth_requires_exact_full_coverage ... ok
 test archive_scene::types::exposure_tests::display_mode_selects_transform ... ok
+test archive_scene::compute_gi::world_resolve::tests::visibility_summary_counts_only_full_retry_reasons ... ok
 test archive_scene::types::exposure_tests::ev100_round_trips_exposure ... ok
 test archive_scene::types::exposure_tests::sunny_sixteen_is_about_ev15 ... ok
-test archive_hdr_diagnostics::raw_hdr_compaction_keeps_the_allocation_and_every_non_padding_byte ... ok
-test archive_scene::vertex_invariance_tests::metal_gpu_position_invariance ... ignored, actual Metal GPU regression; run alone with VOXY_VERTEX_INVARIANCE_CAPTURE
 test archive_scene::types::n1_archive_scene_tests::step_eye_adaptation_constricts_faster_than_it_dilates ... ok
 test archive_scene::types::instance_normal_tests::ordinary_reflected_instance_keeps_inverse_transpose_words ... ok
-test archive_scene::types::n1_archive_scene_tests::step_wetness_accumulation_wets_faster_than_it_evaporates ... ok
-test archive_scene::types::n1_archive_scene_tests::wet_roughness_remapping_smooths_and_darkens_porous_surfaces ... ok
 test archive_scene::types::instance_normal_tests::finite_normal_payload_survives_extreme_scales_and_lower_rank ... ok
 test archive_scene::types::instance_normal_tests::zero_depth_doorway_keeps_world_and_surviving_face_normal ... ok
+test archive_scene::types::n1_archive_scene_tests::step_wetness_accumulation_wets_faster_than_it_evaporates ... ok
+test archive_scene::vertex_invariance_tests::metal_gpu_position_invariance ... ignored, actual Metal GPU regression; run alone with VOXY_VERTEX_INVARIANCE_CAPTURE
 test archive_scene::wind_shadow_tests::first_render_after_bake_uses_the_live_tree_pose ... ignored, reads back complete directional depth on a physical GPU
+test archive_scene::compute_gi::world_resolve::consumer_pair::tests::comparison_shader_validates ... ok
+test archive_scene::types::n1_archive_scene_tests::wet_roughness_remapping_smooths_and_darkens_porous_surfaces ... ok
+test archive_frustum::tests::vectorized_selection_equals_scalar_including_boundary_cases ... ok
+test archive_hdr_diagnostics::raw_hdr_compaction_keeps_the_allocation_and_every_non_padding_byte ... ok
 test archive_temporal::tests::ycocg_round_trips_linear_rgb ... ok
 test bloom::tests::karis_firefly_clamp_bounds_extreme_specular_outliers ... ok
-test bodycam::gait_tests::sway_settles_after_stopping ... ok
-test bodycam::gait_tests::walking_bob_and_lateral_sway_are_human_scale ... ok
-test bodycam::tests::bodycam_rig_chest_lever_arm_and_free_aim_deadzone_work ... ok
-test archive_scene::derivative_control_flow_tests::material_footprints_use_explicit_fine_quad_derivatives ... ok
 test archive_temporal::tests::frame_pod_layout_matches_wgsl_struct_definition ... ok
+test bodycam::gait_tests::sway_settles_after_stopping ... ok
+test bodycam::tests::bodycam_rig_chest_lever_arm_and_free_aim_deadzone_work ... ok
 test bodycam::tests::camcorder_servo_zoom_narrows_fov_and_updates_osd_uniform ... ok
+test bodycam::gait_tests::walking_bob_and_lateral_sway_are_human_scale ... ok
 test bodycam::tests::spring_damper_is_stable_and_converges_in_both_regimes ... ok
 test camera::scene_sphere_selection_keeps_tangent_and_rejects_bad_bounds ... ok
 test camera::tests::lod_camera_scale_accounts_for_aspect_and_near_plane ... ok
 test camera::tests::orthographic_scale_is_independent_of_distance ... ok
 test camera::tests::perspective_depth_and_foreshortening ... ok
+test camera::tests::pixel_rays_reproject_to_centers_for_both_lenses ... ok
 test camera::tests::reflected_orthographic_camera_and_invalid_planes ... ok
 test camera::tests::reflection_preserves_plane_distances_and_projection_parity ... ok
-test camera::tests::pixel_rays_reproject_to_centers_for_both_lenses ... ok
 test camera::tests::rejects_invalid_frusta_and_parallel_up ... ok
-test archive_scene::compute_gi::stages::tests::queue_bin_buffer_matches_actual_shader_layout ... ok
 test camera_depth::tests::fit_retains_near_surfaces_and_unbounded_draws ... ok
+test archive_gpu_timing::phase_tests::unique_complete_slots ... ok
 test camera_depth::tests::separated_faces_can_enclose_the_camera_without_blocking_a_fit ... ok
-test archive_scene::vertex_invariance_tests::scene_vertex_positions_remain_invariant ... ok
-test archive_scene::tests::scene_shader_validates ... ok
-test archive_scene::derivative_control_flow_tests::sidewalk_filter_derivatives_are_outside_pixel_dependent_mask ... ok
-test bodycam::tests::noop_backend_validates_bodycam_post_process_pipeline ... ok
-test archive_scene::compute_gi::stages::tests::resource_bindings_remain_unique_across_ray_and_material_entries ... ok
-test archive_scene::compute_gi::stages::tests::storage_strides_match_actual_wgsl_types ... ok
 test camera_lod::tests::lod_bounds_transform_covers_shear_and_rejects_projective_models ... ok
 test certified_lod::checkpoint::tests::base_only_lods_preserve_verifier_kind_and_exact_zero_error_receipt ... ok
-test character_material::tests::colour_packs_into_exact_float_integer ... ok
+test bodycam::tests::noop_backend_validates_bodycam_post_process_pipeline ... ok
 test certified_lod::tests::derives_bound_and_binds_exact_source_bits ... ok
-test character_material::tests::surfaces_land_in_disjoint_shader_ranges ... ok
-test certified_lod::tests::rejects_unverified_artifacts_and_invalid_base ... ok
 test certified_lod::checkpoint::tests::forged_errors_invalid_original_witnesses_counts_and_limits_reject_without_changing_live_lod ... ok
-test climate::tests::seasons_and_calendar_wrap ... ok
+test certified_lod::checkpoint::tests::whole_and_subdivided_file_proofs_restore_exact_error_envelopes_and_policy_results ... ok
+test certified_lod::tests::rejects_unverified_artifacts_and_invalid_base ... ok
 test certified_lod::tests::morph_constructors_publish_weight_bounded_envelopes ... ok
 test certified_lod::tests::morph_constructors_reject_bad_schema_and_checkpoint_morph_proofs ... ok
+test character_material::tests::colour_packs_into_exact_float_integer ... ok
+test character_material::tests::surfaces_land_in_disjoint_shader_ranges ... ok
+test climate::tests::seasons_and_calendar_wrap ... ok
 test climate::tests::sun_follows_day_and_season ... ok
-test compressed_image::tests::bc7_keeps_source_blocks ... ok
 test compressed_image::tests::bc7_real_gpu_upload_preserves_last_mip ... ignored, requires physical GPU with BC compression and a real DDS image
 test compute_chain::tests::gpu_chain_reuses_only_completed_jobs_and_resizes_without_stale_inputs ... ignored, requires actual GPU; completed storage reuse with changing bytes and buffer shape
 test compute_chain::tests::gpu_multi_stage_chain_retains_jobs_and_transfers_in_order ... ignored, requires actual GPU; four resident jobs, five kernels, one final read
-test compressed_image::tests::bc7_rejects_truncation_and_wrong_formats ... ok
 test contact_five_qr_tests::gpu_five_gaps_all_original_constraints ... ignored, requires physical GPU, original operator and verified five-component QR state
 test contact_five_qr_tests::gpu_five_qr_diagonal_low_parts ... ignored, requires physical GPU; exact low-part equality coordinates
 test contact_five_qr_tests::gpu_five_qr_original_physical_active_columns ... ignored, requires real GPU, original VQC1 operator and physics-admitted active row baseline
 test contact_five_qr_tests::gpu_five_qr_rejects_invalid_input_from_another_lane ... ignored, requires real GPU; checks QR rejection across hardware subgroups
 test contact_five_qr_tests::saved_gpu_active_set_preserves_original_physical_admission ... ignored, requires the original VQC1 operator and an automatic GPU active-set export
+test compressed_image::tests::bc7_keeps_source_blocks ... ok
+test compressed_image::tests::bc7_rejects_truncation_and_wrong_formats ... ok
+test compute_chain::tests::transfer_plan_rejects_overlap_alignment_overflow_and_bounds ... ok
+test archive_scene::derivative_control_flow_tests::material_footprints_use_explicit_fine_quad_derivatives ... ok
+test archive_scene::compute_gi::stages::tests::storage_strides_match_actual_wgsl_types ... ok
+test camera_depth::tests::transformed_triangle_oracle_keeps_every_sample_in_front_of_near ... ok
 test dfg::build::tests::runtime_builder_preserves_old_owner_until_completed_upload ... ignored, requires physical GPU; runtime atlas build and completed-generation handoff
+test dfg::build::tests::directional_albedo_fit_is_bounded_and_unit_at_zero_roughness ... ok
 test dfg::energy_tests::energy_moment_owner_attaches_without_float32_filtering ... ignored, requires physical GPU; precise DFG scene and planar binding qualification
 test dfg::gpu::tests::native_gpu_batch_uses_current_core_and_rejects_stale_results ... ignored, requires physical GPU; nonblocking DFG batch lifecycle
-test certified_lod::checkpoint::tests::whole_and_subdivided_file_proofs_restore_exact_error_envelopes_and_policy_results ... ok
-test compute_chain::tests::transfer_plan_rejects_overlap_alignment_overflow_and_bounds ... ok
-test dfg::build::tests::directional_albedo_fit_is_bounded_and_unit_at_zero_roughness ... ok
-test camera_depth::tests::transformed_triangle_oracle_keeps_every_sample_in_front_of_near ... ok
+test dfg::build::tests::budgets_and_oracle_fail_before_gpu_work ... ok
 test dfg::gpu::tests::immutable_inputs_and_validity_are_required ... ok
+test dfg::gpu::tests::probe_indices_and_moment_quality_reject_before_encoding ... ok
 test dfg::gpu::tests::rejects_invalid_and_over_budget_inputs ... ok
 test dfg::kulla_conty_tests::kulla_conty_vanishes_at_full_albedo_and_matches_reciprocity ... ok
-test dfg::gpu::tests::probe_indices_and_moment_quality_reject_before_encoding ... ok
+test dfg::build::tests::stale_ready_does_not_replace_current_resource ... ok
 test dfg::patch::tests::canonical_rows_preserve_bits_and_touching_bounds ... ok
-test dfg::build::tests::budgets_and_oracle_fail_before_gpu_work ... ok
 test dfg::patch::tests::index_keeps_closed_boundary_ties_and_holes ... ok
-test dfg::patch::tests::rejects_bounds_outside_support_and_energy_error ... ok
 test dfg::patch::tests::overlap_and_capacity_reject_before_upload ... ok
-test dielectric_boundary::gpu_tests::dielectric_gpu_matches_cpu_reference ... ignored, requires physical GPU; dielectric CPU parity
+test dfg::patch::tests::rejects_bounds_outside_support_and_energy_error ... ok
 test dfg::patch::tests::rejects_invalid_nodes_and_axes ... ok
+test archive_scene::compute_gi::stages::tests::resource_bindings_remain_unique_across_ray_and_material_entries ... ok
+test dfg::refinement::tests::fixed_probes_and_shared_nodes ... ok
+test dfg::build::tests::successful_install_returns_old_owner ... ok
 test dfg::refinement::tests::rejects_bad_regions_and_unrepresentable_axes ... ok
+test archive_scene::derivative_control_flow_tests::sidewalk_filter_derivatives_are_outside_pixel_dependent_mask ... ok
+test archive_scene::compute_gi::stages::tests::queue_bin_buffer_matches_actual_shader_layout ... ok
+test dfg::refinement::tests::rejects_oracle_and_probe_mismatch ... ok
+test dielectric_boundary::gpu_tests::dielectric_gpu_matches_cpu_reference ... ignored, requires physical GPU; dielectric CPU parity
 test dfg::refinement::tests::preserves_exact_zero_requirement ... ok
 test dfg::refinement::tests::strict_policy_and_gpu_flag ... ok
-test dielectric_boundary::tests::camera_radiance_preserves_refractive_equilibrium_and_slab_flux ... ok
 test dielectric_boundary::tests::camera_radiance_rejects_branch_mismatch_and_overflow ... ok
 test dielectric_boundary::tests::invalid_inputs_and_high_contrast_do_not_silently_default ... ok
-test dfg::refinement::tests::structural_conversion_deduplicates_cells ... ok
 test dielectric_boundary::tests::normal_incidence_identity_and_brewster_angle ... ok
-test dfg::refinement::tests::rejects_oracle_and_probe_mismatch ... ok
-test dielectric_boundary::tests::snell_flux_and_reciprocity_for_entering_and_exiting_media ... ok
+test dfg::refinement::tests::structural_conversion_deduplicates_cells ... ok
 test direct_lighting::tests::invalid_material_light_and_geometry_are_rejected ... ok
-test direct_lighting::tests::lambertian_inverse_square_and_back_facing_light ... ok
 test dielectric_boundary::tests::thin_film_tir_and_refraction_jacobian_match_optics_identities ... ok
-test dfg::build::tests::successful_install_returns_old_owner ... ok
+test dielectric_boundary::tests::camera_radiance_preserves_refractive_equilibrium_and_slab_flux ... ok
+test direct_lighting::tests::lambertian_inverse_square_and_back_facing_light ... ok
 test direct_lighting::tests::logarithmic_cluster_depth_slice_partitions_view_frustum ... ok
-test dfg::refinement::tests::fixed_probes_and_shared_nodes ... ok
 test direct_lighting::tests::oren_nayar_lunar_sphere_and_capsule_lights_match_analytic_properties ... ok
+test dielectric_boundary::tests::snell_flux_and_reciprocity_for_entering_and_exiting_media ... ok
 test droplet_extinction::double_hg_tests::double_hg_produces_both_forward_and_backscatter_peaks ... ok
 test droplet_extinction::tests::opaque_depth_unprojection_preserves_pixel_center_and_projection_conventions ... ok
-test dfg::build::tests::stale_ready_does_not_replace_current_resource ... ok
-test environment_diffuse::sh2_tests::geomerics_sh2_irradiance_never_goes_negative_at_antipode ... ok
-test archive_scene::compute_gi::world_resolve::profile::tests::query_ranges_cover_each_slot_once_and_preserve_last_tile_global_timer ... ok
-test environment_ggx::vndf_tests::anisotropic_ggx_and_vndf_sample_remain_normalized_and_upper_hemisphere ... ok
-test environment_lighting::specular_ao_tests::jimenez_specular_ao_preserves_zero_and_unit_endpoints ... ok
 test droplet_extinction::tests::scene_storage_matches_composite_abi_and_admits_exact_byte_budget ... ok
+test environment_lighting::specular_ao_tests::jimenez_specular_ao_preserves_zero_and_unit_endpoints ... ok
 test exposure::ev100_tests::sunny_16_rule_produces_ev100_near_15 ... ok
+test environment_diffuse::sh2_tests::geomerics_sh2_irradiance_never_goes_negative_at_antipode ... ok
+test environment_ggx::vndf_tests::anisotropic_ggx_and_vndf_sample_remain_normalized_and_upper_hemisphere ... ok
 test fiber_surface::hair_tests::dual_scattering_attenuation_decays_with_optical_depth ... ok
 test fiber_surface::hair_tests::marschner_azimuthal_and_melanin_absorption_follow_spectral_order ... ok
 test fluid_screen::allocation_tests::gpu_budget_boundary_and_rejected_resize_preserve_previous_resources ... ignored, requires a physical GPU adapter
-test fluid_screen::allocation_tests::footprint_counts_nine_targets_both_geometry_buffers_and_uniform ... ok
 test fluid_screen::film_gpu_tests::film_gpu_integrates_prism_thickness_and_near_clipping ... ignored, requires a physical GPU adapter
 test fluid_screen::film_gpu_tests::refraction_pixel_scale_matches_projected_displacement ... ignored, requires a physical GPU adapter
-test fiber_surface::tests::frame_admission_rejects_invalid_basis_and_density ... ok
-test fluid_screen::film_input_tests::device_limits_admit_vertex_instances_without_storage_and_reject_shortfalls ... ok
+test fluid_screen::allocation_tests::footprint_counts_nine_targets_both_geometry_buffers_and_uniform ... ok
 test fluid_screen::film_input_tests::film_prism_admission_preserves_geometry_and_rejects_invalid_cells ... ok
-test fluid_screen::shared_tests::gpu_frame_fluid_snapshots_match_legacy_including_overflow ... ignored, physical Apple Silicon Metal; fluid pixel and snapshot parity
-test fluid_screen::shared_tests::gpu_generated_fluid_matches_snapshot_and_overflow ... ignored, physical Apple Silicon Metal; fluid pixel and snapshot parity
+test fluid_screen::film_input_tests::device_limits_admit_vertex_instances_without_storage_and_reject_shortfalls ... ok
 test fluid_screen::film_input_tests::format_admission_rejects_missing_blending_and_nonfloat_outputs ... ok
+test fiber_surface::tests::frame_admission_rejects_invalid_basis_and_density ... ok
+test fluid_screen::shared_tests::gpu_frame_fluid_snapshots_match_legacy_including_overflow ... ignored, physical Apple Silicon Metal; fluid pixel and snapshot parity
+test fiber_surface::tests::exposure_refresh_and_chunk_split_preserve_local_streams ... ok
+test fluid_screen::shared_tests::gpu_generated_fluid_matches_snapshot_and_overflow ... ignored, physical Apple Silicon Metal; fluid pixel and snapshot parity
 test fluid_screen::shared_tests::paired_frame_fluid_benchmark ... ignored, manual alternating production fluid particle/camera benchmarks
 test fluid_screen::shared_tests::paired_full_frame_particles ... ignored, idle physical Metal GPU; complete 1080p production fluid passes
 test fluid_screen::shared_tests::paired_generated_input_particles ... ignored, CPU input generation into physical Apple shared buffers; no draw or submission
@@ -638,244 +639,247 @@ test fluid_screen::shared_tests::paired_generated_particles ... ignored, physica
 test frame_generation::tests::dynamic_requires_reported_support_and_finite_positive_target ... ok
 test frame_generation::tests::runtime_limits_and_reflex_gate_fixed_generation ... ok
 test full_frame_upload_bench::paced_schedule_does_not_burst_after_preemption ... ok
+test fluid_screen::shader_portability_tests::compute_bilateral_filter_shader_validates ... ok
 test geometry_checkpoint::tests::rechecksummed_oversized_counts_reserved_flags_and_impossible_image_headers_reject ... ok
 test geometry_checkpoint::tests::decoded_rgba_bytes_and_all_mip_levels_are_restored_without_image_source ... ok
-test hdr_asset::tests::cpu_radiance_validated ... ok
-test hdr_asset::tests::panorama_face_axes_and_wrapped_seam ... ok
-test fluid_screen::shader_portability_tests::compute_bilateral_filter_shader_validates ... ok
 test geometry_checkpoint::tests::archive_integrity_lengths_types_and_raw_policy_limits_reject_before_native_publication ... ok
-test hdr_asset::tests::rgbe_linear_hdr_preserved ... ok
-test hdr_asset::tests::format_and_exact_budget ... ok
-test hdr_asset::tests::panorama_constant_and_limits ... ok
-test hdr_asset::tests::source_and_combined_buffers_bounded ... ok
-test image_asset::tests::mips_use_linear_light_and_ignore_transparent_color ... ok
-test image_asset::tests::odd_mips_include_final_column ... ok
+test hdr_asset::tests::cpu_radiance_validated ... ok
 test geometry_checkpoint::tests::scene_stream_presence_materials_and_float_words_roundtrip_without_regeneration ... ok
-test image_asset::tests::raw_rgba_admission_rejects_size_overflow_and_keeps_straight_alpha ... ok
-test liquid_accumulation::tests::gpu_accumulation_preserves_unequal_mass_and_pair_order ... ignored, requires actual GPU; original ordered force accumulation
+test hdr_asset::tests::format_and_exact_budget ... ok
+test hdr_asset::tests::rgbe_linear_hdr_preserved ... ok
+test hdr_asset::tests::panorama_constant_and_limits ... ok
+test hdr_asset::tests::panorama_face_axes_and_wrapped_seam ... ok
+test hdr_asset::tests::source_and_combined_buffers_bounded ... ok
 test hdr_resolve::tests::bilateral_upsample_weight_rejects_discontinuous_depth_and_normal_edges ... ok
+test image_asset::tests::odd_mips_include_final_column ... ok
+test image_asset::tests::mips_use_linear_light_and_ignore_transparent_color ... ok
+test image_asset::tests::raw_rgba_admission_rejects_size_overflow_and_keeps_straight_alpha ... ok
+test image_asset::tests::corruption_and_limits_rejected ... ok
+test liquid_accumulation::tests::gpu_accumulation_preserves_unequal_mass_and_pair_order ... ignored, requires actual GPU; original ordered force accumulation
+test image_asset::tests::png_preserves_rgba_and_dimensions ... ok
 test liquid_density::tests::gpu_density_preserves_three_current_physical_formulations ... ignored, requires actual GPU; density candidate only, not a complete fluid step
 test liquid_density_normal_pipeline::tests::gpu_density_normal_chain_preserves_support_and_native_step ... ignored, requires actual GPU; supported density and normal chain
+test image_asset::tests::jpeg_adds_opaque_alpha ... ok
 test liquid_force_pipeline::tests::gpu_force_chain_preserves_physical_owners_and_resource_lifetime ... ignored, requires actual GPU; force and accumulation chain with one final readback
 test liquid_normals::tests::gpu_normals_preserve_material_boundaries_and_pair_order ... ignored, requires actual GPU; original color-field normal admission
+test liquid_accumulation::tests::accumulation_shader_validates_and_rejects_partial_or_changed_results ... ok
 test liquid_pair_forces::tests::gpu_pair_forces_admit_original_model_branches ... ignored, requires actual GPU; pair force arithmetic, not a resident fluid simulation
 test liquid_pair_forces::tests::gpu_particle_fields_prepare_pair_forces_without_host_read ... ignored, requires actual GPU; resident particle-to-pair preparation and force law
-test image_asset::tests::corruption_and_limits_rejected ... ok
-test image_asset::tests::jpeg_adds_opaque_alpha ... ok
-test liquid_pair_forces::tests::prepared_pair_input_rejects_invalid_topology_and_unwritten_fields ... ok
-test image_asset::tests::png_preserves_rgba_and_dimensions ... ok
-test liquid_accumulation::tests::accumulation_shader_validates_and_rejects_partial_or_changed_results ... ok
+test liquid_force_pipeline::tests::chain_audits_upstream_status_static_inputs_and_exact_transferred_words ... ok
 test liquid_pipeline::tests::gpu_complete_chain_steps_walls_reflections_and_gas_without_stage_fallback ... ignored, requires actual GPU; complete chain through transactional liquid stepping
 test liquid_pipeline::tests::gpu_liquid_chain_admits_real_density_pressure_force_and_accumulation ... ignored, requires actual GPU; complete arithmetic chain, original physical owners
-test liquid_force_pipeline::tests::chain_audits_upstream_status_static_inputs_and_exact_transferred_words ... ok
 test liquid_density::tests::density_shader_validates_and_unwritten_or_changed_inputs_reject ... ok
-test liquid_pipeline::tests::whole_chain_rejects_cross_stage_geometry_and_material_mismatch ... ok
-test lod::index_set_tests::invalid_variant_cannot_enter_the_shared_vertex_domain ... ok
-test lod::index_set_tests::counts_come_from_indices_and_selected_variants_share_vertex_domain ... ok
-test liquid_topology::tests::topology_preserves_original_per_particle_pair_order_and_rejects_invalid_pairs ... ok
-test lod::projection_tests::projection_accounts_for_off_axis_depth_and_near_plane ... ok
-test liquid_normals::tests::normal_shader_validates_and_decoding_requires_complete_unchanged_input ... ok
 test liquid_pair_forces::tests::force_shader_validates_and_complete_decode_rejects_corruption ... ok
+test liquid_pair_forces::tests::prepared_pair_input_rejects_invalid_topology_and_unwritten_fields ... ok
+test liquid_pipeline::tests::whole_chain_rejects_cross_stage_geometry_and_material_mismatch ... ok
+test liquid_topology::tests::topology_preserves_original_per_particle_pair_order_and_rejects_invalid_pairs ... ok
+test liquid_density_normal_pipeline::tests::joint_input_rejects_unwritten_results_and_invalid_support ... ok
+test lod::index_set_tests::counts_come_from_indices_and_selected_variants_share_vertex_domain ... ok
+test archive_scene::tests::scene_shader_validates ... ok
+test liquid_normals::tests::normal_shader_validates_and_decoding_requires_complete_unchanged_input ... ok
+test lod::index_set_tests::invalid_variant_cannot_enter_the_shared_vertex_domain ... ok
+test lod::projection_tests::projection_accounts_for_off_axis_depth_and_near_plane ... ok
+test lod::tests::invalid_inputs_never_produce_a_draw_index ... ok
 test lod::tests::screen_error_and_scale_control_quality ... ok
 test lod::tests::transitions_have_a_dead_band ... ok
-test lod::tests::invalid_inputs_never_produce_a_draw_index ... ok
-test liquid_density_normal_pipeline::tests::joint_input_rejects_unwritten_results_and_invalid_support ... ok
 test lod_archive::tests::rejects_semantic_corruption_and_cumulative_budget_overruns ... ok
-test lod_archive::tests::encoder_and_decoder_enforce_exact_cumulative_limits ... ok
 test lod_archive::tests::roundtrip_reverifies_and_preserves_source_bits ... ok
+test lod_archive::tests::encoder_and_decoder_enforce_exact_cumulative_limits ... ok
 test lod_certificate::tests::fractional_witness_and_extreme_finite_coordinates ... ok
+test lod_archive::tests::rejects_truncation_trailing_version_and_forged_counts ... ok
 test lod_certificate::tests::identical_and_translated_surfaces ... ok
 test lod_certificate::tests::morph_envelope_adds_bounded_delta_divergence_to_static_error ... ok
 test lod_certificate::tests::morph_rejects_invalid_bounds_streams_and_empty_targets ... ok
 test lod_certificate::tests::rejects_untrusted_or_incomplete_witnesses ... ok
 test lod_certificate::tests::reverse_direction_detects_removed_island ... ok
 test lod_certificate::tests::square_to_triangle_bounds_removed_interior ... ok
-test archive_scene::vertex_invariance_tests::scene_vertex_position_invariance_survives_metal_translation ... ok
-test lod_archive::tests::morph_archive_roundtrip_rederives_envelope_and_keeps_schema ... ok
 test lod_archive::tests::skinned_morph_archive_binds_schema_and_source_bits ... ok
+test lod_archive::tests::morph_archive_roundtrip_rederives_envelope_and_keeps_schema ... ok
+test archive_scene::vertex_invariance_tests::scene_vertex_positions_remain_invariant ... ok
 test lod_subdivision::tests::rejects_holes_extra_cells_and_excessive_depth ... ok
-test lod_archive::tests::rejects_truncation_trailing_version_and_forged_counts ... ok
-test lod_search::tests::indexed_search_keeps_removed_island_error ... ok
-test lod_subdivision::tests::subdivision_still_detects_removed_islands ... ok
 test lod_subdivision::tests::canonical_subdivision_covers_the_whole_triangle ... ok
-test lod_archive::tests::morph_archive_rejects_tampering_trailing_legacy_and_budgets ... ok
-test lod_witness::tests::thin_and_extreme_candidates_still_pass_the_verifier ... ok
-test material::tests::conductor_fresnel_clearcoat_and_slope_variance_behave_physically ... ok
+test lod_subdivision::tests::subdivision_still_detects_removed_islands ... ok
+test fluid_screen::shader_portability_tests::optical_shaders_translate_to_gles_without_storage_buffers ... ok
+test lod_search::tests::indexed_search_keeps_removed_island_error ... ok
 test lod_witness::tests::exact_identity_degenerate_and_removed_island ... ok
-test material::tests::material_pack_validates_exact_rgba_layers ... ok
 test lod_witness::tests::finds_square_triangle_bound_with_exact_work_limit ... ok
+test lod_witness::tests::thin_and_extreme_candidates_still_pass_the_verifier ... ok
+test archive_scene::vertex_invariance_tests::scene_vertex_position_invariance_survives_metal_translation ... ok
+test material::tests::conductor_fresnel_clearcoat_and_slope_variance_behave_physically ... ok
+test material::tests::material_pack_validates_exact_rgba_layers ... ok
+test lod_archive::tests::morph_archive_rejects_tampering_trailing_legacy_and_budgets ... ok
+test medium_geometry::tests::disconnected_inward_components_nonmanifold_edges_and_creases_are_rejected ... ok
+test medium_geometry::tests::real_entry_exit_snell_distance_and_absorbing_media ... ok
 test medium_geometry_compute::tests::gpu_geometry_queries_match_cpu_and_reject_ambiguous_hits ... ignored, requires physical GPU; actual metric geometry CPU parity
 test medium_geometry::tests::topology_budget_metric_scale_and_ranges_are_explicit ... ok
-test medium_geometry::tests::real_entry_exit_snell_distance_and_absorbing_media ... ok
-test medium_geometry::tests::disconnected_inward_components_nonmanifold_edges_and_creases_are_rejected ... ok
 test medium_geometry_compute::tests::geometry_input_admits_work_memory_and_numeric_representation ... ok
-test medium_path::opaque_tests::two_sided_opaque_surface_and_sources_stop_at_real_hit ... ok
+test medium_path::opaque_tests::opacity_before_inside_and_behind_water_matches_independent_transport ... ok
 test medium_path::opaque_tests::opaque_geometry_limits_and_coincident_interfaces_reject_atomically ... ok
 test medium_path::tests::all_reflection_orders_match_independent_absorbing_emitting_slab ... ok
-test medium_path::opaque_tests::opacity_before_inside_and_behind_water_matches_independent_transport ... ok
+test medium_path::opaque_tests::two_sided_opaque_surface_and_sources_stop_at_real_hit ... ok
+test medium_path::tests::insufficient_budget_is_an_error_and_does_not_mutate_scene ... ok
+test medium_path::tests::nested_liquid_species_replace_medium_occupancy_in_order ... ok
 test medium_path_compute::tests::gpu_all_branches_match_cpu_with_opacity_and_budget_rejection ... ignored, requires physical GPU; all-branch medium transport parity
 test medium_path_compute::tests::gpu_image_dispatch_crosses_portable_row_limit ... ignored, requires physical GPU; full-window dispatch beyond 65535 rays
+test medium_path::tests::source_and_identity_admission_is_explicit ... ok
 test medium_path_compute::tests::gpu_pending_image_retries_after_confirmed_memory_retirement ... ignored, requires physical GPU; image upload budget recovery
-test medium_path::tests::insufficient_budget_is_an_error_and_does_not_mutate_scene ... ok
 test medium_transport::gpu_tests::medium_gpu_transfer_matches_cpu_reference ... ignored, requires physical GPU; optical transfer CPU parity
 test medium_geometry_compute::tests::geometry_compute_translates_to_gles_310_with_one_storage_binding ... ok
-test medium_path::tests::nested_liquid_species_replace_medium_occupancy_in_order ... ok
-test medium_path::tests::source_and_identity_admission_is_explicit ... ok
-test medium_path::tests::refractive_equilibrium_and_trapped_emitting_internal_reflections ... ok
 test medium_path_compute::tests::accepted_image_rejects_partial_dimensions_and_half_float_overflow ... ok
 test medium_transport::tests::homogeneous_transfer_partitions_without_changing_radiance ... ok
+test medium_path::tests::refractive_equilibrium_and_trapped_emitting_internal_reflections ... ok
 test medium_transport::tests::overlap_and_ordered_layers_have_distinct_independent_solutions ... ok
 test medium_transport::tests::thin_dense_underflow_and_rejections_are_explicit ... ok
-test medium_transport::portability_tests::medium_transfer_translates_to_gles_without_storage ... ok
-test native_vegetation::shared_tests::clipped_vegetation_matches_full_draw_pixels ... ignored, requires physical Metal
 test motion::tests::invalid_updates_preserve_history ... ok
+test native_vegetation::shared_tests::clipped_vegetation_matches_full_draw_pixels ... ignored, requires physical Metal
 test native_vegetation::shared_tests::gpu_frame_vegetation_instances_and_camera_match_legacy ... ignored, physical Apple Metal; cameras and instance fetch parity
-test motion::tests::skipped_frames_do_not_advance_and_cuts_reset_motion ... ok
 test native_vegetation::shared_tests::gpu_generated_vegetation_matches_snapshot_and_overflow ... ignored, physical Apple Metal; cameras and instance fetch parity
-test native_vegetation::culling::tests::clip_ranges_preserve_order_edges_and_unknown_bounds ... ok
 test native_vegetation::shared_tests::gpu_vegetation_window_preserves_static_resources_and_grows_instances ... ignored, physical Apple Metal; vegetation residency and instance capacity
 test native_vegetation::shared_tests::paired_frame_vegetation_benchmark ... ignored, manual alternating camera/instance production input benchmarks
 test native_vegetation::shared_tests::paired_full_frame_instances ... ignored, idle physical Metal GPU; complete 1080p production vegetation passes
 test native_vegetation::shared_tests::paired_generated_input_instances ... ignored, CPU input generation into physical Apple shared buffers; no draw or submission
 test native_vegetation::shared_tests::paired_generated_vegetation ... ignored, physical Metal paired snapshot versus generated instances
-test native_vegetation::culling::tests::receiver_footprint_keeps_off_camera_casters_and_filter_margin ... ok
 test nearest_tie_count_tests::superseded_ties_do_not_depend_on_visit_order ... ignored, exclusive Metal GPU; fresh VOXY_NEAREST_TIE_PROOF required
+test motion::tests::skipped_frames_do_not_advance_and_cuts_reset_motion ... ok
+test native_vegetation::culling::tests::clip_ranges_preserve_order_edges_and_unknown_bounds ... ok
+test native_vegetation::culling::tests::receiver_footprint_keeps_off_camera_casters_and_filter_margin ... ok
+test medium_transport::portability_tests::medium_transfer_translates_to_gles_without_storage ... ok
 test obj::shading_tests::bad_smoothing_directives_are_not_silently_ignored ... ok
 test obj::shading_tests::explicit_normals_reach_the_render_stream_even_at_a_uv_seam ... ok
-test fluid_screen::shader_portability_tests::optical_shaders_translate_to_gles_without_storage_buffers ... ok
-test obj::shading_tests::faceted_and_separate_groups_keep_a_right_angle ... ok
 test obj::shading_tests::smooth_groups_weld_uv_seams_but_preserve_unmarked_legacy_assets ... ok
+test obj::shading_tests::faceted_and_separate_groups_keep_a_right_angle ... ok
 test obj::tests::invalid_data_and_budgets_reject ... ok
 test obj::tests::relative_indices_and_normals ... ok
-test obj::tests::seams_preserved_and_identical_corners_shared ... ok
 test ocean::cdlod::tests::cdlod_morph_factor_ramps_smoothly_in_transition_band ... ok
-test probe_gi::projection_replay_tests::captured_faces_replay_through_original_projector ... ignored, exclusive Metal GPU; requires VOXY_PROBE_REPLAY_INPUT and new VOXY_PROBE_REPLAY_OUTPUT
+test obj::tests::seams_preserved_and_identical_corners_shared ... ok
 test planar_reflection::tests::anisotropic_road_streak_elongates_along_view_at_grazing_angles ... ok
+test probe_gi::projection_replay_tests::captured_faces_replay_through_original_projector ... ignored, exclusive Metal GPU; requires VOXY_PROBE_REPLAY_INPUT and new VOXY_PROBE_REPLAY_OUTPUT
 test native_vegetation::tests::plant_shader_with_wind_and_alpha_shadows_validates ... ok
-test probe_gi::tests::bake_pod_layout_matches_wgsl_struct_definition ... ok
+test probe_sampling_precision_tests::original_probe_interpolation_words_are_preserved ... ignored, exclusive Metal GPU; VOXY_PROBE_SAMPLING_PROOF must be a fresh directory
 test probe_gi::tests::grid_covers_bounds_with_at_least_two_probes_per_axis ... ok
 test probe_gi::tests::grid_rejects_degenerate_or_oversized_requests ... ok
-test probe_sampling_precision_tests::original_probe_interpolation_words_are_preserved ... ignored, exclusive Metal GPU; VOXY_PROBE_SAMPLING_PROOF must be a fresh directory
 test radiance::restir_tests::restir_merge_weight_scales_linearly_and_rejects_negative_inputs ... ok
+test medium_path_compute::tests::transport_abi_limits_and_shader_validation ... ok
 test ray::archive::tests::singular_and_projective_source_instances_are_explicit_errors ... ok
 test ray::archive::tests::singular_world_bounds_keep_flat_geometry_and_enclose_cancellation ... ok
 test ray::archive::tests::source_matrix_layout_keeps_translation_and_signed_scales ... ok
 test ray::cpu_visibility_tests::fallback_is_double_sided_and_bounded_to_light ... ok
-test probe_gi::projection_trace::tests::traced_shader_validates_and_keeps_original_statements_in_order ... ok
-test ray::tests::affine_instance_transform_validation ... ok
 test ray::cpu_visibility_tests::ray_segment_pod_layout_matches_wgsl_struct_definition ... ok
-test ray::tests::procedural_bounds_reject_nonfinite_and_reversed_axes ... ok
+test probe_gi::tests::bake_pod_layout_matches_wgsl_struct_definition ... ok
+test probe_gi::projection_trace::tests::traced_shader_validates_and_keeps_original_statements_in_order ... ok
+test dfg::patch::tests::balanced_index_prunes_large_atlas ... ok
+test ray::tests::affine_instance_transform_validation ... ok
 test reconstruction::svgf_tests::svgf_stopping_weight_is_unit_for_matching_guides_and_drops_across_edges ... ok
+test ray::tests::procedural_bounds_reject_nonfinite_and_reversed_axes ... ok
 test reconstruction_material::ggx_tests::analytic_normal_peak_and_reciprocity ... ok
-test medium_path_compute::tests::transport_abi_limits_and_shader_validation ... ok
 test reconstruction_material::ggx_tests::narrow_lobes_keep_finite_pdf_and_mirror_limit_weight ... ok
-test ray::tests::ordinary_device_returns_explicit_unsupported ... ok
 test reconstruction_material::tests::invalid_values_and_degenerate_directions_fail ... ok
-test reconstruction_material::tests::metallic_extremes_and_view_dependence ... ok
 test reconstruction_material::tests::mirror_fresnel_endpoints_and_oblique_angle ... ok
-test reflection::tests::invalid_geometry_and_ranges_fail ... ok
+test reconstruction_material::tests::metallic_extremes_and_view_dependence ... ok
 test reflection::tests::reflected_direction_and_surface_distance_origin ... ok
+test reflection::tests::invalid_geometry_and_ranges_fail ... ok
+test ray::tests::ordinary_device_returns_explicit_unsupported ... ok
+test archive_scene::compute_gi::world_resolve::profile::tests::query_ranges_cover_each_slot_once_and_preserve_last_tile_global_timer ... ok
 test climate::tests::schedule_is_continuous_valid_and_seasonal ... ok
 test render_graph::tests::unified_render_graph_composes_clear_scene_instanced_and_overlays ... ok
-test reconstruction_material::ggx_tests::sampled_furnace_matches_independent_hemisphere_integral ... ok
 test renderer::legacy_skin_tests::gpu_legacy_skin_raster_matches_cpu_and_retains_rejected_pose ... ignored, requires GPU; full production legacy skin raster and rejected-pose retention
-test dfg::patch::tests::balanced_index_prunes_large_atlas ... ok
 test renderer::far_lod::tests::prepared_far_lod_scales_origins_and_packs_layers ... ok
 test renderer::packed_window::prepared_chunk_update_packs_against_layout_and_rejects_stale_or_overflow ... ok
 test renderer::far_lod::tests::noop_backend_validates_far_pipeline_and_encoded_layers ... ok
+test reconstruction_material::ggx_tests::sampled_furnace_matches_independent_hemisphere_integral ... ok
 test renderer::camera_math::light_upload_tests::packs_aligned_and_unaligned_light_without_changing_bytes ... ok
 test renderer::far_lod::tests::noop_backend_validates_far_photoreal_pipeline_in_bodycam_pass ... ok
+test ocean::tests::assembled_shaders_validate ... ok
 test renderer::shared_camera_tests::gpu_frame_renderer_cameras_preserve_words_and_binding_refresh ... ignored, physical Apple Metal; all camera words, overflow and metadata refresh
 test renderer::shared_camera_tests::paired_frame_renderer_cameras_benchmark ... ignored, manual alternating production camera generation, binding and GPU-consumption benchmark
 test renderer::skinned_lod::tests::gpu_skeletal_lod_pose_switches_indices_and_preserves_shared_streams ... ignored, requires real GPU; explicit skeletal LOD color/depth acceptance
 test renderer::packed_window::staged_window_reanchors_all_layers_without_reordering_or_repacking_light ... ok
 test renderer::tests::clip_space_aabb_culling_rejects_fully_outside_chunks ... ok
 test renderer::tests::gpu_quad_has_stable_pod_layout ... ok
-test renderer::tests::noop_backend_validates_indirect_voxel_pipeline_and_draw ... ok
-test ocean::tests::assembled_shaders_validate ... ok
-test renderer::tests::noop_backend_validates_voxel_pipeline_and_draw ... ok
 test renderer::tests::resident_slot_accepts_shrink_and_layer_changes_within_its_range ... ok
 test renderer::tests::resident_slot_metal_readback_preserves_neighbors_and_unused_tail ... ignored, requires a physical Metal GPU
-test scene::environment_pixel_tests::real_hdr_scene_matches_ibl_oracle_after_atlas_install ... ignored, requires physical GPU; real SceneRenderer HDR pixels and material routing
 test scene::background_upload_regression::authored_normal_cache_tracks_geometry_without_duplicate_streams ... ok
-test scene::background_upload_regression::worker_preparation_preserves_default_welded_shading_and_authored_streams ... ok
+test scene::environment_pixel_tests::real_hdr_scene_matches_ibl_oracle_after_atlas_install ... ignored, requires physical GPU; real SceneRenderer HDR pixels and material routing
 test scene::background_upload_regression::packed_weld_keys_preserve_seams_and_signed_zero ... ok
-test scene::environment_transaction_tests::scene_and_reflection_commit_together_and_stale_capture_rolls_back_all ... ignored, requires physical GPU; joint scene/reflection atlas transaction
-test renderer::tests::noop_backend_validates_photoreal_bodycam_pipelines_and_draw ... ok
-test scene::environment_transaction_tests::dynamic_intensity_remains_shared_across_preparation ... ok
-test scene::environment_transaction_tests::dropped_preparation_does_not_attach_lighting ... ok
+test scene::background_upload_regression::worker_preparation_preserves_default_welded_shading_and_authored_streams ... ok
+test renderer::tests::noop_backend_validates_indirect_voxel_pipeline_and_draw ... ok
 test probe_gi::tests::baked_probe_cache_roundtrips_and_rejects_corrupted_or_mismatched_grids ... ok
-test scene::environment_transaction_tests::same_shader_resource_change_invalidates_old_candidate ... ok
-test scene::environment_transaction_tests::foreign_scene_and_changed_msaa_reject_before_mutation ... ok
-test scene::environment_transaction_tests::invalid_source_preserves_previous_environment ... ok
-test pose_admission_profile::tests::thread_clock_excludes_sleep ... ok
+test scene::environment_transaction_tests::scene_and_reflection_commit_together_and_stale_capture_rolls_back_all ... ignored, requires physical GPU; joint scene/reflection atlas transaction
+test renderer::tests::noop_backend_validates_voxel_pipeline_and_draw ... ok
+test scene::environment_transaction_tests::dropped_preparation_does_not_attach_lighting ... ok
 test scene::geometry::deformation_tests::deformation_freezes_implicit_bind_coordinates ... ok
 test scene::geometry::deformation_tests::local_deformation_retains_material_data_and_rejects_invalid_output ... ok
+test scene::environment_transaction_tests::invalid_source_preserves_previous_environment ... ok
+test scene::environment_transaction_tests::dynamic_intensity_remains_shared_across_preparation ... ok
+test scene::environment_transaction_tests::same_shader_resource_change_invalidates_old_candidate ... ok
 test scene::instancing::tests::instanced_scene_shader_validates_and_batches_instances ... ok
+test scene::environment_transaction_tests::foreign_scene_and_changed_msaa_reject_before_mutation ... ok
 test scene::lambert::shadow_material_applies_authored_light_color_only_when_lit ... ok
-test scene::lambert::shadow_material_translates_to_gles_300_with_explicit_comparison_taps ... ok
 test scene::lambert_tests::colored_lambert_light_tints_white_material_and_default_white_is_exact ... ignored, requires a physical GPU; offscreen Lambert light color pixels
 test scene::lambert_tests::colored_lambert_shadow_preserves_visibility_but_tints_illumination ... ignored, requires a physical GPU; offscreen Lambert shadow and light color pixels
 test scene::lambert_tests::directional_lambert_uses_current_view_and_whole_frame_timestamps ... ignored, requires a physical GPU with pass timestamps
 test scene::lod_geometry::tests::gpu_lod_upload_shares_streams_and_counts_all_index_buffers ... ignored, requires a real GPU adapter; run explicitly for LOD acceptance
-test scene::lambert::shared_transform_layout_shaders_validate_with_light_color_uniform ... ok
-test scene::geometry::weld_hasher_tests::welded_normals_match_ordered_reference_on_seam_grid ... ok
+test scene::lod_geometry::tests::certified_upload_rejects_changed_positions_and_preserves_last_good ... ok
+test scene::lod_geometry::tests::lod_camera_selection_falls_back_and_validates_history ... ok
+test scene::lambert::shadow_material_translates_to_gles_300_with_explicit_comparison_taps ... ok
+test scene::lod_geometry::tests::lod_history_replacement_failure_and_resource_lifetime ... ok
 test scene::memory_tests::gpu_shared_mesh_budget_preserves_replacement_and_lod_owners ... ignored, requires physical GPU; shared mesh budget and retirement qualification
 test scene::multi_view_tests::gpu_disjoint_views_preserve_both_regions_and_clear_gap ... ignored, requires a real GPU adapter; run explicitly for multi-view acceptance
 test scene::multi_view_tests::gpu_disjoint_views_xray_keeps_nearest_internals_and_world_depth ... ignored, requires a real GPU adapter; run explicitly for multi-view X-ray acceptance
-test scene::lod_geometry::tests::lod_history_replacement_failure_and_resource_lifetime ... ok
+test scene::lambert::shared_transform_layout_shaders_validate_with_light_color_uniform ... ok
+test scene::opaque_partition_regression::shared_partitions_keep_vertex_owners_and_reject_invalid_replacement ... ok
 test scene::skinning::morph_tests::gpu_exact_morph_component_edges_and_full_target_budget ... ignored, requires physical GPU; exact morph integer arithmetic readback and rational oracle payload
 test scene::skinning::morph_tests::gpu_exact_morph_precedes_skinning_and_preserves_independent_instance_weights ... ignored, requires physical GPU; exact morph output readback, not a benchmark
-test scene::lod_geometry::tests::certified_upload_rejects_changed_positions_and_preserves_last_good ... ok
 test scene::lod_geometry::tests::lod_upload_rejects_foreign_device_and_vertex_domain_before_allocation ... ok
-test scene::lod_geometry::tests::lod_camera_selection_falls_back_and_validates_history ... ok
+test pose_admission_profile::tests::thread_clock_excludes_sleep ... ok
 test scene::lod_geometry::tests::streamed_indices_obey_budget_share_streams_and_recover_after_eviction ... ok
-test scene::opaque_partition_regression::shared_partitions_keep_vertex_owners_and_reject_invalid_replacement ... ok
 test scene::skinning::morph_tests::exact_morph_shader_parses_and_validates ... ok
 test scene::tests::alpha_sort_tracks_camera_and_rejects_bad_transforms_atomically ... ok
-test scene::skinning::morph_tests::morph_source_instance_admission_and_preflight_preserve_existing_owners ... ok
 test scene::tests::cancelling_and_degenerate_fans_have_finite_zero_normals ... ok
+test renderer::tests::noop_backend_validates_photoreal_bodycam_pipelines_and_draw ... ok
 test scene::tests::explicit_material_coordinates_survive_geometry_deformation ... ok
+test scene::tests::disjoint_views_validate_regions_and_record_shared_geometry ... ok
 test scene::tests::material_layer_split_preserves_binding_coordinates_and_parameters ... ok
 test scene::tests::material_layer_split_rejects_ambiguous_faces_and_clears_absent_layer ... ok
 test scene::tests::mesh_admission_rejects_every_nonfinite_vertex_lane ... ok
-test scene::tests::disjoint_views_validate_regions_and_record_shared_geometry ... ok
 test scene::tests::rejects_malformed_mesh_and_non_finite_helper_input ... ok
 test scene::tests::smooth_normals_weld_seams_and_follow_deformation ... ok
 test scene::texture_memory_tests::gpu_image_hdr_budget_shares_views_and_preserves_uploaded_mips ... ignored, requires physical GPU; shared colour mip/HDR admission and lifetime
-test scene::transform_memory_tests::gpu_transform_budget_preserves_independent_uniforms_after_exhaustion ... ignored, requires physical GPU; transform uniform ownership and shared admission
-test scene::transform_memory_tests::empty_used_scene_cannot_reconfigure_unbounded_history ... ok
-test scene::tests::resource_validation_precedes_gpu_upload ... ok
 test scene::transform_memory_tests::empty_scene_and_skinner_preserve_configured_device_owner ... ok
+test scene::tests::resource_validation_precedes_gpu_upload ... ok
+test scene::transform_memory_tests::gpu_transform_budget_preserves_independent_uniforms_after_exhaustion ... ignored, requires physical GPU; transform uniform ownership and shared admission
+test scene::skinning::morph_tests::morph_source_instance_admission_and_preflight_preserve_existing_owners ... ok
+test scene::transform_memory_tests::empty_used_scene_cannot_reconfigure_unbounded_history ... ok
 test scene::transform_memory_tests::light_color_update_validates_authored_range_before_writing ... ok
-test scene::transform_memory_tests::transform_admission_rejects_before_charging_and_retains_retired_uniforms ... ok
 test scene_fog::tests::compact_bindings_and_single_cell_work_are_admitted_independently_of_view_pixels ... ok
 test shadow_map::tests::snap_cascade_ortho_bounds_stabilizes_sub_texel_panning ... ok
-test shared_upload_move_tests::paired_shared_upload_relocation ... ignored, physical Metal; alternating pre-move versus core implementation, not legacy staging
 test shadow_visibility::tests::practical_cascade_splits_are_strictly_increasing_and_reach_far_plane ... ok
+test shared_upload_move_tests::paired_shared_upload_relocation ... ignored, physical Metal; alternating pre-move versus core implementation, not legacy staging
+test scene::transform_memory_tests::transform_admission_rejects_before_charging_and_retains_retired_uniforms ... ok
 test skinned::checkpoint::set::tests::corrupted_tables_derived_claims_and_rechecksummed_counts_reject_atomically ... ok
 test scene_fog::raster::single_volume_translates_to_gles_300_with_and_without_shadows ... ok
 test skinned::checkpoint::set::tests::repeated_instances_share_native_work_budget_but_distinct_rigs_are_counted ... ok
+test scene::geometry::weld_hasher_tests::welded_normals_match_ordered_reference_on_seam_grid ... ok
 test skinned::checkpoint::set::tests::exact_small_posed_geometry_and_empty_set_round_trip ... ok
 test skinned::coherent_pose_tests::paired_cache_policy_cpu_bench ... ignored, manual paired CPU kernel benchmark
-test lod_search::tests::indexed_search_prunes_without_changing_flat_geometry_bound ... ok
-test skinned::correspondence_tests::weighted_poses_models_indices_and_invalid_palettes ... ok
 test skinned::coherent_pose_tests::cached_admission_matches_original_loop_and_normal_bits ... ok
+test skinned::correspondence_tests::weighted_poses_models_indices_and_invalid_palettes ... ok
 test geometry_checkpoint::tests::skin_integer_weights_exact_streams_and_120_pose_temporal_results_survive_archive ... ok
 test lod_subdivision::tests::subdivision_removes_flat_retriangulation_overestimate ... ok
+test lod_search::tests::indexed_search_prunes_without_changing_flat_geometry_bound ... ok
 test skinned::family_bound_tests::four_influence_extreme_scales_and_cancellation_never_false_certify ... ok
-test skinned::family_bound_tests::parallel_group_ranges_check_every_uncovered_family ... ok
+test skinned::disabled_family_bound_tests::diverse_joint_sets_disable_bound_without_vacuous_admission ... ok
 test skinned::temporal_admission_tests::blended_weight_changes_and_cancellation_keep_temporal_contract ... ok
 test skinned::temporal_admission_tests::paired_temporal_cpu_bench ... ignored, manual CPU changing-pose paired benchmark
+test skinned::family_bound_tests::parallel_group_ranges_check_every_uncovered_family ... ok
 test skinned::temporal_admission_tests::temporal_cache_matches_original_positions_and_errors ... ok
-test skinned::disabled_family_bound_tests::diverse_joint_sets_disable_bound_without_vacuous_admission ... ok
-test skinned::temporal_bound_exponent_tests::bounds_match_exact_scan_across_scale_exponents_and_blends ... ok
+test reconstruction_material::ggx_tests::white_furnace_energy_and_analytic_maximum_roughness ... ok
 test skinned::tests::animal_fibre_ranges_preserve_all_opaque_triangles_and_original_order ... ok
 test skinned::tests::mesh_rejects_bad_weights_joints_and_indices ... ok
 test skinned::tests::posed_scene_matches_correspondence_and_preserves_indexing ... ok
 test skinned::tests::unused_joint_indices_are_safe_for_shader_reads ... ok
 test skinned_lod::checkpoint::tests::base_only_sources_restore_without_inventing_a_variant ... ok
-test skinned_lod::checkpoint::tests::both_proof_kinds_restore_from_file_and_recertify_120_poses_with_external_mesh_identity ... ok
+test skinned::temporal_bound_exponent_tests::bounds_match_exact_scan_across_scale_exponents_and_blends ... ok
 test skinned_lod::checkpoint::tests::invalid_mesh_binding_proofs_and_policies_preserve_original_ready_source ... ok
 test skinned_lod::checkpoint::tests::source_identity_distinguishes_clones_from_equal_independent_sources_on_one_mesh ... ok
 test skinned_lod::tests::deformation_recertifies_error_and_two_views_select_independently ... ok
@@ -889,12 +893,12 @@ test skinned_morph::tests::exact_sum_preserves_cancellation_products_subnormals_
 test skinned_motion::admission_cache_tests::paired_history_cpu_bench ... ignored, manual CPU paired history benchmark
 test skinned_motion::admission_cache_tests::reused_pose_keeps_generation_and_rejection_semantics ... ok
 test skinned_motion::resident_tests::commit_and_invalid_pose_reset_resident_history ... ok
-test skinned_motion::tests::prepared_frames_commit_captured_pose_and_reject_stale_or_foreign_candidates ... ok
+test skinned_lod::checkpoint::tests::both_proof_kinds_restore_from_file_and_recertify_120_poses_with_external_mesh_identity ... ok
 test skinned_motion::tests::skipped_and_invalid_frames_preserve_pose_and_reset_clears_it ... ok
 test sprite::tests::invalid_or_full_batch_does_not_publish_partial_geometry ... ok
+test skinned_motion::tests::prepared_frames_commit_captured_pose_and_reject_stale_or_foreign_candidates ... ok
 test sprite::tests::rotated_sprite_and_atlas_uvs_are_painter_ordered ... ok
 test supersampling::rcas_tests::rcas_sharpening_gain_damps_hdr_highlights_and_zero_sharpness ... ok
-test supersampling::tests::metal_resolve_preserves_diagonal_coverage_and_linear_hdr ... ok
 test surface::command_buffer::tests::partition_work_slices_balances_items_and_preserves_order ... ok
 test surface::display::tests::display_intervals_require_an_anchor_and_every_drawable ... ok
 test surface::display::tests::malformed_presentation_data_cannot_qualify ... ok
@@ -923,7 +927,7 @@ test world_nearest_bvh::tests::invalid_depth_is_an_error_instead_of_a_truncated_
 test world_nearest_bvh::tests::pair_partition_uses_the_first_separating_axis_and_keeps_degenerate_fallback ... ok
 test world_nearest_bvh::tests::primitive_groups_keep_every_original_id_under_wide_affine_transforms ... ok
 test world_nearest_bvh::tests::sah_skewed_clusters_keep_all_leaves_and_reduce_total_internal_area ... ok
-test reconstruction_material::ggx_tests::white_furnace_energy_and_analytic_maximum_roughness ... ok
+test world_nearest_bvh::wide::tests::all_original_leaf_words_and_order_survive_both_leaf_tags ... ok
 test world_nearest_bvh::wide::tests::each_retained_bound_still_owns_the_exact_original_subtree ... ok
 test world_nearest_bvh::wide::tests::large_balanced_tree_retains_all_leaves_within_existing_gpu_stack ... ok
 test world_nearest_bvh::wide::tests::malformed_source_is_rejected_without_partial_result ... ok
@@ -934,8 +938,8 @@ test world_nearest_job::encode::tests::nearest_bound_requires_every_opacity_poli
 test world_nearest_job::encode::tests::source_material_transport_preserves_low_bits_and_signed_zero ... ok
 test world_nearest_job::exact_vertex_cache::layout::tests::full_current_street_retains_all_vertices ... ok
 test world_nearest_job::exact_vertex_cache::layout::tests::reject_overflow_and_incomplete_capacity ... ok
-test world_nearest_bvh::wide::tests::all_original_leaf_words_and_order_survive_both_leaf_tags ... ok
 test world_nearest_job::exact_vertex_cache::layout::tests::source_prefix_records_and_zero_instance_ranges ... ok
+test world_nearest_job::geometry_bounds::layout::tests::complete_current_street_fits_256_mib ... ok
 test world_nearest_job::geometry_bounds::layout::tests::exact_prefix_and_record_capacity ... ok
 test world_nearest_job::geometry_bounds::layout::tests::reject_unrepresentable_budgets ... ok
 test world_nearest_job::traversal_pair::metal_tests::comparator_detects_protected_low_bits_and_ignores_only_metadata ... ignored, exclusive Metal GPU; requires fresh VOXY_TRAVERSAL_PAIR_COMPARATOR_PROOF
@@ -945,7 +949,7 @@ test world_nearest_job::winner_workspace::tests::rejects_invalid_or_empty_worksp
 test world_nearest_job::winner_workspace::tests::respects_explicit_worker_limit_and_partial_capacity ... ok
 test world_wide_order_tests::actual_scheduling_block_validates ... ok
 test world_wide_order_tests::actual_sort_preserves_frontier_and_prior_stack ... ignored, exclusive Metal GPU; fresh VOXY_WIDE_ORDER_PROOF required
-test world_nearest_job::geometry_bounds::layout::tests::complete_current_street_fits_256_mib ... ok
+test world_wide_order_tests::complete_wide_visibility_shader_validates ... ok
 test xr::tests::asymmetric_frustum_maps_all_edges_and_depth ... ok
 test xr::tests::mirrored_runtime_frusta_preserve_edge_mapping ... ok
 test xr::tests::per_eye_positions_produce_distinct_views_and_tracking_is_required ... ok
@@ -955,21 +959,21 @@ test xray::tests::regional_mask_feathers_and_handles_extreme_coordinates ... ok
 test xray::tests::reversal_is_continuous_and_restores_original_material ... ok
 test xray::tests::timestep_partition_and_source_transparency_are_preserved ... ok
 test xray::tests::validation_is_transactional_and_zero_duration_is_immediate ... ok
-test world_wide_order_tests::complete_wide_visibility_shader_validates ... ok
+test supersampling::tests::metal_resolve_preserves_diagonal_coverage_and_linear_hdr ... ok
 test scene::surface_color_transfer_tests::inherited_colors_follow_current_sources_without_touching_geometry ... ok
 test scene::fiber_surface_draw_tests::fibre_scatter_preserves_draw_streams_and_neighbouring_geometry ... ok
-test scene::fiber_surface_draw_tests::fibre_director_scatter_tracks_pose_and_preserves_neighbours ... ok
 test skinned::family_bound_tests::interval_family_implies_existing_group_certificate_for_all_unorm16_pairs ... ok
+test scene::fiber_surface_draw_tests::fibre_director_scatter_tracks_pose_and_preserves_neighbours ... ok
 test scene::surface_light_transfer_tests::gpu_material_transfer_preserves_geometry_and_rejected_light ... ok
-test renderer::far_lod::tests::metal_offscreen_draws_far_and_near_to_far_handoff ... ok
 test archive_scene::compute_gi::world_resolve::tests::full_frame_partition_covers_each_pixel_once_and_preserves_partial_edges ... ok
+test renderer::far_lod::tests::metal_offscreen_draws_far_and_near_to_far_handoff ... ok
 test scene::surface_light_transfer_tests::resident_normal_lighting_updates_and_rejects_invalid_normals ... ok
 test skinned::checkpoint::set::tests::real_file_preserves_dense_groups_buffer_aliases_and_120_native_admissions ... ok
 test skinned::coherent_pose_tests::parallel_admission_matches_sequential_first_error ... ok
-test skinned::temporal_bound_regressions::conservative_temporal_bounds_preserve_position_only_oracle_and_reset_inputs ... ok
 test skinned::family_bound_tests::family_fast_path_and_uncertain_fallback_preserve_exact_errors_and_pose_changes ... ok
+test skinned::temporal_bound_regressions::conservative_temporal_bounds_preserve_position_only_oracle_and_reset_inputs ... ok
 test renderer::far_lod::tests::bodycam_photoreal_tests::metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff ... ok
 test skinned::coherent_pose_tests::grouped_admission_matches_per_vertex_scan ... ok
 
-test result: ok. 418 passed; 0 failed; 76 ignored; 0 measured; 0 filtered out; finished in 10.36s
+test result: ok. 419 passed; 0 failed; 76 ignored; 0 measured; 0 filtered out; finished in 5.53s
 

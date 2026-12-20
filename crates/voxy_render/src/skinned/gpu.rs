@@ -242,7 +242,7 @@ pub fn upload_skinned(
 }
 
 /// Preserve triangle ordering while separating animal fibre materials from skin.
-pub(super) fn split_fibre_draws(
+pub(crate) fn split_fibre_draws(
     mesh: &SkinnedMesh,
 ) -> (Vec<std::ops::Range<u32>>, Vec<std::ops::Range<u32>>) {
     let mut opaque: Vec<std::ops::Range<u32>> = Vec::new();

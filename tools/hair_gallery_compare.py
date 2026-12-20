@@ -335,6 +335,8 @@ def determinism_check(
     motion_start: float = 1.8,
     motion_duration: float = 1.0,
     motion_phases: str = "0.2,0.5,0.8,1.0",
+    motion_profiles: str = "relaxed",
+    motion_image_profiles: str | None = None,
     motion_strips: bool = True,
     subset: list[str] | None = None,
     run_gallery=None,
@@ -360,13 +362,18 @@ def determinism_check(
             motion_start=motion_start,
             motion_duration=motion_duration,
             motion_phases=motion_phases,
+            motion_profiles=motion_profiles,
+            motion_image_profiles=motion_image_profiles,
             motion_strips=motion_strips,
         )
         subset_set = set(subset) if subset is not None else None
-        global_pngs = {
-            "contact-sheet.png",
-            "dynamics/contact-sheet.png",
-            "motion/contact-sheet.png",
+        image_profiles = [
+            item.strip()
+            for item in (motion_image_profiles or motion_profiles).split(",")
+            if item.strip()
+        ]
+        global_pngs = {"contact-sheet.png", "dynamics/contact-sheet.png"} | {
+            f"motion/{profile}/contact-sheet.png" for profile in image_profiles
         }
         # Global contact sheets are compositions of per-preset rows; a subset
         # re-render never redraws them, so report them as skipped even though
@@ -399,7 +406,7 @@ def determinism_check(
                     if Path(relative).stem not in subset_set:
                         skipped.append(relative)
                         continue
-                if relative.startswith("motion/strips/"):
+                if "/strips/" in relative and relative.startswith("motion/"):
                     if Path(relative).stem not in subset_set:
                         skipped.append(relative)
                         continue
@@ -459,7 +466,7 @@ def determinism_check(
                 continue
             if second.suffix == ".png":
                 stats = compare_png(first, second)
-                if relative.startswith("motion/strips/"):
+                if "/strips/" in relative and relative.startswith("motion/"):
                     # Motion strips are 240x135 downscales of body+hair frames.
                     # Sub-pixel solver/GPU jitter on body and hair edges moves
                     # block averages by 1-2 levels across up to ~2% of pixels;

@@ -4,6 +4,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
 mod checkpoint;
+mod partition;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -38,6 +39,15 @@ pub enum SceneError {
     MultisamplingNotEnabled,
     TimestampQueriesNotEnabled,
     DeviceMismatch,
+}
+
+// A strand mesh can contain millions of vertices. A non-short-circuit
+// reduction inside each block lets LLVM vectorize all finite checks while
+// still rejecting a corrupt stream without scanning the entire buffer.
+pub(super) fn finite_stream(stream: &[f32]) -> bool {
+    stream
+        .chunks(4096)
+        .all(|block| block.iter().fold(true, |valid, x| valid & x.is_finite()))
 }
 
 impl SceneMesh {
@@ -118,7 +128,7 @@ impl SceneMesh {
         if normals.len() != self.vertices.len() {
             return Err(SceneError::InvalidGeometry);
         }
-        if normals.iter().flatten().any(|value| !value.is_finite()) {
+        if !finite_stream(bytemuck::cast_slice(&normals)) {
             return Err(SceneError::NonFiniteVertex);
         }
         self.authored_normals = Some(normals);
@@ -177,7 +187,7 @@ impl SceneMesh {
         if coordinates.len() != self.vertices.len() {
             return Err(SceneError::InvalidGeometry);
         }
-        if coordinates.iter().flatten().any(|v| !v.is_finite()) {
+        if !finite_stream(bytemuck::cast_slice(&coordinates)) {
             return Err(SceneError::NonFiniteVertex);
         }
         self.material_coordinates = Some(coordinates);
@@ -222,22 +232,15 @@ impl SceneMesh {
         {
             return Err(SceneError::InvalidGeometry);
         }
-        if vertices.iter().any(|v| {
-            !(v.position[0].is_finite()
-                && v.position[1].is_finite()
-                && v.position[2].is_finite()
-                && v.uv[0].is_finite()
-                && v.uv[1].is_finite()
-                && v.color[0].is_finite()
-                && v.color[1].is_finite()
-                && v.color[2].is_finite()
-                && v.color[3].is_finite())
-        }) {
+        // SceneVertex is repr(C), Pod and contains only f32 attributes.
+        if !finite_stream(bytemuck::cast_slice(vertices)) {
             return Err(SceneError::NonFiniteVertex);
         }
         if indices
             .iter()
-            .any(|&i| usize::try_from(i).map_or(true, |i| i >= vertices.len()))
+            .copied()
+            .max()
+            .is_some_and(|i| usize::try_from(i).map_or(true, |i| i >= vertices.len()))
         {
             return Err(SceneError::InvalidIndex);
         }
@@ -320,6 +323,8 @@ impl SceneMesh {
 #[derive(Clone, Debug, Default)]
 #[doc(hidden)]
 pub struct NormalCache {
+    // The moving path discards the CPU mirror independently of topology.
+    pub(super) vertex_count: usize,
     pub(super) gpu_prefix_dirty: bool,
     pub(super) authored: bool,
     pub(super) positions: Vec<[f32; 3]>,
@@ -345,6 +350,7 @@ impl NormalCache {
     }
     /// `indices_equal` must be `self.indices == mesh.indices`, computed by the caller.
     pub(super) fn refresh_with(&mut self, mesh: &SceneMesh, indices_equal: bool) -> bool {
+        self.vertex_count = mesh.vertices.len();
         let geometry_changed = !indices_equal
             || self.positions.len() != mesh.vertices.len()
             || !self
@@ -368,7 +374,10 @@ impl NormalCache {
             self.positions.clear();
             self.positions
                 .extend(mesh.vertices.iter().map(|v| v.position));
-            self.indices.clone_from(&mesh.indices);
+            // Deforming hair can move millions of vertices with fixed topology.
+            if !indices_equal {
+                self.indices.clone_from(&mesh.indices);
+            }
         }
         changed
     }
@@ -423,6 +432,61 @@ mod weld_hasher_tests;
 #[cfg(test)]
 mod deformation_tests {
     use super::*;
+
+    #[test]
+    fn validates_every_vertex_attribute_across_block_boundaries() {
+        let mut vertices = vec![SceneVertex::zeroed(); 1367];
+        let last = vertices.len() * 9 - 1;
+        for i in (0..9).chain([4095, 4096, last]) {
+            for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                bytemuck::cast_slice_mut::<_, f32>(&mut vertices)[i] = bad;
+                assert_eq!(
+                    SceneMesh::validate(&vertices, &[1, 0, 2]),
+                    Err(SceneError::NonFiniteVertex)
+                );
+            }
+            bytemuck::cast_slice_mut::<_, f32>(&mut vertices)[i] = -f32::MAX;
+        }
+        let mesh = SceneMesh::new(vertices.clone(), vec![1, 1366, 2]).unwrap();
+        let mut stream = vec![[0.; 3]; vertices.len()];
+        stream[1366][2] = f32::NAN;
+        assert_eq!(
+            mesh.clone().with_normals(stream.clone()).unwrap_err(),
+            SceneError::NonFiniteVertex
+        );
+        assert_eq!(
+            mesh.with_material_coordinates(stream).unwrap_err(),
+            SceneError::NonFiniteVertex
+        );
+        assert_eq!(
+            SceneMesh::validate(&vertices, &[1367, 1, 2]),
+            Err(SceneError::InvalidIndex)
+        );
+    }
+
+    #[test]
+    fn explicit_tangents_keep_topology_and_invalidate_generated_normals() {
+        let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]].map(|position| SceneVertex {
+            position,
+            uv: [0.; 2],
+            color: [1.; 4],
+        });
+        let mut mesh = SceneMesh::new(vertices.to_vec(), vec![0, 1, 2]).unwrap();
+        let mut cache = NormalCache::from_mesh(&mesh);
+        assert!(!cache.refresh(&mesh));
+        mesh = mesh.with_normals(vec![[1., 0., 0.]; 3]).unwrap();
+        assert!(cache.refresh(&mesh));
+        mesh.vertices[2].position[2] = 0.25;
+        mesh.indices.swap(1, 2);
+        assert!(!cache.refresh(&mesh));
+        assert_eq!(cache.positions[2], mesh.vertices[2].position);
+        assert_eq!(cache.indices, mesh.indices);
+        assert_eq!(cache.normals.len(), mesh.vertices.len());
+        mesh.authored_normals = None;
+        assert!(cache.refresh(&mesh));
+        assert_eq!(cache.normals, smooth_normals(&mesh));
+        assert!(!cache.refresh(&mesh));
+    }
 
     #[test]
     fn local_deformation_retains_material_data_and_rejects_invalid_output() {

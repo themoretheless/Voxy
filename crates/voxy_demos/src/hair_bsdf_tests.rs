@@ -1185,3 +1185,242 @@ fn wgsl_material_parameters_match_cpu_on_gpu() {
         assert_outputs_match(&probe, &actual, label);
     }
 }
+
+/// Task-192 lighting: a back/rim light with transmission-weighted lobes and
+/// forward-scattered translucency, plus an injectable horizon->zenith sky
+/// gradient. Checks direction/ordering, AO (self-shadow) consumption,
+/// determinism, bounds and that the default is calibrated near the round-30
+/// look (same key light, rim off + legacy sky is the round-30 reference).
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one lighting calibration/ordering sweep over views and constants"
+)]
+fn rim_backlight_and_sky_gradient_are_calibrated_and_bounded() {
+    let light = [-0.4f32, 0.7, 0.6];
+    let normal = [0.0f32, 0.0, 1.0];
+    let tangent = [0.2f32, 1.0, 0.2];
+    let colour = pigment_contract_colour(0.8, 0.2, 0.0);
+    let luma = |out: [f32; 3]| 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
+    let default = HairMaterial::default();
+    let legacy_lighting = HairMaterial {
+        rim_gain: 0.0,
+        sky_horizon: [0.10, 0.11, 0.13],
+        sky_zenith: [0.46, 0.52, 0.62],
+        sky_gradient: 1.0,
+        sky_gain: 1.0,
+        ..default
+    };
+    assert_ne!(legacy_lighting, default);
+    let rim_off = HairMaterial {
+        rim_gain: 0.0,
+        ..default
+    };
+    let eval = |material: &HairMaterial, view: [f32; 3], exposure: f32| -> [f32; 3] {
+        bsdf_eval_with_material(
+            tangent,
+            normal,
+            light,
+            view,
+            colour,
+            exposure,
+            material.cuticle_tilt,
+            material.long_roughness,
+            material.az_roughness,
+            material.aspect_ratio,
+            material,
+        )
+    };
+    // Fibonacci-sphere view sweep (uniform solid angle).
+    let samples = 512usize;
+    let golden = std::f32::consts::PI * (3.0 - 5.0f32.sqrt());
+    let views: Vec<[f32; 3]> = (0..samples)
+        .map(|i| {
+            let y = 1.0 - 2.0 * (i as f32 + 0.5) / samples as f32;
+            let r = (1.0 - y * y).max(0.0).sqrt();
+            let theta = golden * i as f32;
+            [r * theta.cos(), y, r * theta.sin()]
+        })
+        .collect();
+    let sweep = |material: &HairMaterial| -> (f32, f32) {
+        let mut sum = 0.0;
+        let mut peak = 0.0_f32;
+        for view in &views {
+            let out = eval(material, *view, 1.0);
+            let l = luma(out);
+            sum += l;
+            peak = peak.max(l);
+            assert!(out.iter().all(|v| v.is_finite() && *v >= 0.0), "{out:?}");
+            assert!(
+                out.iter().all(|v| *v <= 0.98 + 1e-5),
+                "shoulder bound {out:?}"
+            );
+        }
+        (sum / samples as f32, peak)
+    };
+    let (old_mean, old_peak) = sweep(&legacy_lighting);
+    let (new_mean, new_peak) = sweep(&default);
+    let (no_rim_mean, _) = sweep(&rim_off);
+    let (no_rim_peak, _) = sweep(&rim_off);
+    eprintln!(
+        "LIGHTING SWEEP round30_mean={old_mean:.4} peak={old_peak:.4} | new_default_mean={new_mean:.4} peak={new_peak:.4} | rim_off_newsky_mean={no_rim_mean:.4} peak={no_rim_peak:.4}"
+    );
+    // Calibration: new default (rim + gradient sky) stays within a modest
+    // window of the round-30 key+legacy-sky look, and never clips.
+    assert!(
+        (0.85..=1.20).contains(&(new_mean / old_mean)),
+        "new lighting mean {new_mean:.4} vs round-30 {old_mean:.4}"
+    );
+    assert!(
+        new_peak < 0.94 && old_peak < 0.94,
+        "peak {new_peak} {old_peak}"
+    );
+    // The default rim light materially raises the backlit side relative to
+    // rim-off (translucent rim strands), while the front-lit side changes less.
+    let rim_dir = [HAIR_RIM_DIR[0], HAIR_RIM_DIR[1], HAIR_RIM_DIR[2]];
+    let backlit = [-rim_dir[0], -rim_dir[1], -rim_dir[2]];
+    let toward_rim = rim_dir;
+    let back_on = luma(eval(&default, backlit, 1.0));
+    let back_off = luma(eval(&rim_off, backlit, 1.0));
+    let front_on = luma(eval(&default, toward_rim, 1.0));
+    let front_off = luma(eval(&rim_off, toward_rim, 1.0));
+    eprintln!(
+        "RIM LIGHT backlit on/off={back_on:.4}/{back_off:.4} front on/off={front_on:.4}/{front_off:.4}"
+    );
+    assert!(back_on > back_off * 1.10, "backlit rim must be visible");
+    assert!(
+        (back_on / back_off) > (front_on / front_off.max(1e-6)),
+        "rim must favour backlit views"
+    );
+    // Determinism: identical inputs produce identical output.
+    assert_eq!(eval(&default, backlit, 1.0), eval(&default, backlit, 1.0));
+    // AO/directional self-shadow from exposure attenuates the rim too: a
+    // shadowed strand is darker than an exposed one at the same backlit view.
+    let exposed = luma(eval(&default, backlit, 1.0));
+    let shadowed = luma(eval(&default, backlit, 0.35));
+    assert!(
+        shadowed < exposed * 0.75,
+        "AO must darken rim: {shadowed} vs {exposed}"
+    );
+    // AO strength 0 disables the exposure response (flat 1.0).
+    let ao_off = HairMaterial {
+        ao_strength: 0.0,
+        ..default
+    };
+    assert_eq!(
+        eval(&ao_off, backlit, 0.35),
+        eval(&ao_off, backlit, 1.0),
+        "ao_strength=0 must ignore exposure"
+    );
+    // Sky gradient, isolated from the key/rim/diffuse terms: with only the
+    // ambient sky fill active (key/rim/lobe/diffuse gains zero, ambient 1.0,
+    // multiple 0) the output is exactly tint * sky * ambient_gain. Zenith is
+    // brighter than the horizon; gradient 1.5 vs 1.0 darkens the mid sky
+    // (0.75^1.5 < 0.75) while the endpoints stay unchanged.
+    let sky_material = |horizon: [f32; 3], zenith: [f32; 3], gradient: f32| HairMaterial {
+        rim_gain: 0.0,
+        key_radiance: [0.0; 3],
+        r_gain: 0.0,
+        tt_gain: 0.0,
+        trt_gain: 0.0,
+        diffuse_gain: 0.0,
+        ambient_gain: 1.0,
+        ms_gain: 0.0,
+        sky_horizon: horizon,
+        sky_zenith: zenith,
+        sky_gradient: gradient,
+        sky_gain: 1.0,
+        ..default
+    };
+    let eval_n = |material: &HairMaterial, n: [f32; 3]| -> [f32; 3] {
+        bsdf_eval_with_material(
+            tangent,
+            n,
+            light,
+            [0.0, 0.0, 1.0],
+            colour,
+            1.0,
+            material.cuticle_tilt,
+            material.long_roughness,
+            material.az_roughness,
+            material.aspect_ratio,
+            material,
+        )
+    };
+    let grad_linear = sky_material([0.0; 3], [1.0; 3], 1.0);
+    let grad_steep = sky_material([0.0; 3], [1.0; 3], 1.5);
+    let up = luma(eval_n(&grad_linear, [0.0, 1.0, 0.0]));
+    let mid = luma(eval_n(&grad_linear, [0.0, 0.5, 0.866_025_4]));
+    let side = luma(eval_n(&grad_linear, [0.0, 0.0, 1.0]));
+    let down = luma(eval_n(&grad_linear, [0.0, -1.0, 0.0]));
+    assert!(
+        up > mid && mid > side && side > down,
+        "zenith gradient ordering {up} {mid} {side} {down}"
+    );
+    let mid_linear = luma(eval_n(&grad_linear, [0.0, 0.5, 0.866_025_4]));
+    let mid_steep = luma(eval_n(&grad_steep, [0.0, 0.5, 0.866_025_4]));
+    assert!(
+        mid_steep < mid_linear,
+        "gradient exponent must darken mid sky"
+    );
+    assert_eq!(
+        eval_n(&grad_linear, [0.0, 1.0, 0.0]),
+        eval_n(&grad_steep, [0.0, 1.0, 0.0]),
+        "zenith endpoint is gradient independent"
+    );
+    let no_sky = sky_material([0.0; 3], [0.0; 3], 1.0);
+    assert_eq!(eval_n(&no_sky, [0.0, 1.0, 0.0]), [0.0; 3]);
+    // Material-constant injection: the new lighting constants are part of the
+    // injected block; a rim_off override changes only that block.
+    let custom = HairMaterial {
+        rim_gain: 0.0,
+        sky_gradient: 1.0,
+        ..default
+    };
+    let shader = hair_material_shader_with_params(&custom);
+    assert!(
+        shader.contains("const HAIR_RIM_GAIN: f32 = 0.000000;"),
+        "{shader}"
+    );
+    assert!(shader.contains("const HAIR_SKY_GRADIENT: f32 = 1.000000;"));
+    let default_shader = hair_material_shader_with_params(&HairMaterial::default());
+    assert!(default_shader.contains("const HAIR_RIM_GAIN: f32 = 1.0;"));
+    assert!(
+        default_shader
+            .contains("const HAIR_RIM_DIR: vec3<f32> = vec3<f32>(0.3495, 0.5493, -0.7590);")
+    );
+    assert!(
+        default_shader
+            .contains("const HAIR_SKY_HORIZON: vec3<f32> = vec3<f32>(0.12, 0.125, 0.15);")
+    );
+    assert!(
+        default_shader.contains("const HAIR_SKY_ZENITH: vec3<f32> = vec3<f32>(0.40, 0.50, 0.68);")
+    );
+    // default-material composer stays byte-identical to the published shader
+    assert_eq!(default_shader, crate::FEMALE_HAIR_MATERIAL_SHADER);
+}
+
+#[test]
+fn straight_fibre_has_continuous_highlights_along_the_arc() {
+    let sample = |arc| {
+        vec3(shade(
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [-0.4, 0.7, 0.6],
+            [0.2, 0.0, 1.0],
+            HAIR_CANONICAL,
+            0.85,
+            arc,
+        ))
+    };
+    let mut previous = sample(0.0);
+    let mut variation = 0.0;
+    for i in 1..=512 {
+        let current = sample(i as f32 / 512.0);
+        let change = current.distance(previous);
+        assert!(change < 0.004, "discontinuous highlight at {i}: {change}");
+        variation += change;
+        previous = current;
+    }
+    assert!(variation > 0.001);
+}

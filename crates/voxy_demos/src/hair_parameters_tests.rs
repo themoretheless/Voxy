@@ -464,7 +464,7 @@ fn round30_styles_controls_and_baby_helpers() {
     assert!(defaults.geometry_is_default());
     let schema = HairParameters::schema();
     let entries = schema.as_array().unwrap();
-    assert_eq!(entries.len(), 41, "round-30 control count");
+    assert_eq!(entries.len(), 45, "round-32 control count");
     let groups: std::collections::BTreeSet<&str> = entries
         .iter()
         .map(|entry| entry["group"].as_str().unwrap())
@@ -478,8 +478,8 @@ fn round30_styles_controls_and_baby_helpers() {
             .map(|value| value.as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(options("style").len(), 28);
-    assert_eq!(options("tie_style").len(), 18);
+    assert_eq!(options("style").len(), 33);
+    assert_eq!(options("tie_style").len(), 22);
     assert_eq!(
         options("style"),
         Hairstyle::ALL.map(Hairstyle::as_str).to_vec()
@@ -498,6 +498,26 @@ fn round30_styles_controls_and_baby_helpers() {
         ("braided-bun", Hairstyle::BraidedBun, TieStyle::BraidedBun),
         ("half-up-bun", Hairstyle::HalfUpBun, TieStyle::HalfUpBun),
         ("chignon", Hairstyle::Chignon, TieStyle::Chignon),
+        (
+            "bubble-ponytail",
+            Hairstyle::BubblePonytail,
+            TieStyle::BubblePonytail,
+        ),
+        (
+            "braided-half-up",
+            Hairstyle::BraidedHalfUp,
+            TieStyle::BraidedHalfUp,
+        ),
+        (
+            "loose-tendrils",
+            Hairstyle::LooseTendrils,
+            TieStyle::LooseTendrils,
+        ),
+        (
+            "fishtail-crown",
+            Hairstyle::FishtailCrown,
+            TieStyle::FishtailCrown,
+        ),
     ] {
         assert_eq!(Hairstyle::parse(name), Some(style));
         assert_eq!(style.as_str(), name);
@@ -509,6 +529,10 @@ fn round30_styles_controls_and_baby_helpers() {
         ("baby_hair_strength", 0.0, 1.0, 0.0),
         ("baby_hair_length_m", 0.008, 0.050, 0.026),
         ("wrap_band_darkness", 0.0, 1.0, 0.35),
+        ("self_shadow_strength", 0.0, 1.0, 1.0),
+        ("widow_peak", 0.0, 1.0, 0.5),
+        ("hairline_irregularity", 0.0, 1.0, 0.0),
+        ("part_width", 0.0, 1.0, 0.5),
     ] {
         assert_eq!(defaults.value(key), Some(default));
         let control = entries.iter().find(|entry| entry["key"] == key).unwrap();
@@ -546,6 +570,32 @@ fn round30_styles_controls_and_baby_helpers() {
             .unwrap()
             .geometry_is_default()
     );
+    // Round-32 hairline shaping: defaults are exact canonical geometry; a
+    // non-default widow peak / irregularity / part width leaves the fast path.
+    assert!(
+        defaults
+            .patched(&serde_json::json!({"widow_peak": 0.5, "part_width": 0.5}))
+            .unwrap()
+            .geometry_is_default()
+    );
+    assert!(
+        !defaults
+            .patched(&serde_json::json!({"widow_peak": 0.8}))
+            .unwrap()
+            .geometry_is_default()
+    );
+    assert!(
+        !defaults
+            .patched(&serde_json::json!({"part_width": 0.8}))
+            .unwrap()
+            .geometry_is_default()
+    );
+    assert!(
+        !defaults
+            .patched(&serde_json::json!({"hairline_irregularity": 0.4}))
+            .unwrap()
+            .geometry_is_default()
+    );
     // GPU base colour helper: canonical base (no shade) and ombre gradient.
     let base = hair_fibre_base_color(&defaults, 0, 0.0);
     let canonical = pigment_rgb(defaults.eumelanin, defaults.pheomelanin, defaults.gray);
@@ -569,4 +619,136 @@ fn round30_styles_controls_and_baby_helpers() {
         luma(root),
         luma(tip)
     );
+}
+
+/// Legacy (round-30) AO formula, used to prove `self_shadow_strength = 0` is
+/// bit-exact.
+fn legacy_ao(
+    parameters: &HairParameters,
+    guide: usize,
+    fibre: usize,
+    t: f32,
+    offset_length: f32,
+    root: [f32; 3],
+) -> f32 {
+    let strength = parameters.ao_strength.clamp(0.0, 1.0);
+    if strength <= 0.0 {
+        return 1.0;
+    }
+    let t = t.clamp(0.0, 1.0);
+    let radius = (offset_length.max(0.0) / 0.005).clamp(0.0, 1.5);
+    let outer = ((radius - 1.0) / 0.5).clamp(0.0, 1.0);
+    let root_dark = 0.50 * (1.0 - smooth01(t / 0.20));
+    let layer = (0.22 * smooth01(-root[2] / 0.10) + 0.18 * smooth01((0.80 - root[1]) / 0.12))
+        * (1.0 - 0.75 * outer);
+    let inner = 0.22 * (1.0 - radius.min(1.0)) * (1.0 - 0.75 * outer);
+    let jitter = (colour_hash(guide, fibre, 21) - 0.5) * 0.06;
+    let occlusion = (root_dark + layer + inner + jitter).clamp(0.0, 0.85);
+    (1.0 - strength * occlusion).clamp(0.15, 1.0)
+}
+
+#[test]
+fn self_shadow_ao_ordering_strength_and_legacy_exactness() {
+    let defaults = HairParameters::default();
+    let zero = defaults
+        .patched(&serde_json::json!({"self_shadow_strength": 0.0}))
+        .unwrap();
+    assert!(zero.geometry_is_default());
+    let samples = [
+        (0usize, 0usize, 0.0f32, 0.003f32, [0.0f32, 0.82, 0.06]),
+        (5, 3, 0.5, 0.004, [0.03, 0.80, 0.05]),
+        (17, 11, 1.0, 0.002, [-0.04, 0.78, -0.08]),
+        (40, 59, 0.25, 0.008, [0.0, 0.74, -0.09]),
+        (7, 31, 0.75, 0.005, [0.06, 0.76, 0.01]),
+    ];
+    // self_shadow_strength = 0 reproduces the round-30 AO bit-for-bit.
+    for &(guide, fibre, t, offset, root) in &samples {
+        let expected = legacy_ao(&zero, guide, fibre, t, offset, root);
+        let actual = hair_fibre_exposure(&zero, guide, fibre, t, offset, root);
+        assert_eq!(
+            actual.to_bits(),
+            expected.to_bits(),
+            "self_shadow_strength=0 not bit-exact for guide {guide} fibre {fibre}"
+        );
+    }
+    // Bounds, determinism and range.
+    for &(guide, fibre, t, offset, root) in &samples {
+        let a = hair_fibre_exposure(&defaults, guide, fibre, t, offset, root);
+        let b = hair_fibre_exposure(&defaults, guide, fibre, t, offset, root);
+        assert_eq!(a.to_bits(), b.to_bits());
+        assert!((0.15..=1.0).contains(&a), "exposure {a} outside bounds");
+    }
+    // Directional key-light ordering: front/lit > back/shadow side.
+    let front = hair_fibre_exposure(&defaults, 3, 5, 0.6, 0.004, [0.0, 0.80, 0.09]);
+    let back = hair_fibre_exposure(&defaults, 3, 5, 0.6, 0.004, [0.0, 0.80, -0.09]);
+    assert!(
+        front > back + 0.05,
+        "key-light self-shadow missing: front {front} back {back}"
+    );
+    // Outer/flyaway fibres are lit above inner clump fibres on the same guide.
+    let outer = hair_fibre_exposure(&defaults, 3, 5, 0.6, 0.009, [0.0, 0.80, -0.09]);
+    let inner = hair_fibre_exposure(&defaults, 3, 5, 0.6, 0.0008, [0.0, 0.80, -0.09]);
+    assert!(
+        outer > inner + 0.02,
+        "outer fibre not brighter than inner: outer {outer} inner {inner}"
+    );
+    // Guides lower under upper layers are darker than high guides.
+    let high = hair_fibre_exposure(&defaults, 3, 5, 0.6, 0.004, [0.0, 0.86, 0.0]);
+    let low = hair_fibre_exposure(&defaults, 3, 5, 0.6, 0.004, [0.0, 0.74, 0.0]);
+    assert!(
+        high > low + 0.03,
+        "under-layer guide not darker: high {high} low {low}"
+    );
+    // Clumps on the shadow side of a bundle are darker than the lit side
+    // (fibre 0 is the first = shadow-side clump; n_clumps for default clump_size
+    // is 7, so fibre 6 is the lit side on the same guide/node).
+    let clump_shadow = hair_fibre_exposure(&defaults, 9, 0, 0.6, 0.004, [0.0, 0.80, 0.0]);
+    let clump_lit = hair_fibre_exposure(&defaults, 9, 6, 0.6, 0.004, [0.0, 0.80, 0.0]);
+    assert!(
+        clump_shadow < clump_lit,
+        "clump self-shadow ordering missing: shadow {clump_shadow} lit {clump_lit}"
+    );
+    // Strength is monotone non-increasing and default differs from legacy AO on
+    // back/under samples.
+    let half = defaults
+        .patched(&serde_json::json!({"self_shadow_strength": 0.5}))
+        .unwrap();
+    for &(guide, fibre, t, offset, root) in &samples {
+        let e0 = hair_fibre_exposure(&zero, guide, fibre, t, offset, root);
+        let e5 = hair_fibre_exposure(&half, guide, fibre, t, offset, root);
+        let e1 = hair_fibre_exposure(&defaults, guide, fibre, t, offset, root);
+        assert!(
+            e0 + 1e-6 >= e5 && e5 + 1e-6 >= e1,
+            "self-shadow not monotone: {e0} {e5} {e1}"
+        );
+    }
+    let back_old = legacy_ao(&defaults, 3, 5, 0.6, 0.004, [0.0, 0.74, -0.09]);
+    let back_new = hair_fibre_exposure(&defaults, 3, 5, 0.6, 0.004, [0.0, 0.74, -0.09]);
+    assert!(
+        back_new < back_old - 0.03,
+        "default self-shadow does not darken back/under fibres: old {back_old} new {back_new}"
+    );
+    // ao_strength = 0 still disables exposure entirely.
+    let no_ao = defaults
+        .patched(&serde_json::json!({"ao_strength": 0.0, "self_shadow_strength": 1.0}))
+        .unwrap();
+    for &(guide, fibre, t, offset, root) in &samples {
+        assert_eq!(
+            hair_fibre_exposure(&no_ao, guide, fibre, t, offset, root),
+            1.0
+        );
+    }
+}
+
+#[test]
+fn plait_fill_preserves_core_shadow_without_inheriting_scalp_side() {
+    let p = HairParameters::default()
+        .patched(&serde_json::json!({"style":"braid","tie_style":"auto"}))
+        .unwrap();
+    let left = [-0.07, 0.79, 0.11];
+    let right = [0.07, 0.74, -0.04];
+    let exposure = |root, t, radius| hair_fibre_exposure(&p, 3, 1, t, radius, root);
+    assert!(exposure(left, 0.15, 0.004) > exposure(right, 0.15, 0.004));
+    assert!((exposure(left, 0.8, 0.004) - exposure(right, 0.8, 0.004)).abs() < 1e-6);
+    assert!(exposure(left, 0.8, 0.001) < exposure(left, 0.8, 0.005));
 }

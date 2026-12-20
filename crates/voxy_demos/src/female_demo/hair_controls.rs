@@ -9,6 +9,25 @@ impl FemaleDemo {
     /// # Errors
     /// Rejects invalid parameters, collider/fitting failures and initial hair
     /// contact/admission failures; on error the previous groom remains active.
+    /// Current hair root/head pose matrix (canonical bind head before gait
+    /// enable; published gait head afterwards).
+    pub fn hair_head_pose(&self) -> glam::Mat4 {
+        self.hair_physics_head_matrix(self.time)
+    }
+    /// Moves the initial hair guides onto the currently published gait pose:
+    /// rotates them by the head-pose delta and lands every root exactly on the
+    /// gait t=0 scalp target (also rebases the animated collider with zero
+    /// surface velocity). Only meaningful with `gait_hair_physics` + grounded
+    /// playback.
+    pub fn align_initial_hair_to_gait_pose(
+        &mut self,
+        canonical_head: glam::Mat4,
+    ) -> Result<(), &'static str> {
+        let posed = self.hair_collider_pose(self.time);
+        let head = self.hair_physics_head_matrix(self.time);
+        self.hair
+            .align_initial_roots_to_pose(head, canonical_head, &posed[..self.body_vertices])
+    }
     pub fn set_hair_parameters(
         &mut self,
         parameters: crate::hair_parameters::HairParameters,
@@ -172,5 +191,150 @@ impl FemaleDemo {
             }
             self.hair_parameter_revision = Some(revision);
         }
+    }
+}
+
+impl FemaleDemo {
+    /// Camera-facing hair mesh for the dedicated ribbon shader. Uses the
+    /// current solved pose or the animation-only head transform, never both.
+    pub fn hair_ribbon_mesh(&self) -> Result<voxy_render::SceneMesh, voxy_render::SceneError> {
+        self.hair.ribbons(self.gpu_hair_surface_transform())
+    }
+
+    pub(crate) fn ribbon_detail(
+        &self,
+        mvp: glam::Mat4,
+        size: [u32; 2],
+        previous: crate::female_hair::RibbonDetail,
+    ) -> Option<crate::female_hair::RibbonDetail> {
+        self.hair.detail_for_view(mvp, size, previous)
+    }
+
+    pub(crate) fn scalp_bounds(&self) -> voxy_render::SceneBounds {
+        self.hair.scalp_bounds()
+    }
+
+    pub(crate) fn ribbon_partition(
+        &self,
+        detail: crate::female_hair::RibbonDetail,
+        resident: crate::female_hair::RibbonDetail,
+    ) -> Vec<u32> {
+        self.hair.ribbon_partition(detail, resident)
+    }
+
+    pub(crate) fn local_ribbon_frame(
+        &self,
+        detail: crate::female_hair::RibbonDetail,
+    ) -> Result<(voxy_render::SceneMesh, crate::female_hair::RibbonDensity), voxy_render::SceneError>
+    {
+        self.hair.ribbon_frame(glam::Mat4::IDENTITY, detail)
+    }
+
+    pub(crate) fn prepare_ribbon_centres(
+        &self,
+        detail: crate::female_hair::RibbonDetail,
+        staged: Option<voxy_render::SceneMesh>,
+        samples: &mut Vec<voxy_render::SceneRibbonSample>,
+        submit: impl FnOnce(
+            &crate::female_hair::FemaleHair,
+            &[voxy_render::SceneRibbonSample],
+        ) -> Result<(), voxy_render::SceneError>
+        + Send,
+    ) -> Result<(voxy_render::SceneMesh, crate::female_hair::RibbonDensity), voxy_render::SceneError>
+    {
+        let hair = &self.hair;
+        let render = move || {
+            let density = hair.ribbon_centres(detail, samples);
+            submit(hair, samples)?;
+            Ok::<_, voxy_render::SceneError>(density)
+        };
+        let (body, density) = if let Some(mesh) = staged {
+            (mesh, render()?)
+        } else {
+            std::thread::scope(|scope| {
+                let groom = scope.spawn(render);
+                let mesh = self.mesh_without_hair()?;
+                Ok::<_, voxy_render::SceneError>((
+                    mesh,
+                    groom.join().expect("ribbon preparation failed")?,
+                ))
+            })?
+        };
+        Ok((self.shade_ribbon_contacts(body, &density)?, density))
+    }
+
+    pub(crate) fn shade_ribbon_contacts(
+        &self,
+        mesh: voxy_render::SceneMesh,
+        density: &crate::female_hair::RibbonDensity,
+    ) -> Result<voxy_render::SceneMesh, voxy_render::SceneError> {
+        if !self.show_hair || self.show_skin || self.show_strain || !self.show_complexion {
+            return Ok(mesh);
+        }
+        let p = self.hair_parameters();
+        density.shade_face(
+            mesh,
+            self.body_vertices,
+            self.gpu_hair_surface_transform(),
+            p.ao_strength * p.self_shadow_strength,
+        )
+    }
+
+    /// Prepare the groom and the body from the same immutable pose. With
+    /// stable topology the native path can enqueue the upload on the groom
+    /// thread while the face is being built. Join before submitting a draw.
+    pub(crate) fn prepare_ribbons<T: Send>(
+        &self,
+        pose: glam::Mat4,
+        detail: crate::female_hair::RibbonDetail,
+        submit: impl FnOnce(voxy_render::SceneMesh) -> Result<T, voxy_render::SceneError> + Send,
+    ) -> Result<
+        (voxy_render::SceneMesh, T, crate::female_hair::RibbonDensity),
+        voxy_render::SceneError,
+    > {
+        let hair = &self.hair;
+        std::thread::scope(|scope| {
+            let ribbons = scope.spawn(move || {
+                let (mesh, density) = hair.ribbon_frame(pose, detail)?;
+                Ok::<_, voxy_render::SceneError>((submit(mesh)?, density))
+            });
+            let body = self.mesh_without_hair();
+            let (submitted, density) = ribbons.join().expect("ribbon preparation failed")?;
+            let body = self.shade_ribbon_contacts(body?, &density)?;
+            Ok((body, submitted, density))
+        })
+    }
+
+    /// Combined capture mesh for renderers which partition the -7 material.
+    pub fn mesh_with_hair_ribbons(
+        &self,
+    ) -> Result<voxy_render::SceneMesh, voxy_render::SceneError> {
+        let (body, hair, _) = self.prepare_ribbons(
+            self.gpu_hair_surface_transform(),
+            crate::female_hair::RibbonDetail::Full,
+            Ok,
+        )?;
+        let body = body.with_prepared_upload_streams();
+        let base = body.vertices().len() as u32;
+        let mut indices = body.indices().to_vec();
+        indices.extend(hair.indices().iter().map(|i| base + i));
+        let vertices = [body.vertices(), hair.vertices()].concat();
+        let normals = [
+            body.authored_normals()
+                .ok_or(voxy_render::SceneError::InvalidGeometry)?,
+            hair.authored_normals()
+                .ok_or(voxy_render::SceneError::InvalidGeometry)?,
+        ]
+        .concat();
+        let coords = [
+            body.explicit_material_coordinates()
+                .ok_or(voxy_render::SceneError::InvalidGeometry)?,
+            hair.explicit_material_coordinates()
+                .ok_or(voxy_render::SceneError::InvalidGeometry)?,
+        ]
+        .concat();
+        voxy_render::SceneMesh::new(vertices, indices)?
+            .with_normals(normals)?
+            .with_material_coordinates(coords)
     }
 }

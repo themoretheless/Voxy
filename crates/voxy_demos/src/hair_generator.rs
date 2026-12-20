@@ -28,8 +28,13 @@ use physics::hair::{HairMaterial, HairRod, TriangleMesh};
 use std::collections::BTreeMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use voxy_render::SceneVertex;
+mod recipes;
+mod texture;
 #[path = "hair_generator_tied.rs"]
 mod tied;
+use recipes::{Recipe, recipe};
+pub(crate) use recipes::{style_max_length, style_min_length};
+use texture::apply_texture;
 
 /// Number of nodes per guide (20 segments), matching the canonical groom.
 pub(crate) const GUIDE_NODES: usize = 21;
@@ -60,238 +65,6 @@ pub(crate) struct GeneratedGuides {
     /// Per-guide flag: `true` for authored wrap/tie-band coils (darker fibre
     /// colour through `wrap_band_darkness`).
     pub(crate) wrap_guides: Vec<bool>,
-}
-
-#[derive(Clone, Copy)]
-struct Recipe {
-    release_polar: f32,
-    sweep: f32,
-    wave_amp: f32,
-    wave_freq: f32,
-    curl: f32,
-    lift: f32,
-    layer_bonus: f32,
-    tip_curve: f32,
-    tie_height_bias: f32,
-    hold_bonus: f32,
-}
-
-const BASE_RECIPE: Recipe = Recipe {
-    release_polar: 1.90,
-    sweep: 1.0,
-    wave_amp: 0.0,
-    wave_freq: 0.0,
-    curl: 0.0,
-    lift: 0.0,
-    layer_bonus: 0.0,
-    tip_curve: 0.0,
-    tie_height_bias: 0.0,
-    hold_bonus: 0.0,
-};
-
-#[allow(clippy::too_many_lines)]
-fn recipe(style: Hairstyle) -> Recipe {
-    match style {
-        Hairstyle::ShortLayered => BASE_RECIPE,
-        Hairstyle::Straight => Recipe {
-            layer_bonus: 0.10,
-            ..BASE_RECIPE
-        },
-        Hairstyle::SleekLong => Recipe {
-            lift: 0.05,
-            ..BASE_RECIPE
-        },
-        Hairstyle::SoftWaves => Recipe {
-            release_polar: 1.85,
-            wave_amp: 0.008,
-            wave_freq: 14.0,
-            lift: 0.10,
-            layer_bonus: 0.10,
-            ..BASE_RECIPE
-        },
-        Hairstyle::BeachWaves => Recipe {
-            release_polar: 1.85,
-            wave_amp: 0.013,
-            wave_freq: 11.0,
-            lift: 0.15,
-            layer_bonus: 0.25,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Bob => Recipe {
-            release_polar: 1.55,
-            lift: 0.12,
-            layer_bonus: -0.15,
-            tip_curve: 0.0,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Lob => Recipe {
-            release_polar: 1.72,
-            wave_amp: 0.003,
-            wave_freq: 10.0,
-            lift: 0.08,
-            tip_curve: 0.10,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Pixie => Recipe {
-            release_polar: 1.35,
-            lift: 0.45,
-            layer_bonus: 0.30,
-            tip_curve: 0.20,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Curly => Recipe {
-            release_polar: 1.80,
-            curl: 0.62,
-            lift: 0.25,
-            layer_bonus: 0.15,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Coily => Recipe {
-            release_polar: 1.50,
-            curl: 0.90,
-            lift: 0.35,
-            layer_bonus: 0.10,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Afro => Recipe {
-            release_polar: 1.15,
-            curl: 0.95,
-            lift: 0.90,
-            layer_bonus: 0.10,
-            ..BASE_RECIPE
-        },
-        Hairstyle::SideSweptBangs => Recipe {
-            lift: 0.08,
-            layer_bonus: 0.10,
-            ..BASE_RECIPE
-        },
-        Hairstyle::LongLayered => Recipe {
-            wave_amp: 0.002,
-            wave_freq: 9.0,
-            lift: 0.05,
-            layer_bonus: 0.45,
-            ..BASE_RECIPE
-        },
-        Hairstyle::HighPonytail => Recipe {
-            lift: 0.18,
-            tie_height_bias: 0.20,
-            hold_bonus: 0.20,
-            ..BASE_RECIPE
-        },
-        Hairstyle::LowPonytail | Hairstyle::LowBun => Recipe {
-            lift: 0.05,
-            tie_height_bias: -0.63,
-            hold_bonus: 0.40,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Bun => Recipe {
-            lift: 0.05,
-            tie_height_bias: -0.10,
-            hold_bonus: 0.40,
-            ..BASE_RECIPE
-        },
-        Hairstyle::HalfUp => Recipe {
-            lift: 0.08,
-            tie_height_bias: 0.15,
-            hold_bonus: 0.30,
-            ..BASE_RECIPE
-        },
-        Hairstyle::TwinTails => Recipe {
-            lift: 0.08,
-            tie_height_bias: 0.0,
-            hold_bonus: 0.20,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Braid => Recipe {
-            lift: 0.05,
-            tie_height_bias: -0.50,
-            hold_bonus: 0.30,
-            ..BASE_RECIPE
-        },
-        Hairstyle::BraidedCrown => Recipe {
-            lift: 0.05,
-            hold_bonus: 0.50,
-            ..BASE_RECIPE
-        },
-        Hairstyle::FishtailBraid => Recipe {
-            lift: 0.05,
-            tie_height_bias: -0.50,
-            hold_bonus: 0.35,
-            ..BASE_RECIPE
-        },
-        Hairstyle::SpaceBuns => Recipe {
-            lift: 0.10,
-            tie_height_bias: 0.0,
-            hold_bonus: 0.50,
-            ..BASE_RECIPE
-        },
-        Hairstyle::FrenchBraid => Recipe {
-            lift: 0.05,
-            tie_height_bias: 0.10,
-            hold_bonus: 0.35,
-            ..BASE_RECIPE
-        },
-        Hairstyle::DutchBraid => Recipe {
-            lift: 0.07,
-            tie_height_bias: 0.03,
-            hold_bonus: 0.35,
-            ..BASE_RECIPE
-        },
-        Hairstyle::BraidedBun => Recipe {
-            lift: 0.10,
-            tie_height_bias: -0.05,
-            hold_bonus: 0.50,
-            ..BASE_RECIPE
-        },
-        Hairstyle::HalfUpBun => Recipe {
-            lift: 0.10,
-            tie_height_bias: 0.15,
-            hold_bonus: 0.45,
-            ..BASE_RECIPE
-        },
-        Hairstyle::Chignon => Recipe {
-            lift: 0.08,
-            tie_height_bias: -0.58,
-            hold_bonus: 0.45,
-            ..BASE_RECIPE
-        },
-    }
-}
-
-/// Style maximum guide length in metres for `length_m`.
-pub(crate) fn style_max_length(style: Hairstyle) -> f32 {
-    match style {
-        Hairstyle::Pixie => 0.15,
-        Hairstyle::Bob => 0.24,
-        Hairstyle::Afro => 0.26,
-        Hairstyle::Coily => 0.32,
-        Hairstyle::Lob => 0.38,
-        Hairstyle::Curly => 0.48,
-        Hairstyle::BraidedCrown => 0.46,
-        Hairstyle::SpaceBuns => 0.46,
-        Hairstyle::FrenchBraid | Hairstyle::DutchBraid => 0.46,
-        Hairstyle::BraidedBun => 0.48,
-        Hairstyle::HalfUpBun => 0.52,
-        Hairstyle::Chignon => 0.50,
-        _ => 0.85,
-    }
-}
-
-/// Style minimum guide length in metres for `length_m`.
-pub(crate) fn style_min_length(style: Hairstyle) -> f32 {
-    match style {
-        Hairstyle::Pixie => 0.06,
-        Hairstyle::Afro | Hairstyle::Coily => 0.10,
-        Hairstyle::Bob => 0.12,
-        Hairstyle::Curly => 0.14,
-        Hairstyle::Lob => 0.20,
-        Hairstyle::SpaceBuns => 0.10,
-        Hairstyle::FrenchBraid | Hairstyle::DutchBraid => 0.12,
-        Hairstyle::BraidedBun => 0.12,
-        Hairstyle::HalfUpBun => 0.12,
-        Hairstyle::Chignon => 0.10,
-        _ => 0.06,
-    }
 }
 
 /// Material for generated guides. Default controls reproduce `HairMaterial::default()`;
@@ -340,7 +113,11 @@ fn hash_cell(cell: [i32; 3]) -> u32 {
     )
 }
 
-fn hash_stream(seed: u32, stream: u32, fibre: usize) -> f32 {
+pub(crate) fn undercoat(guide: usize, fibre: usize) -> bool {
+    hash_stream(guide as u32, 288, fibre) < 0.43
+}
+
+pub(crate) fn hash_stream(seed: u32, stream: u32, fibre: usize) -> f32 {
     hash_unit(
         seed ^ stream
             .wrapping_mul(0x9e37_79b9)
@@ -389,6 +166,11 @@ fn effective_tie_height(parameters: &HairParameters, recipe: &Recipe) -> f32 {
         _ => recipe.tie_height_bias,
     };
     (parameters.tie_height + bias).clamp(0.0, 1.0)
+}
+
+pub(crate) fn tie_origin(parameters: &HairParameters) -> Vec3 {
+    let h = effective_tie_height(parameters, &recipe(parameters.style));
+    tie_point(tie_polar(h), -FRAC_PI_2)
 }
 
 fn tie_polar(height: f32) -> f32 {
@@ -458,6 +240,7 @@ struct WrapInput {
     bundle: Vec3,
 }
 
+#[derive(Clone, Copy)]
 struct GuideInput {
     root: Vec3,
     polar: f32,
@@ -543,6 +326,18 @@ fn build_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput)
                 free_curve(parameters, recipe, input)
             }
         }
+        TieStyle::BubblePonytail => tied::bubble_ponytail_curve(parameters, recipe, input),
+        TieStyle::BraidedHalfUp => {
+            if input.polar < 0.95 {
+                tied::braid_curve(parameters, recipe, input)
+            } else if input.fringe {
+                fringe_curve(parameters, recipe, input)
+            } else {
+                free_curve(parameters, recipe, input)
+            }
+        }
+        TieStyle::LooseTendrils => tied::loose_tendrils_curve(parameters, recipe, input),
+        TieStyle::FishtailCrown => tied::fishtail_crown_curve(parameters, recipe, input),
         TieStyle::Auto => free_curve(parameters, recipe, input),
     }
 }
@@ -551,21 +346,30 @@ fn build_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput)
 /// surface, droops with gravity and sweeps slightly along the hairline. Bounded
 /// to `baby_hair_length_m`; the fitter keeps it outside the body collider.
 fn baby_curve(parameters: &HairParameters, input: &GuideInput) -> CurveOutput {
-    let length = parameters.baby_hair_length_m.clamp(0.008, 0.050);
+    // Wispy hairline fuzz: per-guide length, droop, sweep and curl vary so the
+    // baby hairs read as irregular fine wisps instead of a uniform short row.
+    let irregularity = parameters.hairline_irregularity.clamp(0.0, 1.0);
+    let length = parameters.baby_hair_length_m.clamp(0.008, 0.050)
+        * (0.68 + 0.64 * hash_stream(input.seed, 0xBE, 0));
     let outward = direction(input.polar, input.azim);
     // Tangent around the head at the root (increasing azimuth).
     let tangent = Vec3::new(-input.azim.sin(), 0.0, input.azim.cos());
     let side = if input.root.x >= 0.0 { 1.0 } else { -1.0 };
     let phase = hash_stream(input.seed, 0xBA, 0) * TAU;
-    let droop = 0.62 + 0.30 * hash_stream(input.seed, 0xBB, 0);
-    let sweep = 0.30 + 0.35 * hash_stream(input.seed, 0xBC, 0);
-    let curl = 0.0020 + 0.0025 * hash_stream(input.seed, 0xBD, 0);
+    // Front wisps sweep outwards into the hairline. The azimuthal
+    // tangent points towards negative X at the forehead.
+    let frontal = input.root.z >= SCALP_FRONT_Z;
+    let droop = if frontal { -0.42 } else { 0.58 } + 0.34 * hash_stream(input.seed, 0xBB, 0);
+    let side = if frontal { -side } else { side };
+    let sweep = (0.26 + 0.42 * hash_stream(input.seed, 0xBC, 0)) * (1.0 + 0.35 * irregularity);
+    let curl = (0.0020 + 0.0030 * hash_stream(input.seed, 0xBD, 0)) * (1.0 + 0.8 * irregularity);
+    let curl2 = 0.0012 + 0.0018 * hash_stream(input.seed, 0xBF, 0);
     let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
     for i in 0..=CURVE_SAMPLES {
         let u = i as f32 / CURVE_SAMPLES as f32;
         let d = u * length;
-        let wobble = (u * 7.0 + phase).sin() * curl * u;
-        let offset = outward * (0.0035 + 0.0030 * u)
+        let wobble = ((u * 7.0 + phase).sin() * curl + (u * 13.0 + phase * 1.7).sin() * curl2) * u;
+        let offset = outward * (0.0035 * smoothstep(u / 0.35) + 0.0030 * u)
             + Vec3::new(0.0, -droop * d, 0.0)
             + tangent * (side * sweep * d)
             + Vec3::new(wobble * phase.cos(), 0.0, wobble * phase.sin());
@@ -605,8 +409,13 @@ fn free_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput) 
         // Front/top hair stays beside the face and drapes forward over the
         // shoulder and chest; the root azimuth range maps to a fan beside the
         // face (x ≈ 0.03..0.08 m) instead of a single column.
-        let side_target = if side > 0.0 { 0.55 } else { PI - 0.55 };
-        azim + short_angle(azim, side_target) * 0.35 * recipe.sweep
+        let layered = parameters.style == Hairstyle::SoftWaves
+            && parameters.fringe_length_m > 0.0
+            && root.x.abs() < parameters.fringe_width_m;
+        let angle = if layered { 0.36 } else { 0.55 };
+        let side_target = if side > 0.0 { angle } else { PI - angle };
+        let sweep = if layered { 0.88 } else { 0.35 * recipe.sweep };
+        azim + short_angle(azim, side_target) * sweep
     } else {
         // Back hair hangs behind the back. Only roots near the ear are pulled
         // toward the back-centre; centre-back roots keep their own azimuth so
@@ -689,6 +498,17 @@ fn fringe_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput
         parameters.fringe_side_sweep.clamp(-1.0, 1.0)
     };
     let target_azim = FRAC_PI_2 - sweep * 0.95;
+    // Keep some separation between neighbouring fringe roots as they turn.
+    let target_azim = if parameters.style == Hairstyle::SoftWaves {
+        // Sweep neighbouring follicles together rather than pointing
+        // them all at the same spot on the brow.
+        let side = ((root.x - parameters.parting.line_x().unwrap_or(0.0)) / 0.023).clamp(-1., 1.);
+        let sweep = 0.31 * side + 0.54 * parameters.fringe_side_sweep;
+        azim + short_angle(azim, target_azim) * 0.22 - sweep
+            + 0.044 * (root.x * 158. + root.z * 38.).sin()
+    } else {
+        target_azim
+    };
     let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
     let scale = 1.0 + 0.01 * lift;
     let hang_polar = 2.0;
@@ -702,7 +522,10 @@ fn fringe_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput
             let comb = smoothstep((d / 0.07).min(1.0));
             let azim_d = azim + short_angle(azim, target_azim) * comb;
             let radial = direction(polar_d, azim_d);
-            let lift_off = lift * 0.012 * (1.0 - smoothstep(d / 0.10));
+            let mut lift_off = lift * 0.012 * (1.0 - smoothstep(d / 0.10));
+            if parameters.style == Hairstyle::SoftWaves {
+                lift_off += (PI * d / length).sin() * (0.002 + 0.0015 * (root.x * 180.).sin());
+            }
             envelope(polar_d, azim_d, scale) + radial * lift_off
         } else {
             let azim_d = azim + short_angle(azim, target_azim);
@@ -714,64 +537,12 @@ fn fringe_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput
         };
         points.push(root.lerp(point, transition));
     }
-    CurveOutput::head_only(points, Some(0.02))
-}
-
-/// Applies deterministic wave and curl offsets along a transported frame.
-fn apply_texture(
-    base: &[Vec3],
-    parameters: &HairParameters,
-    recipe: &Recipe,
-    seed: u32,
-    start_s: f32,
-) -> Vec<Vec3> {
-    let wave_amp = recipe.wave_amp + parameters.wave_amplitude_m;
-    let wave_freq = recipe.wave_freq + parameters.wave_frequency;
-    let curl = (recipe.curl + parameters.curl_tightness).clamp(0.0, 1.0);
-    if wave_amp <= 1e-6 && curl <= 1e-6 {
-        return base.to_vec();
-    }
-    let radius = parameters.curl_radius_m;
-    let turns = 3.0 + 22.0 * curl;
-    let phase0 = hash_stream(seed, 0xA5A5, 0) * TAU;
-    let phase1 = hash_stream(seed, 0x5A5A, 1) * TAU;
-    let mut s = 0.0f32;
-    let mut out = base.to_vec();
-    for i in 0..base.len() {
-        if i > 0 {
-            s += base[i].distance(base[i - 1]);
-        }
-        let ramp = smoothstep((s - start_s) / 0.035);
-        if ramp <= 0.0 {
-            continue;
-        }
-        let tangent = if i == 0 {
-            base[1] - base[0]
-        } else if i == base.len() - 1 {
-            base[i] - base[i - 1]
-        } else {
-            base[i + 1] - base[i - 1]
-        };
-        let t = tangent.normalize_or_zero();
-        let mut e1 = t.cross(Vec3::Y);
-        if e1.length_squared() < 1e-4 {
-            e1 = Vec3::X;
-        }
-        e1 = e1.normalize();
-        let e2 = t.cross(e1).normalize_or_zero();
-        let mut offset = Vec3::ZERO;
-        if wave_amp > 1e-6 && wave_freq > 1e-6 {
-            let angle = TAU * wave_freq * s + phase0;
-            offset += e1 * (wave_amp * angle.sin())
-                + e2 * (wave_amp * 0.20 * (0.5 * angle + phase1).sin());
-        }
-        if curl > 1e-6 {
-            let angle = TAU * turns * s + phase0;
-            offset += (e1 * angle.cos() + e2 * angle.sin()) * radius;
-        }
-        out[i] = base[i] + offset * ramp;
-    }
-    out
+    // A full wave is much larger than the short fringe's bend radius.
+    // Let the authored comb arc set its shape instead.
+    CurveOutput::head_only(
+        points,
+        (parameters.style != Hairstyle::SoftWaves).then_some(0.02),
+    )
 }
 
 /// Arc-length resampling to the fixed 21-node guide topology.
@@ -815,6 +586,28 @@ struct Follicle {
     vertex: usize,
 }
 
+/// Front hairline height at lateral position `x`, including the widow's-peak
+/// V shape and deterministic hairline wobble. At default controls
+/// (`widow_peak = 0.5`, `hairline_irregularity = 0`) this is exactly
+/// `0.775 + 0.04·(hairline_height − 0.5)`.
+fn shaped_front_y(parameters: &HairParameters, x: f32) -> f32 {
+    let base = 0.775 + 0.04 * (parameters.hairline_height - 0.5);
+    let peak = (-(x / 0.030).powi(2)).exp();
+    let widow = (parameters.widow_peak - 0.5) * 2.0;
+    let irregularity = parameters.hairline_irregularity.clamp(0.0, 1.0);
+    let wobble =
+        0.012 * irregularity * ((x * 95.0 + 0.7).sin() * 0.6 + (x * 165.0 + 2.1).sin() * 0.4);
+    base - widow * 0.018 * peak + wobble
+}
+
+/// Temple hairline position at depth `z` with deterministic wobble. Defaults
+/// reproduce `0.075 + 0.06·(temple_recession − 0.5)` exactly.
+fn shaped_temple_x(parameters: &HairParameters, z: f32) -> f32 {
+    let base = 0.075 + 0.06 * (parameters.temple_recession - 0.5);
+    let irregularity = parameters.hairline_irregularity.clamp(0.0, 1.0);
+    base + 0.006 * irregularity * ((z * 70.0 + 1.3).sin() * 0.7 + (z * 110.0 + 0.4).sin() * 0.3)
+}
+
 fn sample_follicles(
     body: &[SceneVertex],
     indices: &[u32],
@@ -836,19 +629,20 @@ fn sample_follicles(
             normals[i] += normal;
         }
     }
-    let front_y = 0.775 + 0.04 * (parameters.hairline_height - 0.5);
-    let temple_x = 0.075 + 0.06 * (parameters.temple_recession - 0.5);
     let part_x = parameters.parting.line_x();
     let part_min_z = 0.10 - 0.09 * parameters.parting_depth;
-    let part_half = 0.006 + 0.006 * parameters.parting_depth;
+    let part_half =
+        (0.002 + 0.010 * parameters.parting_depth.powi(3)) * (0.5 + parameters.part_width);
     let cell_size = 0.010 / parameters.density.clamp(0.35, 1.7).sqrt();
     let mut cells: BTreeMap<[i32; 3], (Vec3, usize)> = BTreeMap::new();
     for (i, vertex) in body.iter().enumerate() {
         let p = Vec3::from_array(vertex.position);
         let normal = normals[i].normalize_or_zero();
         let outward = normal.dot((p - SCALP_NORMAL_CENTER).normalize_or_zero()) > 0.5;
+        let local_front_y = shaped_front_y(parameters, p.x);
+        let local_temple_x = shaped_temple_x(parameters, p.z);
         let scalp = p.y > SCALP_Y_MIN
-            && (p.z < SCALP_FRONT_Z || p.y > front_y || p.x.abs() > temple_x)
+            && (p.z < SCALP_FRONT_Z || p.y > local_front_y || p.x.abs() > local_temple_x)
             && outward;
         if !scalp {
             continue;
@@ -909,8 +703,6 @@ fn sample_baby_follicles(
             normals[i] += normal;
         }
     }
-    let front_y = 0.775 + 0.04 * (parameters.hairline_height - 0.5);
-    let temple_x = 0.075 + 0.06 * (parameters.temple_recession - 0.5);
     let cell_size = 0.0075;
     let mut cells: BTreeMap<[i32; 3], (Vec3, usize)> = BTreeMap::new();
     for (i, vertex) in body.iter().enumerate() {
@@ -920,10 +712,15 @@ fn sample_baby_follicles(
         if !outward || p.y < SCALP_Y_MIN - 0.02 {
             continue;
         }
-        // Narrow hairline band: front edge, temples and nape.
-        let front_band = p.z > 0.03 && p.y < front_y + 0.055;
-        let temple_band = p.x.abs() > temple_x - 0.015 && p.z > -0.03;
-        let nape_band = p.y < 0.86 && p.z < 0.0;
+        // Narrow hairline band: front edge, temples and nape. Uses the same
+        // shaped front/temple hairline as regular follicles so wisps follow the
+        // widow's peak and irregular hairline.
+        let local_front_y = shaped_front_y(parameters, p.x);
+        let local_temple_x = shaped_temple_x(parameters, p.z);
+        let front_band = p.z >= SCALP_FRONT_Z && (0.0..0.006).contains(&(p.y - local_front_y));
+        let temple_band =
+            p.x.abs() > local_temple_x - 0.006 && (-0.03..SCALP_FRONT_Z).contains(&p.z);
+        let nape_band = (p.y - SCALP_Y_MIN).abs() < 0.009 && p.z < 0.0;
         if !(front_band || temple_band || nape_band) {
             continue;
         }
@@ -1031,11 +828,21 @@ pub(crate) fn generate_guides(
         let vary = hash_stream(follicle.cell_seed(), 0x51ED, 0) * 2.0 - 1.0;
         let length = target_length(parameters, &style_recipe, vary);
         let wrap = if is_baby { None } else { wrap_plans[index] };
+        // A rectangular fringe extending all the way to the ear plane cuts
+        // the crown into short stubble. Graduate the boundary towards the
+        // temples so longer layers sweep over the sides of the fringe.
+        let fringe_start = if parameters.style == Hairstyle::SoftWaves {
+            0.046
+                + 0.017 * (follicle.root.x / parameters.fringe_width_m.max(0.001)).powi(2)
+                + 0.018 * (hash_stream(follicle.cell_seed(), 0xA12, 0) - 0.5)
+        } else {
+            0.03
+        };
         let is_fringe = wrap.is_none()
             && !is_baby
             && fringe_allowed
             && parameters.fringe_length_m > 0.0
-            && follicle.root.z > 0.03
+            && follicle.root.z > fringe_start
             && follicle.root.x.abs() < parameters.fringe_width_m;
         let guide_len = if is_baby {
             parameters.baby_hair_length_m.clamp(0.008, 0.050)
@@ -1154,6 +961,26 @@ pub(crate) fn generate_guides(
                 points = lifted;
             }
         }
+        // A chord can cross an ear even with both endpoints clear. A
+        // backwards drape retry runs along that fold. Lift only the crossing
+        // neighbourhood laterally and recheck the entire guide instead.
+        if fitted.is_err() {
+            let mut lifted = points.clone();
+            for (j, pair) in points.windows(2).enumerate().skip(1) {
+                if collider.first_segment_hit(pair[0], pair[1])?.is_none() {
+                    continue;
+                }
+                let x = pair[0][0];
+                if pair[0][1] < 0.65 || x.abs() < 0.055 {
+                    continue;
+                }
+                for (k, node) in lifted.iter_mut().enumerate().skip(1) {
+                    let distance = (k as f64 - j as f64 - 0.5).abs();
+                    node[0] += x.signum() * 0.014 * (1.0 - distance / 3.0).max(0.0);
+                }
+            }
+            fitted = collider.fit_authored_guide(&lifted, CURVE_CLEARANCE);
+        }
         let fitted = match fitted {
             Ok(fitted) => fitted,
             Err(error) => {
@@ -1229,6 +1056,10 @@ impl Follicle {
 /// Computes follower offsets relative to each guide frame. All-default follower
 /// controls reproduce the canonical golden-angle distribution and skin clearance
 /// exactly; otherwise clumping, frizz and flyaways are layered on top.
+#[expect(
+    clippy::too_many_lines,
+    reason = "follower offsets keep canonical, clump, frizz and flyaway formulas in one place"
+)]
 pub(crate) fn render_follower_offsets(
     rods: &[HairRod],
     surface: &TriangleMesh,
@@ -1245,6 +1076,24 @@ pub(crate) fn render_follower_offsets(
         let positions = rod.positions();
         let orientations = rod.orientations();
         let seed = hash_u32((guide as u32).wrapping_mul(0x9e37_79b9) ^ 0xA5A5_5A5A);
+        let root = Vec3::from_array(positions[0].map(|x| x as f32));
+        let waves =
+            parameters.style == Hairstyle::SoftWaves && parameters.resolved_tie() == TieStyle::None;
+        let temple = waves && (root.z - 0.03).abs() < 0.055;
+        let plait =
+            parameters.style == Hairstyle::Braid && parameters.resolved_tie() == TieStyle::Braid;
+        let fringe = waves && root.z > 0.046 && rod.rest_lengths().iter().sum::<f64>() < 0.10;
+        let pony = matches!(
+            parameters.style,
+            Hairstyle::HighPonytail | Hairstyle::LowPonytail
+        ) && matches!(
+            parameters.resolved_tie(),
+            TieStyle::LowPonytail | TieStyle::HighPonytail | TieStyle::Ponytail
+        ) && rod.rest_lengths().iter().sum::<f64>() > 0.30;
+        let gathered = pony || plait && rod.rest_lengths().iter().sum::<f64>() > 0.30;
+        let hairline = smoothstep((root.x.abs() - 0.051) / 0.022)
+            * smoothstep((0.775 - root.y) / 0.035)
+            * smoothstep((0.070 - (root.z - 0.053).abs()) / 0.040);
         let mut offsets = Vec::with_capacity(positions.len() * FOLLOWERS_PER_GUIDE);
         for (j, p) in positions.iter().enumerate() {
             let q = orientations[j.min(orientations.len() - 1)];
@@ -1272,8 +1121,33 @@ pub(crate) fn render_follower_offsets(
                         clump_angle.sin() * clump_radius + a.sin() * r,
                         0.0,
                     );
+                    // Stagger visible roots along the guide so a bundle of 60
+                    // fibres does not start on a single straight edge.
+                    local.z +=
+                        (hash_stream(seed, 16, fibre) - 0.5) * 0.009 * (1.0 - smoothstep(t / 0.18));
+                    if parameters.style == Hairstyle::SoftWaves {
+                        // Feather tips over several segments. Scale by the
+                        // local segment length to keep short bangs intact.
+                        let previous = positions[j.saturating_sub(1)];
+                        let step = center.distance(Vec3::from_array(previous.map(|x| x as f32)));
+                        let trim = hash_stream(seed, 17, fibre).powi(2);
+                        local.z -= step * trim * 1.15 * smoothstep((t - 0.72) / 0.28);
+                        local *= 1.0 - 0.22 * smoothstep((t - 0.83) / 0.17);
+                    }
+                    if parameters.style == Hairstyle::Braid {
+                        // Break up the cap with shallow, coherent lock bends.
+                        let phase = hash_stream(seed, 18, clump) * TAU + t * 15.0;
+                        let crown = smoothstep((center.y - 0.71) / 0.07) * smoothstep(t / 0.09);
+                        local += Vec3::new(phase.sin(), phase.cos(), 0.0) * (0.0018 * crown);
+                    }
                     if frizz > 0.0 {
-                        let amp = 0.0035 * frizz * (0.4 + 0.6 * t);
+                        // Coherent bends in the material frame remain attached in motion.
+                        let phase = TAU
+                            * (hash_stream(seed, 13, fibre)
+                                + t * (1.1 + 1.8 * hash_stream(seed, 14, fibre)));
+                        let amp =
+                            0.0035 * frizz * smoothstep(t / 0.22) * if fringe { 0.38 } else { 1. };
+                        local += Vec3::new(phase.cos(), phase.sin(), 0.0) * amp;
                         local += Vec3::new(
                             (hash_stream(seed, 4, fibre) * 2.0 - 1.0) * amp * 1.6,
                             (hash_stream(seed, 5, fibre) * 2.0 - 1.0) * amp * 1.6,
@@ -1288,21 +1162,300 @@ pub(crate) fn render_follower_offsets(
                         };
                         let radial = Vec3::new(angle.cos(), angle.sin(), 0.0);
                         let extra = 0.006 + 0.016 * hash_stream(seed, 8, fibre);
-                        local += radial * extra
+                        let extra = if parameters.style == Hairstyle::SoftWaves {
+                            extra.min(
+                                0.12 * center
+                                    .distance(Vec3::from_array(positions[0].map(|v| v as f32))),
+                            )
+                        } else {
+                            extra
+                        };
+                        let excursion = radial * extra
                             + Vec3::new(
                                 (hash_stream(seed, 9, fibre) * 2.0 - 1.0) * 0.004,
                                 (hash_stream(seed, 10, fibre) * 2.0 - 1.0) * 0.006,
                                 (hash_stream(seed, 11, fibre) * 2.0 - 1.0) * 0.004,
                             );
+                        let release = 0.04 + 0.3 * hash_stream(seed, 15, fibre);
+                        let u = smoothstep((t - release) / (1.0 - release));
+                        local += excursion * (0.45 * u + 0.8 * (PI * u).sin());
                     }
                     local
                 };
                 let mut point = center + frame * local;
+                // Interleave a lower layer across the sparse crown guide
+                // cells. Offset in scalp space before skin projection, then
+                // transport in the guide frame. Leave the hairline alone.
+                if waves && t < 0.64 && root.y > 0.775 {
+                    let crown = smoothstep((root.y - 0.775) / 0.030);
+                    let reach = crown * (1. - smoothstep(t / if fringe { 0.64 } else { 0.16 }));
+                    let angle = fibre as f32 * 2.399963 + TAU * hash_stream(seed, 39, 0);
+                    let radius = (if undercoat(guide, fibre) {
+                        0.011
+                    } else {
+                        0.006
+                    }) * reach
+                        * hash_stream(seed, 40, fibre).sqrt();
+                    point.x += angle.cos() * radius;
+                    point.z += angle.sin() * radius;
+                    if fringe {
+                        // Sweep lower followers tangentially across the next
+                        // root cell, then reunite them with the distal lock.
+                        let spread = (hash_stream(seed, 41, fibre) - 0.5) * 0.024;
+                        let arc = smoothstep(t / 0.18) * (1. - smoothstep((t - 0.23) / 0.41));
+                        point.x += spread * crown * arc;
+                    }
+                }
+                if plait || pony {
+                    // A narrow meandering seam with interleaved fine roots.
+                    // Fade the correction before the lock turns towards the ear.
+                    if let Some(line) = parameters.parting.line_x().or_else(|| pony.then_some(0.)) {
+                        let x = root.x - line;
+                        let near = smoothstep((0.030 - x.abs()) / 0.020)
+                            * smoothstep((root.z - 0.038) / 0.035)
+                            * (1. - smoothstep(t / 0.115));
+                        let drift = 0.0034 * (root.z * 85.).sin() + 0.00165 * (root.z * 156.).cos();
+                        // Distribute crossing roots in small families before the skin
+                        // clearance projection. Keep the guide attachment fixed.
+                        let family = hash_stream(seed, 33, fibre % n_clumps);
+                        let reach = hash_stream(seed, 32, fibre);
+                        // Keep the crest free of loops. Interleave more strongly
+                        // towards the exposed front of the part.
+                        let front = smoothstep((root.z - 0.055) / 0.035);
+                        let overlap = 0.0023
+                            + 0.0044 * family
+                            + 0.006 * reach.powi(4)
+                            + front * (0.0013 + 0.0011 * family);
+                        let overlap = if undercoat(guide, fibre) {
+                            overlap + 0.0040 - 0.0015 * front
+                        } else {
+                            0.53 * overlap
+                        };
+                        point.x += near * (drift - x.signum() * overlap);
+                        point.y += near * t.min(0.05) * (0.046 + 0.064 * family);
+                        point.z += near * (reach - 0.5) * 0.0042;
+                    }
+                    // The guide cutoff is above the ear. Let lower locks follow
+                    // the mastoid towards the nape before rising into the tie.
+                    let side = smoothstep((center.x.abs() - 0.010) / 0.053);
+                    let rear = smoothstep((0.050 - center.z) / 0.060);
+                    let low = smoothstep((0.785 - center.y) / 0.046);
+                    let skirt = low
+                        * side
+                        * smoothstep((0.110 - center.z) / 0.040)
+                        * (0.016 + 0.024 * rear);
+                    let strand = if undercoat(guide, fibre) {
+                        hash_stream(seed, 46, fibre).powf(2.4)
+                    } else {
+                        hash_stream(seed, 29, fibre % n_clumps)
+                    };
+                    let drop = skirt
+                        * (0.80 * strand + 0.20 * hash_stream(seed, 30, fibre))
+                        * if pony { 0.74 } else { 1. };
+                    point.y -= drop;
+                    // Tuck the longest arcs back towards the neck. Large
+                    // transverse offsets otherwise flare when a rod twists.
+                    point.x -= center.x.signum() * drop * 0.21 * rear;
+                    point.z -= drop * 0.27;
+                    if gathered && hairline > 0. {
+                        // The lower fan sweeps behind the ear. Blend from the
+                        // temple into the neck before the guides enter the tie.
+                        let family = 0.04 + 0.76 * strand + 0.20 * hash_stream(seed, 35, fibre);
+                        let fall = hairline * family * (1. - smoothstep((t - 0.125) / 0.21));
+                        let tuft = smoothstep((root.z - 0.044) / 0.022);
+                        point.y -= (0.014 + 0.005 * tuft) * fall;
+                        point.z -= (0.006 + 0.008 * tuft) * fall;
+                        point.x -= 0.004 * fall * root.x.signum();
+                    }
+                }
+                if gathered && t < 0.146 {
+                    let front = smoothstep((root.z - 0.064) / 0.046);
+                    let border = hairline.max(front * smoothstep((0.809 - root.y) / 0.027));
+                    let family = hash_stream(seed, 44, fibre % n_clumps);
+                    let taper = 1. - smoothstep(t / 0.146);
+                    let wind = hash_stream(seed, 43, fibre) - 0.5;
+                    let tuft = border * taper;
+                    let reach = if undercoat(guide, fibre) {
+                        0.0029 + 0.0024 * family
+                    } else {
+                        -0.0017 + 0.0045 * family
+                    };
+                    point.y += tuft * (reach + 0.0062 * wind);
+                    point.z += tuft * (-0.0024 + 0.0048 * wind) * (1. - front);
+                    point.x += tuft * 0.005 * (hash_stream(seed, 45, fibre) - 0.5) * front;
+                    let widow = smoothstep((0.024 - root.x.abs()) / 0.018);
+                    if undercoat(guide, fibre) {
+                        point.z += 0.0044 * tuft * widow * family;
+                        point.y -= 0.0009 * tuft * widow;
+                    }
+                    point.y += tuft * smoothstep(t / 0.046) * (0.0027 + 0.0017 * wind);
+                }
+                if fringe {
+                    // Fan out along the brow instead of expanding equally in
+                    // every direction. Related fibres share the same sweep.
+                    let lock = hash_stream(seed, 27, fibre % n_clumps) - 0.5;
+                    let fine = hash_stream(seed, 28, fibre) - 0.5;
+                    // Interleave short roots on the crown. The distal fringe
+                    // retains the authored hairline and independently cut tips.
+                    let crown = smoothstep((root.y - 0.779) / 0.027);
+                    point.x += crown * (1. - smoothstep(t / 0.52)) * (0.009 * fine + 0.004 * lock);
+                    let along = smoothstep(t / 0.80);
+                    // Curve the fringe in related groups, with wisps reaching
+                    // different distances along the forehead.
+                    let arc = (PI * t).sin() * smoothstep(t / 0.75);
+                    point.x += arc * (0.004 * (root.x * 97.).sin() + 0.005 * lock);
+                    point.y += along * along * (0.009 * lock - 0.003);
+                    point.z += arc * 0.003 * lock;
+                    point.x += (lock * 0.014 + fine * 0.008) * along;
+                    point.y += (0.003 * fine + 0.009 * lock) * along;
+                    point.z += along * (0.004 * lock + 0.002);
+                    point.z += 0.0068 * smoothstep(t / 0.6) * hash_stream(seed, 31, fibre).powi(3);
+                    if undercoat(guide, fibre) {
+                        let radial = (center - SCALP_NORMAL_CENTER).normalize_or_zero();
+                        let sink =
+                            0.0060 * smoothstep(t / 0.13) * (1. - smoothstep((t - 0.59) / 0.37));
+                        point -= radial * sink;
+                        point.x += 0.009
+                            * fine
+                            * smoothstep(t / 0.25)
+                            * (1. - smoothstep((t - 0.57) / 0.33));
+                    } else {
+                        // Keep the exposed fibres on swept arcs. A radial fan
+                        // all the way to the tips breaks up the comb direction.
+                        let radial = (center - SCALP_NORMAL_CENTER).normalize_or_zero();
+                        let across = (Vec3::X - radial * radial.x).normalize_or_zero();
+                        let part = parameters.parting.line_x().unwrap_or(0.);
+                        let phase = (root.x - part) * 211. + root.z * 21.;
+                        let flow = (phase + 0.68 * lock).sin();
+                        let reach = smoothstep(t / 0.19);
+                        let end = smoothstep((t - 0.38) / 0.56);
+                        let arc = (PI * t).sin();
+                        let d = point - center;
+                        let height = 0.0020 + 0.0022 * flow + 0.0022 * lock + 0.0014 * fine;
+                        let swept = d * (0.32 + 0.27 * end)
+                            + radial * ((height + 0.0028 * arc) * (0.56 + 0.44 * crown))
+                            + across
+                                * ((0.0044 * flow + 0.0029 * lock) * arc
+                                    + (0.0031 * flow + 0.0015 * fine) * end);
+                        point = center + d.lerp(swept, reach);
+                        let rest_lift = smoothstep((root.y - 0.806) / 0.012);
+                        point -= radial * rest_lift * arc * (0.0018 + 0.0023 * crown);
+                    }
+                }
+                // The ear separates the front and back drapes. Fan some
+                // followers across the seam above the ear, then return them
+                // to the solved lock before the shoulders. Project against
+                // the skin below, then store in the moving material frame.
+                if temple {
+                    let band = smoothstep((center.y - 0.555) / 0.105)
+                        * smoothstep((0.098 - (center.z - 0.03).abs()) / 0.060)
+                        * smoothstep((center.x.abs() - 0.018) / 0.034);
+                    let across =
+                        (0.03 - center.z) * 1.35 + (hash_stream(seed, 25, fibre) - 0.5) * 0.018;
+                    let drape = band
+                        * (0.83 * hash_stream(seed, 26, fibre % n_clumps)
+                            + 0.17 * hash_stream(seed, 26, fibre))
+                        .powi(3);
+                    // At the crown, keep the fan local to the seam. Below
+                    // the ear the locks can travel further towards the neck.
+                    let upper = if fringe {
+                        1.
+                    } else {
+                        smoothstep((center.y - 0.685) / 0.050)
+                    };
+                    let scalp = smoothstep((0.040 - (root.z - 0.03).abs()) / 0.009)
+                        * smoothstep((0.067 - (center.z - 0.03).abs()) / 0.040)
+                        * smoothstep((center.x.abs() - 0.018) / 0.034)
+                        * hash_stream(seed, 26, fibre).powi(3);
+                    point.z += across * (drape * (1. - upper) + scalp * upper);
+                    point.x +=
+                        center.x.signum() * (0.011 * drape * (1. - upper) + 0.004 * scalp * upper);
+                }
+                // Let the inner layer follow the whole scalp patch between
+                // guide roots. Spread in the local tangent plane, then land
+                // every resulting follicle on the actual anatomical surface.
+                let lining = undercoat(guide, fibre);
+                let reach = if fringe { 0.46 } else { 0.14 };
+                let patch = if lining && (waves || gathered) && t < reach {
+                    let high = smoothstep((root.y - 0.782) / 0.026);
+                    let depth = high * (1. - smoothstep(t / reach));
+                    let normal = (root - SCALP_NORMAL_CENTER).normalize_or_zero();
+                    let across = normal.cross(Vec3::X).normalize_or_zero();
+                    let side = across.cross(normal);
+                    let angle = 2.399963 * fibre as f32 + TAU * hash_stream(seed, 98, 0);
+                    let radius = hash_stream(seed, 99, fibre).sqrt();
+                    let span =
+                        (across * (0.014 * angle.sin()) + side * (0.0105 * angle.cos())) * radius;
+                    point += span * depth;
+                    depth
+                } else {
+                    0.
+                };
+                // A radial guide fan diverges as it travels down the
+                // forehead. Keep the short underlayer on a forward sweep
+                // until the combed fringe breaks into separate locks.
+                let forward = if fringe && lining {
+                    let high = smoothstep((root.y - 0.786) / 0.024);
+                    let reach = 1. - smoothstep((t - 0.43) / 0.39);
+                    let width = 0.021 * (1. + 0.38 * t);
+                    let u = ((fibre * 37 + guide) % FOLLOWERS_PER_GUIDE) as f32
+                        / FOLLOWERS_PER_GUIDE as f32;
+                    let v = hash_stream(seed, 104, fibre) - 0.5;
+                    let advance = 0.026 * t + 0.48 * (center.z - root.z);
+                    let x = root.x + (u - 0.5) * width + 0.22 * (center.x - root.x);
+                    let z = root.z + 0.014 * v + advance;
+                    let target = Vec3::new(x, center.y, z);
+                    let factor = high * reach;
+                    point = point.lerp(target, 0.89 * factor);
+                    factor
+                } else {
+                    0.
+                };
                 let (nearest, normal) = surface.closest_surface(point.to_array().map(f64::from))?;
                 let normal = Vec3::from_array(normal.map(|x| x as f32));
                 let gap = (point - Vec3::from_array(nearest.map(|x| x as f32))).dot(normal);
-                if gap < FOLLOWER_CLEARANCE {
+                if forward > 0. {
+                    let height = 0.0014
+                        + 0.0014 * hash_stream(seed, 105, fibre)
+                        + 0.0016 * smoothstep(t / 0.45);
+                    let gap_target = (gap + (height - gap) * forward).max(FOLLOWER_CLEARANCE);
+                    point += normal * (gap_target - gap);
+                } else if gap < FOLLOWER_CLEARANCE {
                     point += normal * (FOLLOWER_CLEARANCE - gap);
+                } else if patch > 0. {
+                    let clearance = FOLLOWER_CLEARANCE + 0.00084 + 0.0016 * smoothstep(t / reach);
+                    let drop = (gap - clearance).clamp(0., 0.021);
+                    point -= normal * drop * patch;
+                } else if gathered && j == 0 {
+                    // Long locks emerge at the fitted skin, not at the
+                    // outer edge of the spread of the follower bundle.
+                    let border = hairline.max(smoothstep((root.z - 0.07) / 0.035));
+                    let lift = if undercoat(guide, fibre) {
+                        0.00045
+                    } else {
+                        0.0008
+                    };
+                    let pinch = (gap - lift).clamp(0., 0.010);
+                    point -= normal * pinch * (0.48 + 0.36 * border);
+                } else if waves && root.y > 0.796 && t < 0.22 {
+                    let upper = smoothstep((root.y - 0.796) / 0.017) * (1. - smoothstep(t / 0.22));
+                    let amount = (gap - 0.006).clamp(0., 0.012);
+                    point -=
+                        upper * 0.69 * amount * (center - SCALP_NORMAL_CENTER).normalize_or_zero();
+                } else if gathered && t < 0.43 {
+                    // Draw the outer envelope towards the head within the
+                    // measured empty ball. Limit the displacement to keep
+                    // the inner layer clear even where the ear is nearest.
+                    let basin = smoothstep((point.y - 0.675) / 0.055)
+                        * (1. - smoothstep((t - 0.21) / 0.22));
+                    let side = smoothstep((center.x.abs() - 0.045) / 0.04);
+                    let thickness = if undercoat(guide, fibre) {
+                        0.0032
+                    } else {
+                        0.0075 + 0.0038 * hash_stream(seed, 36, fibre % n_clumps)
+                    };
+                    let sink = (gap - thickness).clamp(0., 0.016) * basin * (0.33 + 0.51 * side);
+                    point -= (center - SCALP_NORMAL_CENTER).normalize_or_zero() * sink;
                 }
                 offsets.push(frame.conjugate() * (point - center));
             }

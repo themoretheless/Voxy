@@ -22,6 +22,10 @@ impl NormalSelection {
 #[derive(Debug)]
 pub(super) struct PreparedNormals {
     triangles: Vec<Triangle>,
+    // Each batch owns a contiguous interval of output normals. A triangle
+    // touching two intervals occurs in both, still in the original order.
+    batches: Vec<Vec<usize>>,
+    stride: usize,
 }
 impl PreparedNormals {
     #[allow(dead_code)]
@@ -67,18 +71,70 @@ impl PreparedNormals {
                 angles,
             });
         }
-        Self { triangles }
+        let workers = if cfg!(target_arch = "wasm32") || triangles.len() < 32_768 {
+            1
+        } else {
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+        };
+        let stride = rest.len().div_ceil(workers).max(1);
+        let mut batches = Vec::new();
+        if workers > 1 {
+            batches = vec![Vec::new(); workers];
+            let mut count = 0;
+            for (i, triangle) in triangles.iter().enumerate() {
+                let owners = triangle.ids.map(|id| id / stride);
+                for (k, &owner) in owners.iter().enumerate() {
+                    if !owners[..k].contains(&owner) {
+                        batches[owner].push(i);
+                        count += 1;
+                    }
+                }
+            }
+            // Scattered indexing can make partitioning more costly than a
+            // single pass. In that case discard the schedule.
+            if count > triangles.len() * 2 {
+                batches.clear();
+            }
+        }
+        Self {
+            triangles,
+            batches,
+            stride,
+        }
     }
     pub(super) fn transport(&self, posed: &[SceneVertex], authored: &[Vec3]) -> Vec<Vec3> {
         let mut result = vec![Vec3::ZERO; posed.len()];
-        for triangle in &self.triangles {
-            Self::accumulate(triangle, [true; 3], posed, authored, &mut result);
+        if self.batches.is_empty() {
+            for triangle in &self.triangles {
+                Self::accumulate(triangle, [true; 3], posed, authored, &mut result, 0);
+            }
+            for (n, &fallback) in result.iter_mut().zip(authored) {
+                *n = n.try_normalize().unwrap_or(fallback);
+            }
+        } else {
+            std::thread::scope(|scope| {
+                for (i, (batch, output)) in self
+                    .batches
+                    .iter()
+                    .zip(result.chunks_mut(self.stride))
+                    .enumerate()
+                {
+                    scope.spawn(move || {
+                        let first = i * self.stride;
+                        let range = first..first + output.len();
+                        for &index in batch {
+                            let triangle = &self.triangles[index];
+                            let active = triangle.ids.map(|id| range.contains(&id));
+                            Self::accumulate(triangle, active, posed, authored, output, first);
+                        }
+                        for (n, &fallback) in output.iter_mut().zip(&authored[first..]) {
+                            *n = n.try_normalize().unwrap_or(fallback);
+                        }
+                    });
+                }
+            });
         }
         result
-            .into_iter()
-            .enumerate()
-            .map(|(i, normal)| normal.try_normalize().unwrap_or(authored[i]))
-            .collect()
     }
 
     pub(super) fn prepare_selection(
@@ -128,7 +184,14 @@ impl PreparedNormals {
             result[index] = Vec3::ZERO;
         }
         for &(index, active) in &selection.triangles {
-            Self::accumulate(&self.triangles[index], active, posed, authored, &mut result);
+            Self::accumulate(
+                &self.triangles[index],
+                active,
+                posed,
+                authored,
+                &mut result,
+                0,
+            );
         }
         for &index in &selection.vertices {
             result[index] = result[index].try_normalize().unwrap_or(authored[index]);
@@ -142,6 +205,7 @@ impl PreparedNormals {
         posed: &[SceneVertex],
         authored: &[Vec3],
         result: &mut [Vec3],
+        first: usize,
     ) {
         let ids = triangle.ids;
         let b = Vec3::from_array(posed[ids[0]].position);
@@ -156,7 +220,7 @@ impl PreparedNormals {
             if active {
                 let i = ids[corner];
                 let normal = (transport * authored[i]).try_normalize().unwrap_or(n1);
-                result[i] += triangle.angles[corner] * normal;
+                result[i - first] += triangle.angles[corner] * normal;
             }
         }
     }

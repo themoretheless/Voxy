@@ -8,11 +8,14 @@ use std::process::Command;
 
 /// Source files whose bytes determine the rendered evidence. Hashed into
 /// `provenance.json` so a stale render is detectable against the tree.
-const PROVENANCE_SOURCES: [&str; 26] = [
+const PROVENANCE_SOURCES: [&str; 29] = [
     "crates/voxy_demos/src/female_material.wgsl",
     "crates/voxy_demos/src/hair_colour.rs",
     "crates/voxy_render/src/fiber_surface.wgsl",
     "crates/voxy_render/src/fiber_surface_transfer.wgsl",
+    "crates/voxy_render/src/fiber_surface_transfer_tangent.wgsl",
+    "crates/voxy_demos/src/full_model_worker.rs",
+    "crates/voxy_app/examples/hair_bsdf_evidence/ab_specs.rs",
     "crates/voxy_demos/src/hair_bsdf.wgsl",
     "crates/voxy_demos/src/hair_bsdf.rs",
     "crates/voxy_demos/src/hair_bsdf_tests.rs",

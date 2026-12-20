@@ -123,7 +123,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     ("voxy_mesher", &["voxy_core", "voxy_world"]),
-    ("voxy_ray_probe", &["voxy_demos", "voxy_render"]),
+    (
+        "voxy_ray_probe",
+        &["voxy_demos", "voxy_model", "voxy_render"],
+    ),
     (
         "voxy_model_runtime",
         &[

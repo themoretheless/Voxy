@@ -32,6 +32,10 @@ mod framing;
 mod metrics;
 #[path = "hair_gallery/motion.rs"]
 mod motion;
+#[path = "hair_gallery/options.rs"]
+mod options;
+#[path = "hair_gallery/outputs.rs"]
+mod outputs;
 #[path = "hair_gallery/sheet.rs"]
 mod sheet;
 #[path = "hair_gallery/util.rs"]
@@ -40,8 +44,12 @@ use metrics::{
     MASK_THRESHOLD, MetricsFile, PresetMetrics, ViewMetrics, background_srgb, compute_view_metrics,
     downscale_box, hex, round_to, save_png, save_png_rgb, thumbnail_rgb,
 };
+use options::{Layout, Mode, Options, View};
+use outputs::{write_contact_outputs, write_dynamics_contact, write_motion_contact};
 use sheet::ContactRow;
-use util::{contact_label, mesh_digest, relative_to_out};
+use util::{
+    contact_label, mesh_digest, motion_contact_sheet_path, motion_strips_dir_path, relative_to_out,
+};
 
 const STUDIO_CLEAR: wgpu::Color = wgpu::Color {
     r: 0.11,
@@ -52,371 +60,6 @@ const STUDIO_CLEAR: wgpu::Color = wgpu::Color {
 const DEFAULT_WIDTH: u32 = 1920;
 const DEFAULT_HEIGHT: u32 = 1080;
 const VIEW_NAMES: [&str; 4] = ["front", "side", "back", "close-up"];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Layout {
-    Split,
-    Sheet,
-}
-
-impl Layout {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Split => "split",
-            Self::Sheet => "sheet",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
-    Rest,
-    Both,
-}
-
-impl Mode {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Rest => "rest",
-            Self::Both => "both",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DynamicsMode {
-    Settle,
-    Motion,
-    Both,
-}
-
-impl DynamicsMode {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Settle => "settle",
-            Self::Motion => "motion",
-            Self::Both => "both",
-        }
-    }
-
-    fn includes_settle(self) -> bool {
-        matches!(self, Self::Settle | Self::Both)
-    }
-
-    fn includes_motion(self) -> bool {
-        matches!(self, Self::Motion | Self::Both)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum View {
-    Front,
-    Side,
-    Back,
-    CloseUp,
-}
-
-impl View {
-    fn parse(name: &str) -> Option<Self> {
-        match name {
-            "front" => Some(Self::Front),
-            "side" => Some(Self::Side),
-            "back" => Some(Self::Back),
-            "close-up" | "closeup" => Some(Self::CloseUp),
-            _ => None,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Front => "front",
-            Self::Side => "side",
-            Self::Back => "back",
-            Self::CloseUp => "close-up",
-        }
-    }
-}
-
-#[derive(Debug)]
-struct Options {
-    presets_dir: PathBuf,
-    labels: Option<PathBuf>,
-    out_dir: PathBuf,
-    width: u32,
-    height: u32,
-    samples: u32,
-    views: Vec<View>,
-    only: Option<Vec<String>>,
-    contact_sheet: PathBuf,
-    metrics: PathBuf,
-    thumbnails: PathBuf,
-    save_views: bool,
-    layout: Layout,
-    rest_sheet_width: u32,
-    mode: Mode,
-    framing: framing::FramingMode,
-    dynamics_ticks: usize,
-    dynamics_dt: f64,
-    dynamics_contact_sheet: PathBuf,
-    dynamics_mode: DynamicsMode,
-    motion_start: f64,
-    motion_duration: f64,
-    motion_phases: Vec<f64>,
-    motion_contact_sheet: PathBuf,
-    motion_strips_dir: PathBuf,
-    motion_strips: bool,
-}
-
-impl Options {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "flat CLI parser keeps every flag and validation in one auditable table"
-    )]
-    fn parse() -> Result<Self, String> {
-        let mut options = Self {
-            presets_dir: PathBuf::from("assets/characters/hair-presets"),
-            labels: Some(PathBuf::from("tools/hair-constructor/preset-labels.json")),
-            out_dir: PathBuf::from("/tmp/voxy-hair-gallery"),
-            width: DEFAULT_WIDTH,
-            height: DEFAULT_HEIGHT,
-            samples: 4,
-            views: vec![View::Front, View::Side, View::Back, View::CloseUp],
-            only: None,
-            contact_sheet: PathBuf::new(),
-            metrics: PathBuf::new(),
-            thumbnails: PathBuf::new(),
-            save_views: true,
-            layout: Layout::Split,
-            rest_sheet_width: 1280,
-            mode: Mode::Both,
-            framing: framing::FramingMode::Auto,
-            dynamics_ticks: dynamics::DEFAULT_TICKS,
-            dynamics_dt: dynamics::DEFAULT_DT,
-            dynamics_contact_sheet: PathBuf::new(),
-            dynamics_mode: DynamicsMode::Motion,
-            motion_start: dynamics::DEFAULT_MOTION_START_SECONDS,
-            motion_duration: dynamics::DEFAULT_MOTION_DURATION_SECONDS,
-            motion_phases: dynamics::DEFAULT_MOTION_PHASES.to_vec(),
-            motion_contact_sheet: PathBuf::new(),
-            motion_strips_dir: PathBuf::new(),
-            motion_strips: true,
-        };
-        let mut arguments = std::env::args().skip(1);
-        while let Some(argument) = arguments.next() {
-            let mut value = || {
-                arguments
-                    .next()
-                    .ok_or_else(|| format!("{argument} requires a value"))
-            };
-            match argument.as_str() {
-                "--presets-dir" => options.presets_dir = PathBuf::from(value()?),
-                "--labels" => {
-                    let path = value()?;
-                    options.labels = (path != "none").then(|| PathBuf::from(path));
-                }
-                "--out-dir" => options.out_dir = PathBuf::from(value()?),
-                "--width" => options.width = parse_dimension(&value()?, "--width")?,
-                "--height" => options.height = parse_dimension(&value()?, "--height")?,
-                "--samples" => {
-                    let samples = parse_dimension(&value()?, "--samples")?;
-                    if samples != 1 && samples != 4 {
-                        return Err("--samples must be 1 or 4".to_owned());
-                    }
-                    options.samples = samples;
-                }
-                "--views" => options.views = parse_views(&value()?)?,
-                "--only" => {
-                    options.only = Some(
-                        value()?
-                            .split(',')
-                            .filter(|item| !item.trim().is_empty())
-                            .map(|item| item.trim().to_owned())
-                            .collect(),
-                    );
-                }
-                "--contact-sheet" => options.contact_sheet = PathBuf::from(value()?),
-                "--metrics" => options.metrics = PathBuf::from(value()?),
-                "--thumbnails" => options.thumbnails = PathBuf::from(value()?),
-                "--layout" => {
-                    options.layout = match value()?.as_str() {
-                        "split" => Layout::Split,
-                        "sheet" => Layout::Sheet,
-                        other => {
-                            return Err(format!("--layout expects split|sheet, got {other:?}"));
-                        }
-                    };
-                }
-                "--rest-sheet-width" => {
-                    let width = parse_dimension(&value()?, "--rest-sheet-width")?;
-                    if width % 2 != 0 || !(640..=4096).contains(&width) {
-                        return Err("--rest-sheet-width must be even and in 640..=4096".to_owned());
-                    }
-                    options.rest_sheet_width = width;
-                }
-                "--mode" => {
-                    options.mode = match value()?.as_str() {
-                        "rest" => Mode::Rest,
-                        "both" => Mode::Both,
-                        other => return Err(format!("--mode expects rest|both, got {other:?}")),
-                    };
-                }
-                "--framing" => {
-                    options.framing = match value()?.as_str() {
-                        "auto" => framing::FramingMode::Auto,
-                        "fixed" => framing::FramingMode::Fixed,
-                        other => {
-                            return Err(format!("--framing expects auto|fixed, got {other:?}"));
-                        }
-                    };
-                }
-                "--dynamics-mode" => {
-                    options.dynamics_mode = match value()?.as_str() {
-                        "settle" => DynamicsMode::Settle,
-                        "motion" => DynamicsMode::Motion,
-                        "both" => DynamicsMode::Both,
-                        other => {
-                            return Err(format!(
-                                "--dynamics-mode expects settle|motion|both, got {other:?}"
-                            ));
-                        }
-                    };
-                }
-                "--motion-start" => {
-                    let start = value()?
-                        .parse::<f64>()
-                        .map_err(|_| "--motion-start expects seconds".to_owned())?;
-                    if !start.is_finite() || !(0.0..=6.0).contains(&start) {
-                        return Err("--motion-start must be in 0..=6 seconds".to_owned());
-                    }
-                    options.motion_start = start;
-                }
-                "--motion-duration" => {
-                    let duration = value()?
-                        .parse::<f64>()
-                        .map_err(|_| "--motion-duration expects seconds".to_owned())?;
-                    if !duration.is_finite() || !(0.2..=3.0).contains(&duration) {
-                        return Err("--motion-duration must be in 0.2..=3.0 seconds".to_owned());
-                    }
-                    options.motion_duration = duration;
-                }
-                "--motion-phases" => {
-                    let phases = value()?
-                        .split(',')
-                        .filter(|item| !item.trim().is_empty())
-                        .map(|item| {
-                            item.trim().parse::<f64>().map_err(|_| {
-                                "--motion-phases expects comma-separated seconds".to_owned()
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    options.motion_phases = phases;
-                }
-                "--motion-contact-sheet" => {
-                    options.motion_contact_sheet = PathBuf::from(value()?);
-                }
-                "--motion-strips-dir" => {
-                    options.motion_strips_dir = PathBuf::from(value()?);
-                }
-                "--no-motion-strips" => options.motion_strips = false,
-                "--dynamics-ticks" => {
-                    let ticks = value()?
-                        .parse::<usize>()
-                        .map_err(|_| "--dynamics-ticks expects a positive integer".to_owned())?;
-                    if !(1..=600).contains(&ticks) {
-                        return Err("--dynamics-ticks must be in 1..=600".to_owned());
-                    }
-                    options.dynamics_ticks = ticks;
-                }
-                "--dynamics-dt" => {
-                    let dt = value()?
-                        .parse::<f64>()
-                        .map_err(|_| "--dynamics-dt expects seconds".to_owned())?;
-                    if !dt.is_finite() || !(1.0 / 1000.0..=1.0 / 30.0).contains(&dt) {
-                        return Err("--dynamics-dt must be in 0.001..=0.0333 seconds".to_owned());
-                    }
-                    options.dynamics_dt = dt;
-                }
-                "--dynamics-contact-sheet" => {
-                    options.dynamics_contact_sheet = PathBuf::from(value()?);
-                }
-                "--no-views" => options.save_views = false,
-                "--help" | "-h" => return Err(help_text().to_owned()),
-                other => return Err(format!("unknown argument: {other}\n\n{}", help_text())),
-            }
-        }
-        if !(64..=4096).contains(&options.width) || !(64..=4096).contains(&options.height) {
-            return Err("--width and --height must be in 64..=4096".to_owned());
-        }
-        options.rest_sheet_width = options.rest_sheet_width.min(options.width);
-        if !options.rest_sheet_width.is_multiple_of(2) {
-            options.rest_sheet_width -= 1;
-        }
-        if options.width.saturating_mul(options.height) > 8_294_400 {
-            return Err("render target must not exceed 4096x2025 pixels".to_owned());
-        }
-        if options.contact_sheet.as_os_str().is_empty() {
-            options.contact_sheet = options.out_dir.join("contact-sheet.png");
-        }
-        if options.metrics.as_os_str().is_empty() {
-            options.metrics = options.out_dir.join("metrics.json");
-        }
-        if options.thumbnails.as_os_str().is_empty() {
-            options.thumbnails = options.out_dir.join("thumbnails.json");
-        }
-        if options.dynamics_contact_sheet.as_os_str().is_empty() {
-            options.dynamics_contact_sheet = options.out_dir.join("dynamics/contact-sheet.png");
-        }
-        if options.motion_contact_sheet.as_os_str().is_empty() {
-            options.motion_contact_sheet = options.out_dir.join("motion/contact-sheet.png");
-        }
-        if options.motion_strips_dir.as_os_str().is_empty() {
-            options.motion_strips_dir = options.out_dir.join("motion/strips");
-        }
-        if options.mode == Mode::Both && options.dynamics_mode.includes_motion() {
-            dynamics::MotionSpec::new(
-                options.motion_start,
-                options.motion_duration,
-                options.dynamics_dt,
-                &options.motion_phases,
-            )?;
-        }
-        Ok(options)
-    }
-}
-
-fn help_text() -> &'static str {
-    "hair_gallery [--presets-dir DIR] [--labels FILE|none] [--out-dir DIR] \
-     [--width N] [--height N] [--samples 1|4] [--views front,side,back,close-up] \
-     [--only a,b] [--layout split|sheet] [--rest-sheet-width N] [--mode rest|both] [--framing auto|fixed] \
-     [--dynamics-mode settle|motion|both] [--dynamics-ticks N] [--dynamics-dt SECONDS] \
-     [--motion-start SECONDS] [--motion-duration SECONDS] [--motion-phases 0.2,0.5,0.8,1.0] \
-     [--dynamics-contact-sheet FILE] [--motion-contact-sheet FILE] [--motion-strips-dir DIR] \
-     [--no-motion-strips] [--contact-sheet FILE] [--metrics FILE] [--thumbnails FILE] [--no-views]"
-}
-
-fn parse_dimension(text: &str, name: &str) -> Result<u32, String> {
-    text.parse::<u32>()
-        .map_err(|_| format!("{name} expects a positive integer, got {text:?}"))
-}
-
-fn parse_views(text: &str) -> Result<Vec<View>, String> {
-    let mut views = Vec::new();
-    for name in text.split(',') {
-        let view = View::parse(name.trim()).ok_or_else(|| {
-            format!(
-                "unknown view {name:?}; expected one of {}",
-                VIEW_NAMES.join(", ")
-            )
-        })?;
-        if !views.contains(&view) {
-            views.push(view);
-        }
-    }
-    if views.is_empty() {
-        return Err("--views must name at least one view".to_owned());
-    }
-    Ok(views)
-}
 
 #[derive(Clone, Debug, Default)]
 struct LabelMeta {
@@ -731,6 +374,12 @@ impl Gpu {
             .renderer
             .create_transform(&self.device, camera.view_projection()?)?;
         transform.update_view_position(&self.queue, camera.eye)?;
+        transform.update_scene_material(
+            &self.queue,
+            glam::Mat4::IDENTITY,
+            [self.width as f32, self.height as f32, 1., 1.],
+            [0., 0., 1., 0.],
+        )?;
         // The first combined body+hair draw after a geometry/pipeline upload can
         // differ from later draws in a handful of pixels on Metal (observed
         // 1-10 pixels, max channel delta <= 17, body+hair only; geometry hash and
@@ -805,7 +454,9 @@ fn upload_preset_geometry(
     hair.update_index_partition(&gpu.queue, &hair_indices)?;
     // Compose the BSDF constants from the preset's live material (roughness,
     // cuticle, AO/exposure, colour variation); recompute on every preset change.
-    let shader = voxy_demos::hair_material_shader(material);
+    let shader = voxy_demos::female_hair::ribbon_shader(
+        &voxy_demos::HairMaterial::from_surface_material(material),
+    );
     pollster::block_on(
         gpu.renderer
             .set_geometry_opaque_shader(&gpu.device, &mut hair, &shader),
@@ -853,7 +504,7 @@ fn preset_metrics(
         cameras,
         views,
         dynamics,
-        motion: None,
+        motions: BTreeMap::new(),
     }
 }
 
@@ -861,7 +512,7 @@ fn preset_metrics(
 enum CaptureKind {
     Rest,
     Dynamics,
-    Motion,
+    Motion(dynamics::MotionProfile, usize),
 }
 
 struct CaptureContext<'a> {
@@ -926,7 +577,7 @@ fn capture_views(
         .iter()
         .map(|view| view.name().to_owned())
         .collect();
-    let cell_divisor = if matches!(kind, CaptureKind::Motion) {
+    let cell_divisor = if matches!(kind, CaptureKind::Motion(..)) {
         2 * options.views.len().max(1)
     } else {
         options.views.len().max(1)
@@ -948,11 +599,20 @@ fn capture_views(
                 Layout::Split => format!("views/{}-{}.png", ctx.entry.id, view.name()),
                 Layout::Sheet => format!("sheets/{}.png", ctx.entry.id),
             }),
-            CaptureKind::Dynamics | CaptureKind::Motion => None,
+            // Rounded phase labels can coincide. Use the ordinal from the
+            // profile's phase array for a lossless, reproducible comparison.
+            CaptureKind::Motion(profile, phase) if options.save_views && options.motion_frames => {
+                Some(format!(
+                    "motion/{}/frames/{}-{phase:03}-{}.png",
+                    profile.name(),
+                    ctx.entry.id,
+                    view.name()
+                ))
+            }
+            CaptureKind::Dynamics | CaptureKind::Motion(..) => None,
         };
         let digest = if let Some(relative) = &relative
-            && matches!(kind, CaptureKind::Rest)
-            && options.layout == Layout::Split
+            && (matches!(kind, CaptureKind::Motion(..)) || options.layout == Layout::Split)
             && options.save_views
         {
             save_png(
@@ -1063,7 +723,7 @@ fn prepare_rest(
     demo.set_hair_parameters(parameters)
         .map_err(|error| format!("preset {}: {error}", entry.id))?;
     let material = demo.hair_surface_material();
-    let mesh = demo.mesh()?;
+    let mesh = demo.mesh_with_hair_ribbons()?;
     let mesh_blake3 = mesh_digest(&mesh);
     let frames = demo.gpu_hair_surface_frames();
     let rest_guides = dynamics::guide_positions(&frames);
@@ -1123,7 +783,7 @@ fn render_dynamics(
     settled: dynamics::SettledDynamics,
     cameras: &CameraPlan,
 ) -> Result<DynamicsRender, Box<dyn std::error::Error>> {
-    let mesh = demo.mesh()?;
+    let mesh = demo.mesh_with_hair_ribbons()?;
     let mesh_blake3 = mesh_digest(&mesh);
     let ctx = CaptureContext {
         gpu,
@@ -1149,91 +809,6 @@ fn render_dynamics(
     })
 }
 
-fn write_contact_outputs(
-    options: &Options,
-    rows: &[ContactRow],
-    thumbnails: serde_json::Map<String, serde_json::Value>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let view_names: Vec<String> = options
-        .views
-        .iter()
-        .map(|view| view.name().to_owned())
-        .collect();
-    let (sheet, sheet_width, sheet_height) =
-        sheet::compose_contact_sheet(rows, &view_names, options.width, options.height);
-    save_png_rgb(&options.contact_sheet, &sheet, sheet_width, sheet_height)?;
-    let sheet_hash = blake3::hash(&std::fs::read(&options.contact_sheet)?)
-        .to_hex()
-        .to_string();
-    println!(
-        "CONTACT_SHEET file={} size={}x{} blake3={}",
-        options.contact_sheet.display(),
-        sheet_width,
-        sheet_height,
-        sheet_hash
-    );
-    let thumbnails_text = serde_json::to_string(&serde_json::Value::Object(thumbnails))?;
-    std::fs::write(&options.thumbnails, format!("{thumbnails_text}\n"))?;
-    Ok(())
-}
-
-fn write_dynamics_contact(
-    options: &Options,
-    rows: &[ContactRow],
-) -> Result<(), Box<dyn std::error::Error>> {
-    let view_names: Vec<String> = options
-        .views
-        .iter()
-        .map(|view| view.name().to_owned())
-        .collect();
-    let (sheet, sheet_width, sheet_height) =
-        sheet::compose_contact_sheet(rows, &view_names, options.width, options.height);
-    save_png_rgb(
-        &options.dynamics_contact_sheet,
-        &sheet,
-        sheet_width,
-        sheet_height,
-    )?;
-    let sheet_hash = blake3::hash(&std::fs::read(&options.dynamics_contact_sheet)?)
-        .to_hex()
-        .to_string();
-    println!(
-        "DYNAMICS_CONTACT_SHEET file={} size={}x{} blake3={}",
-        options.dynamics_contact_sheet.display(),
-        sheet_width,
-        sheet_height,
-        sheet_hash
-    );
-    Ok(())
-}
-
-fn write_motion_contact(
-    options: &Options,
-    rows: &[ContactRow],
-    spec: &dynamics::MotionSpec,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let labels = spec.labels();
-    let (sheet, sheet_width, sheet_height) =
-        sheet::compose_motion_contact_sheet(rows, &labels, options.width, options.height);
-    save_png_rgb(
-        &options.motion_contact_sheet,
-        &sheet,
-        sheet_width,
-        sheet_height,
-    )?;
-    let sheet_hash = blake3::hash(&std::fs::read(&options.motion_contact_sheet)?)
-        .to_hex()
-        .to_string();
-    println!(
-        "MOTION_CONTACT_SHEET file={} size={}x{} blake3={}",
-        options.motion_contact_sheet.display(),
-        sheet_width,
-        sheet_height,
-        sheet_hash
-    );
-    Ok(())
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "single preset orchestration loop; framing/capture/render helpers are separate"
@@ -1250,16 +825,43 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     }
-    let spec = dynamics::MotionSpec::new(
-        options.motion_start,
-        options.motion_duration,
-        options.dynamics_dt,
-        &options.motion_phases,
-    )?;
     let settle_enabled = options.mode == Mode::Both && options.dynamics_mode.includes_settle();
     let motion_enabled = options.mode == Mode::Both && options.dynamics_mode.includes_motion();
+    let motion_specs: Vec<dynamics::MotionSpec> = if motion_enabled {
+        options
+            .motion_profiles
+            .iter()
+            .map(|profile| {
+                let start = if *profile == dynamics::MotionProfile::Relaxed {
+                    options.motion_start
+                } else {
+                    profile.start_time_seconds()
+                };
+                dynamics::MotionSpec::new(
+                    *profile,
+                    start,
+                    options.motion_duration,
+                    options.dynamics_dt,
+                    &options.motion_phases,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
+    let profile_names = |profiles: &[dynamics::MotionProfile]| -> String {
+        if profiles.is_empty() {
+            "none".to_owned()
+        } else {
+            profiles
+                .iter()
+                .map(|profile| profile.name())
+                .collect::<Vec<_>>()
+                .join(",")
+        }
+    };
     println!(
-        "HAIR GALLERY: adapter={} backend={} target={}x{} samples={} layout={} mode={} dynamics_mode={} framing={} presets={} views={}",
+        "HAIR GALLERY: adapter={} backend={} target={}x{} samples={} layout={} mode={} dynamics_mode={} motion_profiles={} motion_image_profiles={} framing={} presets={} views={}",
         gpu.adapter,
         gpu.backend,
         options.width,
@@ -1271,6 +873,16 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
             "none"
         } else {
             options.dynamics_mode.name()
+        },
+        if motion_enabled {
+            profile_names(&options.motion_profiles)
+        } else {
+            "none".to_owned()
+        },
+        if motion_enabled {
+            profile_names(&options.motion_image_profiles)
+        } else {
+            "none".to_owned()
         },
         options.framing.name(),
         presets.len(),
@@ -1298,19 +910,34 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let mut motion_demo = if motion_enabled {
+    // Relaxed motion reuses one physical demo across presets (as in round 30);
+    // walk/jog gait profiles construct a fresh animation_only+gait demo per
+    // preset inside `simulate_motion` (enable_authored_gait requires t=0).
+    let mut relaxed_motion_demo = if motion_enabled
+        && options
+            .motion_profiles
+            .contains(&dynamics::MotionProfile::Relaxed)
+    {
         Some(new_dynamics_demo()?)
     } else {
         None
     };
     std::fs::create_dir_all(&options.out_dir)?;
-    if options.save_views && motion_enabled && options.motion_strips {
-        std::fs::create_dir_all(&options.motion_strips_dir)?;
+    if options.save_views && motion_enabled {
+        for profile in &options.motion_image_profiles {
+            if options.motion_strips {
+                std::fs::create_dir_all(motion_strips_dir_path(&options.out_dir, *profile))?;
+            }
+            if options.motion_frames {
+                let dir = util::motion_profile_dir(&options.out_dir, *profile);
+                std::fs::create_dir_all(dir.join("frames"))?;
+            }
+        }
     }
     let mut metrics = Vec::new();
     let mut rows = Vec::new();
     let mut dynamics_rows = Vec::new();
-    let mut motion_rows = Vec::new();
+    let mut motion_rows: BTreeMap<dynamics::MotionProfile, Vec<ContactRow>> = BTreeMap::new();
     let mut motion_strips_written = 0usize;
     let mut thumbnails = serde_json::Map::new();
     for entry in &presets {
@@ -1328,23 +955,26 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             None
         };
-        let motion_sim = if let Some(demo) = motion_demo.as_mut() {
-            Some(dynamics::simulate_motion(
-                demo,
-                &entry.id,
-                &entry.text,
-                &spec,
-            )?)
-        } else {
-            None
-        };
-        let motion_material = motion_demo.as_ref().map(FemaleDemo::hair_surface_material);
+        let mut simulations = Vec::with_capacity(motion_specs.len());
+        for spec in &motion_specs {
+            let simulation = if spec.profile == dynamics::MotionProfile::Relaxed {
+                dynamics::simulate_motion(
+                    relaxed_motion_demo.as_mut(),
+                    spec,
+                    &entry.id,
+                    &entry.text,
+                )?
+            } else {
+                dynamics::simulate_motion(None, spec, &entry.id, &entry.text)?
+            };
+            simulations.push((spec.clone(), simulation));
+        }
         let prepared = prepare_rest(&mut demo, entry)?;
         let mut guide_sets: Vec<&[Vec3]> = vec![&prepared.rest_guides];
         if let Some(settled) = &settled {
             guide_sets.push(&settled.settled_guides);
         }
-        if let Some(simulation) = &motion_sim {
+        for (_, simulation) in &simulations {
             for phase in &simulation.phases {
                 guide_sets.push(&phase.guides);
             }
@@ -1356,7 +986,6 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
             options.framing,
             &guide_sets,
         );
-        let rest_guides = prepared.rest_guides.clone();
         let rendered = render_rest(&gpu, entry, options, background, &prepared, &cameras)?;
         let front = rendered.metrics.views.get("front");
         println!(
@@ -1383,20 +1012,22 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
             dynamics_rows.push(dynamics.contact_row);
             preset_metric.dynamics = Some(dynamics.metrics);
         }
-        if let (Some(simulation), Some(material)) = (motion_sim, motion_material) {
+        for (spec, simulation) in simulations {
+            let profile = spec.profile;
+            let image_profile = options.motion_image_profiles.contains(&profile);
             let rendered = motion::render_motion(
                 &gpu,
                 options,
                 background,
                 entry,
-                &material,
-                &rest_guides,
                 simulation,
                 &spec,
                 &cameras,
+                image_profile,
             )?;
-            if options.save_views && options.motion_strips {
-                let path = options.motion_strips_dir.join(format!("{}.png", entry.id));
+            if image_profile && options.save_views && options.motion_strips {
+                let path = motion_strips_dir_path(&options.out_dir, profile)
+                    .join(format!("{}.png", entry.id));
                 save_png_rgb(
                     &path,
                     &rendered.strip,
@@ -1405,33 +1036,58 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
                 )?;
                 motion_strips_written += 1;
             }
-            if options.save_views {
-                motion_rows.push(rendered.contact_row);
+            if image_profile && options.save_views {
+                motion_rows
+                    .entry(profile)
+                    .or_default()
+                    .push(rendered.contact_row);
             }
-            preset_metric.motion = Some(rendered.metrics);
+            preset_metric
+                .motions
+                .insert(profile.name().to_owned(), rendered.metrics);
         }
         metrics.push(preset_metric);
     }
+    let mut motion_contact_sheets = BTreeMap::new();
+    let mut motion_strips_dirs = BTreeMap::new();
     if options.save_views {
         write_contact_outputs(options, &rows, thumbnails)?;
         if settle_enabled {
             write_dynamics_contact(options, &dynamics_rows)?;
         }
-        if motion_enabled {
-            write_motion_contact(options, &motion_rows, &spec)?;
+        for spec in &motion_specs {
+            let profile = spec.profile;
+            if !options.motion_image_profiles.contains(&profile) {
+                continue;
+            }
+            let sheet_path = motion_contact_sheet_path(&options.out_dir, profile);
+            let rows_for = motion_rows.remove(&profile).unwrap_or_default();
+            write_motion_contact(options, &rows_for, spec, &sheet_path, profile)?;
+            motion_contact_sheets.insert(
+                profile.name().to_owned(),
+                relative_to_out(&options.out_dir, &sheet_path),
+            );
+            if options.motion_strips {
+                motion_strips_dirs.insert(
+                    profile.name().to_owned(),
+                    relative_to_out(
+                        &options.out_dir,
+                        &motion_strips_dir_path(&options.out_dir, profile),
+                    ),
+                );
+            }
         }
     }
     let dynamics_config = settle_enabled
         .then(|| dynamics::DynamicsConfig::new(options.dynamics_ticks, options.dynamics_dt));
     let dynamics_contact_sheet =
         settle_enabled.then(|| relative_to_out(&options.out_dir, &options.dynamics_contact_sheet));
-    let motion_config = motion_enabled.then(|| dynamics::MotionConfig::new(&spec));
-    let motion_contact_sheet =
-        motion_enabled.then(|| relative_to_out(&options.out_dir, &options.motion_contact_sheet));
-    let motion_strips_dir = (motion_enabled && options.save_views && options.motion_strips)
-        .then(|| relative_to_out(&options.out_dir, &options.motion_strips_dir));
+    let motion_profiles: Vec<dynamics::MotionConfig> = motion_specs
+        .iter()
+        .map(dynamics::MotionConfig::new)
+        .collect();
     let file = MetricsFile {
-        schema: 3,
+        schema: 4,
         tool: "hair_gallery",
         mode: options.mode.name(),
         dynamics_mode: if options.mode == Mode::Rest {
@@ -1450,9 +1106,14 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         views: options.views.iter().map(|view| view.name()).collect(),
         dynamics_config,
         dynamics_contact_sheet,
-        motion_config,
-        motion_contact_sheet,
-        motion_strips_dir,
+        motion_profiles,
+        motion_image_profiles: options
+            .motion_image_profiles
+            .iter()
+            .map(|profile| profile.name())
+            .collect(),
+        motion_contact_sheets,
+        motion_strips_dirs,
         presets: metrics,
     };
     std::fs::write(

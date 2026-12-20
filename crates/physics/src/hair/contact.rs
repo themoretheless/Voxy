@@ -65,7 +65,7 @@ pub struct TriangleMesh {
     nodes: Vec<Node>,
     // Immutable derived data shared by collider clones; every geometry writer invalidates it.
     motion_bounds: std::sync::OnceLock<std::sync::Arc<triangle_sweep::MotionBounds>>,
-    feature_normals: Option<features::FeatureNormals>,
+    feature_normals: Option<std::sync::Arc<features::FeatureNormals>>,
     motion_dt: Option<f64>,
 }
 /// Animated geometry at a completed step boundary.
@@ -198,16 +198,16 @@ impl TriangleMesh {
     /// self-intersections, which this check does not certify.
     pub fn enable_closed_feature_normals(&mut self) -> Result<(), &'static str> {
         let normals = features::FeatureNormals::new(&self.triangles)?;
-        self.feature_normals = Some(normals);
+        self.feature_normals = Some(std::sync::Arc::new(normals));
         Ok(())
     }
     fn contact_normal(&self, face: usize, point: V) -> V {
         let triangle = &self.triangles[face];
         match &self.feature_normals {
             Some(normals) => normals.normal(
+                &self.triangles,
                 face,
                 closest_triangle_feature(point, triangle).1,
-                triangle.normal,
             ),
             None => triangle.normal,
         }
@@ -422,6 +422,15 @@ impl TriangleMesh {
             }
         } else {
             for i in n.range.clone() {
+                // The best distance shrinks while scanning a leaf. Reject
+                // faces outside it using their tighter boxes. Keep a margin
+                // for rounding and visit ties in the same order as before.
+                let tri = &self.triangles[i];
+                let sep =
+                    std::array::from_fn(|k| (tri.min[k] - p[k]).max(p[k] - tri.max[k]).max(0.));
+                if dot(sep, sep) > best.0 + 1e-12 * (1. + best.0) {
+                    continue;
+                }
                 let q = closest_triangle(p, &self.triangles[i]);
                 let delta = sub(p, q);
                 let distance = dot(delta, delta);
@@ -543,9 +552,6 @@ impl TriangleMesh {
             t.max =
                 std::array::from_fn(|a| t.p.iter().map(|p| p[a]).fold(f64::NEG_INFINITY, f64::max));
         }
-        if let Some(normals) = &mut self.feature_normals {
-            normals.refresh(&self.triangles);
-        }
         for i in (0..self.nodes.len()).rev() {
             if let Some([a, b]) = self.nodes[i].children {
                 self.nodes[i].min =
@@ -596,6 +602,21 @@ impl TriangleMesh {
     }
     pub(super) fn motion_duration(&self) -> Option<f64> {
         self.motion_dt
+    }
+    /// Endpoint-only constraints use the current surface and material
+    /// velocity. Only closed, refitted colliders validate every final face.
+    pub(super) fn has_validated_endpoint(&self, substeps: usize) -> bool {
+        // A transformed or restored surface may have invalid endpoints.
+        // Defer those to the regular sampling path for its error handling.
+        let fraction = 1. - (substeps - 1) as f64 / substeps as f64;
+        self.motion_dt
+            .is_some_and(|dt| dt.is_finite() && dt * fraction > 0.)
+            && self.feature_normals.is_some()
+            && self.triangles.iter().all(|triangle| {
+                let [a, b, c] = triangle.p;
+                let n = cross(sub(b, a), sub(c, a));
+                finite(n) && len(n) >= 1e-14
+            })
     }
     /// Immutable collider motion restricted to an authoritative time interval.
     /// Preserves material velocities and gives continuous queries matching
@@ -799,9 +820,6 @@ impl TriangleMesh {
             t.max =
                 std::array::from_fn(|a| t.p.iter().map(|p| p[a]).fold(f64::NEG_INFINITY, f64::max));
         }
-        if let Some(normals) = &mut result.feature_normals {
-            normals.refresh(&result.triangles);
-        }
         for i in (0..result.nodes.len()).rev() {
             let range = result.nodes[i].range.clone();
             if let Some([a, b]) = result.nodes[i].children {
@@ -830,17 +848,19 @@ impl TriangleMesh {
 mod closest;
 mod grid;
 mod mesh_contacts;
+mod strand_candidates;
 mod strand_contacts;
 mod strand_responses;
 use closest::*;
 use grid::*;
 use mesh_contacts::*;
 pub(in crate::hair) use mesh_contacts::{mesh_contacts, refresh_mesh_constraints};
-#[cfg(test)]
-pub(in crate::hair) use strand_contacts::reference_strand_refresh;
 pub(in crate::hair) use strand_contacts::{
-    refresh_strand_responses, self_contacts, strand_geometry_admitted,
+    project_strands, refresh_strand_responses, refresh_strand_responses_with_workers,
+    strand_geometry_admitted,
 };
+#[cfg(test)]
+pub(in crate::hair) use strand_contacts::{reference_strand_refresh, self_contacts};
 pub(in crate::hair) use strand_responses::{
     StrandResponse, finish_strand_contacts, finish_strand_contacts_with_diagnostics,
 };

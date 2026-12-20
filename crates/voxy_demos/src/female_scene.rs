@@ -1,8 +1,11 @@
 //! The imported character with its skin, hair and surface-light GPU paths,
 //! presented by the scene shell.
+mod body_view;
 mod camera_motion;
 mod frame;
 mod gpu;
+mod ribbon_view;
+pub(crate) mod skin_view;
 
 use crate::body_parameters::BodyParameters;
 use crate::face_parameters::FaceParameters;
@@ -23,6 +26,7 @@ use voxy_scene_host::{
 pub struct FemaleScene {
     female: FemaleDemo,
     camera_motion: CameraMotion,
+    hair_preview: bool,
     orbit_drag: bool,
     cursor: Option<(f64, f64)>,
     full_model_worker: Option<FullModelWorker>,
@@ -41,6 +45,7 @@ impl FemaleScene {
         Ok(Self {
             female: FemaleDemo::new()?,
             camera_motion: CameraMotion::default(),
+            hair_preview: false,
             orbit_drag: false,
             cursor: None,
             full_model_worker: None,
@@ -74,6 +79,24 @@ impl FemaleScene {
     pub fn locomotion(clip: LocomotionClip) -> DemoResult<Self> {
         let mut scene = Self::animation()?;
         scene.female.enable_authored_gait(clip)?;
+        Ok(scene)
+    }
+    /// Walk with a physical groom. Bind the preset in the canonical pose
+    /// before moving the roots and collider into the first gait frame.
+    /// # Errors
+    /// Returns initialization, incompatible worker or hair admission errors.
+    pub fn walk_with_hair(parameters: crate::hair_parameters::HairParameters) -> DemoResult<Self> {
+        if std::env::var_os("VOXY_GPU_SECONDARY").is_some()
+            || std::env::var_os("VOXY_ASYNC_FULL").is_some()
+        {
+            return Err("physical walk requires a synchronous character scene".into());
+        }
+        let mut scene = Self::animation()?.with_hair_parameters(parameters)?;
+        let canonical = scene.female.hair_head_pose();
+        scene.female.enable_authored_gait(LocomotionClip::Walk)?;
+        scene.female.align_initial_hair_to_gait_pose(canonical)?;
+        scene.female.simulate_hair = true;
+        scene.female.gait_hair_physics = true;
         Ok(scene)
     }
     /// A close view of skeletal hand closure around a cylinder, sphere, or OBJ mesh.
@@ -163,6 +186,7 @@ impl FemaleScene {
             crate::hair_parameters::HairParameters::from_json(&std::fs::read_to_string(&path)?)?;
         self.female.set_hair_parameters(parameters)?;
         self.female.hair_parameter_file = Some(path);
+        self.hair_preview = true;
         self.female.yaw = 0.30;
         self.female.pitch = 0.02;
         self.female.distance = 1.05;
@@ -177,6 +201,7 @@ impl FemaleScene {
         parameters: crate::hair_parameters::HairParameters,
     ) -> DemoResult<Self> {
         self.female.set_hair_parameters(parameters)?;
+        self.hair_preview = true;
         self.female.yaw = 0.30;
         self.female.pitch = 0.02;
         self.female.distance = 1.05;
@@ -310,6 +335,9 @@ impl SceneDemo for FemaleScene {
         self.gpu = None;
     }
     fn begin_frame(&mut self, dt: f32) {
+        if let Some(r) = self.gpu.as_mut().and_then(|gpu| gpu.ribbons.as_mut()) {
+            r.gait_body = None;
+        }
         let view = self
             .camera_motion
             .advance(self.view(), dt, self.female.hand_focus);
@@ -317,11 +345,29 @@ impl SceneDemo for FemaleScene {
     }
     fn advance(&mut self, tick: DemoTick) -> DemoResult {
         if self.full_model_worker.is_none() {
-            let step = if tick.smoke {
+            // The opt-in walk uses one bounded pose step. A slow solve
+            // must not feed a large wall-clock jump back into the roots.
+            let step = if self.female.gait_hair_physics {
+                f64::from(tick.elapsed).min(1. / 120.)
+            } else if tick.smoke {
                 1.0 / 60.0
             } else {
                 f64::from(tick.elapsed)
             };
+            if self.female.gait_hair_physics
+                && self.hair_solver.is_none()
+                && let Some(gpu) = &mut self.gpu
+                && let Some(ribbons) = &mut gpu.ribbons
+            {
+                ribbons.gait_body = None;
+                self.female.resident_surface_light =
+                    gpu.gpu_surface_light.as_ref().is_some_and(|light| {
+                        self.female
+                            .can_use_resident_surface_light(light.surface_fraction())
+                    }) && std::env::var_os("VOXY_GPU_SURFACE_LIGHT_CPU_REFERENCE").is_none();
+                ribbons.gait_body = self.female.advance_with_gait_body(step)?.transpose()?;
+                return Ok(());
+            }
             match self.hair_solver.as_mut() {
                 Some(solver) => self.female.advance_with_hair_solver(step, solver)?,
                 None => self.female.advance(step)?,
@@ -330,6 +376,20 @@ impl SceneDemo for FemaleScene {
         Ok(())
     }
     fn camera(&self, view: DemoView) -> SceneCamera {
+        if self.hair_preview && !self.female.hand_focus && self.female.face_parameter_file.is_none()
+        {
+            // Keep both ends of the orbit relative to the groom.
+            let mut orbit = self.female.orbit_view();
+            orbit.target =
+                glam::Vec3::from_array(self.female.body_parameters.transform([0., 0.66, 0.04]));
+            let mut camera = perspective_camera(orbit.eye(), orbit.target, view.aspect, 100.);
+            if let voxy_render::SceneProjection::Perspective { vertical_fov, .. } =
+                &mut camera.projection
+            {
+                *vertical_fov = 30_f32.to_radians();
+            }
+            return camera;
+        }
         perspective_camera(self.female.eye(), self.female.focus(), view.aspect, 100.0)
     }
     fn prepare(&mut self, frame: &mut DemoFrame<'_>) -> DemoResult {
@@ -342,6 +402,9 @@ impl SceneDemo for FemaleScene {
         self.frame_presented(info)
     }
     fn input(&mut self, input: DemoInput) -> DemoResult<DemoReply> {
+        if let Some(r) = self.gpu.as_mut().and_then(|gpu| gpu.ribbons.as_mut()) {
+            r.gait_body = None;
+        }
         match input {
             DemoInput::Key {
                 key,
@@ -485,8 +548,20 @@ mod tests {
         );
         assert!((scene.female.yaw - 0.30).abs() < 1e-6);
         assert!((scene.female.distance - 1.05).abs() < 1e-6);
+        let camera = scene.camera(DemoView {
+            aspect: 0.8,
+            object_world: glam::Mat4::IDENTITY,
+        });
+        let vp = camera.view_projection().unwrap();
+        for y in [0.58, 0.86] {
+            assert!(vp.project_point3(glam::Vec3::new(0., y, 0.04)).y.abs() < 1.);
+        }
         let guides = scene.female.hair_guide_count();
         assert!(guides < 469, "lob preset should use fewer guides: {guides}");
         std::fs::remove_file(path).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "female_scene/ribbon_tests.rs"]
+mod ribbon_tests;

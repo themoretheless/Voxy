@@ -11,6 +11,7 @@
 
 struct Camera {
     view_proj: mat4x4<f32>,
+    raster: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -76,10 +77,14 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     }
     let cell = f32(input.origin.w);
     let extent = vec2<f32>(f32(input.extent_face.x), f32(input.extent_face.y)) * cell;
+    // Guard only opaque T-junctions. Extend UVs with position to keep
+    // the texture anchored and never blend two layers of water at seams.
+    let guard = select(0.0, camera.raster.x, input.material_layer.y == 0u);
+    let coord = corner * extent + (2.0 * corner - vec2<f32>(1.0)) * guard;
     let local = vec3<f32>(input.macro_origin.xyz)
         + vec3<f32>(input.origin.xyz) * cell
-        + axis_u * corner.x * extent.x
-        + axis_v * corner.y * extent.y;
+        + axis_u * coord.x
+        + axis_v * coord.y;
     let ao_values = vec4<f32>(input.ao_diagonal & vec4<u32>(0x7fu)) / 3.0;
     let ao = select(
         select(ao_values.x, ao_values.y, corner.x > 0.5),
@@ -88,7 +93,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     );
     var output: VertexOutput;
     output.position = camera.view_proj * vec4<f32>(local, 1.0);
-    output.uv = corner * extent;
+    output.uv = coord;
     output.material = input.material_layer.x;
     output.normal = face_normal(face);
     output.ao = ao;
@@ -109,15 +114,20 @@ fn shade_far(input: VertexOutput, albedo: vec4<f32>) -> vec3<f32> {
     return mix(lcd_ink, lcd_paper, level);
 }
 
+// The built-in 16x16 tiles contain a 4x4 checkerboard. Include
+// diagonal coverage before the repeating cells fall below one pixel.
+// User-supplied single-level textures clamp this bias to level zero.
+const TILE_MIP_BIAS: f32 = 0.82;
+
 @fragment
 fn fs_opaque(input: VertexOutput) -> @location(0) vec4<f32> {
-    let albedo = textureSample(materials, material_sampler, input.uv, i32(input.material));
+    let albedo = textureSampleBias(materials, material_sampler, input.uv, i32(input.material), TILE_MIP_BIAS);
     return vec4<f32>(shade_far(input, albedo), 1.0);
 }
 
 @fragment
 fn fs_cutout(input: VertexOutput) -> @location(0) vec4<f32> {
-    let albedo = textureSample(materials, material_sampler, input.uv, i32(input.material));
+    let albedo = textureSampleBias(materials, material_sampler, input.uv, i32(input.material), TILE_MIP_BIAS);
     if (albedo.a < 0.5) {
         discard;
     }
@@ -126,6 +136,6 @@ fn fs_cutout(input: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let albedo = textureSample(materials, material_sampler, input.uv, i32(input.material));
+    let albedo = textureSampleBias(materials, material_sampler, input.uv, i32(input.material), TILE_MIP_BIAS);
     return vec4<f32>(shade_far(input, albedo), albedo.a);
 }

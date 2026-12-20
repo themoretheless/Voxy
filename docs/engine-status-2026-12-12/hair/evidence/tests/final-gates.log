@@ -1,50 +1,44 @@
 === hair_bsdf tests
-ROUGHNESS ENERGY r=0.12 ratio=0.997
-ROUGHNESS ENERGY r=0.22 ratio=0.991
-ROUGHNESS ENERGY r=0.35 ratio=1.000
-ROUGHNESS ENERGY r=0.60 ratio=0.793
-ROUGHNESS ENERGY r=0.80 ratio=0.689
-ROUGHNESS ENERGY r=1.00 ratio=0.646
-hair BSDF default: 72 outputs, worst relative error 2.59e-4 (hair_shade(vec3<f32>(0,-1,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.6, 0.55) expected 0.09904846 got 0.09930753)
-hair BSDF WGSL/CPU consistency: 162 outputs, worst relative error 7.12e-4 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),1, 0.42000002) expected 0.4436417 got 0.44435355)
-hair BSDF rough0.85-cuticle0.9: 72 outputs, worst relative error 2.58e-4 (hair_shade(vec3<f32>(0,-1,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.6, 0.55) expected 0.13419262 got 0.1344502)
-hair BSDF rough0.1-cuticle0.1-ao-off: 72 outputs, worst relative error 2.06e-3 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.25, 0.36) expected 0.27009925 got 0.27215496)
-test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 434 filtered out; finished in 0.79s
+LIGHTING SWEEP round30_mean=0.0641 peak=0.2435 | new_default_mean=0.0758 peak=0.2584 | rim_off_newsky_mean=0.0604 peak=0.0604
+RIM LIGHT backlit on/off=0.0669/0.0369 front on/off=0.0265/0.0259
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 437 filtered out; finished in 3.58s
 === naga
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
+=== fiber_surface unit
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 489 filtered out; finished in 1.26s
 === groom parity
 GROOM PIXELS adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
-GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=5 differing_channels=83 differing_pixels=44 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
+GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=2 differing_channels=59 differing_pixels=35 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
 GROOM PIXELS tick=31 vertices=2363760 occupied=59195 maximum_u8_error=0 differing_channels=0 differing_pixels=0 bounds=Vec3(-0.13087325, 0.3831366, -0.13314833)..Vec3(0.1675583, 0.80600446, 0.16198109)
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 446 filtered out; finished in 41.75s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 450 filtered out; finished in 85.87s
 === full lib
-test result: ok. 277 passed; 0 failed; 170 ignored; 0 measured; 0 filtered out; finished in 89.72s
-test result: ok. 418 passed; 0 failed; 76 ignored; 0 measured; 0 filtered out; finished in 10.36s
-=== clippy workspace
-  --> crates/voxy_editor/src/mcp/schemas/ui.rs:13:5
-   |
-13 |     clippy::too_many_lines,
-   |     ^^^^^^^^^^^^^^^^^^^^^^
+test result: ok. 280 passed; 0 failed; 171 ignored; 0 measured; 0 filtered out; finished in 60.82s
+test result: ok. 419 passed; 0 failed; 76 ignored; 0 measured; 0 filtered out; finished in 5.53s
+=== clippy hair scope
+error: used `assert_eq!` with a literal bool
+   --> crates/voxy_render/src/fiber_surface.rs:485:13
+    |
+485 |             assert_eq!(chunk.exposure_byte_offset().is_some(), true);
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 --
-error: could not compile `voxy_editor` (lib) due to 1 previous error
-warning: build failed, waiting for other jobs to finish...
-error: could not compile `voxy_editor` (lib test) due to 1 previous error
+error: could not compile `voxy_render` (lib test) due to 1 previous error
+EXIT=101
 === examples
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.58s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 16s
 === boundary
 
 Engine boundaries passed: 11 owners, 47 packages; production transitive dependencies checked.
 === fmt
 fmt diffs: 0
 === git diff check
-diff-check-exit=0
+diff-check-exit=2
 === depgraph
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test vendored_wgpu_patches_preserve_core_device_identity_and_metal_surface_autorelease ... FAILED
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 DONE

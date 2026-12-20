@@ -1,5 +1,15 @@
 # Hair mechanics
 
+> **Look-dev status (2026-12-21):** the current character hair rendering path uses
+> camera-facing ribbons generated from the same physics guides; it is documented in
+> [`hair-ribbons.md`](hair-ribbons.md). The result is a stylised look-dev on a CC0
+> mannequin, **not photorealistic** (no photo-reference validation; flat studio
+> background; simplified skin/body; approximate shadows/transmission). The legacy
+> mesh path remains selectable with `VOXY_DISABLE_HAIR_RIBBONS=1`. This document
+> describes the solver, parameters, pigment/BSDF contracts and evidence from rounds
+> 28–32; the ribbon renderer, hairline/fringe/braid/walk changes and current
+> limitations are in `hair-ribbons.md` and `docs/engine-status-2026-12-12/hair/`.
+
 The `female` and `female_animation` examples use `physics::hair`, a geometry-independent
 CPU Cosserat rod solver. The previous `physics::strand` showcase remains available
 for grass and simple strands. Hair uses segment material frames, not an attraction
@@ -370,6 +380,15 @@ Full 469-guide native-only jump still fails at frame 3 after 63.18 seconds; this
 
 ## Photoreal fibre BSDF (2026-12-16)
 
+> **Status (round 32): stylised look-dev, not photorealistic.** The current
+> result is an artist-directed look-dev approximation on a synthetic mannequin:
+> there is no photograph-reference validation, no measured hair BCSDF/fibre
+> distribution, and AO, directional self-shadow, rim/back light and sky
+> gradient are analytic approximations. The plan is to stop calling this work
+> "photoreal" (historical section/preset names are kept for continuity); treat
+> it as a stylised hair shader on a synthetic character, not photoreal human
+> hair.
+
 Character hair is shaded by a shared physically based fibre BSDF in
 `crates/voxy_demos/src/hair_bsdf.wgsl`. It is prepended to both hair materials:
 `FEMALE_HAIR_MATERIAL_SHADER` (`female_hair_material.wgsl`, strand tangent from
@@ -545,17 +564,61 @@ the default-material shaders; `hair_bsdf.rs` mirrors the mapping
 (`HairMaterial::from_controls`), and the GPU material-parity test evaluates
 default + two non-default compositions.
 
+### Lighting: back/rim light, sky gradient and directional self-shadow (task-192)
+
+`hair_bsdf.wgsl` (and its CPU mirror `hair_bsdf.rs`) gains two injectable
+lighting blocks in the `MATERIAL CONSTANTS` section (29 constants total):
+
+- **Back/rim light**: `HAIR_RIM_GAIN` (1.0; 0 disables), `HAIR_RIM_DIR`
+  (0.3495, 0.5493, −0.7590 — unit direction toward a light behind the character
+  above-right), `HAIR_RIM_RADIANCE` (0.80, 0.88, 1.02), `HAIR_RIM_GLOW` (0.55),
+  `HAIR_RIM_POWER` (2.0). It reuses the Marschner R/TT/TRT profiles for the rim
+  light (longitudinal lobes, azimuthal N, Fresnel, pigment absorption; no
+  glint; reflection weighted ×0.30, TT/TRT at full gains) plus a broad
+  forward-scattered translucent glow
+  `(tint·0.85+0.02)·rim_radiance·glow·back·veil·(0.35+0.65·cosθi·cosθo)` with
+  `back = pow(clamp(0.5 − 0.5·dot(l,v), 0, 1), power)` (1 when the light is
+  behind the fibre relative to the view) and `veil = 0.35+0.65·pow(0.5+0.5·dot(t,l),1.5)`.
+  Total = `(key direct + diffuse + ambient + multiple + HAIR_RIM_GAIN·rim)·ao`.
+- **Sky/environment gradient**: `HAIR_SKY_HORIZON` (0.12, 0.125, 0.15),
+  `HAIR_SKY_ZENITH` (0.40, 0.50, 0.68), `HAIR_SKY_GRADIENT` (1.5; exponent of
+  `0.5+0.5·n.y`, 1.0 = legacy linear), `HAIR_SKY_GAIN` (0.80). Fill =
+  `mix(horizon, zenith, pow(sky_t0, gradient))·gain`; replaces the hardcoded
+  round-30 `(0.10,0.11,0.13)→(0.46,0.52,0.62)` linear fill.
+
+Calibration (512-direction CPU view-sphere sweep, default tangent/colour/
+exposure 1): round-30 key+legacy-sky mean luma 0.0641 / peak 0.2435 → new
+default 0.0758 / 0.2584 (+18.2%, peak well below the 0.94/0.98 shoulder);
+backlit view rim on/off 0.0669 / 0.0369 (+81%), front toward-rim 0.0265 / 0.0259
+(+2.3%) — the gain is concentrated on backlit strands. Unit test
+`rim_backlight_and_sky_gradient_are_calibrated_and_bounded` covers rim
+ordering/backlit bias, AO attenuation of the rim, `ao_strength=0` invariance,
+sky zenith>mid>horizon ordering, gradient exponent endpoints, determinism,
+bounds and constant injection; the default composer still returns
+`FEMALE_HAIR_MATERIAL_SHADER` byte-identically. Evidence A/B (rim off/on
+front/side/back/closeup, sky legacy/gradient; no clipped pixels) is in
+`docs/engine-status-2026-12-12/hair/rendering.md` and `evidence/rendering/`.
+**Directional self-shadow** (task-191) is baked into per-fibre exposure/AO by
+the generator (`self_shadow_strength` 1 default, 0 = round-30 AO bit-exactly)
+and consumed here through `color.a` on every term incl. rim and dual depth; no
+separate shader shadow term is used. The prelit approximation does not use the
+rim/sky constants.
+
 Limits: no measured hair BCSDF calibration; single-scattering lobes plus a
 dual-scattering multiple-scattering approximation; the roughness/cuticle
-mapping, high-r softening attenuation and lobe-energy compensation are
-stylised; the legacy evidence baseline is run-to-run nondeterministic at a few
-edge/overlap pixels because it derives its tangent from screen-space
-derivatives (the new BSDF renders are deterministic); self-shadowing comes from
-vertex exposure/AO (`color.a`, CPU append and GPU-resident scatter streams; the
-GPU stream carries guide-level gradients/highlights and per-fibre AO but
-reduces per-fibre hue/clump colour variation to the guide base) and bundle
-optical depth, not per-strand ray-traced shadows; subpixel fibres still show
-guide-resolution hatching at 1080p.
+mapping, high-r softening attenuation, lobe-energy compensation, rim light
+(second transmission-weighted Marschner evaluation + broad forward glow, no
+glint/shadow map) and sky gradient are stylised for the fixed key-light LDR
+close-up, not measured light rigs; the legacy evidence baseline is run-to-run
+nondeterministic at a few edge/overlap pixels because it derives its tangent
+from screen-space derivatives (the new BSDF renders are deterministic);
+self-shadowing combines vertex exposure/AO (`color.a`, root/back/low/inner AO
+plus the task-191 analytic key-light self-shadow; CPU append and refreshed
+GPU-resident scatter streams; the GPU stream carries guide-level gradients/
+highlights and per-fibre AO but reduces per-fibre hue/clump colour variation to
+the guide base) and bundle optical depth — it is an analytic occlusion model,
+not a light-space grid or per-strand ray-traced shadow; subpixel fibres still
+show guide-resolution hatching at 1080p.
 
 ## Parameterized hairstyles and photoreal generation (2026-12-16)
 
@@ -566,8 +629,8 @@ render-vertex encoding contract, presets, live reload and validation.
 
 ### Controls, schema and presets
 
-- `assets/characters/hair-controls.json` is the constructor schema: 41 controls
-  (38 numeric + 3 enums) in 7 groups as
+- `assets/characters/hair-controls.json` is the constructor schema: 45 controls
+  (42 numeric + 3 enums) in 7 groups as
   `key/group/label/default/min/max/step/unit` or
   `key/group/label/default/options/kind: "enum"`. `HairParameters::schema()`
   returns the same array; a test asserts the asset and compiled schema match.
@@ -589,13 +652,16 @@ render-vertex encoding contract, presets, live reload and validation.
   `beach-waves`, `bob`, `lob`, `pixie`, `curly`, `coily`, `afro`,
   `side-swept-bangs`, `long-layered`, `high-ponytail`, `low-ponytail`, `bun`,
   `low-bun`, `half-up`, `twin-tails`, `braid`, `braided-crown`,
-  `fishtail-braid`, `space-buns`), `parting` (`none`, `center`, `left`,
-  `right`; left/right are anatomical, `+X` is the wearer's left as in
+  `fishtail-braid`, `space-buns`, `french-braid`, `dutch-braid`, `braided-bun`,
+  `half-up-bun`, `chignon`, `bubble-ponytail`, `braided-half-up`,
+  `loose-tendrils`, `wolf-cut`, `fishtail-crown`), `parting` (`none`, `center`,
+  `left`, `right`; left/right are anatomical, `+X` is the wearer's left as in
   `FaceParameters`), `tie_style` (`auto`, `none`, `ponytail`,
   `high-ponytail`, `low-ponytail`, `bun`, `low-bun`, `half-up`, `twin-tails`,
   `braid`, `braided-crown`, `fishtail-braid`, `space-buns`, `french-braid`,
-  `dutch-braid`, `braided-bun`, `half-up-bun`, `chignon`; `auto` follows the
-  style). That is 28 style options, 4 parting options and 18 tie options
+  `dutch-braid`, `braided-bun`, `half-up-bun`, `chignon`, `bubble-ponytail`,
+  `braided-half-up`, `loose-tendrils`, `fishtail-crown`; `auto` follows the
+  style). That is 33 style options, 4 parting options and 22 tie options
   (counted by the preset-asset test).
 - Control semantics:
   - `length_m` is the requested guide arc length in metres, clamped to both
@@ -633,13 +699,23 @@ render-vertex encoding contract, presets, live reload and validation.
     `lowlight_strength` adds darker lowlight ribbons (raises eumelanin, lowers
     pheomelanin); `color_variation` adds deterministic per-clump and per-fibre
     pigment/shade spread. All-zero new controls preserve the historical RGB
-    stream exactly; AO defaults on.
+    stream exactly; AO defaults on. Round 32 adds `self_shadow_strength`
+    (`0..1`, default `1.0`): scales the directional key-light self-shadow baked
+    into `color.a` (`0` reproduces the round-30 AO bit-for-bit; default `1.0`
+    adds key-light guide/clump occlusion for all presets).
   - Hairline/section group additions: `baby_hair_strength` (`0..1`, default
     `0.0`) adds up to `round(strength·48)` short fine "baby hair" guides along
     the front hairline, temples and nape (`0` keeps the canonical/default
     geometry; a non-zero value leaves the geometry-default fast path);
     `baby_hair_length_m` (`0.008..0.050`, default `0.026`) sets their length
-    and is inert while strength is `0`.
+    and is inert while strength is `0`. Round 32 adds hairline shaping:
+    `widow_peak` (`0..1`, default `0.5`; `0.5` is the canonical straight
+    hairline, values above lower the centre front hairline into a V peak and
+    values below recede the centre), `hairline_irregularity` (`0..1`, default
+    `0.0`; deterministic wobble of the front/temple hairline and wispier baby
+    hairs) and `part_width` (`0..1`, default `0.5`; scales the parting
+    exclusion half-width by `0.5 + part_width`). All three defaults are exact
+    canonical geometry (`geometry_is_default()` stays true).
   - Tie-group addition: `wrap_band_darkness` (`0..1`, default `0.35`) darkens
     the wrap/tie-band coils (`rgb × (1 − 0.35·darkness)`) so they read as a
     darker accessory-like band; it is a colour-only control (inert when a style
@@ -650,8 +726,9 @@ render-vertex encoding contract, presets, live reload and validation.
     keeps `geometry_is_default() == true` and stays on the canonical fast path.
   - `parting_depth` (`0` short part near the front hairline, `1` full part back
     to the crown) sets the exclusion band `z > 0.10 − 0.09·parting_depth` with
-    half-width `0.006 + 0.006·parting_depth` around `x = ±0.022` m (or 0).
-- `assets/characters/hair-presets/` holds 38 full-map presets (every key
+    half-width `(0.006 + 0.006·parting_depth) · (0.5 + part_width)` around
+    `x = ±0.022` m (or 0).
+- `assets/characters/hair-presets/` holds 46 full-map presets (every key
   present, values only): 15 original geometry presets (`sleek-long`,
   `soft-waves`, `beach-waves`, `bob`, `lob`, `pixie`, `curly`, `coily-afro`,
   `side-swept-bangs`, `high-ponytail`, `low-bun`, `half-up`, `twin-tails`,
@@ -659,17 +736,26 @@ render-vertex encoding contract, presets, live reload and validation.
   `space-buns`, `curly-fringe`, `wavy-bob`, `afro-puff`,
   `long-curtain-bangs`), 8 round-30 presets (`french-braid`, `dutch-braid`,
   `braided-bun`, `half-up-bun`, `chignon`, `long-layers`, `curly-pixie`,
-  `bob-with-bangs`), 4 canonical-geometry pigment variants (`platinum-blonde`,
+  `bob-with-bangs`) plus the 8 round-32 presets listed above; 4
+  canonical-geometry pigment variants (`platinum-blonde`,
   `copper-red`, `jet-black`, `silver-gray`) and 5 colour presets
   (`brown-to-blonde-ombre`, `sun-kissed-balayage`, `auburn-highlights`,
-  `platinum-roots`, `salt-and-pepper`). Round-30 also retunes values (not
+  `platinum-roots`, `salt-and-pepper`). Round-32 adds 8 presets (46 total):
+  `bubble-ponytail` (`bubble-ponytail`), `ponytail-wrap` (`high-ponytail`),
+  `braided-half-up` (`braided-half-up`), `low-twist` (`chignon`),
+  `loose-tendrils` (`loose-tendrils`), `wolf-cut` (`wolf-cut`),
+  `bob-with-curtain-bangs` (`bob`) and `fishtail-crown` (`fishtail-crown`);
+  it also retunes `soft-waves` and `brown-to-blonde-ombre` (widow's peak /
+  hairline irregularity / part width / self-shadow / softer baby fuzz and
+  reduced face strands). Round-30 also retunes values (not
   styles) of the tied/braid, fringe/face-framing and ombre presets: shorter
   swept/curtain fringes for `soft-waves`/`beach-waves`/`bob`/`wavy-bob`/`bob-with-bangs`,
   denser lower-clump ombre/balayage, fuller `high-ponytail` (density 1.10,
   lift 0.18), lower-clump braids with darker wraps and 3-strand geometry, and
   hairline baby-hair fuzz on most presets (`coily-afro` stays at 0 to keep its
   max-density contact load bounded). All 19 round-28 presets stay colour-effect
-  free; all presets keep `ao_strength = 1.0`. An empty JSON object `{}` is the
+  free; all presets keep `ao_strength = 1.0` and carry
+  `self_shadow_strength` (default `1.0`; new/retuned presets use `0.78..0.90`). An empty JSON object `{}` is the
   canonical groom; a full default map is identical to it.
 - Default parameters reproduce the canonical anatomical groom bit-for-bit:
   guides, roots, bindings, solver state (checkpoint JSON), follower offsets,
@@ -730,7 +816,9 @@ path as the canonical groom:
    - *Tied / updo styles* (`ponytail`, `high/low ponytail`, `bun`, `low bun`,
      `half-up`, `twin-tails`, `braid`, `fishtail-braid`, `space-buns`,
      `braided-crown`, `french-braid`, `dutch-braid`, `braided-bun`,
-     `half-up-bun`, `chignon`): gathered guides follow the scalp to a tie point
+     `half-up-bun`, `chignon`, `bubble-ponytail`, `braided-half-up`,
+     `loose-tendrils`, `fishtail-crown`): gathered guides follow the scalp to a
+     tie point
      at polar `1.90 − 1.35·tie_height` on the back (or side/two-side points for
      twin tails and space buns at `polar ≈ 0.95`; a band at polar ≈1.05 for the
      crown braid). Because hundreds of guides converge at a tie, each guide
@@ -742,6 +830,17 @@ path as the canonical groom:
      (polar < 0.95) into a high tail while lower/front hair hangs loose; twin
      tails hang from two side ties; space buns coil two bun spirals at the
      upper side ties.
+     **Round-32 additions:** `bubble-ponytail` is a high-tie ponytail whose
+     tail bundle radius is modulated periodically (`bubble_len ≈ 0.105 −
+     0.02·tie_tightness`, bulbs ≈1.0, constrictions ≈0.42) so the tail reads as
+     a stack of rounded segments with a wrap band at the tie; `braided-half-up`
+     gathers top roots (polar < 0.95) into a high tie and a 3-strand braid tail
+     while lower/front hair hangs loose; `loose-tendrils` keeps front/temple
+     roots (`root.z > 0.03`, `|x| < 0.10`, polar < 1.40) as short wavy
+     face-framing tendrils (≤ 0.22 m, free-curve front drape) while the rest
+     gathers into the low loose chignon coil; `fishtail-crown` is the explicit
+     2-strand (`index % 2`) herringbone version of the crown band with wider
+     polar separation, so it reads as a fishtail plait around the head.
      **Braids (round 30):** `braid` is a nape gather followed by an explicit
      **3-strand interleaved plait**: guides are grouped `index % 3`, strand
      centres sit 120° apart and cross over/under along the tail
@@ -767,7 +866,13 @@ path as the canonical groom:
      with the back of the head) was contact-active-set unstable under head
      motion (first `1/120 s` advance failed admission even after temporal
      refinement), so it is intentionally not used; this is a documented
-     residual.
+     residual. Round 32 did **not** re-attempt it via chains of short
+     scalp-anchored guide bundles: the generator/solver topology is one
+     independent Cosserat rod per root (21 nodes, root pinned to the scalp),
+     so a chain of separate short bundles along the braid line cannot be
+     welded into a continuous plait without a new multi-rod strand topology
+     and a stitched-root constraint; the stable crown-tie 3-strand braids with
+     distinct tie/weave remain the shipped French/Dutch implementation.
      **Wrap/tie bands:** every tied style except `braided-crown`,
      `french-braid` and `dutch-braid` re-authors the 12 guides nearest the tie
      (6 per side for twin tails/space buns; gathered roots for half-up/
@@ -781,22 +886,34 @@ path as the canonical groom:
      geometry. Gathered guides rest on the scalp (supported by the existing
      contact solver) and the tail/bun/braid/wrap keeps its authored shape
      through the held-groom material boost described below.
-   - *Hairline baby hairs* (`baby_hair_strength`, `baby_hair_length_m`):
-     non-zero strength appends `round(strength·48)` extra short fine guides
-     (capped by `MAX_GUIDE_COUNT`) sampled deterministically from a narrow
-     7.5 mm-cell band at the front hairline, temples and nape; they do not
-     replace regular scalp follicles. Each baby guide follows the scalp
-     outward, droops with gravity (`0.62–0.92`), sweeps along the hairline
-     tangent and adds a small deterministic wobble over
-     `baby_hair_length_m` (`0.008–0.050 m`); it is excluded from fringe/wrap
-     routing and goes through the same morph/projection/fit/clearance path
-     (1 mm rest clearance) and the same 4 initial steps. Strength `0` is the
-     geometry-default path (canonical/default bit-identity preserved);
-     `baby_hair_length_m` is inert at strength `0`. Baby guides carry the same
-     60-follower render topology as regular guides (they are short, not a
-     separate fine-fibre primitive). Presets enable fuzz on most styles;
-     `coily-afro` stays at 0 because its maximum-density coils already sit at
-     the guide/contact load limit.
+   - *Hairline shaping and baby hairs* (`widow_peak`, `hairline_irregularity`,
+     `part_width`, `baby_hair_strength`, `baby_hair_length_m`):
+     `shaped_front_y(x) = 0.775 + 0.04·(hairline_height − 0.5) −
+     (widow_peak − 0.5)·2·0.018·exp(−(x/0.030)²) + 0.012·irregularity·(0.6·sin(95x
+     + 0.7) + 0.4·sin(165x + 2.1))` and `shaped_temple_x(z) = 0.075 +
+     0.06·(temple_recession − 0.5) + 0.006·irregularity·(0.7·sin(70z + 1.3) +
+     0.3·sin(110z + 0.4))` replace the constant front/temple thresholds in
+     both regular and baby-hair follicle sampling; the parting exclusion
+     half-width becomes `(0.006 + 0.006·parting_depth)·(0.5 + part_width)`.
+     All three defaults (`widow_peak = 0.5`, `hairline_irregularity = 0`,
+     `part_width = 0.5`) evaluate to the exact canonical thresholds/width
+     (geometry-default bit-identity preserved). Non-zero `baby_hair_strength`
+     appends `round(strength·48)` extra short fine guides (capped by
+     `MAX_GUIDE_COUNT`) sampled deterministically from a narrow 7.5 mm-cell
+     band at the shaped front hairline, temples and nape; they do not replace
+     regular scalp follicles. Each baby guide follows the scalp outward,
+     droops with gravity (`0.58–0.92`), sweeps along the hairline tangent and
+     adds a deterministic two-harmonic wobble; round 32 makes them wispier:
+     per-guide length `0.68–1.32 × baby_hair_length_m` (`0.008–0.050 m`),
+     sweep and curl amplitudes vary per guide and grow with
+     `hairline_irregularity`. They are excluded from fringe/wrap routing and
+     go through the same morph/projection/fit/clearance path (1 mm rest
+     clearance) and the same 4 initial steps. Strength `0` is the
+     geometry-default path; `baby_hair_length_m` is inert at strength `0`.
+     Baby guides carry the same 60-follower render topology as regular guides
+     (they are short, not a separate fine-fibre primitive). Presets enable
+     fuzz on most styles; `coily-afro` stays at 0 because its maximum-density
+     coils already sit at the guide/contact load limit.
    - *Face-framing / fringe tuning*: round-30 presets shorten and sweep
      forehead fringes so they stop above the brow (`soft-waves`, `beach-waves`,
      `bob`, `wavy-bob`, `bob-with-bangs` uses centre-part curtain bangs,
@@ -888,13 +1005,29 @@ effect is active; `color_variation` widens shade by ±20%×variation). At all-ze
 colour controls the old stream is reproduced bit-for-bit.
 
 AO/exposure model (`hair_fibre_exposure`): `radius = clamp(offset_len/0.005, 0,
-1.5)`, `outer = clamp((radius−1)/0.5, 0, 1)`; occlusion =
-`0.50·(1 − smoothstep(t/0.20))` (root) + `(0.22·smoothstep(−root.z/0.10) +
-0.18·smoothstep((0.80 − root.y)/0.12))·(1 − 0.75·outer)` (back/low layer;
-flyaways `radius > 1` are mostly exempt) + `0.22·(1 − min(radius,1))·(1 −
-0.75·outer)` (inner clump/follower depth) + deterministic ±0.03 per-fibre
-jitter, clamped to `0.85`; `exposure = clamp(1 − ao_strength·occlusion, 0.15,
-1.0)`. `root` is the guide's root position in model space.
+1.5)`, `outer = clamp((radius−1)/0.5, 0, 1)`; legacy occlusion `base =
+clamp(0.50·(1 − smoothstep(t/0.20))` (root) + `(0.22·smoothstep(−root.z/0.10) +
+0.18·smoothstep((0.80 − root.y)/0.12))·(1 − 0.75·outer)` (back/low layer) +
+`0.22·(1 − min(radius,1))·(1 − 0.75·outer)` (inner clump/follower depth) +
+deterministic ±0.03 per-fibre jitter`, 0, 0.85)`.
+**Round-32 directional self-shadow**: with key-light direction
+`L = normalize(−0.4, 0.7, 0.6)` (`KEY_LIGHT_DIR`) and the root direction
+`r = normalize(root − (0, 0.72, 0.04))`, the shadow terms per `(guide, fibre,
+root)` are: `key_shadow = 0.5 − 0.5·clamp(r·L)` (0 on the lit front/left, 1 on
+the back/shadow side), `clump_shadow = 0.5 − 0.5·(2·(fibre mod n_clumps)/(n_clumps
+− 1) − 1)` (shadow-side clump of a bundle, `n_clumps = 2 + round(10·(1 −
+clump_size))`), and `under = smoothstep((0.82 − root.y)/0.10)` (lower guides
+under upper layers); `directional = (0.50·key_shadow + 0.20·clump_shadow +
+0.18·under + 0.12·key_shadow·under)·(1 − outer)` (the `1 − outer` factor keeps
+far flyaway fibres at the round-30 exposure). Then
+`occlusion = clamp(base + 0.70·self_shadow_strength·directional, 0, 0.85)` and
+`exposure = clamp(1 − ao_strength·occlusion, 0.15, 1.0)`. `root` is the guide's
+root position in model space. `self_shadow_strength` defaults to `1.0` (all
+presets carry it; new/retuned presets use `0.78..0.90`); `self_shadow_strength
+= 0` skips the directional term and is bit-exact round-30 AO; `ao_strength = 0`
+still returns exactly `1.0`. Because exposure depends on the current guide
+roots/pose, the GPU-resident exposure buffer must be refreshed per tick from
+`gpu_surface_exposure()` (see below) — it is not a static setup value.
 
 GPU-resident scatter parity contract (task-187, `FemaleHair::gpu_surface_frames`
 / `gpu_surface_input` + `voxy_render/src/fiber_surface.{rs,wgsl}`):
@@ -913,11 +1046,18 @@ GPU-resident scatter parity contract (task-187, `FemaleHair::gpu_surface_frames`
   reduction).
 * A new optional per-follower exposure buffer (`FiberSurfaceInput::new_with_exposure`,
   header word 8 = its start; `0` = absent) carries `hair_fibre_exposure` for
-  every `(guide, node, fibre)`. `fiber_surface.wgsl` writes `color.a` from it
-  (legacy `FiberSurfaceInput::new` inputs keep writing opaque `1.0`, so
-  existing GPU scatter tests remain valid). `append_lod` and the transfer
-  shaders need no layout change (transfer copies the 9 vertex words incl.
-  alpha; tangent transfer reads frame `w` xyz only).
+  every `(guide, node, fibre)` — including round-32 directional self-shadow,
+  so CPU `append` and GPU scatter compute the same exposure from the same
+  roots/pose. `fiber_surface.wgsl` writes `color.a` from it (legacy
+  `FiberSurfaceInput::new` inputs keep writing opaque `1.0`, so existing GPU
+  scatter tests remain valid). `append_lod` and the transfer shaders need no
+  layout change (transfer copies the 9 vertex words incl. alpha; tangent
+  transfer reads frame `w` xyz only). Host paths refresh exposure per tick
+  (`FemaleHair::gpu_surface_exposure` / `FemaleDemo::gpu_hair_surface_exposure`
+  / `FiberSurfaceInput::replace_exposure`; task-192 additive host wiring) so
+  moving/turning grooms keep current-pose AO and self-shadow; `fiber_surface`
+  also gains chunked transfer (`split_chunks`) for grooms that exceed the
+  single-buffer 128 MiB Metal binding limit.
 * All resident/scatter host paths (`female_render --gpu-hair-render`,
   `VOXY_RESIDENT_HAIR`, `FemaleScene` resident/secondary, `gpu_hair_surface_input`)
   therefore receive per-fibre AO and arc-dependent guide colour; the default
@@ -1005,127 +1145,142 @@ re-projects follower offsets; default thickness stays bit-for-bit canonical.
   `hair_gallery`, `hair_constructor` and `hair_bsdf_evidence` are owned by the
   constructor/BSDF tasks and read `HairParameters` through the same API.
 
-### Validation (2026-12-17, round 30 / task-187)
+### Validation (2026-12-17, round 32 / task-191)
 
 Measured on this machine with the debug test profile; signature/coverage numbers
 are **observed diagnostics** from printed runs — tests assert qualitative
 inequalities, bounds and exact counts where pinned, not floating-point values:
 
-- `cargo test --locked -p voxy_demos --lib hair_parameters::tests` — 10 passed:
-  schema/asset equality (41 controls = 38 numeric + 3 enums, 7 groups),
+- `cargo test --locked -p voxy_demos --lib hair_parameters::tests` — 11 passed:
+  schema/asset equality (45 controls = 42 numeric + 3 enums, 7 groups),
   defaults, JSON roundtrip, atomic rejection of unknown keys/types/non-finite/
   out-of-range values, pigment monotonicity, guide bounds, default RGB
-  preservation, tie-control inertness, AO bounds/determinism/monotonicity,
-  colour gradient/highlight/lowlight/variation, and round-30 checks: 28 style
-  options / 18 tie options in schema order, the 5 new style↔tie auto mappings
-  (`french-braid`, `dutch-braid`, `braided-bun`, `half-up-bun`, `chignon`),
-  `baby_hair_strength`/`baby_hair_length_m`/`wrap_band_darkness` ranges and
-  defaults, geometry-default inertness (baby length / wrap darkness inert;
-  non-zero baby strength leaves the fast path), canonical `hair_fibre_base_color`
-  (no shade) vs shaded `hair_fibre_color`, and the ombre root→tip base gradient.
+  preservation, tie-control inertness, legacy AO bounds/monotonicity, colour
+  gradient/highlight/lowlight/variation, 33 style options / 22 tie options in
+  schema order, all 9 round-30/32 style↔tie auto mappings, ranges/defaults for
+  `baby_hair_strength`/`baby_hair_length_m`/`wrap_band_darkness`/
+  `self_shadow_strength` (`0..1`, default `1.0`)/`widow_peak` (`0.5`)/
+  `hairline_irregularity` (`0.0`)/`part_width` (`0.5`), geometry-default
+  inertness incl. hairline defaults, and
+  `self_shadow_ao_ordering_strength_and_legacy_exactness`: `self_shadow_strength
+  = 0` is bit-identical to the round-30 AO formula over front/back/low/high/
+  inner/outer samples, bounds + determinism, key-light front > back,
+  outer > inner, high > low, clump shadow-side < lit-side, monotone
+  non-increasing with strength, default darker than legacy on back/under
+  fibres, and `ao_strength = 0` still exactly `1.0`.
 - `cargo test --locked -p voxy_demos --lib hair_generator::` — 4 passed
-  (`hair_generator_unit_tests.rs`, 114 lines): style recipes/length caps (incl.
-  all 28 styles), deterministic hashing/texture, hairline/parting masks,
-  material defaults/hold boost.
-- `cargo test --locked -p voxy_demos --lib` (full non-slow suite) — 277
-  passed, 0 failed, 170 ignored (86.9 s), including existing `female_hair`,
-  `female_demo`, `female_scene`, GPU-groom and film tests. The
-  `female_hair::generator_tests` fast subset (12 tests, ~34 s) covers preset
-  completeness/roundtrip (exact 38-slug catalogue, 41 controls, 7 groups,
-  distinct preset values, 23 of 28 style archetypes covered, 4 pigment
-  variants, legacy 19 colour-effect free, new colour presets effectful, AO
-  enabled), canonical bit-identity, pigment-only/thickness-only canonical
-  paths, representative presets, AO/colour vertex-stream checks, back-centre
-  coverage, `append_lod` AO/RGB preservation, `tied_styles_build_wrap_bands_and_plait`
-  (wrap-flag minority bands for 10 tied styles incl. braided-bun/chignon/
-  half-up-bun; braided-crown no-wrap full arcs; braid/fishtail/crown strand
-  spread; French/Dutch distinct silhouettes) and the round-30 `hair_scatter_tests`
-  (baby-hair count/arcs/hairline roots/determinism/clearance; GPU frames carry
-  canonical base colour, per-follower exposure equals `hair_fibre_exposure`
-  with AO darkening and `ao_strength=0` flat `1.0`, ombre frame gradient, wrap
-  darkening reaching both GPU base colour and CPU append RGB while non-wrap
-  guides stay unchanged).
+  (`hair_generator_unit_tests.rs`): style recipes/length caps for all 33
+  archetypes, deterministic hashing/texture, hairline/parting masks, material
+  defaults/hold boost.
+- `cargo test --locked -p voxy_demos --lib` (full non-slow suite on the final
+  tree) — **280 passed, 0 failed, 171 ignored (80.8 s)**, including existing
+  `female_hair`, `female_demo`, `female_scene`, GPU-groom and film tests. The
+  `female_hair::generator_tests` fast subset (13 tests) covers preset
+  completeness/roundtrip (exact 46-slug catalogue, 45 controls, 7 groups,
+  distinct preset values, 28 of 33 style archetypes covered, 4 pigment
+  variants, legacy 19 colour-effect free, AO enabled, self-shadow strength in
+  range), canonical bit-identity, representative presets, AO/colour stream,
+  back-centre coverage, `append_lod`, the round-30 tied/plait/wrap checks
+  (extended to `bubble-ponytail`, `braided-half-up`, `loose-tendrils`,
+  `fishtail-crown`), `hairline_shaping_controls_and_wispy_baby_hairs`
+  (widow's peak adds lower centre-front roots, irregularity changes follicles
+  deterministically, wider part removes roots along the part line, wispy baby
+  arc spread + clearance, defaults geometry-inert), and the round-30
+  `hair_scatter_tests` (baby hairs, `append_lod`, GPU frames/exposure parity
+  incl. self-shadow: peak exposure < 1.0 with default self-shadow,
+  `self_shadow_strength = 0` reaches > 0.98 and matches the legacy formula,
+  default differs on back/shadow samples, `ao_strength = 0` flat `1.0`,
+  ombre frame gradient, wrap darkening).
 - `cargo test --locked -p voxy_demos --lib --features slow-tests every_preset` —
-  2 passed (274.3 s on the final tree; 179 s on an earlier identical-logic run): all 38 presets (including the 8 new and 21 retuned ones)
-  pass rest-point clearance, no rest-segment body crossing, initial
-  contact/groom admission (`verify`), guide/follower bounds, AO alpha bounds,
-  density + baby-extra guide cap, 3-tick settling, and back-centre coverage for
-  the free long presets.
-- Motion admission: 60-tick `advance(1/120)` probes with head yaw ±0.05 rad
-  (from `t=1.8`) passed 60/60 ticks for `french-braid`, `dutch-braid`,
-  `braided-bun`, `half-up-bun`, `chignon` and `fishtail-braid`; 10-tick probes
-  passed for the retuned `high-ponytail`, `braid`, `braided-crown`, `low-bun`,
-  `half-up`, `twin-tails`, `space-buns`. `hair-constructor`'s full 120-tick
-  `FemaleDemo::advance` probe on the 5 new tied styles + `braid` +
-  `high-ponytail` reported all admitted (25–93 s per preset). The gallery's
-  final 120-tick motion evidence is owned by `hair-constructor`.
-- GPU-resident parity: `female_groom_gpu_tests::resident_groom_draw_matches_cpu_on_two_poses`
-  now runs with AO enabled — tick 31 settled mismatch **0/255 (0 px, 0
-  differing channels)**, tick 1 initial-pose mismatch 5/255 (44 px, 83
-  differing channels, localized, within the documented bound); `hair-render`
-  independently verified 590,940 exposure samples identical to CPU append alpha
-  (range 0.15..1.0) and gradient pixel counts matching (ombre CPU 18,814 px /
-  GPU 18,805 px; salt-and-pepper 7,855 / 7,849). AO-off parity is exact only
-  for default pigment: committed `canonical-ao0` CPU↔GPU is near-exact (1 px
-  >3 and >8, max 24, 4 px differ at all, mean abs diff 0.0), while non-default
-  `braid-ao0` differs in 2,439 px (454 >3, 227 >8, max 43) because of
-  guide-level hue/clump reduction, not AO. On default canonical geometry AO
-  on/off affects 4,336 px (CPU) vs 4,327 px (GPU), darkening −15.0% vs −7.4%
-  (the snapshot-path AO magnitude residual). `voxy_render` tests for
-  `fiber_surface` (legacy `new()` alpha 1.0 path + exposure layout/admission:
-  5 lib tests + 1 real-GPU integration test) pass. Snapshot-path AO magnitude
-  and the single-buffer limit below are recorded as residuals.
-- Evidence artifacts (BSDF rendering A/B, gallery sheets/metrics, provenance)
-  are owned by the BSDF and constructor tasks: current counts/sizes/metrics live
-  in `docs/engine-status-2026-12-12/hair/rendering.md`,
-  `docs/engine-status-2026-12-12/hair/gallery/README.md` and the round-30
+  **2 passed (201.8 s)**: all 46 presets (incl. the 8 new and retuned
+  `soft-waves`/`brown-to-blonde-ombre`) pass rest-point clearance, no
+  rest-segment body crossing, initial contact/groom admission (`verify`),
+  guide/follower bounds, AO alpha bounds, density + baby-extra guide cap,
+  3-tick settling, and back-centre coverage for the free long presets.
+- Motion: `hair-constructor`'s 120-tick walk/jog/idle gallery admission for all
+  46 presets is the round-32 motion evidence (constructor-owned); the new
+  tied styles use the same high/low gather topologies as the admitted round-30
+  ones (bubble-ponytail high tie, braided-half-up high gathered subset,
+  loose-tendrils front tendrils + low chignon, fishtail-crown band as
+  braided-crown). 60-tick motion probes were not rerun in round 32; the
+  round-30 probes covered french/dutch/braided-bun/half-up-bun/chignon/
+  fishtail-braid.
+- GPU-resident parity (task-192 host refresh + task-191 producer):
+  `resident_groom_draw_matches_cpu_on_two_poses` runs with AO **and** the
+  default directional self-shadow on — tick 31 settled mismatch **0/255
+  (0 differing channels/pixels)**, tick 1 initial-pose outlier 2–6/255 (35–72 px
+  localized; run-to-run jitter within the documented initial-pose bound). The exposure stream is
+  refreshed per tick on the resident host paths by `gpu_surface_exposure` /
+  `replace_exposure`, so moving/turning grooms keep current-pose AO and
+  self-shadow; `self_shadow_strength = 0` reproduces legacy exposure, and
+  `ao_strength = 0` is exact. `voxy_render` `fiber_surface` tests pass
+  (legacy `new()` alpha-1.0 path, exposure layout/admission, real-GPU
+  integration). Self-shadow A/B rendering evidence is owned by `hair-render`
+  (task-192).
+- Evidence artifacts (BSDF rendering A/B, gallery sheets/metrics/provenance)
+  are owned by the BSDF and constructor tasks; round-32 metric/size numbers
+  live in `docs/engine-status-2026-12-12/hair/rendering.md` and the gallery
   evidence dirs; this document states the producer contract they exercise.
-- Integration: `cargo test --locked -p voxy_depgraph` — 18 passed, 0 failed
-  across the unit/integration binaries on the final tree (the earlier
-  vendored-wgpu environment failure is gone: `vendor/wgpu/src/backend/wgpu_core.rs`
-  is present and `vendored_wgpu_patches_preserve_core_device_identity_and_metal_surface_autorelease`
-  passes); `python3 tools/check_engine_boundaries.py` (11 owners, 47 packages);
-  `cargo check --locked -p voxy_app --examples`; `cargo fmt --all -- --check`
-  clean; `cargo clippy --locked -p voxy_demos -p voxy_render -p voxy_app
-  --all-targets -- -D warnings` clean on the final tree; the full workspace
-  `cargo clippy --locked --workspace --all-targets -- -D warnings` passes on the
-  final tree (EXIT 0; `evidence/tests/clippy-workspace.log`; the earlier run
-  blocked by an unrelated `voxy_editor/src/mcp/schemas/ui.rs` WIP lint was
-  re-run and preserved as `clippy-workspace-earlier-blocked.log`).
-  `hair_live_reload*`/`hair_preset_file*`
-  slow tests were not rerun in round 30 (API/behaviour unchanged; they passed
-  in round 29). Module sizes (all generator files <1500 lines):
-  `hair_generator.rs` 1317, `hair_generator_tied.rs` 1052,
-  `hair_parameters.rs` 1375, `hair_colour.rs` 210,
-  `hair_parameters_tests.rs` 572, `hair_generator_unit_tests.rs` 114,
-  `hair_generator_tests.rs` 1463, `hair_scatter_tests.rs` 311,
-  `fiber_surface.rs` 557, `female_demo/hair_controls.rs` 176;
-  `female_hair.rs` 2455 (test module and pre-existing helpers dominate; it
-  was already above 1500 lines before round 28).
-- Residual limits: braided-crown uses explicit 3-strand interleaved ridges with
-  troughs, but it is still a thick crown band/cap rather than a fully separated
-  free braid; `french-braid`/`dutch-braid` are stable crown-tie 3-strand back
-  braids with distinct tie height/weave, **not** scalp-stitched French braids
-  (the stitched variant failed first-step motion admission even at 32
-  substeps, so the stable topology was chosen); wrap/tie bands are darker
-  hair-BSDF wrap coils (no accessory/metal band geometry); baby hairs are short
-  full-topology guides (60 followers each), not a separate fine-fibre primitive,
-  and `coily-afro` has no fuzz; high-ponytail/space-buns remain gathered shapes;
-  held-groom stiffness is an authored approximation; curl/wave shapes are
-  procedural, not measured hair textures. GPU-resident: the scatter stream
-  carries per-fibre AO and guide-level arc gradient/highlight colour, but
-  per-fibre hue/clump colour variation is reduced to the guide base on GPU (CPU
-  `append` is exact); the single `FiberSurfaceInput` storage buffer packs
-  frames + offsets + exposure + output (~53 bytes/vertex), so styles with
-  ≥~500 guides (`bob-with-bangs` 502, `high-ponytail` 505) exceed Metal's
-  128 MiB `max_storage_buffer_binding_size` and fail `--gpu-hair-render` with
-  `InvalidBuffer` — split buffers or packed uint8/vec4 exposure/offsets would
-  be needed; on the `female_render --gpu-hair-render` snapshot host path the
-  AO *magnitude* is compressed relative to CPU (AO-off is pixel-exact and
-  gradient/affected pixel counts match, while AO-on GPU darkening is ~half of
-  CPU; the composed-tangent parity test passes AO-on), tracked by
-  `hair-render` as a snapshot-path residual; `append_lod` inherits CPU AO/RGB,
-  has no production caller and simplifies with a position + RGB tolerance;
-  body-morphed presets only exercise the shared morph/fit path; long front
-  hair can float slightly on strongly curved bust geometry; presets are not
-  calibrated against photographs or strand-level counts.
+- Integration at freeze: `cargo fmt --all -- --check` and workspace clippy /
+  depgraph were clean on the hair tree earlier in the round; at the moment of
+  freezing, unrelated in-flight edits by other agents in `voxy_gameplay`,
+  `voxy_audio` and `voxy_editor` temporarily broke the full-workspace builds
+  and fmt, so the final hair-scope gates are: `rustfmt --check` clean on all
+  hair files, `git diff --check` clean on all hair/preset/docs files,
+  `python3 tools/check_engine_boundaries.py` passed (11 owners, 47 packages),
+  and `voxy_demos` full non-slow + slow suites green as above. Module sizes
+  (all generator/test files kept <1500): `hair_parameters.rs` 1491,
+  `hair_colour.rs` 271, `hair_generator.rs` 1402, `hair_generator_tied.rs`
+  1221, `hair_generator_tests.rs` 1411, `hair_scatter_tests.rs` 599,
+  `hair_parameters_tests.rs` 744, `hair_generator_unit_tests.rs` 114;
+  `female_hair.rs` and `fiber_surface.rs` are shared with task-192 additive
+  exposure/chunk edits. `hair_live_reload*`/`hair_preset_file*` slow tests were
+  not rerun in round 32 (API/behaviour unchanged; passed in round 29).
+- Round-32 evidence/scope notes (task-192): full rendering/GPU-resident/prelit
+  evidence and provenance live in `docs/engine-status-2026-12-12/hair/rendering.md`
+  and the evidence READMEs; `debug-exposure` alpha artifacts and the
+  `replace_exposure` regression test log are under `evidence/gpu-resident/alpha/`
+  and `evidence/tests/`. Provenance filters only anatomy/HDR WIP; non-hair
+  external working-tree entries remain in whole-tree status/diff hashes
+  (`non_hair_external_entries`, current 25; not hair-only). Post-evidence
+  workspace rustfmt reformatted `hair_generator.rs` (94dcf267…) and
+  `hair_generator_tied.rs` (911c908d…) — formatting-only, semantically
+  identical; source hashes refreshed without rerendering.
+- Residual limits: `french-braid`/`dutch-braid` remain stable crown-tie
+  3-strand back braids, **not** scalp-stitched French braids — round 30 showed
+  a single long scalp-contact plait fails first-step motion admission, and
+  round 32 did not re-attempt the "chains of short scalp-anchored bundles"
+  variant because the generator/solver topology is one independent 21-node rod
+  per root; stitching separate bundles into a continuous plait needs a new
+  multi-rod strand topology (root/target/solver/checkpoint changes) and is out
+  of scope for this round. `braided-crown`/`fishtail-crown` remain band
+  braids rather than fully separated free plaits; `bubble-ponytail` segments
+  are a periodic bundle-radius modulation of one tail (no separate banded
+  segments/accessory); `low-twist` is a tight low chignon coil; `loose-tendrils`
+  front roots are short free-curve tendrils (≤0.22 m) and the rest is a low
+  chignon; self-shadow is an analytic key-light occlusion model (root facing,
+  under-layer, clump shadow side), not a light-space grid or ray-traced shadow;
+  hairline shaping is analytic deterministic shaping (no per-vertex noise
+  texture) and `part_width` only scales the parting exclusion band; wrap/tie
+  bands are darker hair-BSDF coils; baby hairs are short full-topology guides
+  (60 followers each) and `coily-afro` has no fuzz; GPU-resident per-fibre
+  hue/clump variation is reduced to guide level (CPU exact); the round-30
+  GPU-resident snapshot AO magnitude residual was a real bug (stale initial
+  exposure, fixed by per-tick `gpu_surface_exposure`/`replace_exposure`
+  refresh; covered by the new `resident_exposure_refresh_changes_draw_vertex_alpha`
+  regression test and committed `gpu-resident/alpha/` debug-exposure artifacts).
+  Numbers: **AO-only** (`self_shadow_strength=0` in both states) alpha mean
+  1.0→0.7263 = −27.4% (CPU==GPU), rendered mean luma −14.82% CPU / −14.83%
+  GPU over 4,337/4,335 px; **AO+self-shadow combined** vs flat alpha rendered
+  mean luma −47.1% CPU / −47.1% GPU (this is the "~47%" figure); self-shadow
+  alone −37.9% both; default-pigment parity canonical 1 px differs at all
+  (max 2), canonical-ao1/ao0/ss0 2–4 px (max 1), all 0 px >3; the
+  single-buffer ≥~500-guide Metal
+  binding limit is fixed by task-192 chunked transfer (`split_chunks`, 96 MiB
+  chunks; canonical/bob-with-bangs/high-ponytail run chunked, high-ponytail
+  CPU↔GPU exact) — only the `--gpu-hair-check` full-readback diagnostic still
+  builds an unchunked input; `append_lod` inherits
+  CPU AO/RGB, has no production caller and simplifies with a position + RGB
+  tolerance; body-morphed presets only exercise the shared morph/fit path; long
+  front hair can float slightly on strongly curved bust geometry; presets are
+  not calibrated against photographs or strand-level counts.

@@ -27,8 +27,13 @@ fn unit(v: vec3<f32>) -> vec3<f32> { return v * inverseSqrt(max(dot(v,v),1e-24))
 }
 @fragment fn fs_main(in: Output) -> @location(0) vec4<f32> {
  let n = unit(in.normal);
- // Surface gradient of the arc coordinate points along the strand root->tip.
- let gradient = dpdx(in.point)*dpdx(in.arc)+dpdy(in.point)*dpdy(in.arc);
+ // Invert the screen metric. The constant-arc direction crosses the
+ // fibre. Crossing it with the face normal recovers root-to-tip even
+ // when the projected triangle is narrow or seen at a grazing angle.
+ let dx = dpdx(in.point);
+ let dy = dpdy(in.point);
+ let across = dx * dpdy(in.arc) - dy * dpdx(in.arc);
+ let gradient = cross(cross(unit(dx),unit(dy)),across);
  let projected = gradient-n*dot(gradient,n);
  let fallback = cross(n,vec3<f32>(0.31,0.57,0.76));
  // Arc-derivative gradients of long subpixel fibres can be tiny; keep the

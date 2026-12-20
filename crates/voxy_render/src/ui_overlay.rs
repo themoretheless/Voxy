@@ -52,6 +52,7 @@ const MAX_UI_GLYPH_POLYGON_VERTICES: usize = 8;
 /// clip rectangle, in logical pixels. The convex polygon has at most eight
 /// vertices and matches the geometry [`push_ui_glyph_quad`] submits for a
 /// non-zero shear.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub struct UiGlyphClip {
     points: [[f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES],
@@ -59,6 +60,7 @@ pub struct UiGlyphClip {
     is_clipped: bool,
 }
 
+#[allow(dead_code)]
 impl UiGlyphClip {
     /// Visible convex polygon vertices in logical pixels, in the same winding
     /// order as [`SpriteBatch::push`]'s glyph quad.

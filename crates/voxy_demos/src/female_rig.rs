@@ -1143,17 +1143,23 @@ impl FemaleRig {
             .collect()
     }
     pub fn deform_jump(&self, vertices: &mut [SceneVertex], time: f64) {
-        let palette: Vec<_> = self
-            .jump_palette(time)
-            .into_iter()
-            .map(crate::rig_skinning::RigidSkinTransform::from_matrix)
-            .collect();
         assert_eq!(
             vertices.len(),
             self.weights.len(),
             "jump skin binding count mismatch"
         );
-        for (vertex, weights) in vertices.iter_mut().zip(&self.weights) {
+        self.deform_jump_range(vertices, 0, time);
+    }
+
+    /// The rigid-eye draw in the secondary preview needs only the globe suffix.
+    pub(crate) fn deform_jump_range(&self, vertices: &mut [SceneVertex], first: usize, time: f64) {
+        let palette: Vec<_> = self
+            .jump_palette(time)
+            .into_iter()
+            .map(crate::rig_skinning::RigidSkinTransform::from_matrix)
+            .collect();
+        let weights = &self.weights[first..first + vertices.len()];
+        for (vertex, weights) in vertices.iter_mut().zip(weights) {
             vertex.position = crate::rig_skinning::deform_point(
                 Vec3::from_array(vertex.position),
                 weights,

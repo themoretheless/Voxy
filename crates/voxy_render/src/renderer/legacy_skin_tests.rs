@@ -25,6 +25,7 @@ fn gpu_legacy_skin_raster_matches_cpu_and_retains_rejected_pose() {
         label: None,
         contents: bytemuck::bytes_of(&CameraUniform {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            raster: [0.; 4],
         }),
         usage: wgpu::BufferUsages::UNIFORM,
     });

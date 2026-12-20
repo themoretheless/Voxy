@@ -1,6 +1,27 @@
 //! Strict selection for the isolated experimental hardware probe.
 use voxy_render::GraphicsBackend;
 
+/// The value following an argument, which must be present and not another flag.
+fn value(
+    args: &mut impl Iterator<Item = String>,
+    error: &'static str,
+) -> Result<String, &'static str> {
+    args.next()
+        .filter(|value| !value.is_empty() && !value.starts_with("--"))
+        .ok_or(error)
+}
+
+fn backend(name: Option<&str>) -> Result<GraphicsBackend, &'static str> {
+    match name {
+        Some("auto") => Ok(GraphicsBackend::Auto),
+        Some("metal") => Ok(GraphicsBackend::Metal),
+        Some("vulkan") => Ok(GraphicsBackend::Vulkan),
+        Some("dx12") => Ok(GraphicsBackend::DirectX12),
+        Some("gl") => Ok(GraphicsBackend::OpenGl),
+        _ => Err("--backend requires auto|metal|vulkan|dx12|gl"),
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Options {
     pub backend: GraphicsBackend,
@@ -34,10 +55,7 @@ impl Options {
                 "--ray-capture"
                     if result.capture.is_none() && !result.face && !result.rough_image =>
                 {
-                    let path = args.next().ok_or("--ray-capture requires a directory")?;
-                    if path.is_empty() || path.starts_with("--") {
-                        return Err("--ray-capture requires a directory");
-                    }
+                    let path = value(&mut args, "--ray-capture requires a directory")?;
                     result.capture = Some(path.into());
                 }
                 "--require-nvidia" if !result.require_nvidia => result.require_nvidia = true,
@@ -55,27 +73,30 @@ impl Options {
                 | "--age-strong-transition"
                     if result.face => {}
                 "--backend" if !backend_set => {
-                    result.backend = match args.next().as_deref() {
-                        Some("auto") => GraphicsBackend::Auto,
-                        Some("metal") => GraphicsBackend::Metal,
-                        Some("vulkan") => GraphicsBackend::Vulkan,
-                        Some("dx12") => GraphicsBackend::DirectX12,
-                        Some("gl") => GraphicsBackend::OpenGl,
-                        _ => return Err("--backend requires auto|metal|vulkan|dx12|gl"),
-                    };
+                    result.backend = backend(args.next().as_deref())?;
                     backend_set = true;
                 }
                 "--face-preset" if face_arguments.insert(argument.clone()) => {
-                    let path = args.next().ok_or("--face-preset requires a JSON path")?;
-                    if path.is_empty() || path.starts_with("--") {
-                        return Err("--face-preset requires a JSON path");
+                    value(&mut args, "--face-preset requires a JSON path")?;
+                }
+                "--scale" if face_arguments.insert(argument.clone()) => {
+                    let scale = value(&mut args, "--scale requires an integer from 1 to 4")?;
+                    if !matches!(scale.as_str(), "1" | "2" | "3" | "4") {
+                        return Err("--scale requires an integer from 1 to 4");
                     }
+                }
+                "--output" if face_arguments.insert(argument.clone()) => {
+                    value(&mut args, "--output requires a PNG path")?;
                 }
                 "--blink-transition"
                 | "--brow-transition"
                 | "--pupil-transition"
                 | "--eye-closeup"
                 | "--eye-side"
+                | "--eye-directional"
+                | "--estimated-eye-light"
+                | "--generated-eye-context"
+                | "--legacy-eyes"
                 | "--lid-clay"
                 | "--lid-close-transition"
                 | "--lid-flat-color"
