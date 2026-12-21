@@ -66,27 +66,49 @@ struct Output {
 // shadow maps, no GI / strand self-shadow; constants live in the shader.
 const HAIR_AREA_KEY_CONE: f32 = 0.190; // tan(10.8 deg) ring half-angle
 const HAIR_AREA_SAMPLES: u32 = 9u;
-const HAIR_AREA_KEY_GAIN: f32 = 1.27; // energy tune vs single-key v11
+const HAIR_AREA_KEY_GAIN: f32 = 1.22; // energy tune vs single-key v11
 const HAIR_SHEEN_W1: f32 = 0.048; // widened rim/side sheen (was 0.027)
 const HAIR_SHEEN_W2: f32 = 0.072; // widened (was 0.045)
-const HAIR_SHEEN_G1: f32 = 0.70; // energy-equivalent peak (was 0.52)
-const HAIR_SHEEN_G2: f32 = 0.66; // energy-equivalent peak (was 0.48)
-const HAIR_STUDIO_AMBIENT_GAIN: f32 = 0.345; // cool top-back + warm bounce
-const HAIR_SCATTER_GAIN: f32 = 0.66; // deeper buried-layer valleys
-const HAIR_VIS_FLOOR: f32 = 0.262; // round-51: was 0.42: deepen low-visibility valleys
-const HAIR_SHADOW_POWER: f32 = 1.80; // round-51: was 1.22; >1 deepens occluded strands only
+const HAIR_SHEEN_G1: f32 = 0.64; // energy-equivalent peak (was 0.52)
+const HAIR_SHEEN_G2: f32 = 0.60; // energy-equivalent peak (was 0.48)
+const HAIR_STUDIO_AMBIENT_GAIN: f32 = 0.333; // cool top-back + warm bounce
+const HAIR_SCATTER_GAIN: f32 = 0.632; // deeper buried-layer valleys
+const HAIR_VIS_FLOOR: f32 = 0.253; // round-52: was 0.42: deepen low-visibility valleys
+const HAIR_SHADOW_POWER: f32 = 1.84; // round-52: was 1.22; >1 deepens occluded strands only
 // Round-51 bounded contrast/dynamic-range calibration (toward the round-50 reference
 // gap: render contrast ~half reference, dark/bright shares low): deepen low-visibility
 // shadows via floor/power only, lift the highlight top via key/sheen + a soft top-end
 // lift gated above ~0.24; mid/low tones below the knee are untouched. Shader-only, no
 // global post, no exposure change. Clip/black-run guards: see docs Round-51.
-const HAIR_HIGHLIGHT_LIFT: f32 = 0.24; // top-end lift (smoothstep .025..11 of linear strand luma)
+// Round-52: the top-end lift is **arc/end/rootlet-gated** (round-51's broad lift
+// brightened the wolf-cut parting/scalp band into the pink class). Roots/parting
+// (arc < ~0.22, rootlet, fringe) get NO lift; exposed mid-lengths/ends (arc up to
+// 1) get a stronger lift plus a tight high-peak glint on the brightest exposed
+// strands. Shader-only; no post/geometry. See docs Round-52.
+const HAIR_HIGHLIGHT_LIFT: f32 = 0.98; // end-gated top lift (smoothstep .03..14 of linear strand luma)
+const HAIR_END_GLINT: f32 = 2.60; // tight high-peak glint on exposed bright mid/ends
+const HAIR_END_ARC_START: f32 = 0.22; // arc gate start (roots excluded)
+const HAIR_END_ARC_FULL: f32 = 0.60; // arc gate full
+const HAIR_CHROMA_NUDGE: f32 = 1.025; // small in-shader saturation nudge (round-51 sat drift −4%)
+const HAIR_HIGHLIGHT_DESAT: f32 = 0.65;
+// Round-52 hotfix: soft in-shader highlight rolloff/shoulder. The v19 arc/end lift +
+// glint pushed chignon macro-end/back highlights above display .90 (hair-mask clip
+// >.90 23→77,584 px = 0.318%). Compress strand linear luma above HAIR_ROLL_KNEE
+// smoothly toward HAIR_ROLL_KNEE+HAIR_ROLL_WIDTH (hard-ish asymptote) so peak
+// display luma stays below ~.90 while mid/high tones (<knee) and bright>.65 are kept.
+const HAIR_ROLL_KNEE: f32 = 0.46;
+const HAIR_ROLL_WIDTH: f32 = 0.14;
+// Round-52 hotfix: mild in-shader upper-mid/highlight gain (above pivot 0.13 linear, ×1.04)
+// applied after the highlight lift/chroma nudge — raises p95/p99 & macro contrast while
+// leaving the deep shadows/p05/dark guard untouched. No global post change.
+const HAIR_MID_PIVOT: f32 = 0.13;
+const HAIR_MID_GAIN: f32 = 1.05; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
 // Round-48 translucency & multiple-scattering approximation (analytic only:
 // no ray-traced transport / HDRI / strand self-shadow). Constants in shader.
 const HAIR_FWD_TRANSMIT_GAIN: f32 = 0.42; // coloured forward transmission (key+rim)
 const HAIR_FWD_WARM: vec3<f32> = vec3<f32>(1.0, 0.84, 0.70); // warm pigment filter
 const HAIR_FWD_WARM_LUMA: f32 = 0.8639; // dot(warm, Rec.709): luminance-normalised
-const HAIR_MS_WRAP_GAIN: f32 = 0.37; // deep-shadow multiple-scattering wrap
+const HAIR_MS_WRAP_GAIN: f32 = 0.358; // deep-shadow multiple-scattering wrap
 const HAIR_MS_WRAP_COLOUR: vec3<f32> = vec3<f32>(0.78, 0.90, 1.02);
 
 fn hair_soft_key_area(
@@ -303,15 +325,33 @@ fn hair_soft_key_area(
      * (0.55 + 0.45 * (1.0 - visibility))
      * rear_wrap * shadow_gate * HAIR_MS_WRAP_GAIN;
  let strand_lit0=lit*(HAIR_VIS_FLOOR+(1.0-HAIR_VIS_FLOOR)*shadow_vis)+scatter+studio_ambient+ms_wrap;
- // Round-51: soft highlight-top lift only (zero below linear luma ~0.025; smooth to +24% above ~0.11);
- // deep shadows are NOT lifted — this is the in-shader contrast/DR calibration.
- // The lift is reduced on sub-pixel-thin loose strands (halo/wisps, including the
- // flyaway strands crossing the cheek in closeups) so the face-box guard stays tight; the
- // top-end lift is kept moderate (0.24) because stronger lift brightened the wolf-cut
- // parting/scalp band into the pink class (round-51 guard; see docs).
+ // Round-52: arc/end/rootlet-gated highlight top lift + tight high-peak glint.
+ // Roots/parting/scalp (arc < 0.22, rootlet, fringe) get zero lift → wolf-cut
+ // parting band is not brightened; exposed mid-lengths/ends (arc→1) get the lift
+ // and the brightest exposed strands get an extra tight glint for bright>.65.
+ // Thin loose strands still get less (face box / halo guard).
  let sl_luma=dot(strand_lit0,vec3<f32>(0.2126,0.7152,0.0722));
- let hi_lift=1.0+HAIR_HIGHLIGHT_LIFT*smoothstep(0.025,0.11,sl_luma)*(1.0-0.35*thin_px)*(1.0-0.55*smoothstep(0.4,0.8,fringe));
- let strand_lit=strand_lit0*hi_lift;
+ let end_gate=smoothstep(HAIR_END_ARC_START,HAIR_END_ARC_FULL,arc)*(1.0-0.85*rootlet)*smoothstep(0.38,0.86,visibility);
+ let hi_lift=1.0+(HAIR_HIGHLIGHT_LIFT*smoothstep(0.03,0.14,sl_luma)
+     +HAIR_END_GLINT*pow(smoothstep(0.05,0.14,sl_luma),2.0))
+     *end_gate*(1.0-0.40*thin_px)*(1.0-0.55*smoothstep(0.4,0.8,fringe));
+ let strand_lit_hi0=strand_lit0*hi_lift;
+ // Round-52: whitening of the lifted end highlights. Specular/highlight peaks are
+ // less saturated than diffuse hair; this also stops the lifted short parting
+ // strands reading as warm "bright pink" (wolf-cut scalp band, round-51 regression).
+ let hl_luma=dot(strand_lit_hi0,vec3<f32>(0.2126,0.7152,0.0722));
+ let hl_desat=HAIR_HIGHLIGHT_DESAT*smoothstep(1.80,2.80,hi_lift)*end_gate;
+ let strand_lit_hi=mix(strand_lit_hi0,vec3<f32>(hl_luma),hl_desat);
+ // Round-52 small chroma nudge: recover the saturation lost to round-51's
+ // deeper shadows / stronger neutral key (target ~+1–2% sat, R/B near v18).
+ let sl_chroma=dot(strand_lit_hi,vec3<f32>(0.2126,0.7152,0.0722));
+ let strand_lit_ch=mix(vec3<f32>(sl_chroma),strand_lit_hi,HAIR_CHROMA_NUDGE);
+ let strand_lit_lin=strand_lit_ch+max(strand_lit_ch-vec3<f32>(HAIR_MID_PIVOT),vec3<f32>(0.0))*(HAIR_MID_GAIN-1.0);
+ // Round-52 hotfix soft highlight rolloff (luma-preserving chroma ratio).
+ let roll_y=dot(strand_lit_lin,vec3<f32>(0.2126,0.7152,0.0722));
+ let roll_d=max(roll_y-HAIR_ROLL_KNEE,0.0);
+ let roll_yc=roll_y-roll_d+roll_d/(1.0+roll_d/HAIR_ROLL_WIDTH);
+ let strand_lit=strand_lit_lin*(roll_yc/max(roll_y,0.0001));
  // Root-only follicle stipple: deterministic dark specks in the gaps between
  // rootlets so crown/parting/hairline read as roots/stubble over the scalp
  // rather than a smooth pink patch or a hard seam. Zero outside the root

@@ -767,7 +767,7 @@ pub(super) fn compose_reference_board(
 
 /// Before/after sheet: round-35 portrait post (v2) vs round-36 depth-DOF post (v3)
 /// for the same frames (back, closeup) and presets.
-pub(super) fn compose_v17v18_sheet(
+pub(super) fn compose_v18v19_sheet(
     rows: &[ContactRow],
     columns: &[String],
     width: u32,
