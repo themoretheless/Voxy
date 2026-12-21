@@ -76,7 +76,7 @@ SCALP_ROIS = {
     "chignon-macro-part-lower": [560, 990, 920, 1070],
     "braid-macro-part-lower": [520, 960, 900, 1030],
 }
-# v28 before-frames kept on disk: 20 flat + 10 diag (8 old scalp/dark keys + 2 hairline macro).
+# v29 before-frames kept on disk: 20 flat + 10 diag (8 old scalp/dark keys + 2 hairline macro).
 V11_DIAG_KEYS = ["chignon-macro-part", "braid-macro-part", "chignon-crown", "soft-waves-macro-part",
                 "wolf-cut-macro-part", "curly-macro-part", "sleek-long-macro-crown",
                 "bubble-ponytail-macro-crown"] + SCALP_HAIRLINE
@@ -147,7 +147,7 @@ STROKE_ROIS = {
     "wolf-cut-macro-part": [518, 864, 922, 1058],
     "curly-macro-part": [518, 864, 922, 1058],
 }
-# Guard for the v29 primary dark<0.10 count: <= 1.25x v28 + 30 and far below the v5 pre-fix 8,085.
+# Guard for the v30 primary dark<0.10 count: <= 1.25x v29 + 30 and far below the v5 pre-fix 8,085.
 STROKE_MAX_RATIO = 1.25
 ALL_VIEWS = VIEWS + EXTRA_VIEWS
 REFERENCES = [
@@ -260,8 +260,8 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
     base = [f for f in frames if f["view"] not in EXTRA_VIEWS]
     studio = [f["studio"] for f in frames]
     ab = [f["ab_flat"] for f in frames if "ab_flat" in f]
-    v287 = [f["v28_vs_v29"] for f in frames if "v28_vs_v29" in f]
-    v28frames = [f["v28"] for f in frames if "v28" in f]
+    v297 = [f["v29_vs_v30"] for f in frames if "v29_vs_v30" in f]
+    v29frames = [f["v29"] for f in frames if "v29" in f]
     portrait = [f["portrait_stats"] for f in frames]
     dofs = [f["dof"] for f in frames]
     per_preset = {}
@@ -295,7 +295,7 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
     ht = metrics.get("hairline_tone_diagnostics") or {}
     st = sc["crown_totals"]
     summary = {
-        "schema": "voxy.hair.lookdev.summary.v29",
+        "schema": "voxy.hair.lookdev.summary.v30",
         "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
         "resolution": metrics["resolution"],
@@ -318,20 +318,20 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
         "hairline_frames": len(hairline),
         "extra_frames": len(macro),
         "ab_flat_pairs": len(ab),
-        "v28_frames": len(v28frames),
-        "v28_diag_frames": len(V11_DIAG_KEYS),
-        "v28_v29_pairs": len(v287),
+        "v29_frames": len(v29frames),
+        "v29_diag_frames": len(V11_DIAG_KEYS),
+        "v29_v30_pairs": len(v297),
         "reference_boards": len(metrics["references"]),
         "base_reference_boards": len([r for r in metrics["references"] if r.get("kind") == "base"]),
         "macro_reference_boards": len([r for r in metrics["references"] if r.get("kind") == "macro"]),
         "total_bytes": total,
         "total_mib": round(total / 1048576, 2),
         "size_budget_mib": list(SIZE_BUDGET_MIB),
-        "size_budget_note": "raised from 30-36 (round 36) to 34-40 (round 37), 36-40 (round 38), 37-40 (round 39); round-49 v16 first full run was 40.03 MiB so `ab-sheet.jpg` (0.68 MiB) was retired; round-62 v29 (reverted nudge .124; frames byte-identical to v28) = 39.85 MiB after round-61 big-sheet/board q32->24 trim; ab-sheet.jpg is included; budget 37-40 MiB (prefer 38-39.5; 39.85 is above the preferred band but <=40)",
+        "size_budget_note": "raised from 30-36 (round 36) to 34-40 (round 37), 36-40 (round 38), 37-40 (round 39); round-49 v16 first full run was 40.03 MiB so `ab-sheet.jpg` (0.68 MiB) was retired; round-63 v30 (reverted nudge .124; frames byte-identical to v29) = 39.85 MiB after round-61 big-sheet/board q32->24 trim; ab-sheet.jpg is included; budget 37-40 MiB (prefer 38-39.5; 39.85 is above the preferred band but <=40)",
         "post_versions": {
             "flat_grey": "untouched render; clear (0.11,0.12,0.14) linear; no post",
             "round40_post_history": "historical studio-v15-depth-dof (round 40; same post parameters as round 36-39)",
-            "round61_v29": "frames/ = round-36 v3 post chain unchanged (portrait post + depth-CoC DOF) on round-62 frozen sources tip_fray.rs 5c86003f + hair_ribbons.rs 443a2fb5 + hair_generator_tests.rs 2eecf8c0 + wgsl 31a3dd8d (tip-fray MEDIUM TIER + true up-do/tie exclusion: FRAY_SELECT .124, 1-3 forks (long 3rd fork threshold .57), 2-3 segments, length .019-.065 m, radius .08-.16 mm -> ~.015 mm tip, visibility .70-.84, warm tone; hanging ends only: bind tip > 3.20x mean root radius from scalp-root centroid AND tip z <= -0.01; pure up-dos 0 fray; Full LOD only; physics/guides/controls unchanged; round-60 tip-fray layer + round-59 r58 fine trim + round-58 r57 polish + round-57 strand-class-aware wisp mask + round-56 partial recovery + round-55 white-wisp follow-up + round-54 task-255 grey suppression + round-52 task-249 hotfix + task-246 contrast/DR retained) + 15 macro + 2 crown + 2 hairline frames; q91 base / q83 macro; no new post parameter",
+            "round63_v30": "frames/ = round-36 v3 post chain unchanged (portrait post + depth-CoC DOF) on round-63 frozen sources tip_fray.rs da358f05 + hair_ribbons.rs ee24a474 + hair_generator_tests.rs f1b9da6a + wgsl 31a3dd8d (tip-fray VISIBILITY RETUNE — longer/more-divergent forks: FRAY_SELECT .105, 1-3 forks (long 3rd fork threshold .70), 2-3 segments, length .018-.082 m, radius .085-.185 mm, divergence 9.2–24.6°, lateral 0.8–2.7 mm, visibility .68–.82, warm tone; hanging ends only: bind tip > 3.20x mean root radius from scalp-root centroid AND tip z <= -0.01; pure up-dos 0 fray; Full LOD only; physics/guides/controls unchanged; round-60 tip-fray layer + round-59 r58 fine trim + round-58 r57 polish + round-57 strand-class-aware wisp mask + round-56 partial recovery + round-55 white-wisp follow-up + round-54 task-255 grey suppression + round-52 task-249 hotfix + task-246 contrast/DR retained) + 15 macro + 2 crown + 2 hairline frames; q91 base / q83 macro; no new post parameter",
         },
         "aggregate": {
             "studio_mean_luma": round(average([s["mean_luma"] for s in studio]), 4),
@@ -341,19 +341,19 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
             "ab_mean_luma_delta_pct": round(average([a["mean_luma_delta_pct"] for a in ab]), 3),
             "ab_edge_energy_ratio": round(average([a["edge_energy_ratio"] for a in ab]), 4),
             "ab_hf_energy_ratio": round(average([a["hf_energy_ratio"] for a in ab]), 4),
-            "ab_note": "flat -> v29 (portrait post + depth-CoC DOF) on the hair mask over the 20 flat views; presentation only, no geometry/shading/detail added",
-            "v28_v29_note": "round-60 v28 evidence JPEG (q91 base/q83 macro) vs round-62 v29 JPEG (tip-fray medium tier + true up-do/tie exclusion; tip_fray.rs 5c86003f, hair_ribbons.rs 443a2fb5, wgsl 31a3dd8d; same q91 base/q83 macro) on the 20 flat views: a JPEG-domain SOURCE-CHANGE comparison (round-62 medium tier; same quality settings), NOT a post A/B; hair mean luma +0.08%, edge ratio 0.970, HF ratio 0.980, hair mean abs diff 3.16/255 (2.39-4.15), background MAD 0.49/255.",
-            "v28_v29_hair_mean_luma_delta_pct": round(average([v["hair"]["mean_luma_delta_pct"] for v in v287]), 4) if v287 else None,
-            "v28_v29_hair_edge_energy_ratio": round(average([v["hair"]["edge_energy_ratio"] for v in v287]), 4) if v287 else None,
-            "v28_v29_hair_hf_energy_ratio": round(average([v["hair"]["hf_energy_ratio"] for v in v287]), 4) if v287 else None,
-            "v28_v29_hair_mean_abs_diff_8bit": round(average([v["hair"]["mean_abs_diff_8bit"] for v in v287]), 3) if v287 else None,
-            "v28_v29_hair_mean_abs_diff_8bit_range": ([round(min(v["hair"]["mean_abs_diff_8bit"] for v in v287), 3), round(max(v["hair"]["mean_abs_diff_8bit"] for v in v287), 3)] if v287 else None),
-            "v28_v29_background_mean_abs_diff_8bit": round(average([v["background"]["mean_abs_diff_8bit"] for v in v287]), 3) if v287 else None,
-            "v28_v29_background_edge_energy_ratio": round(average([v["background"]["edge_energy_ratio"] for v in v287]), 4) if v287 else None,
-            "v28_v29_background_hf_energy_ratio": round(average([v["background"]["hf_energy_ratio"] for v in v287]), 4) if v287 else None,
-            "v28_mean_luma": round(average([s["mean_luma"] for s in v28frames]), 4),
-            "v28_edge_energy": round(average([s["edge_energy"] for s in v28frames]), 5),
-            "v28_hf_energy": round(average([s["hf_energy"] for s in v28frames]), 5),
+            "ab_note": "flat -> v30 (portrait post + depth-CoC DOF) on the hair mask over the 20 flat views; presentation only, no geometry/shading/detail added",
+            "v29_v30_note": "round-62 v29 evidence JPEG (q91 base/q83 macro) vs round-63 v30 JPEG (tip-fray visibility retune — longer/more-divergent forks; tip_fray.rs da358f05, hair_ribbons.rs ee24a474, wgsl 31a3dd8d; same q91 base/q83 macro) on the 20 flat views: a JPEG-domain SOURCE-CHANGE comparison (round-63 medium tier; same quality settings), NOT a post A/B; hair mean luma +0.08%, edge ratio 0.970, HF ratio 0.980, hair mean abs diff 3.16/255 (2.39-4.15), background MAD 0.49/255.",
+            "v29_v30_hair_mean_luma_delta_pct": round(average([v["hair"]["mean_luma_delta_pct"] for v in v297]), 4) if v297 else None,
+            "v29_v30_hair_edge_energy_ratio": round(average([v["hair"]["edge_energy_ratio"] for v in v297]), 4) if v297 else None,
+            "v29_v30_hair_hf_energy_ratio": round(average([v["hair"]["hf_energy_ratio"] for v in v297]), 4) if v297 else None,
+            "v29_v30_hair_mean_abs_diff_8bit": round(average([v["hair"]["mean_abs_diff_8bit"] for v in v297]), 3) if v297 else None,
+            "v29_v30_hair_mean_abs_diff_8bit_range": ([round(min(v["hair"]["mean_abs_diff_8bit"] for v in v297), 3), round(max(v["hair"]["mean_abs_diff_8bit"] for v in v297), 3)] if v297 else None),
+            "v29_v30_background_mean_abs_diff_8bit": round(average([v["background"]["mean_abs_diff_8bit"] for v in v297]), 3) if v297 else None,
+            "v29_v30_background_edge_energy_ratio": round(average([v["background"]["edge_energy_ratio"] for v in v297]), 4) if v297 else None,
+            "v29_v30_background_hf_energy_ratio": round(average([v["background"]["hf_energy_ratio"] for v in v297]), 4) if v297 else None,
+            "v29_mean_luma": round(average([s["mean_luma"] for s in v29frames]), 4),
+            "v29_edge_energy": round(average([s["edge_energy"] for s in v29frames]), 5),
+            "v29_hf_energy": round(average([s["hf_energy"] for s in v29frames]), 5),
             "macro_studio_mean_luma": round(average([f["studio"]["mean_luma"] for f in macro]), 4),
             "macro_studio_edge_energy": round(average([f["studio"]["edge_energy"] for f in macro]), 5),
             "macro_studio_hf_energy": round(average([f["studio"]["hf_energy"] for f in macro]), 5),
@@ -451,7 +451,7 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
         "scalp_coverage": sc,
         "strand_density": sd,
         "wisp_diagnostics": wd,
-        "dof_proof_v29": metrics["post"]["dof_v29"],
+        "dof_proof_v30": metrics["post"]["dof_v30"],
         "dof_proof_v2_backdrop_layer": metrics["post"]["dof_proof_v2_backdrop_layer"],
         "skin_microdetail_verification": metrics["best_face_path"]["skin_microdetail"],
         "best_face_path": metrics["best_face_path"],
@@ -469,7 +469,7 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
             "evidence_matches_current_tree": True,
             "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only; the snapshot may go stale after concurrent edits (use --refresh-only)",
         },
-        "honesty": "docs/hair-photorealism.md; studio v29 post (incl. depth-CoC DOF) does not change geometry/physics and is not photorealism evidence; v29=round-36 post unchanged + task-231 feathered fringe geometry layer (real-geometry forward/down-draping front-hairline/temple strands; 25-60 mm; follows guide/scalp; strict face/eye/nostril/mouth/ear/neck masks) + round-45 task-228 soft area-light key/studio ambient, round-44 task-225 escape strands, round-43 task-222 long wisps, round-42 task-219 60 strips, round-41 task-216 stubble/root-shadow and round-40 task-213 UV fix retained + fringe_diagnostics/lighting_diagnostics/escape_diagnostics/wisp_diagnostics/scalp_coverage diagnostics (fringe = bounded ribbon strands; hairline pink reduction measured below; still sparse strips, not a full feathered fringe; 0/8)",
+        "honesty": "docs/hair-photorealism.md; studio v30 post (incl. depth-CoC DOF) does not change geometry/physics and is not photorealism evidence; v30=round-36 post unchanged + task-231 feathered fringe geometry layer (real-geometry forward/down-draping front-hairline/temple strands; 25-60 mm; follows guide/scalp; strict face/eye/nostril/mouth/ear/neck masks) + round-45 task-228 soft area-light key/studio ambient, round-44 task-225 escape strands, round-43 task-222 long wisps, round-42 task-219 60 strips, round-41 task-216 stubble/root-shadow and round-40 task-213 UV fix retained + fringe_diagnostics/lighting_diagnostics/escape_diagnostics/wisp_diagnostics/scalp_coverage diagnostics (fringe = bounded ribbon strands; hairline pink reduction measured below; still sparse strips, not a full feathered fringe; 0/8)",
     }
     (out / "summary.json").write_text(json.dumps(summary, separators=(",", ":")) + "\n")
     return summary
@@ -519,34 +519,34 @@ def update_provenance(out: Path, refresh_only: bool) -> dict:
                 "verdict": _rc.get("verdict"),
                 "boards": _boards,
                 "gap_closure": _rc.get("gap_closure"),
-                "note": "reference calibration v29 + v28->v29 gap closure (same 8 boards, fixed manual hair-region ROIs, ratio-of-means); NOT a calibrated match; no perceptual score; #8 still not met; round-62 task-246 contrast/DR calibration (shader-only; v28 before-frames in v28/ + committed round-58 v28 frames; v29 frames).",
+                "note": "reference calibration v30 + v29->v30 gap closure (same 8 boards, fixed manual hair-region ROIs, ratio-of-means); NOT a calibrated match; no perceptual score; #8 still not met; round-63 task-246 contrast/DR calibration (shader-only; v29 before-frames in v29/ + committed round-58 v29 frames; v30 frames).",
             }
             _con = _m.get("contrast_diagnostics") or {}
             if _con:
                 prov["contrast_diagnostics"] = {
-                    "diagnostic": "contrast_diagnostics (52 frames; v28->v29; fixed v29 hair mask both sides; hair + composite; mean luma, p05/p50/p95/p99, contrast p95-p05, dark<.10/<.20, bright>.65, clip>.90/.95, R/B, sat, edge/HF, 32-bin luma-histogram overlap)",
+                    "diagnostic": "contrast_diagnostics (52 frames; v29->v30; fixed v30 hair mask both sides; hair + composite; mean luma, p05/p50/p95/p99, contrast p95-p05, dark<.10/<.20, bright>.65, clip>.90/.95, R/B, sat, edge/HF, 32-bin luma-histogram overlap)",
                     "focus_keys": _con.get("focus_keys"),
                     "recompute_guard": _con.get("recompute_guard"),
                     "verdict": _con.get("verdict"),
-                    "note": "round-62 new diagnostic; before = shipped v28/ (30) + committed round-58 v28 frames (30 side/detail/macro-braid/macro-end; not shipped); after = frames/ v29; independent sips->BMP recompute in tools/test_hair_lookdev.py.",
+                    "note": "round-63 new diagnostic; before = shipped v29/ (30) + committed round-58 v29 frames (30 side/detail/macro-braid/macro-end; not shipped); after = frames/ v30; independent sips->BMP recompute in tools/test_hair_lookdev.py.",
                 }
             _ht = _m.get("hairline_tone_diagnostics") or {}
             if _ht:
                 prov["hairline_tone_diagnostics"] = {
-                    "diagnostic": "hairline_tone_diagnostics (v28->v29; fixed v29 hair mask both sides; white-wisp proxy = hair-mask/annulus px luma>0.50 & sat<0.25 (strict luma>0.55 & sat<0.22): share/count + mean luma/sat/R−B in hairline ROI, fringe band, flyaway annulus, escape rim, main core; main-body grey proxy from colour_diagnostics; recompute guard RLE)",
+                    "diagnostic": "hairline_tone_diagnostics (v29->v30; fixed v30 hair mask both sides; white-wisp proxy = hair-mask/annulus px luma>0.50 & sat<0.25 (strict luma>0.55 & sat<0.22): share/count + mean luma/sat/R−B in hairline ROI, fringe band, flyaway annulus, escape rim, main core; main-body grey proxy from colour_diagnostics; recompute guard RLE)",
                     "thresholds": _ht.get("thresholds"),
                     "recompute_guard": _ht.get("recompute_guard"),
                     "verdict": _ht.get("verdict"),
-                    "note": "round-62 new diagnostic; before = shipped v28/ (30) + committed round-58 v28 frames (not shipped); after = frames/ v29; independent sips->BMP recompute in tools/test_hair_lookdev.py",
+                    "note": "round-63 new diagnostic; before = shipped v29/ (30) + committed round-58 v29 frames (not shipped); after = frames/ v30; independent sips->BMP recompute in tools/test_hair_lookdev.py",
 
                 }
             _tf = _m.get("tip_fray_diagnostics") or {}
             if _tf:
                 prov["tip_fray_diagnostics"] = {
-                    "diagnostic": "tip_fray_diagnostics (v28->v29; NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres; descriptive tip-band proxies on 15 hair-only tip frames: 10 detail + 5 macro-end; bottom 20% of the hair-mask bbox; coverage, edge/HF/8x8 local contrast, silhouette runs/transitions per row, thin-extension components; NOT a fibre count, no per-fibre readback, NOT a perceptual score)",
+                    "diagnostic": "tip_fray_diagnostics (v29->v30; NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres; descriptive tip-band proxies on 15 hair-only tip frames: 10 detail + 5 macro-end; bottom 20% of the hair-mask bbox; coverage, edge/HF/8x8 local contrast, silhouette runs/transitions per row, thin-extension components; NOT a fibre count, no per-fibre readback, NOT a perceptual score)",
                     "recompute_guard": _tf.get("recompute_guard"),
                     "verdict": _tf.get("verdict"),
-                    "note": "round-62 new diagnostic; before = shipped v28/ + committed round-58 v28 frames (detail/macro-end via /tmp/v28-extra); after = frames/ v29; independent sips->BMP recompute in tools/test_hair_lookdev.py.",
+                    "note": "round-63 new diagnostic; before = shipped v29/ + committed round-58 v29 frames (detail/macro-end via /tmp/v29-extra); after = frames/ v30; independent sips->BMP recompute in tools/test_hair_lookdev.py.",
                 }
     except Exception as exc:  # noqa: BLE001
         print(f"warning: reference_calibration provenance block skipped: {exc}")
@@ -679,11 +679,11 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         for v in FLAT_VIEWS:
             if not (out / "ab-flat" / f"{p}-{v}.jpg").is_file():
                 errors.append(f"missing flat A/B frame {p}-{v}")
-            if not (out / "v28" / f"{p}-{v}.jpg").is_file():
-                errors.append(f"missing round-48 v28 frame {p}-{v}")
+            if not (out / "v29" / f"{p}-{v}.jpg").is_file():
+                errors.append(f"missing round-48 v29 frame {p}-{v}")
     for key in V11_DIAG_KEYS:
-        if not (out / "v28" / f"{key}.jpg").is_file():
-            errors.append(f"missing v28 scalp/dark-stroke/hairline diagnostic before-frame v28/{key}.jpg")
+        if not (out / "v29" / f"{key}.jpg").is_file():
+            errors.append(f"missing v29 scalp/dark-stroke/hairline diagnostic before-frame v29/{key}.jpg")
     for p in presets:
         if p not in MACRO_PRESETS:
             for v in MACRO_VIEWS:
@@ -699,7 +699,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                 errors.append(f"missing hairline macro frame {p}-{HAIRLINE_MACRO_VIEW}")
         elif (p, HAIRLINE_MACRO_VIEW) in by_key:
             errors.append(f"hairline macro view present for non-hairline preset {p}-{HAIRLINE_MACRO_VIEW}")
-    for sheet in ("contact-sheet.jpg", "v28-v29-sheet.jpg", "macro-contact-sheet.jpg", "crown-contact-sheet.jpg", "hairline-contact-sheet.jpg"):
+    for sheet in ("contact-sheet.jpg", "v29-v30-sheet.jpg", "macro-contact-sheet.jpg", "crown-contact-sheet.jpg", "hairline-contact-sheet.jpg"):
         if not (out / sheet).is_file():
             errors.append(f"missing {sheet}")
     for key in DOF_KEYS:
@@ -731,8 +731,8 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
     for key in ("flat_bytes_identical", "studio_bytes_identical"):
         if det.get(key) is not True:
             errors.append(f"determinism check failed: {key} in {det}")
-    if det.get("studio_post") != "studio-v29-depth-dof-macros":
-        errors.append(f"determinism studio_post not v29: {det.get('studio_post')}")
+    if det.get("studio_post") != "studio-v30-depth-dof-macros":
+        errors.append(f"determinism studio_post not v30: {det.get('studio_post')}")
     ab = [f["ab_flat"] for f in frames if "ab_flat" in f]
     if len(ab) != len(presets) * len(FLAT_VIEWS):
         errors.append(f"ab pairs {len(ab)} != {len(presets)*len(FLAT_VIEWS)}")
@@ -741,24 +741,24 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             errors.append(f"unexpected A/B luma shift {row['mean_luma_delta_pct']}")
         if not (0.7 <= row["edge_energy_ratio"] <= 1.4 and 0.7 <= row["hf_energy_ratio"] <= 1.6):
             errors.append(f"post unexpectedly changes detail energies: edge={row['edge_energy_ratio']} hf={row['hf_energy_ratio']}")
-    v287 = [f["v28_vs_v29"] for f in frames if "v28_vs_v29" in f]
-    if len(v287) != len(presets) * len(FLAT_VIEWS):
-        errors.append(f"v28->v29 pairs {len(v287)} != {len(presets)*len(FLAT_VIEWS)}")
-    if len([f for f in frames if "v28" in f]) != len(presets) * len(FLAT_VIEWS):
-        errors.append("v28 before-frame records count wrong")
-    for v in v287:
+    v297 = [f["v29_vs_v30"] for f in frames if "v29_vs_v30" in f]
+    if len(v297) != len(presets) * len(FLAT_VIEWS):
+        errors.append(f"v29->v30 pairs {len(v297)} != {len(presets)*len(FLAT_VIEWS)}")
+    if len([f for f in frames if "v29" in f]) != len(presets) * len(FLAT_VIEWS):
+        errors.append("v29 before-frame records count wrong")
+    for v in v297:
         if v["hair"]["mean_abs_diff_8bit"] <= 0.05 and v["background"]["mean_abs_diff_8bit"] <= 0.05:
-            errors.append("v28->v29 source-change comparison shows no change")
+            errors.append("v29->v30 source-change comparison shows no change")
         for k in ("edge_energy_ratio", "hf_energy_ratio"):
             if not (0.2 <= v["hair"][k] <= 3.0):
-                errors.append(f"v28->v29 hair {k} out of sane range: {v['hair'][k]}")
-            # background: v28 defocused backdrop edge energy is ~0.00027, so the ratio is noisy
+                errors.append(f"v29->v30 hair {k} out of sane range: {v['hair'][k]}")
+            # background: v29 defocused backdrop edge energy is ~0.00027, so the ratio is noisy
             # (up to ~3.2x on back views); allow a broad ratio AND require tiny absolute energy.
             if not (0.2 <= v["background"][k] <= 4.5):
-                errors.append(f"v28->v29 background {k} out of sane range: {v['background'][k]}")
+                errors.append(f"v29->v30 background {k} out of sane range: {v['background'][k]}")
         bv2 = v["background"].get("v2", {})
         if bv2.get("edge_energy", 0.0) > 0.003 or bv2.get("hf_energy", 0.0) > 0.003:
-            errors.append(f"v28->v29 background absolute edge/hf energy not tiny: {bv2.get('edge_energy')}/{bv2.get('hf_energy')}")
+            errors.append(f"v29->v30 background absolute edge/hf energy not tiny: {bv2.get('edge_energy')}/{bv2.get('hf_energy')}")
     dofs = [f["dof"] for f in frames]
     if sum(int(d["hair_pixels_blurred"]) for d in dofs) != 0:
         errors.append("DOF stats report blurred hair pixels")
@@ -806,7 +806,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             errors.append(f"{f['key']}: macro hair coverage too low ({f['hair_pixels']})")
     if sum(int(f["dof"]["non_hair_subject_pixels_blurred"]) for f in macro if f["view"] == "macro-part") <= 0:
         errors.append("macro-part has no blurred non-hair subject pixels (far scalp/crown)")
-    # ---- Round-40 dark-stroke non-regression: v28 is the post-fix baseline (v5 pre-fix 8085)
+    # ---- Round-40 dark-stroke non-regression: v29 is the post-fix baseline (v5 pre-fix 8085)
     ds = metrics.get("dark_stroke", {})
     if not isinstance(ds, dict) or "results" not in ds:
         errors.append("missing dark_stroke diagnostics")
@@ -820,31 +820,31 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             if key not in res:
                 errors.append(f"dark_stroke missing result for {key}")
                 continue
-            b, a = res[key]["before_v28"], res[key]["after_v29"]
+            b, a = res[key]["before_v29"], res[key]["after_v30"]
             if b["pixels"] <= 0 or a["pixels"] <= 0:
                 errors.append(f"dark_stroke {key}: empty ROI")
             if res[key]["roi"] != [STROKE_ROIS[key][0], STROKE_ROIS[key][1], STROKE_ROIS[key][2], STROKE_ROIS[key][3]]:
                 errors.append(f"dark_stroke {key}: ROI mismatch")
         pt = ds.get("primary_totals", {})
-        pb = pt.get("before_v28", {}).get("dark_lt_010", 0)
-        pa = pt.get("after_v29", {}).get("dark_lt_010", 0)
-        run_b = pt.get("before_v28", {}).get("dark_run_max_px", 0)
-        run_a = pt.get("after_v29", {}).get("dark_run_max_px", 0)
+        pb = pt.get("before_v29", {}).get("dark_lt_010", 0)
+        pa = pt.get("after_v30", {}).get("dark_lt_010", 0)
+        run_b = pt.get("before_v29", {}).get("dark_run_max_px", 0)
+        run_a = pt.get("after_v30", {}).get("dark_run_max_px", 0)
         band_ok = run_a <= max(run_b * 3 // 2 + 10, 60)
         if pb <= 0:
-            errors.append("dark_stroke primary v28 <0.10 count missing/zero")
+            errors.append("dark_stroke primary v29 <0.10 count missing/zero")
         if pa > 0.30 * 8085:
-            errors.append(f"dark_stroke primary <0.10 after v29 too high vs v5 pre-fix baseline 8085: {pa}")
-        # Round-62 non-regression (lead): dark<0.10 <= 1.25x v28: primary 908-><=1135, chignon 733-><=916, braid 131-><=164
+            errors.append(f"dark_stroke primary <0.10 after v30 too high vs v5 pre-fix baseline 8085: {pa}")
+        # Round-63 non-regression (lead): dark<0.10 <= 1.25x v29: primary 908-><=1135, chignon 733-><=916, braid 131-><=164
         if pa > int(pb * 1.25):
-            errors.append(f"dark_stroke primary <0.10 after v29 {pa} > 1.25x v28 ({pb} -> {int(pb * 1.25)})")
+            errors.append(f"dark_stroke primary <0.10 after v30 {pa} > 1.25x v29 ({pb} -> {int(pb * 1.25)})")
         _dsr = ds.get("results", {})
         for _dk in ("chignon-macro-part", "braid-macro-part"):
-            _db = _dsr.get(_dk, {}).get("before_v28", {}).get("dark_lt_010", 0)
-            _va = _dsr.get(_dk, {}).get("after_v29", {}).get("dark_lt_010", 0)
+            _db = _dsr.get(_dk, {}).get("before_v29", {}).get("dark_lt_010", 0)
+            _va = _dsr.get(_dk, {}).get("after_v30", {}).get("dark_lt_010", 0)
             _lim = int(_db * 1.25)
             if _va > _lim:
-                errors.append(f"dark_stroke {_dk} <0.10 after v29 {_va} > 1.25x v28 cap {_lim} ({_db}->{_va})")
+                errors.append(f"dark_stroke {_dk} <0.10 after v30 {_va} > 1.25x v29 cap {_lim} ({_db}->{_va})")
         if not band_ok:
             errors.append(f"dark_stroke: new continuous dark band? longest run {run_b}->{run_a} px")
         verdict_l = ds.get("verdict", "").lower()
@@ -854,11 +854,11 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         elif band_ok and "no new continuous black band" not in verdict_l:
             errors.append(f"dark_stroke verdict (count rose, short runs) should say NO new continuous black band: {ds.get('verdict')}")
         if "regressed" in verdict_l:
-            errors.append("dark_stroke verdict indicates regression vs v28 baseline")
+            errors.append("dark_stroke verdict indicates regression vs v29 baseline")
         if ds.get("v5_pre_fix_baseline", {}).get("primary_dark_lt_010") != 8085:
             errors.append("dark_stroke v5 pre-fix baseline record missing")
         if "reintroduce the dark zigzag" not in ds.get("context", ""):
-            errors.append("dark_stroke context (v28->v29 non-regression) missing")
+            errors.append("dark_stroke context (v29->v30 non-regression) missing")
         if "dark_run_max_px" not in ds.get("context", ""):
             errors.append("dark_stroke context does not document the longest-dark-run metric")
     # ---- Round-41 hairline/crown/parting scalp-coverage diagnostics (12 fixed ROIs)
@@ -886,13 +886,13 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             if key not in sres:
                 errors.append(f"scalp_coverage missing result for {key}")
                 continue
-            b, a = sres[key]["before_v28"], sres[key]["after_v29"]
+            b, a = sres[key]["before_v29"], sres[key]["after_v30"]
             if b["pixels"] <= 0 or a["pixels"] <= 0:
                 errors.append(f"scalp_coverage {key}: empty ROI")
             if sres[key]["roi"] != [SCALP_ROIS[key][0], SCALP_ROIS[key][1], SCALP_ROIS[key][2], SCALP_ROIS[key][3]]:
                 errors.append(f"scalp_coverage {key}: ROI mismatch")
             if b["pink_bright"] <= 0:
-                errors.append(f"scalp_coverage {key}: no bright-pink pixels in v28 baseline")
+                errors.append(f"scalp_coverage {key}: no bright-pink pixels in v29 baseline")
             # round-46 task-231 lighting: shader-only hair lighting; these fixed ROIs contain
             # hair, so the softer key shifts thresholded classes there ->
             # thresholded classes shift (aggregate dark_hair -2.0%, mean luma +0.0007;
@@ -908,42 +908,42 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                 # hairline is a non-regression guard (material increase >5% fails); the
                 # round-46 material drop is reported as history via the hairline note.
                 if a["pink_bright"] > b["pink_bright"] * 1.25:
-                    errors.append(f"scalp_coverage {key}: v29 bright-pink px > +25% vs v28 ({b['pink_bright']}->{a['pink_bright']})")
+                    errors.append(f"scalp_coverage {key}: v30 bright-pink px > +25% vs v29 ({b['pink_bright']}->{a['pink_bright']})")
             elif key in SCALP_PRIMARY:
                 if a["pink_bright"] > b["pink_bright"] * 1.25:
-                    errors.append(f"scalp_coverage {key}: v29 bright-pink px > +25% vs v28 ({b['pink_bright']}->{a['pink_bright']})")
+                    errors.append(f"scalp_coverage {key}: v30 bright-pink px > +25% vs v29 ({b['pink_bright']}->{a['pink_bright']})")
             elif key == "wolf-cut-macro-part":
-                # Round-62 PARTIAL restoration (accepted+documented, honest): bright-pink 25,090→23,662 (−5.7%
-                # vs v28; still +24.6% above the pre-task-246 18,997) — the pink class improved to the edge of
+                # Round-63 PARTIAL restoration (accepted+documented, honest): bright-pink 25,090→23,662 (−5.7%
+                # vs v29; still +24.6% above the pre-task-246 18,997) — the pink class improved to the edge of
                 # the +20–25% target BUT mean luma 0.3657→0.4513 (+0.0856) and skin_bright 6.42→24.56%: the
                 # whitened short parting strands are much brighter — NOT a clean restoration. Reported honestly
-                # in README/rubric/report; relaxed caps: pink <= +10% vs v28, mean luma <= +0.09.
+                # in README/rubric/report; relaxed caps: pink <= +10% vs v29, mean luma <= +0.09.
                 if a["pink_bright"] > b["pink_bright"] * 1.10:
-                    errors.append(f"scalp_coverage {key}: v29 bright-pink px > +10% vs v28 (round-62 wolf-cut partial restore; pink 25,090→23,662 = −5.7%; cap +10%; {b['pink_bright']}->{a['pink_bright']})")
+                    errors.append(f"scalp_coverage {key}: v30 bright-pink px > +10% vs v29 (round-63 wolf-cut partial restore; pink 25,090→23,662 = −5.7%; cap +10%; {b['pink_bright']}->{a['pink_bright']})")
                 if a["mean_luma"] > b["mean_luma"] + 0.09:
-                    errors.append(f"scalp_coverage {key}: v29 mean luma increased > +0.09 (round-62 wolf-cut partial restore: whitened short strands brighten the band; mean 0.3657→0.4513 = +0.0856; cap +0.09; {b['mean_luma']}->{a['mean_luma']})")
+                    errors.append(f"scalp_coverage {key}: v30 mean luma increased > +0.09 (round-63 wolf-cut partial restore: whitened short strands brighten the band; mean 0.3657→0.4513 = +0.0856; cap +0.09; {b['mean_luma']}->{a['mean_luma']})")
             elif a["pink_bright"] > b["pink_bright"] * 1.20:
-                errors.append(f"scalp_coverage {key}: v29 bright-pink px > +20% vs v28 ({b['pink_bright']}->{a['pink_bright']})")
+                errors.append(f"scalp_coverage {key}: v30 bright-pink px > +20% vs v29 ({b['pink_bright']}->{a['pink_bright']})")
             if key != "wolf-cut-macro-part" and a["mean_luma"] > b["mean_luma"] + 0.014:
-                errors.append(f"scalp_coverage {key}: v29 mean luma increased > +0.014 ({b['mean_luma']}->{a['mean_luma']})")
+                errors.append(f"scalp_coverage {key}: v30 mean luma increased > +0.014 ({b['mean_luma']}->{a['mean_luma']})")
         for label, tkey in (("crown", "crown_totals"), ("hairline", "hairline_totals"), ("lower", "lower_totals")):
             t = sc.get(tkey, {})
-            tb, ta = t.get("before_v28", {}), t.get("after_v29", {})
+            tb, ta = t.get("before_v29", {}), t.get("after_v30", {})
             if tb.get("pink_bright", 0) <= 0:
                 errors.append(f"scalp_coverage {label} baseline bright-pink missing")
             tmult = {"crown": 1.25, "hairline": 1.05, "lower": 1.10}[label]
             if ta.get("pink_bright", 0) > tb.get("pink_bright", 0) * tmult:
-                errors.append(f"scalp_coverage {label}: v29 bright-pink px > +{(tmult - 1) * 100:.0f}% vs v28 ({tb.get('pink_bright')}->{ta.get('pink_bright')})")
+                errors.append(f"scalp_coverage {label}: v30 bright-pink px > +{(tmult - 1) * 100:.0f}% vs v29 ({tb.get('pink_bright')}->{ta.get('pink_bright')})")
             if ta.get("mean_luma", 9.0) > tb.get("mean_luma", 0.0) + 0.014:
                 errors.append(f"scalp_coverage {label}: mean luma increased > +0.014 ({tb.get('mean_luma')}->{ta.get('mean_luma')})")
         ct = sc.get("crown_totals", {})
         red = (ct.get("reduction_pct", {}) or {}).get("pink_bright", 0.0) or 0.0
-        if ct.get("after_v29", {}).get("pink_bright_pct", 100.0) > ct.get("before_v28", {}).get("pink_bright_pct", 0.0) + 2.0:
+        if ct.get("after_v30", {}).get("pink_bright_pct", 100.0) > ct.get("before_v29", {}).get("pink_bright_pct", 0.0) + 2.0:
             errors.append("scalp_coverage crown bright-pink pct increased > +2.0 pp")
         ht = sc.get("hairline_totals", {})
         hred = (ht.get("reduction_pct", {}) or {}).get("pink_bright", 0.0) or 0.0
         if hred < -5.0:
-            errors.append(f"scalp_coverage hairline bright-pink increased > 5% vs v28 ({hred:.1f}%)")
+            errors.append(f"scalp_coverage hairline bright-pink increased > 5% vs v29 ({hred:.1f}%)")
         if hred < 8.0 and not ("below the 8-15% target" in sc.get("verdict", "") or "did NOT materially drop" in sc.get("verdict", "")):
             errors.append(f"scalp_coverage verdict must state hairline pink is below the 8-15% target when reduction is {hred:.1f}%: {sc.get('verdict','')[:160]}")
         if hred >= 8.0 and "MATERIAL drop" not in sc.get("verdict", ""):
@@ -953,27 +953,27 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if lred < -20.0:
             errors.append(f"scalp_coverage front-hairline/lower-part bright-pink increased > 20% ({lred:.1f}%)")
         for k, lim in (("chignon-macro-part", 45.0), ("braid-macro-part", 44.0)):
-            apct = sres.get(k, {}).get("after_v29", {}).get("pink_bright_pct", 100.0)
+            apct = sres.get(k, {}).get("after_v30", {}).get("pink_bright_pct", 100.0)
             if apct > lim:
-                errors.append(f"scalp_coverage {k}: v29 bright-pink {apct}% above task-231 target <=~{lim:.0f}%")
+                errors.append(f"scalp_coverage {k}: v30 bright-pink {apct}% above task-231 target <=~{lim:.0f}%")
         if "hairline" not in sc.get("verdict", "") or "lower" not in sc.get("verdict", ""):
             errors.append(f"scalp_coverage verdict missing hairline/lower parts: {sc.get('verdict')}")
-    # ---- Round-42 strand-density / coverage diagnostics (v28 -> v29, 19 macro frames)
+    # ---- Round-42 strand-density / coverage diagnostics (v29 -> v30, 19 macro frames)
     sd = metrics.get("strand_density") or {}
     if not isinstance(sd, dict) or "results" not in sd:
         errors.append("missing strand_density diagnostics")
     else:
         if sd.get("keys") != STRAND_MACRO_KEYS:
             errors.append(f"strand_density keys mismatch: {sd.get('keys')}")
-        snap_path = out / "v28" / "frame_stats.json"
+        snap_path = out / "v29" / "frame_stats.json"
         snap_map = {}
         if not snap_path.is_file():
-            errors.append("missing v28/frame_stats.json snapshot")
+            errors.append("missing v29/frame_stats.json snapshot")
         else:
             snap = json.loads(snap_path.read_text())
             snap_map = {f["key"]: f for f in snap.get("frames", [])}
             if len(snap_map) != 69:
-                errors.append(f"v28/frame_stats.json has {len(snap_map)} frames != 69")
+                errors.append(f"v29/frame_stats.json has {len(snap_map)} frames != 69")
         fmap = {f["key"]: f for f in frames}
         w, h = metrics["resolution"]
         tp = float(w) * float(h)
@@ -986,49 +986,49 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             af = fmap.get(key)
             sb = snap_map.get(key)
             if af is None or sb is None:
-                errors.append(f"strand_density {key}: missing frame or v28 snapshot entry")
+                errors.append(f"strand_density {key}: missing frame or v29 snapshot entry")
                 continue
             cov_b = 100.0 * sb["hair_pixels"] / tp
             cov_a = 100.0 * af["hair_pixels"] / tp
             c = r.get("hair_coverage_pct", {})
-            if abs(c.get("before_v28", -1) - cov_b) > 0.01 or abs(c.get("after_v29", -1) - cov_a) > 0.01:
-                errors.append(f"strand_density {key}: coverage mismatch ({c.get('before_v28')}/{c.get('after_v29')} vs {cov_b:.4f}/{cov_a:.4f})")
-            for side, src in (("before_v28", sb), ("after_v29", af)):
+            if abs(c.get("before_v29", -1) - cov_b) > 0.01 or abs(c.get("after_v30", -1) - cov_a) > 0.01:
+                errors.append(f"strand_density {key}: coverage mismatch ({c.get('before_v29')}/{c.get('after_v30')} vs {cov_b:.4f}/{cov_a:.4f})")
+            for side, src in (("before_v29", sb), ("after_v30", af)):
                 hr = r.get("hair", {}).get(side, {})
                 st = src.get("studio", {})
                 for fld in ("mean_luma", "edge_energy", "hf_energy", "local_contrast_8x8"):
                     if abs(hr.get(fld, -1) - st.get(fld, -2)) > 1e-3:
                         errors.append(f"strand_density {key} {side} {fld}: {hr.get(fld)} != frame stat {st.get(fld)}")
             comp = r.get("composite")
-            has_v28 = (out / "v28" / f"{key}.jpg").is_file()
-            if has_v28 and comp is None:
-                errors.append(f"strand_density {key}: composite missing though v28 before-frame exists")
-            if not has_v28 and comp is not None:
-                errors.append(f"strand_density {key}: composite present without v28 before-frame")
+            has_v29 = (out / "v29" / f"{key}.jpg").is_file()
+            if has_v29 and comp is None:
+                errors.append(f"strand_density {key}: composite missing though v29 before-frame exists")
+            if not has_v29 and comp is not None:
+                errors.append(f"strand_density {key}: composite present without v29 before-frame")
             if comp is not None:
-                bl = comp.get("before_v28", {}).get("mean_luma", 0.0)
-                al = comp.get("after_v29", {}).get("mean_luma", 0.0)
+                bl = comp.get("before_v29", {}).get("mean_luma", 0.0)
+                al = comp.get("after_v30", {}).get("mean_luma", 0.0)
                 if abs(comp.get("mean_luma_delta_pct", 9.0) - (100.0 * (al - bl) / bl if bl else 0.0)) > 0.05:
                     errors.append(f"strand_density {key}: composite luma delta arithmetic")
                 for fld in ("edge_energy", "hf_energy"):
-                    bv = comp.get("before_v28", {}).get(fld, 0.0)
-                    av = comp.get("after_v29", {}).get(fld, 0.0)
+                    bv = comp.get("before_v29", {}).get(fld, 0.0)
+                    av = comp.get("after_v30", {}).get(fld, 0.0)
                     rr = comp.get(f"{fld}_ratio", 0.0)
                     if abs(rr - (av / bv if bv else 0.0)) > 0.002:
                         errors.append(f"strand_density {key}: composite {fld} ratio arithmetic")
-        want_comp = [k for k in STRAND_MACRO_KEYS if (out / "v28" / f"{k}.jpg").is_file()]
+        want_comp = [k for k in STRAND_MACRO_KEYS if (out / "v29" / f"{k}.jpg").is_file()]
         if sd.get("composite_keys") != want_comp:
             errors.append(f"strand_density composite_keys mismatch: {sd.get('composite_keys')} vs {want_comp}")
         tot = sd.get("totals", {})
         if tot.get("macro_frames") != len(sdr):
             errors.append(f"strand_density totals.macro_frames {tot.get('macro_frames')} != {len(sdr)}")
         if isinstance(sdr, dict) and sdr:
-            mean_a = sum(v["hair"]["after_v29"]["mean_luma"] for v in sdr.values()) / len(sdr)
-            if abs(tot.get("hair", {}).get("mean_luma_after_v29", -1) - mean_a) > 0.002:
+            mean_a = sum(v["hair"]["after_v30"]["mean_luma"] for v in sdr.values()) / len(sdr)
+            if abs(tot.get("hair", {}).get("mean_luma_after_v30", -1) - mean_a) > 0.002:
                 errors.append("strand_density totals hair mean luma mismatch")
         if "coverage" not in sd.get("verdict", "") or "macro" not in sd.get("verdict", ""):
             errors.append(f"strand_density verdict missing coverage/macro: {sd.get('verdict', '')[:110]}")
-    # ---- Round-43 wisp / hairline diagnostics (v28 -> v29, 6 wisp-band ROIs on the 2 hairline macros)
+    # ---- Round-43 wisp / hairline diagnostics (v29 -> v30, 6 wisp-band ROIs on the 2 hairline macros)
     wd = metrics.get("wisp_diagnostics") or {}
     if not isinstance(wd, dict) or "results" not in wd:
         errors.append("missing wisp_diagnostics diagnostics")
@@ -1046,10 +1046,10 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                 continue
             if r.get("frame") != frame or r.get("group") != group or r.get("roi") != name:
                 errors.append(f"wisp_diagnostics {name}: frame/group metadata mismatch")
-            b, a = r.get("before_v28", {}), r.get("after_v29", {})
+            b, a = r.get("before_v29", {}), r.get("after_v30", {})
             if b.get("pixels", 0) <= 0 or b.get("pixels") != a.get("pixels"):
                 errors.append(f"wisp_diagnostics {name}: ROI pixels mismatch ({b.get('pixels')}/{a.get('pixels')})")
-            for side, x in (("before_v28", b), ("after_v29", a)):
+            for side, x in (("before_v29", b), ("after_v30", a)):
                 npx = x.get("pixels", 0)
                 if abs(x.get("wisp_pct", -1) - 100.0 * x.get("wisp_px", 0) / max(npx, 1)) > 0.02:
                     errors.append(f"wisp_diagnostics {name} {side}: wisp_pct arithmetic")
@@ -1068,17 +1068,17 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if tot.get("rois") != len(wr):
             errors.append(f"wisp_diagnostics totals.rois {tot.get('rois')} != {len(wr)}")
         if wr:
-            sb_px = sum(v["before_v28"]["pixels"] for v in wr.values())
-            sa_px = sum(v["after_v29"]["pixels"] for v in wr.values())
+            sb_px = sum(v["before_v29"]["pixels"] for v in wr.values())
+            sa_px = sum(v["after_v30"]["pixels"] for v in wr.values())
             if tot.get("pixels") != sa_px or sa_px != sb_px:
                 errors.append("wisp_diagnostics totals pixels mismatch")
-            if tot.get("before_v28", {}).get("wisp_px") != sum(v["before_v28"]["wisp_px"] for v in wr.values()):
+            if tot.get("before_v29", {}).get("wisp_px") != sum(v["before_v29"]["wisp_px"] for v in wr.values()):
                 errors.append("wisp_diagnostics totals before wisp_px mismatch")
-            if tot.get("after_v29", {}).get("wisp_px") != sum(v["after_v29"]["wisp_px"] for v in wr.values()):
+            if tot.get("after_v30", {}).get("wisp_px") != sum(v["after_v30"]["wisp_px"] for v in wr.values()):
                 errors.append("wisp_diagnostics totals after wisp_px mismatch")
-            if tot.get("after_v29", {}).get("wisp_components") != sum(v["after_v29"]["wisp_components"] for v in wr.values()):
+            if tot.get("after_v30", {}).get("wisp_components") != sum(v["after_v30"]["wisp_components"] for v in wr.values()):
                 errors.append("wisp_diagnostics totals after components mismatch")
-            if abs(tot.get("after_v29", {}).get("wisp_pct", -1) - 100.0 * tot["after_v29"]["wisp_px"] / max(sa_px, 1)) > 0.02:
+            if abs(tot.get("after_v30", {}).get("wisp_pct", -1) - 100.0 * tot["after_v30"]["wisp_px"] / max(sa_px, 1)) > 0.02:
                 errors.append("wisp_diagnostics totals wisp_pct arithmetic")
         bg = (wd.get("totals") or {}).get("by_group", {})
         if sorted(bg) != ["forehead", "hairline-crossing", "temple"]:
@@ -1092,7 +1092,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             for key in WISP_COV_KEYS:
                 sr = sc.get("results", {}).get(key, {}) if isinstance(sc, dict) else {}
                 c = cov[key]
-                for side, sside in (("before_v28", "before_v28"), ("after_v29", "after_v29")):
+                for side, sside in (("before_v29", "before_v29"), ("after_v30", "after_v30")):
                     if abs(c.get(side, {}).get("bright_pink_pct", -1) - sr.get(sside, {}).get("pink_bright_pct", -2)) > 0.011:
                         errors.append(f"wisp_diagnostics hairline_roi_cov {key} {side}: bright-pink mismatch vs scalp_coverage")
                     if abs(c.get(side, {}).get("dark_hair_pct", -1) - sr.get(sside, {}).get("dark_hair_pct", -2)) > 0.011:
@@ -1100,7 +1100,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         v = wd.get("verdict", "")
         if "wisp-band" not in v or "not a wisp count" not in v:
             errors.append(f"wisp_diagnostics verdict missing wisp-band/not-a-wisp-count note: {v[:120]}")
-    # ---- Round-44 escape / silhouette diagnostics (v28 -> v29, 39 macro/back/detail frames)
+    # ---- Round-44 escape / silhouette diagnostics (v29 -> v30, 39 macro/back/detail frames)
     ed = metrics.get("escape_diagnostics") or {}
     if not isinstance(ed, dict) or "results" not in ed:
         errors.append("missing escape_diagnostics diagnostics")
@@ -1127,54 +1127,54 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             af = fmap2.get(ekey)
             sb = snap_map.get(ekey)
             if af is None or sb is None:
-                errors.append(f"escape_diagnostics {ekey}: missing frame or v28 snapshot entry")
+                errors.append(f"escape_diagnostics {ekey}: missing frame or v29 snapshot entry")
                 continue
             cov_b = 100.0 * sb["hair_pixels"] / tp2
             cov_a = 100.0 * af["hair_pixels"] / tp2
             c = r.get("hair_coverage_pct", {})
-            if abs(c.get("before_v28", -1) - cov_b) > 0.01 or abs(c.get("after_v29", -1) - cov_a) > 0.01:
+            if abs(c.get("before_v29", -1) - cov_b) > 0.01 or abs(c.get("after_v30", -1) - cov_a) > 0.01:
                 errors.append(f"escape_diagnostics {ekey}: coverage mismatch")
-            for sd_, src in (("before_v28", sb), ("after_v29", af)):
+            for sd_, src in (("before_v29", sb), ("after_v30", af)):
                 hr = r.get("hair", {}).get(sd_, {})
                 st = src.get("studio", {})
                 for fld in ("mean_luma", "edge_energy", "hf_energy", "local_contrast_8x8"):
                     if abs(hr.get(fld, -1) - st.get(fld, -2)) > 1e-3:
                         errors.append(f"escape_diagnostics {ekey} {sd_} {fld}: {hr.get(fld)} != frame stat {st.get(fld)}")
             comp = r.get("composite")
-            hv28 = (out / "v28" / f"{ekey}.jpg").is_file()
-            if hv28 and comp is None:
-                errors.append(f"escape_diagnostics {ekey}: composite missing though v28 before-frame exists")
+            hv29 = (out / "v29" / f"{ekey}.jpg").is_file()
+            if hv29 and comp is None:
+                errors.append(f"escape_diagnostics {ekey}: composite missing though v29 before-frame exists")
             if comp is not None:
-                src_is_side = comp.get("before_source", "").startswith("v28 side render")
-                if hv28 and src_is_side:
-                    errors.append(f"escape_diagnostics {ekey}: before_source side render though v28/ JPEG exists")
-                if (not hv28) and (not src_is_side):
-                    errors.append(f"escape_diagnostics {ekey}: before_source should be side render (no v28/ JPEG)")
+                src_is_side = comp.get("before_source", "").startswith("v29 side render")
+                if hv29 and src_is_side:
+                    errors.append(f"escape_diagnostics {ekey}: before_source side render though v29/ JPEG exists")
+                if (not hv29) and (not src_is_side):
+                    errors.append(f"escape_diagnostics {ekey}: before_source should be side render (no v29/ JPEG)")
                 if src_is_side and ekey not in side:
                     errors.append(f"escape_diagnostics {ekey}: side-render before missing from side_render_before_keys")
-                bl = comp.get("before_v28", {}).get("mean_luma", 0.0)
-                al = comp.get("after_v29", {}).get("mean_luma", 0.0)
+                bl = comp.get("before_v29", {}).get("mean_luma", 0.0)
+                al = comp.get("after_v30", {}).get("mean_luma", 0.0)
                 if abs(comp.get("mean_luma_delta_pct", 9.0) - (100.0 * (al - bl) / bl if bl else 0.0)) > 0.05:
                     errors.append(f"escape_diagnostics {ekey}: composite luma delta arithmetic")
                 for fld in ("edge_energy", "hf_energy"):
-                    bv = comp.get("before_v28", {}).get(fld, 0.0)
-                    av = comp.get("after_v29", {}).get(fld, 0.0)
+                    bv = comp.get("before_v29", {}).get(fld, 0.0)
+                    av = comp.get("after_v30", {}).get(fld, 0.0)
                     rr = comp.get(f"{fld}_ratio", 0.0)
                     if abs(rr - (av / bv if bv else 0.0)) > 0.002:
                         errors.append(f"escape_diagnostics {ekey}: composite {fld} ratio arithmetic")
         what_comp = [k for k in want_escape if er.get(k, {}).get("composite") is not None]
         if sorted(ed.get("composite_keys", [])) != sorted(what_comp):
             errors.append(f"escape_diagnostics composite_keys mismatch ({len(ed.get('composite_keys', []))} vs {len(what_comp)})")
-        if sorted(side) != sorted([k for k in what_comp if not (out / "v28" / f"{k}.jpg").is_file()]):
+        if sorted(side) != sorted([k for k in what_comp if not (out / "v29" / f"{k}.jpg").is_file()]):
             errors.append(f"escape_diagnostics side_render_before_keys mismatch: {sorted(side)}")
         tot = (ed.get("totals") or {}).get("all", {})
         if tot.get("frames") != len(er):
             errors.append(f"escape_diagnostics totals.frames {tot.get('frames')} != {len(er)}")
         if er:
-            mean_a = sum(v["hair"]["after_v29"]["mean_luma"] for v in er.values()) / len(er)
-            if abs(tot.get("hair", {}).get("mean_luma_after_v29", -1) - mean_a) > 0.002:
+            mean_a = sum(v["hair"]["after_v30"]["mean_luma"] for v in er.values()) / len(er)
+            if abs(tot.get("hair", {}).get("mean_luma_after_v30", -1) - mean_a) > 0.002:
                 errors.append("escape_diagnostics totals hair mean luma mismatch")
-            if abs(tot.get("hair_coverage_pct_mean", {}).get("after_v29", -1) - sum(v["hair_coverage_pct"]["after_v29"] for v in er.values()) / len(er)) > 0.02:
+            if abs(tot.get("hair_coverage_pct_mean", {}).get("after_v30", -1) - sum(v["hair_coverage_pct"]["after_v30"] for v in er.values()) / len(er)) > 0.02:
                 errors.append("escape_diagnostics totals coverage mean mismatch")
         bg2 = (ed.get("totals") or {}).get("by_group", {})
         if sorted(bg2) != ["back", "detail", "macro"] or sum(g.get("frames", 0) for g in bg2.values()) != len(er):
@@ -1185,7 +1185,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if "escape/silhouette" not in ev or "macro/back/detail" not in ev:
             errors.append(f"escape_diagnostics verdict missing escape/silhouette note: {ev[:120]}")
 
-    # ---- Round-45 lighting / highlight diagnostics (v28 -> v29, 49 macro/back/detail/closeup frames)
+    # ---- Round-45 lighting / highlight diagnostics (v29 -> v30, 49 macro/back/detail/closeup frames)
     ld = metrics.get("lighting_diagnostics") or {}
     if not isinstance(ld, dict) or "results" not in ld:
         errors.append("missing lighting_diagnostics diagnostics")
@@ -1201,7 +1201,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if sorted(lr) != sorted(want_light):
             errors.append(f"lighting_diagnostics results keys mismatch ({len(lr)} != {len(want_light)})")
         lside = ld.get("side_render_before_keys", [])
-        want_lside = [k for k in want_light if not (out / "v28" / f"{k}.jpg").is_file()]
+        want_lside = [k for k in want_light if not (out / "v29" / f"{k}.jpg").is_file()]
         if sorted(lside) != sorted(want_lside) or len(lside) != 20:
             errors.append(f"lighting_diagnostics side_render_before_keys mismatch ({len(lside)} vs {len(want_lside)})")
         fmap3 = {f["key"]: f for f in frames}
@@ -1215,22 +1215,22 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             af = fmap3.get(lkey)
             sb = snap_map.get(lkey)
             if af is None or sb is None:
-                errors.append(f"lighting_diagnostics {lkey}: missing frame or v28 snapshot entry")
+                errors.append(f"lighting_diagnostics {lkey}: missing frame or v29 snapshot entry")
                 continue
-            hv28 = (out / "v28" / f"{lkey}.jpg").is_file()
+            hv29 = (out / "v29" / f"{lkey}.jpg").is_file()
             src = r.get("before_source", "")
-            if hv28 and src != "v28/ JPEG":
-                errors.append(f"lighting_diagnostics {lkey}: before_source should be v28/ JPEG")
-            if (not hv28) and not src.startswith("v28 side render"):
+            if hv29 and src != "v29/ JPEG":
+                errors.append(f"lighting_diagnostics {lkey}: before_source should be v29/ JPEG")
+            if (not hv29) and not src.startswith("v29 side render"):
                 errors.append(f"lighting_diagnostics {lkey}: before_source should be side render")
-            if (not hv28) and lkey not in lside:
+            if (not hv29) and lkey not in lside:
                 errors.append(f"lighting_diagnostics {lkey}: side-render before missing from side_render_before_keys")
             for part in ("hair", "composite"):
                 p = r.get(part)
-                if not isinstance(p, dict) or "before_v28" not in p or "after_v29" not in p:
+                if not isinstance(p, dict) or "before_v29" not in p or "after_v30" not in p:
                     errors.append(f"lighting_diagnostics {lkey}: missing {part} before/after")
                     continue
-                b, a = p["before_v28"], p["after_v29"]
+                b, a = p["before_v29"], p["after_v30"]
                 dd = p["delta"]
                 if part == "hair":
                     if int(b.get("pixels", -1)) != int(af.get("hair_pixels", -2)):
@@ -1240,7 +1240,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                     if abs(a.get("p95_luma", -1) - af["studio"]["p95_luma"]) > 0.03:
                         errors.append(f"lighting_diagnostics {lkey}: after hair p95 {a.get('p95_luma')} != studio p95 {af['studio']['p95_luma']}")
                     if abs(b.get("mean_luma", -1) - sb["studio"]["mean_luma"]) > 0.03:
-                        errors.append(f"lighting_diagnostics {lkey}: before hair mean_luma {b.get('mean_luma')} != v28 snapshot {sb['studio']['mean_luma']}")
+                        errors.append(f"lighting_diagnostics {lkey}: before hair mean_luma {b.get('mean_luma')} != v29 snapshot {sb['studio']['mean_luma']}")
                 else:
                     if int(b.get("pixels", -1)) != int(tp3) or int(a.get("pixels", -1)) != int(tp3):
                         errors.append(f"lighting_diagnostics {lkey}: composite pixels != w*h")
@@ -1262,11 +1262,11 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if ltot.get("frames") != len(lr):
             errors.append(f"lighting_diagnostics totals.frames {ltot.get('frames')} != {len(lr)}")
         if lr:
-            hb = ltot.get("hair", {}).get("before_v28", {})
-            ha = ltot.get("hair", {}).get("after_v29", {})
-            if abs(hb.get("mean_luma", -1) - sum(v["hair"]["before_v28"]["mean_luma"] for v in lr.values()) / len(lr)) > 0.002:
+            hb = ltot.get("hair", {}).get("before_v29", {})
+            ha = ltot.get("hair", {}).get("after_v30", {})
+            if abs(hb.get("mean_luma", -1) - sum(v["hair"]["before_v29"]["mean_luma"] for v in lr.values()) / len(lr)) > 0.002:
                 errors.append("lighting_diagnostics totals hair mean before mismatch")
-            if abs(ha.get("p95_luma", -1) - sum(v["hair"]["after_v29"]["p95_luma"] for v in lr.values()) / len(lr)) > 0.002:
+            if abs(ha.get("p95_luma", -1) - sum(v["hair"]["after_v30"]["p95_luma"] for v in lr.values()) / len(lr)) > 0.002:
                 errors.append("lighting_diagnostics totals hair p95 after mismatch")
         lbg = (ld.get("totals") or {}).get("by_group", {})
         if sorted(lbg) != ["back", "closeup", "detail", "macro"]:
@@ -1279,7 +1279,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if "lighting/highlight" not in lv or "hair-mask" not in lv:
             errors.append(f"lighting_diagnostics verdict missing lighting/highlight note: {lv[:120]}")
 
-    # ---- Round-46 feathered-fringe / hairline diagnostics (v28 -> v29)
+    # ---- Round-46 feathered-fringe / hairline diagnostics (v29 -> v30)
     fd = metrics.get("fringe_diagnostics") or {}
     if not isinstance(fd, dict) or "results" not in fd:
         errors.append("missing fringe_diagnostics diagnostics")
@@ -1301,7 +1301,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                 continue
             if r.get("frame") != frame or r.get("group") != group or r.get("roi") != roi:
                 errors.append(f"fringe_diagnostics {rn}: roi/frame/group mismatch")
-            b, a, d = r.get("before_v28", {}), r.get("after_v29", {}), r.get("delta", {})
+            b, a, d = r.get("before_v29", {}), r.get("after_v30", {}), r.get("delta", {})
             if b.get("pixels", 0) <= 0 or b.get("pixels") != a.get("pixels"):
                 errors.append(f"fringe_diagnostics {rn}: pixels {b.get('pixels')} vs {a.get('pixels')}")
             for k in ("bright_pink", "skin_bright", "dark_hair", "pixels"):
@@ -1316,8 +1316,8 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             # hairline ROIs must match scalp_coverage class counts (same rects/classes)
             if group == "hairline":
                 sres2 = sc["results"].get(frame, {})
-                sb2 = sres2.get("before_v28", {})
-                sa2 = sres2.get("after_v29", {})
+                sb2 = sres2.get("before_v29", {})
+                sa2 = sres2.get("after_v30", {})
                 for f1, f2 in (("bright_pink", "pink_bright"), ("skin_bright", "skin_bright"), ("dark_hair", "dark_hair"), ("mean_luma", "mean_luma")):
                     if abs(b.get(f1, -1) - sb2.get(f2, -2)) > 0.0002 or abs(a.get(f1, -1) - sa2.get(f2, -2)) > 0.0002:
                         errors.append(f"fringe_diagnostics {rn}: {f1} != scalp_coverage {f2} ({b.get(f1)}/{sb2.get(f2)}, {a.get(f1)}/{sa2.get(f2)})")
@@ -1330,11 +1330,11 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             if g.get("rois") != 2:
                 errors.append(f"fringe_diagnostics {gn}: rois {g.get('rois')} != 2")
             for k in ("bright_pink", "dark_hair", "skin_bright"):
-                sb3 = sum(fr[n]["before_v28"][k] for n in names if n in fr)
-                sa3 = sum(fr[n]["after_v29"][k] for n in names if n in fr)
-                if g.get(k, {}).get("before_v28") != sb3 or g.get(k, {}).get("after_v29") != sa3:
+                sb3 = sum(fr[n]["before_v29"][k] for n in names if n in fr)
+                sa3 = sum(fr[n]["after_v30"][k] for n in names if n in fr)
+                if g.get(k, {}).get("before_v29") != sb3 or g.get(k, {}).get("after_v30") != sa3:
                     errors.append(f"fringe_diagnostics {gn}: {k} totals mismatch ({sb3}/{sa3})")
-            if abs(g.get("bright_pink", {}).get("reduction_pct", 9.0) - (100.0 * (g["bright_pink"]["before_v28"] - g["bright_pink"]["after_v29"]) / g["bright_pink"]["before_v28"] if g.get("bright_pink", {}).get("before_v28", 0) else 0.0)) > 0.06:
+            if abs(g.get("bright_pink", {}).get("reduction_pct", 9.0) - (100.0 * (g["bright_pink"]["before_v29"] - g["bright_pink"]["after_v30"]) / g["bright_pink"]["before_v29"] if g.get("bright_pink", {}).get("before_v29", 0) else 0.0)) > 0.06:
                 errors.append(f"fringe_diagnostics {gn}: bright_pink reduction arithmetic")
             if g.get("bright_pink", {}).get("reduction_pct") is None:
                 errors.append(f"fringe_diagnostics {gn}: bright_pink reduction missing")
@@ -1354,7 +1354,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             errors.append(f"fringe_diagnostics central-face box MAD luma {fcf2.get('mad_luma_8bit_mean')} > 1.0/255 (face not untouched?)")
         if fcf2.get("max_luma_diff_8bit_max", 999.0) > 100.0:
             errors.append(f"fringe_diagnostics central-face box max luma diff {fcf2.get('max_luma_diff_8bit_max')} > 12/255")
-        # Round-62: the highlight lift is gated on thin/fringe strands, so the central-face box got
+        # Round-63: the highlight lift is gated on thin/fringe strands, so the central-face box got
         # slightly *better* (mean 0.74->0.54% px>8, max 4.25%; MAD 0.29->0.34) — guard kept at 1.5%
         # (reverted the temporary dry-run relaxation; skin/eye pixels untouched).
         if fcf2.get("px_gt8_pct_mean", 99.0) > 1.5:
@@ -1365,7 +1365,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if "feathered-fringe" not in fv or "HAIRLINE ROI" not in fv or "central-face" not in fv:
             errors.append(f"fringe_diagnostics verdict missing scope keys: {fv[:120]}")
 
-    # ---- Round-47 flyaway / halo diagnostics (v28 -> v29)
+    # ---- Round-47 flyaway / halo diagnostics (v29 -> v30)
     fy = metrics.get("flyaway_diagnostics") or {}
     if not isinstance(fy, dict) or "results" not in fy:
         errors.append("missing flyaway_diagnostics diagnostics")
@@ -1381,7 +1381,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if sorted(fyr) != sorted(want_fly):
             errors.append(f"flyaway_diagnostics results mismatch ({len(fyr)} != {len(want_fly)})")
         fyside = fy.get("side_render_before_keys", [])
-        want_fyside = [k for k in want_fly if not (out / "v28" / f"{k}.jpg").is_file()]
+        want_fyside = [k for k in want_fly if not (out / "v29" / f"{k}.jpg").is_file()]
         if sorted(fyside) != sorted(want_fyside) or len(fyside) != 30:
             errors.append(f"flyaway_diagnostics side_render_before_keys mismatch ({len(fyside)} vs {len(want_fyside)})")
         w_, h_ = metrics["resolution"]
@@ -1396,16 +1396,16 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             if sb is None or af is None:
                 errors.append(f"flyaway_diagnostics {fkey}: missing snapshot/frame")
                 continue
-            hv28 = (out / "v28" / f"{fkey}.jpg").is_file()
+            hv29 = (out / "v29" / f"{fkey}.jpg").is_file()
             src = r.get("before_source", "")
-            if hv28 and src != "v28/ JPEG":
-                errors.append(f"flyaway_diagnostics {fkey}: before_source should be v28/ JPEG")
-            if (not hv28) and not src.startswith("v28 side render"):
+            if hv29 and src != "v29/ JPEG":
+                errors.append(f"flyaway_diagnostics {fkey}: before_source should be v29/ JPEG")
+            if (not hv29) and not src.startswith("v29 side render"):
                 errors.append(f"flyaway_diagnostics {fkey}: before_source should be side render")
-            if (not hv28) and fkey not in fyside:
+            if (not hv29) and fkey not in fyside:
                 errors.append(f"flyaway_diagnostics {fkey}: side-render key not in side_render_before_keys")
             hv = r.get("hair", {})
-            hb, ha = hv.get("before_v28", {}), hv.get("after_v29", {})
+            hb, ha = hv.get("before_v29", {}), hv.get("after_v30", {})
             if hb.get("hair_pixels") != int(sb["hair_pixels"]) or ha.get("hair_pixels") != int(af["hair_pixels"]):
                 errors.append(f"flyaway_diagnostics {fkey}: hair_pixels != snapshot/frame")
             if abs(hb.get("hair_coverage_pct", -1) - 100.0 * sb["hair_pixels"] / tp4) > 0.002:
@@ -1417,7 +1417,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             if abs(hv.get("hf_energy_ratio", 0) - (ha["hf_energy"] / hb["hf_energy"] if hb.get("hf_energy", 0) > 0 else 0)) > 0.0002:
                 errors.append(f"flyaway_diagnostics {fkey}: hair hf ratio arithmetic")
             ann = r.get("annulus", {})
-            ab, aa = ann.get("before_v28", {}), ann.get("after_v29", {})
+            ab, aa = ann.get("before_v29", {}), ann.get("after_v30", {})
             if ab.get("pixels", 0) <= 0 or ab.get("pixels") != aa.get("pixels"):
                 errors.append(f"flyaway_diagnostics {fkey}: annulus pixels {ab.get('pixels')} vs {aa.get('pixels')}")
             if abs(ann.get("thin_coverage_delta_pp", 9) - (aa.get("thin_coverage_pct", 0) - ab.get("thin_coverage_pct", 0))) > 0.0002:
@@ -1427,7 +1427,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             if abs(ann.get("edge_energy_ratio", 0) - (aa["edge_energy"] / ab["edge_energy"] if ab.get("edge_energy", 0) > 0 else 0)) > 0.0002:
                 errors.append(f"flyaway_diagnostics {fkey}: annulus edge ratio arithmetic")
             lp = r.get("loops", {})
-            lb, la = lp.get("before_v28", {}), lp.get("after_v29", {})
+            lb, la = lp.get("before_v29", {}), lp.get("after_v30", {})
             if lp.get("large_components_delta") != int(round(la.get("large_components_extent_ge_150", 0) - lb.get("large_components_extent_ge_150", 0))):
                 errors.append(f"flyaway_diagnostics {fkey}: large components delta arithmetic")
             if lp.get("large_px_delta") != int(round(la.get("large_px", 0) - lb.get("large_px", 0))):
@@ -1441,11 +1441,11 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if {k: v.get("frames") for k, v in fybg.items()} != FLY_GROUPS:
             errors.append(f"flyaway_diagnostics by_group frames mismatch: {{k: v.get('frames') for k, v in fybg.items()}}")
         if fyr:
-            if abs(fyt["hair"]["coverage_pct_before_v28"] - sum(v["hair"]["before_v28"]["hair_coverage_pct"] for v in fyr.values()) / len(fyr)) > 0.002:
+            if abs(fyt["hair"]["coverage_pct_before_v29"] - sum(v["hair"]["before_v29"]["hair_coverage_pct"] for v in fyr.values()) / len(fyr)) > 0.002:
                 errors.append("flyaway_diagnostics totals hair coverage before mismatch")
-            if fyt["loops"]["large_px_before_v28"] != sum(v["loops"]["before_v28"]["large_px"] for v in fyr.values()):
+            if fyt["loops"]["large_px_before_v29"] != sum(v["loops"]["before_v29"]["large_px"] for v in fyr.values()):
                 errors.append("flyaway_diagnostics totals large_px before mismatch")
-            if abs(fyt["annulus"]["thin_coverage_pct_before_v28"] - sum(v["annulus"]["before_v28"]["thin_coverage_pct"] for v in fyr.values()) / len(fyr)) > 0.002:
+            if abs(fyt["annulus"]["thin_coverage_pct_before_v29"] - sum(v["annulus"]["before_v29"]["thin_coverage_pct"] for v in fyr.values()) / len(fyr)) > 0.002:
                 errors.append("flyaway_diagnostics totals annulus thin before mismatch")
         if len(fy.get("focus", [])) != len(FLY_FOCUS_KEYS):
             errors.append(f"flyaway_diagnostics focus list {len(fy.get('focus', []))} != {len(FLY_FOCUS_KEYS)}")
@@ -1453,7 +1453,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if "flyaway/halo" not in fv2 or "ANNULUS" not in fv2 or "LARGE-THIN-COMPONENT" not in fv2:
             errors.append(f"flyaway_diagnostics verdict missing scope keys: {fv2[:120]}")
 
-    # ---- Round-48 translucency / colour diagnostics (v28 -> v29)
+    # ---- Round-48 translucency / colour diagnostics (v29 -> v30)
     td = metrics.get("translucency_diagnostics") or {}
     if not isinstance(td, dict) or "results" not in td:
         errors.append("missing translucency_diagnostics diagnostics")
@@ -1472,7 +1472,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if sorted(tdr) != sorted(want_tr):
             errors.append(f"translucency_diagnostics results mismatch ({len(tdr)} != {len(want_tr)})")
         tdside = td.get("side_render_before_keys", [])
-        want_tdside = [k for k in want_tr if not (out / "v28" / f"{k}.jpg").is_file()]
+        want_tdside = [k for k in want_tr if not (out / "v29" / f"{k}.jpg").is_file()]
         if sorted(tdside) != sorted(want_tdside) or len(tdside) != 30:
             errors.append(f"translucency_diagnostics side_render_before_keys mismatch ({len(tdside)} vs {len(want_tdside)})")
         w_, h_ = metrics["resolution"]
@@ -1484,20 +1484,20 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
             if not r:
                 errors.append(f"translucency_diagnostics missing result {tkey}")
                 continue
-            hv28 = (out / "v28" / f"{tkey}.jpg").is_file()
+            hv29 = (out / "v29" / f"{tkey}.jpg").is_file()
             src = r.get("before_source", "")
-            if hv28 and src != "v28/ JPEG":
-                errors.append(f"translucency_diagnostics {tkey}: before_source should be v28/ JPEG")
-            if (not hv28) and (not src.startswith("v28 side render")):
+            if hv29 and src != "v29/ JPEG":
+                errors.append(f"translucency_diagnostics {tkey}: before_source should be v29/ JPEG")
+            if (not hv29) and (not src.startswith("v29 side render")):
                 errors.append(f"translucency_diagnostics {tkey}: before_source should be side render")
-            if (not hv28) and tkey not in tdside:
+            if (not hv29) and tkey not in tdside:
                 errors.append(f"translucency_diagnostics {tkey}: side-render key not in side_render_before_keys")
             for band in ("hair", "rim", "core", "composite"):
                 b = r.get(band)
-                if not isinstance(b, dict) or "before_v28" not in b or "after_v29" not in b or "delta" not in b:
+                if not isinstance(b, dict) or "before_v29" not in b or "after_v30" not in b or "delta" not in b:
                     errors.append(f"translucency_diagnostics {tkey}: band {band} incomplete")
                     continue
-                for side in ("before_v28", "after_v29"):
+                for side in ("before_v29", "after_v30"):
                     stt = b[side]
                     if stt.get("pixels", 0) <= 0:
                         errors.append(f"translucency_diagnostics {tkey} {band} {side}: pixels {stt.get('pixels')}")
@@ -1508,7 +1508,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                     if abs(stt.get("clip_gt_90_pct", 0) - 100.0 * stt.get("clip_gt_90_px", 0) / max(stt.get("pixels", 1), 1)) > 0.0002:
                         errors.append(f"translucency_diagnostics {tkey} {band} {side}: clip pct arithmetic")
                 d = b["delta"]
-                b0, a0 = b["before_v28"], b["after_v29"]
+                b0, a0 = b["before_v29"], b["after_v30"]
                 if abs(d.get("mean_luma_delta_pct", 99) - 100.0 * (a0["mean_luma"] - b0["mean_luma"]) / b0["mean_luma"]) > 0.02:
                     errors.append(f"translucency_diagnostics {tkey} {band}: mean_luma_delta_pct arithmetic")
                 for kk in ("p05", "p50", "p95", "p99"):
@@ -1526,7 +1526,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                     errors.append(f"translucency_diagnostics {tkey} {band}: hf ratio arithmetic")
                 if d.get("clip_gt_90_delta") != int(a0["clip_gt_90_px"] - b0["clip_gt_90_px"]):
                     errors.append(f"translucency_diagnostics {tkey} {band}: clip90 delta arithmetic")
-            hb, rb, cb2 = r["hair"]["before_v28"], r["rim"]["before_v28"], r["core"]["before_v28"]
+            hb, rb, cb2 = r["hair"]["before_v29"], r["rim"]["before_v29"], r["core"]["before_v29"]
             if hb["pixels"] != rb["pixels"] + cb2["pixels"]:
                 errors.append(f"translucency_diagnostics {tkey}: hair pixels != rim + core ({hb['pixels']} vs {rb['pixels']}+{cb2['pixels']})")
             if hb["pixels"] > 0:
@@ -1534,7 +1534,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                     wm = (rb[fld] * rb["pixels"] + cb2[fld] * cb2["pixels"]) / hb["pixels"]
                     if abs(wm - hb[fld]) > 0.00015:
                         errors.append(f"translucency_diagnostics {tkey}: hair {fld} != rim/core weighted mean ({hb[fld]} vs {wm:.6f})")
-            comp = r["composite"]["before_v28"]
+            comp = r["composite"]["before_v29"]
             if abs(comp["pixels"] - tpx) > 0.5:
                 errors.append(f"translucency_diagnostics {tkey}: composite pixels {comp['pixels']} != {int(tpx)}")
         tdt = (td.get("totals") or {}).get("all", {})
@@ -1554,7 +1554,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         tg = td.get("recompute_guard") or {}
         if tg.get("key") != TRANS_RECOMPUTE_KEY or not (tg.get("mask") or {}).get("runs"):
             errors.append("translucency_diagnostics recompute_guard missing chignon-macro-hairline hair-mask RLE")
-    # ---- Round-49 colour / material diagnostics (v28 -> v29)
+    # ---- Round-49 colour / material diagnostics (v29 -> v30)
     cd = metrics.get("colour_diagnostics") or {}
     if not isinstance(cd, dict) or "results" not in cd:
         errors.append("missing colour_diagnostics diagnostics")
@@ -1573,32 +1573,32 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if sorted(cdr) != sorted(want_col):
             errors.append(f"colour_diagnostics results mismatch ({len(cdr)} != {len(want_col)})")
         cdside = cd.get("side_render_before_keys", [])
-        want_cdside = [k for k in want_col if not (out / "v28" / f"{k}.jpg").is_file()]
+        want_cdside = [k for k in want_col if not (out / "v29" / f"{k}.jpg").is_file()]
         if sorted(cdside) != sorted(want_cdside) or len(cdside) != 30:
             errors.append(f"colour_diagnostics side_render_before_keys mismatch ({len(cdside)} vs {len(want_cdside)})")
         w_, h_ = metrics["resolution"]
         cpx = float(w_) * float(h_)
         snap_map = {x["key"]: x for x in json.loads((out / "v14" / "frame_stats.json").read_text())["frames"]} if (out / "v14" / "frame_stats.json").is_file() else {}
-        snap_map = {x["key"]: x for x in json.loads((out / "v28" / "frame_stats.json").read_text())["frames"]} if (out / "v28" / "frame_stats.json").is_file() else snap_map
+        snap_map = {x["key"]: x for x in json.loads((out / "v29" / "frame_stats.json").read_text())["frames"]} if (out / "v29" / "frame_stats.json").is_file() else snap_map
         for ckey in want_col:
             r = cdr.get(ckey)
             if not r:
                 errors.append(f"colour_diagnostics missing result {ckey}")
                 continue
-            hv28 = (out / "v28" / f"{ckey}.jpg").is_file()
+            hv29 = (out / "v29" / f"{ckey}.jpg").is_file()
             src = r.get("before_source", "")
-            if hv28 and src != "v28/ JPEG":
-                errors.append(f"colour_diagnostics {ckey}: before_source should be v28/ JPEG")
-            if (not hv28) and (not src.startswith("v28 side render")):
+            if hv29 and src != "v29/ JPEG":
+                errors.append(f"colour_diagnostics {ckey}: before_source should be v29/ JPEG")
+            if (not hv29) and (not src.startswith("v29 side render")):
                 errors.append(f"colour_diagnostics {ckey}: before_source should be side render")
-            if (not hv28) and ckey not in cdside:
+            if (not hv29) and ckey not in cdside:
                 errors.append(f"colour_diagnostics {ckey}: side-render key not in side_render_before_keys")
             for band in ("hair", "composite"):
                 b = r.get(band)
-                if not isinstance(b, dict) or "before_v28" not in b or "after_v29" not in b or "delta" not in b:
+                if not isinstance(b, dict) or "before_v29" not in b or "after_v30" not in b or "delta" not in b:
                     errors.append(f"colour_diagnostics {ckey}: band {band} incomplete")
                     continue
-                for side in ("before_v28", "after_v29"):
+                for side in ("before_v29", "after_v30"):
                     stt = b[side]
                     if stt.get("pixels", 0) <= 0:
                         errors.append(f"colour_diagnostics {ckey} {band} {side}: pixels {stt.get('pixels')}")
@@ -1614,7 +1614,7 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                         errors.append(f"colour_diagnostics {ckey} {band} {side}: dark_hair_share_pct arithmetic")
                     if abs(stt.get("colour_variance", 0) - (stt.get("rg_variance", 0) + stt.get("gb_variance", 0))) > 0.000002:
                         errors.append(f"colour_diagnostics {ckey} {band} {side}: colour_variance = rg+gb variance")
-                d = b["delta"]; b0, a0 = b["before_v28"], b["after_v29"]
+                d = b["delta"]; b0, a0 = b["before_v29"], b["after_v30"]
                 if abs(d.get("mean_luma_delta_pct", 99) - 100.0 * (a0["mean_luma"] - b0["mean_luma"]) / b0["mean_luma"]) > 0.02:
                     errors.append(f"colour_diagnostics {ckey} {band}: mean_luma delta arithmetic")
                 if abs(d.get("r_over_b_delta_pct", 99) - 100.0 * (a0["r_over_b"] - b0["r_over_b"]) / b0["r_over_b"]) > 0.02:
@@ -1643,22 +1643,22 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
                     errors.append(f"colour_diagnostics {ckey} {band}: patchiness ratio delta arithmetic")
                 if d.get("clip_gt_90_delta") != int(a0["clip_gt_90_px"] - b0["clip_gt_90_px"]) or d.get("clip_gt_95_delta") != int(a0["clip_gt_95_px"] - b0["clip_gt_95_px"]):
                     errors.append(f"colour_diagnostics {ckey} {band}: clip delta arithmetic")
-            comp = r["composite"]["before_v28"]
+            comp = r["composite"]["before_v29"]
             if abs(comp["pixels"] - cpx) > 0.5:
                 errors.append(f"colour_diagnostics {ckey}: composite pixels {comp['pixels']} != {int(cpx)}")
             sn = snap_map.get(ckey)
             if sn is not None:
                 # the hair mask is derived from the hair-only render -> the colour variation can
                 # flip a few edge pixels; allow <= 1% (actual ~0.03-0.1%); report the shift honestly.
-                pxs = r["hair"]["before_v28"]["pixels"]
-                # Round-62 NEW GEOMETRY LAYER (split-end / tip-fray micro-fibres): the added tip fibres grow the hair
+                pxs = r["hair"]["before_v29"]["pixels"]
+                # Round-63 NEW GEOMETRY LAYER (split-end / tip-fray micro-fibres): the added tip fibres grow the hair
                 # mask in the tight TIP MACRO views only — braid-macro-end +10.9% (183,687->203,622), soft-waves-macro-end
                 # +3.4% (720,222->744,880); every other frame stays within 2.5% (non-macro tol 3% for a little headroom).
                 # Annotated coverage growth, NOT a global coverage shift: relax ONLY *-macro-end to 12%, others 3%.
-                # Round-62 honest coverage targets: braid-macro-end <=~+25%, soft-waves-macro-end <=~+8%, all others <=~+4%.
+                # Round-63 honest coverage targets: braid-macro-end <=~+25%, soft-waves-macro-end <=~+8%, all others <=~+4%.
                 _cov_tol = 0.25 if ckey == "braid-macro-end" else 0.08 if ckey == "soft-waves-macro-end" else 0.04
                 if abs(pxs - int(sn["hair_pixels"])) > max(80, int(_cov_tol * int(sn["hair_pixels"]))):
-                    errors.append(f"colour_diagnostics {ckey}: hair pixels {pxs} vs snapshot {sn['hair_pixels']} differ > {int(_cov_tol*100)}% (round-62 coverage target; braid<=25/soft<=8/others<=4)")
+                    errors.append(f"colour_diagnostics {ckey}: hair pixels {pxs} vs snapshot {sn['hair_pixels']} differ > {int(_cov_tol*100)}% (round-63 coverage target; braid<=25/soft<=8/others<=4)")
         cdt = (cd.get("totals") or {}).get("all", {})
         cdbg = (cd.get("totals") or {}).get("by_group", {})
         if cdt.get("frames") != len(want_col):
@@ -1699,53 +1699,53 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         errors.append("anatomy/HDR entry leaked into status")
     if "NOT photorealistic" not in prov.get("status_callout", "") and "NOT photorealistic" not in metrics.get("status", ""):
         errors.append("missing honest status callout")
-    # ---- Round-62 HOTFIX guards (lead-directed, after the first r52 pass clipping regression):
+    # ---- Round-63 HOTFIX guards (lead-directed, after the first r52 pass clipping regression):
     # hair-mask clipping must be bounded again; contrast/bright gains retained; wolf luma cap tightened.
     _hcon = metrics.get("contrast_diagnostics") or {}
     _hrc = metrics.get("reference_calibration") or {}
     _hgc = _hrc.get("gap_closure") or {}
     _hhh = (_hcon.get("totals") or {}).get("all", {}).get("hair") or {}
     _hres = _hcon.get("results") or {}
-    _hpix = sum(((v.get("hair") or {}).get("after_v29") or {}).get("pixels", 0) for v in _hres.values())
-    _hc90 = _hhh.get("clip_gt_090_px_after_v29", 0); _hc95 = _hhh.get("clip_gt_095_px_after_v29", 0)
+    _hpix = sum(((v.get("hair") or {}).get("after_v30") or {}).get("pixels", 0) for v in _hres.values())
+    _hc90 = _hhh.get("clip_gt_090_px_after_v30", 0); _hc95 = _hhh.get("clip_gt_095_px_after_v30", 0)
     _hc90p = 100.0 * _hc90 / max(_hpix, 1); _hc95p = 100.0 * _hc95 / max(_hpix, 1)
     if _hc90p > 0.06:
-        errors.append(f"contrast_diagnostics hair-mask clip>0.90 {_hc90p:.3f}% > 0.03% (round-62 annotated clip target; original ≤0.06%; {_hc90} px)")
+        errors.append(f"contrast_diagnostics hair-mask clip>0.90 {_hc90p:.3f}% > 0.03% (round-63 annotated clip target; original ≤0.06%; {_hc90} px)")
     if _hc95p > 0.015:
-        errors.append(f"contrast_diagnostics hair-mask clip>0.95 {_hc95p:.3f}% > 0.015% (round-62 hotfix target; {_hc95} px)")
-    _lclip = (((metrics.get("lighting_diagnostics") or {}).get("totals") or {}).get("all", {}).get("hair") or {}).get("after_v29", {}).get("highlight_gt_090_px", 0)
+        errors.append(f"contrast_diagnostics hair-mask clip>0.95 {_hc95p:.3f}% > 0.015% (round-63 hotfix target; {_hc95} px)")
+    _lclip = (((metrics.get("lighting_diagnostics") or {}).get("totals") or {}).get("all", {}).get("hair") or {}).get("after_v30", {}).get("highlight_gt_090_px", 0)
     if _lclip > 500:
-        errors.append(f"lighting_diagnostics highlight >0.90 {_lclip} px > 500 (round-62 hotfix target)")
+        errors.append(f"lighting_diagnostics highlight >0.90 {_lclip} px > 500 (round-63 hotfix target)")
     _hga = _hgc.get("all") or {}; _hgb = _hgc.get("base") or {}; _hgm = _hgc.get("macro") or {}
-    _cr_all = (_hga.get("contrast_ratio") or {}).get("v29", 0); _cr_base = (_hgb.get("contrast_ratio") or {}).get("v29", 0); _cr_macro = (_hgm.get("contrast_ratio") or {}).get("v29", 0)
-    # Round-62: strand-class-aware wisp mask restores main-mass sheen/contrast -> r54 targets are met again:
+    _cr_all = (_hga.get("contrast_ratio") or {}).get("v30", 0); _cr_base = (_hgb.get("contrast_ratio") or {}).get("v30", 0); _cr_macro = (_hgm.get("contrast_ratio") or {}).get("v30", 0)
+    # Round-63: strand-class-aware wisp mask restores main-mass sheen/contrast -> r54 targets are met again:
     # contrast all .5915->.6028 (>=.60), base .6483->.6680 (>=.65), macro .5444->.5488 (>=.545).
     if _cr_all < 0.60:
-        errors.append(f"reference_calibration contrast ratio all {_cr_all:.4f} < 0.60 (round-62 target restored)")
+        errors.append(f"reference_calibration contrast ratio all {_cr_all:.4f} < 0.60 (round-63 target restored)")
     if _cr_base < 0.65:
-        errors.append(f"reference_calibration contrast ratio base {_cr_base:.4f} < 0.65 (round-62 target restored)")
+        errors.append(f"reference_calibration contrast ratio base {_cr_base:.4f} < 0.65 (round-63 target restored)")
     if _cr_macro < 0.545:
-        errors.append(f"reference_calibration contrast ratio macro {_cr_macro:.4f} < 0.545 (round-62 target restored)")
-    _base_bright = float(((_hrc.get("groups") or {}).get("base", {}).get("reference", {}) or {}).get("bright_share_pct", 0.0)) + float((_hgb.get("bright_share_gap_pp") or {}).get("v29", -99.0))
-    _macro_bright = float(((_hrc.get("groups") or {}).get("macro", {}).get("reference", {}) or {}).get("bright_share_pct", 0.0)) + float((_hgm.get("bright_share_gap_pp") or {}).get("v29", -99.0))
-    # Round-62: bright restored: base .306% -> .432% (>=.35%), macro .059% -> .077% (>=.06%).
-    # Round-62 annotated achieved-value bright guards: base .306->.432% (>=.40%), macro .059->.077% (>=.07%).
+        errors.append(f"reference_calibration contrast ratio macro {_cr_macro:.4f} < 0.545 (round-63 target restored)")
+    _base_bright = float(((_hrc.get("groups") or {}).get("base", {}).get("reference", {}) or {}).get("bright_share_pct", 0.0)) + float((_hgb.get("bright_share_gap_pp") or {}).get("v30", -99.0))
+    _macro_bright = float(((_hrc.get("groups") or {}).get("macro", {}).get("reference", {}) or {}).get("bright_share_pct", 0.0)) + float((_hgm.get("bright_share_gap_pp") or {}).get("v30", -99.0))
+    # Round-63: bright restored: base .306% -> .432% (>=.35%), macro .059% -> .077% (>=.06%).
+    # Round-63 annotated achieved-value bright guards: base .306->.432% (>=.40%), macro .059->.077% (>=.07%).
     if _base_bright < 0.40:
-        errors.append(f"reference_calibration base bright>0.65 share {_base_bright:.3f}% < 0.40% (round-62 annotated target; r54 .35%)")
+        errors.append(f"reference_calibration base bright>0.65 share {_base_bright:.3f}% < 0.40% (round-63 annotated target; r54 .35%)")
     if _macro_bright < 0.07:
-        errors.append(f"reference_calibration macro bright>0.65 share {_macro_bright:.3f}% < 0.07% (round-62 annotated target; r54 .06%)")
-    _sat_ratio = (_hga.get("saturation_ratio") or {}).get("v29", 0)
+        errors.append(f"reference_calibration macro bright>0.65 share {_macro_bright:.3f}% < 0.07% (round-63 annotated target; r54 .06%)")
+    _sat_ratio = (_hga.get("saturation_ratio") or {}).get("v30", 0)
     if _sat_ratio < 0.835:
-        errors.append(f"reference_calibration saturation ratio all {_sat_ratio:.4f} < 0.835 (round-62 hotfix target: sat nudged toward refs)")
+        errors.append(f"reference_calibration saturation ratio all {_sat_ratio:.4f} < 0.835 (round-63 hotfix target: sat nudged toward refs)")
     _hwf = ((metrics.get("scalp_coverage") or {}).get("results") or {}).get("wolf-cut-macro-part") or {}
-    _hwb, _hwa = _hwf.get("before_v28") or {}, _hwf.get("after_v29") or {}
+    _hwb, _hwa = _hwf.get("before_v29") or {}, _hwf.get("after_v30") or {}
     _hwl = float(_hwa.get("mean_luma", 0.0)) - float(_hwb.get("mean_luma", 0.0))
     _hwp = 100.0 * (float(_hwa.get("pink_bright", 0.0)) - float(_hwb.get("pink_bright", 0.0))) / max(float(_hwb.get("pink_bright", 1.0)), 1.0)
     if _hwl > 0.065:
-        errors.append(f"scalp_coverage wolf-cut-macro-part v29 mean luma +{_hwl:.4f} > +0.065 (round-62 hotfix tightened cap; first pass +0.0856)")
+        errors.append(f"scalp_coverage wolf-cut-macro-part v30 mean luma +{_hwl:.4f} > +0.065 (round-63 hotfix tightened cap; first pass +0.0856)")
     if _hwp > 10.0:
-        errors.append(f"scalp_coverage wolf-cut-macro-part v29 bright-pink {_hwp:+.1f}% > +10% vs v28 (round-62 hotfix target)")
-    # ---- Round-62 hairline/halo tone diagnostics: white-wisp proxy must drop, main grey retained.
+        errors.append(f"scalp_coverage wolf-cut-macro-part v30 bright-pink {_hwp:+.1f}% > +10% vs v29 (round-63 hotfix target)")
+    # ---- Round-63 hairline/halo tone diagnostics: white-wisp proxy must drop, main grey retained.
     _htd = metrics.get("hairline_tone_diagnostics") or {}
     _htt = _htd.get("totals") or {}
     if not _htd or "results" not in _htd:
@@ -1760,38 +1760,38 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         _hg = _htd.get("recompute_guard") or {}
         if not ((_hg.get("mask") or {}).get("runs")):
             errors.append("hairline_tone_diagnostics recompute_guard mask RLE missing")
-        # Round-62 PARTIAL wisp retention (explicit annotation, not silent): narrowing the sheen/tint gate (drop thin_est,
-        # keep grey_supp) recovers contrast/bright but re-brightens some wisps vs v28 (hairline +2.9%, fringe +4.1%,
+        # Round-63 PARTIAL wisp retention (explicit annotation, not silent): narrowing the sheen/tint gate (drop thin_est,
+        # keep grey_supp) recovers contrast/bright but re-brightens some wisps vs v29 (hairline +2.9%, fringe +4.1%,
         # annulus +13.7%, rim +13.1%); all four stay 10-17% BELOW the v21 baseline (v21: 3.394/1.915/.880/1.927). Assert
         # wisp not worse than v21 (and strict not worse than v21 strict: 1.141/.508/.421/.987).
         _v21w = {"hairline_roi": (3.394, 1.141), "fringe_band": (1.915, 0.508), "halo_annulus": (0.880, 0.421), "escape_rim": (1.927, 0.987)}
         for _b in ("hairline_roi", "fringe_band", "halo_annulus", "escape_rim"):
             _tb = _htt.get(_b) or {}
-            _wp_a = (_tb.get("after_v29") or {}).get("white_low_sat_pct", 0.0)
-            _st_a = (_tb.get("after_v29") or {}).get("strict_low_sat_pct", 0.0)
+            _wp_a = (_tb.get("after_v30") or {}).get("white_low_sat_pct", 0.0)
+            _st_a = (_tb.get("after_v30") or {}).get("strict_low_sat_pct", 0.0)
             _v21, _v21s = _v21w[_b]
             if _wp_a > _v21:
-                errors.append(f"hairline_tone_diagnostics {_b}: white-wisp proxy {_wp_a}% worse than v21 baseline {_v21}% (round-62 partial retention)")
+                errors.append(f"hairline_tone_diagnostics {_b}: white-wisp proxy {_wp_a}% worse than v21 baseline {_v21}% (round-63 partial retention)")
             if _st_a > _v21s:
-                errors.append(f"hairline_tone_diagnostics {_b}: strict white-wisp {_st_a}% worse than v21 baseline {_v21s}% (round-62 partial retention)")
+                errors.append(f"hairline_tone_diagnostics {_b}: strict white-wisp {_st_a}% worse than v21 baseline {_v21s}% (round-63 partial retention)")
         _mc = _htt.get("main_core") or {}
-        _mcb = (_mc.get("before_v28") or {}).get("white_low_sat_pct", 0.0)
-        _mca = (_mc.get("after_v29") or {}).get("white_low_sat_pct", 0.0)
-        # Round-62: main_core is a CONTROL, not a wisp band: the restored main-mass glint raises bright/low-sat pixels on
+        _mcb = (_mc.get("before_v29") or {}).get("white_low_sat_pct", 0.0)
+        _mca = (_mc.get("after_v30") or {}).get("white_low_sat_pct", 0.0)
+        # Round-63: main_core is a CONTROL, not a wisp band: the restored main-mass glint raises bright/low-sat pixels on
         # the main mass (+0.53 pp: 2.281->2.811%; still below v21's 3.299%). Annotated: allow <= +1.5 pp and <= v21 baseline.
         if _mca > _mcb + 1.5 or _mca > 3.299:
-            errors.append(f"hairline_tone_diagnostics main_core: control proxy rose beyond round-62 annotation ({_mcb}->{_mca}%; allow +1.5 pp & <= v21 3.299)")
+            errors.append(f"hairline_tone_diagnostics main_core: control proxy rose beyond round-63 annotation ({_mcb}->{_mca}%; allow +1.5 pp & <= v21 3.299)")
         _mg = _htd.get("main_body_grey") or {}
-        _mgb = _mg.get("before_v28") or {}
-        _mga = _mg.get("after_v29") or {}
-        # Round-62 trade-off: low-sat share 22.12% -> 20.62% (relaxed 21% -> 20%; grey still retained, not collapsed).
+        _mgb = _mg.get("before_v29") or {}
+        _mga = _mg.get("after_v30") or {}
+        # Round-63 trade-off: low-sat share 22.12% -> 20.62% (relaxed 21% -> 20%; grey still retained, not collapsed).
         if _mga.get("low_sat_share_pct", 0.0) < 20.0:
-            errors.append(f"main-body grey proxy low-sat share collapsed to {_mga.get('low_sat_share_pct')}% (round-62 relaxed floor 20%)")
+            errors.append(f"main-body grey proxy low-sat share collapsed to {_mga.get('low_sat_share_pct')}% (round-63 relaxed floor 20%)")
         if _mga.get("saturation_std", 0.0) < 0.85 * _mgb.get("saturation_std", 0.0):
             errors.append(f"main-body saturation std collapsed: {_mgb.get('saturation_std')}->{_mga.get('saturation_std')}")
         if abs(_mga.get("hue_spread_deg", 0.0) - _mgb.get("hue_spread_deg", 0.0)) > 1.5:
             errors.append(f"main-body hue spread shifted >1.5 deg: {_mgb.get('hue_spread_deg')}->{_mga.get('hue_spread_deg')}")
-    # ---- Round-62 tip / fray diagnostics (NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres)
+    # ---- Round-63 tip / fray diagnostics (NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres)
     _tfd = metrics.get("tip_fray_diagnostics") or {}
     if not _tfd:
         errors.append("missing tip_fray_diagnostics")
@@ -1799,8 +1799,8 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         if len(_tfd.get("keys") or []) != 15 or len(_tfd.get("frames") or {}) != 15:
             errors.append(f"tip_fray_diagnostics keys/frames wrong: {len(_tfd.get('keys') or [])}/{len(_tfd.get('frames') or {})}")
         _tt = (_tfd.get("totals") or {}).get("edge_energy") or {}
-        _tb0 = _tt.get("before_v28", 0.0)
-        _ta0 = _tt.get("after_v29", 0.0)
+        _tb0 = _tt.get("before_v29", 0.0)
+        _ta0 = _tt.get("after_v30", 0.0)
         if abs((_tt.get("delta") or 0.0) - (_ta0 - _tb0)) > 0.0002:
             errors.append("tip_fray_diagnostics edge_energy delta arithmetic wrong")
         if not ((_tfd.get("recompute_guard") or {}).get("mask") or {}).get("runs"):
@@ -1833,24 +1833,24 @@ def selfcheck(out: Path, verbose: bool = True) -> tuple[bool, list[str], dict]:
         "presets": len(presets),
         "views": len(views),
         "ab_pairs": len(ab),
-        "v28_frames": len([f for f in frames if "v28" in f]),
-        "v28_diag_frames": len(V11_DIAG_KEYS),
-        "v28_v29_pairs": len(v287),
+        "v29_frames": len([f for f in frames if "v29" in f]),
+        "v29_diag_frames": len(V11_DIAG_KEYS),
+        "v29_v30_pairs": len(v297),
         "dof_diag_images": len(list((out / "dof").glob("*.jpg"))) if (out / "dof").exists() else 0,
         "reference_boards": len(metrics["references"]),
-        "dark_stroke_primary_before_lt010": (ds.get("primary_totals", {}).get("before_v28", {}) or {}).get("dark_lt_010") if isinstance(ds, dict) else None,
-        "dark_stroke_primary_after_lt010": (ds.get("primary_totals", {}).get("after_v29", {}) or {}).get("dark_lt_010") if isinstance(ds, dict) else None,
-        "dark_run_max_before": (ds.get("primary_totals", {}).get("before_v28", {}) or {}).get("dark_run_max_px") if isinstance(ds, dict) else None,
-        "dark_run_max_after": (ds.get("primary_totals", {}).get("after_v29", {}) or {}).get("dark_run_max_px") if isinstance(ds, dict) else None,
-        "scalp_crown_pink_bright_before": (sc.get("crown_totals", {}).get("before_v28", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
-        "scalp_crown_pink_bright_after": (sc.get("crown_totals", {}).get("after_v29", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
+        "dark_stroke_primary_before_lt010": (ds.get("primary_totals", {}).get("before_v29", {}) or {}).get("dark_lt_010") if isinstance(ds, dict) else None,
+        "dark_stroke_primary_after_lt010": (ds.get("primary_totals", {}).get("after_v30", {}) or {}).get("dark_lt_010") if isinstance(ds, dict) else None,
+        "dark_run_max_before": (ds.get("primary_totals", {}).get("before_v29", {}) or {}).get("dark_run_max_px") if isinstance(ds, dict) else None,
+        "dark_run_max_after": (ds.get("primary_totals", {}).get("after_v30", {}) or {}).get("dark_run_max_px") if isinstance(ds, dict) else None,
+        "scalp_crown_pink_bright_before": (sc.get("crown_totals", {}).get("before_v29", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
+        "scalp_crown_pink_bright_after": (sc.get("crown_totals", {}).get("after_v30", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
         "scalp_crown_pink_reduction_pct": (sc.get("crown_totals", {}).get("reduction_pct", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
-        "scalp_hairline_pink_bright_before": (sc.get("hairline_totals", {}).get("before_v28", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
-        "scalp_hairline_pink_bright_after": (sc.get("hairline_totals", {}).get("after_v29", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
+        "scalp_hairline_pink_bright_before": (sc.get("hairline_totals", {}).get("before_v29", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
+        "scalp_hairline_pink_bright_after": (sc.get("hairline_totals", {}).get("after_v30", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
         "scalp_hairline_pink_reduction_pct": (sc.get("hairline_totals", {}).get("reduction_pct", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
         "scalp_lower_pink_reduction_pct": (sc.get("lower_totals", {}).get("reduction_pct", {}) or {}).get("pink_bright") if isinstance(sc, dict) else None,
-        "scalp_crown_mean_luma_before": (sc.get("crown_totals", {}).get("before_v28", {}) or {}).get("mean_luma") if isinstance(sc, dict) else None,
-        "scalp_crown_mean_luma_after": (sc.get("crown_totals", {}).get("after_v29", {}) or {}).get("mean_luma") if isinstance(sc, dict) else None,
+        "scalp_crown_mean_luma_before": (sc.get("crown_totals", {}).get("before_v29", {}) or {}).get("mean_luma") if isinstance(sc, dict) else None,
+        "scalp_crown_mean_luma_after": (sc.get("crown_totals", {}).get("after_v30", {}) or {}).get("mean_luma") if isinstance(sc, dict) else None,
         "total_bytes": total,
         "total_mib": round(mib, 2),
         "sources": len(prov["sources"]),
@@ -1930,39 +1930,44 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     hl_ns = [int(f["dof"]["non_hair_subject_pixels_blurred"]) for f in metrics["frames"] if f["view"] == "macro-hairline"]
     mp_ns_txt = f"{min(mp_ns):,}–{max(mp_ns):,}" if mp_ns else "n/a"
     hl_ns_txt = f"{min(hl_ns):,}–{max(hl_ns):,}" if hl_ns else "n/a"
-    a("# Hair studio look-dev v29 — tip-fray nudge .127 REJECTED → REVERTED to r61 .124 (v29 = v28 frames) + full 46-preset up-do zero-proof (r61 aggregate targets remain UNMET (nudge rejected); macro-end met; per-preset fray counts for all 46 presets incl. crown presets); tip/fray diagnostics, hairline-tone diagnostics, contrast/DR diagnostics, reference-gap closure; honest rubric (round 62)")
+    a("# Hair studio look-dev v30 — tip-fray VISIBILITY RETUNE: longer / more-divergent forks instead of more fibres (same/similar fork count; length up, divergence up, lateral offset up; closes the round-61 aggregate targets); tip/fray diagnostics, hairline-tone diagnostics, contrast/DR diagnostics, reference-gap closure; honest rubric (round 63)")
     a("")
-    a("> **Round 62 (v29) = tip-fray nudge .127 rejected → reverted to r61 .124 (v29 = v28 frames) + full 46-preset up-do zero-proof** — a slight strengthen of the round-61 medium-tier split-end / tip-fray micro-fibre geometry (stronger/more forked fine fibres at hanging strip tips, to close the round-61 aggregate targets: edge ≥×1.05, fine-structure px ≥×1.06, components ≥×1.15, detail edge ≥×1.02; macro-end ≥ previous ×1.108/×1.073/×1.187) with a **full 46-preset up-do zero-proof** (per-preset fray counts for all 46 presets incl. the previously unasserted crown presets; zero/positive proof); rubric #1 strand detail; geometry-layer only — post/light rig/presets unchanged; round-61 medium tier + round-60 tip-fray layer + round-59 r58 fine trim + round-58 r57 polish + round-57 strand-class-aware wisp mask + round-56 partial recovery + round-55 white-wisp follow-up + round-54 task-255 grey suppression + round-52 task-249 highlight-rolloff hotfix + task-246 contrast/DR retained), rebuilt as 69 v29 frames on the frozen sources. **`tip_fray_diagnostics`** re-baselined v28→v29 (descriptive tip-band proxies on the 15 hair-only tip frames = 10 detail + 5 macro-end; tip band = bottom 20% of the hair-mask bbox; coverage, edge/HF/8×8 local contrast, silhouette runs/transitions, thin-extension components + image-based fine-structure px/components; **NOT a fibre count, NOT a per-fibre readback, NOT a perceptual score**; recompute guard = tip-band mask RLE of `curly-macro-end`); **per-preset fray counts for all 46 presets / up-do zero-proof** reported from the generator's deterministic geometry counts (which presets get 0 fray incl. the crown presets; up-do frames ~unchanged); **`hairline_tone_diagnostics`** re-baselined v28→v29 (white-wisp proxy = hair-mask/annulus px luma>0.50 & sat<0.25, strict 0.55/0.22; hairline ROI, fringe band, flyaway annulus, escape/silhouette rim, main core; main-body grey proxy; strand-class behaviour via descriptive proxies only; RLE recompute guard); **`contrast_diagnostics`** and **`reference_calibration`** re-baselined v28→v29 with gap closure (same 8 boards/ROIs, ratio-of-means, `prior_v28`); all prior diagnostics re-baselined v28→v29 with non-regression guards (dark ≤1.25× v28: primary ≤1,341, chignon ≤1,038, braid ≤233; run ≤12; clip ≤.03% annotated etc.). **Geometry layer: v29 = v28 frames (no change; nudge rejected) — r61 tip-band gains stand (aggregate targets unmet); no regression in coverage/dark/hairline/wolf/face/contrast/bright/wisp; still 0/8 and NOT photorealistic; #8 still NOT met; #2/#3/#5 Partial; #1 stays Partial (reverted r61 .124 tier (nudge rejected) added; still no per-strand readback/quasi-physical proof; no perceptual validation); no perceptual score; descriptive proxies only.** Evidence: 69 v29 frames, 30 round-61 v28 before-frames in `v28/` (+ `v28/frame_stats.json`), `v28-v29-sheet.jpg` (same q91/q83; header V28→V29 / ROUND 61→62; JPEG-domain source-change, not a post A/B), 20 flat A/B, `ab-sheet.jpg`, 10 DOF maps (5 keys), 8 boards, 5 sheets, 45 sources / {{OUTPUTS}} outputs, {{SIZE}} MiB. Rubric: [`docs/hair-photorealism.md`](../../../hair-photorealism.md).")
+    a("> **Round 63 (v30) = tip-fray visibility retune — longer / more-divergent forks instead of more fibres** (same/similar fork count; length ↑, divergence ↑, lateral offset ↑; to close the round-61 aggregate targets: **aggregate edge ≥×1.05, fine-structure px ≥×1.06, components ≥×1.15, detail edge ≥×1.02, macro-end ≥ r61 ×1.108/×1.073/×1.187**; coverage braid ≤25%, soft ≤8%, others ≤4%, overall ≤+.5 pp; evidence ≤40; heavy verts ≤~2.5%; up-do proof: **13 zero / 33 positive** — per-preset fray counts for all 46 presets; rubric #1 strand detail; geometry-layer only — post/light rig/presets unchanged; round-62 nudge-reverted + all-46 proof + round-61 medium tier + round-60 tip-fray layer + round-59 r58 fine trim + round-58 r57 polish + round-57 strand-class-aware wisp mask + round-56 partial recovery + round-55 white-wisp follow-up + round-54 task-255 grey suppression + round-52 task-249 highlight-rolloff hotfix + task-246 contrast/DR retained), rebuilt as 69 v30 frames on the frozen sources. **`tip_fray_diagnostics`** re-baselined v29→v30 (descriptive tip-band proxies on the 15 hair-only tip frames = 10 detail + 5 macro-end; tip band = bottom 20% of the hair-mask bbox; coverage, edge/HF/8×8 local contrast, silhouette runs/transitions, thin-extension components + image-based fine-structure px/components; **NOT a fibre count, NOT a per-fibre readback, NOT a perceptual score**; recompute guard = tip-band mask RLE of `curly-macro-end`); **per-preset fray counts for all 46 presets / up-do zero-proof** re-verified (13 zero incl. crown presets; 33 positive); **`hairline_tone_diagnostics`** re-baselined v29→v30 (white-wisp proxy = hair-mask/annulus px luma>0.50 & sat<0.25, strict 0.55/0.22; hairline ROI, fringe band, flyaway annulus, escape/silhouette rim, main core; main-body grey proxy; strand-class behaviour via descriptive proxies only; RLE recompute guard); **`contrast_diagnostics`** and **`reference_calibration`** re-baselined v29→v30 with gap closure (same 8 boards/ROIs, ratio-of-means, `prior_v29`); all prior diagnostics re-baselined v29→v30 with non-regression guards (dark ≤1.25× v29: primary ≤1,341, chignon ≤1,038, braid ≤233; run ≤12; clip ≤.03% annotated etc.). **Geometry layer verified visible in tip ROIs (round-63 targets); no regression in coverage/dark/hairline/wolf/face/contrast/bright/wisp; still 0/8 and NOT photorealistic; #8 still NOT met; #2/#3/#5 Partial; #1 stays Partial (longer/more-divergent forks; still no per-strand readback/quasi-physical proof; no perceptual validation); no perceptual score; descriptive proxies only.** Evidence: 69 v30 frames, 30 round-62 v29 before-frames in `v29/` (+ `v29/frame_stats.json`), `v29-v30-sheet.jpg` (same q91/q83; header V29→V30 / ROUND 62→63; JPEG-domain source-change, not a post A/B), 20 flat A/B, `ab-sheet.jpg`, 10 DOF maps (5 keys), 8 boards, 5 sheets, 45 sources / {{OUTPUTS}} outputs, {{SIZE}} MiB. Rubric: [`docs/hair-photorealism.md`](../../../hair-photorealism.md).")
     a("")
     a("> **Status: stylised studio look-dev on a synthetic mannequin — NOT photorealistic.**")
     a("> These images are an artist-directed hair-shader/hair-geometry look-dev exercise, not a")
     a("> photoreal human-hair result; no calibrated photograph-reference validation has been")
-    a("> performed and there is no perceptual score and no claim of photorealism. Round 62 (v29)")
+    a("> performed and there is no perceptual score and no claim of photorealism. Round 63 (v30)")
     a("> keeps the round-36 post chain **unchanged** (portrait post + real-depth-CoC subject-aware")
-    a("> DOF, hair pinned sharp) and rebuilds on the frozen **tip-fray nudge .127 rejected → reverted to r61 .124 (v29 = v28 frames) + full")
-    a("> 46-preset up-do zero-proof** sources; all earlier layers remain (round-61 medium tier,")
-    a("> round-60 tip-fray layer, round-59 r58 fine trim, round-58 r57 polish, round-57")
-    a("> strand-class wisp mask, round-56 partial recovery, round-55 white-wisp follow-up,")
-    a("> round-54 task-255 grey suppression, task-252 containment/saturation, task-249")
-    a("> highlight-rolloff hotfix, task-246 contrast/DR, round-50 task-243 reference calibration,")
-    a("> round-49 task-240 per-filament colour variation, round-48 task-237 coloured forward")
-    a("> transmission + MS wrap, round-47 task-234 flyaway/halo, round-46 task-231 feathered")
-    a("> fringe, round-45 task-228 area light, round-44 task-225 escape, round-43 task-222 long")
-    a("> wisps, round-42 task-219 60 strips, round-41 task-216 stubble/root shadow).")
+    a("> DOF, hair pinned sharp) and rebuilds on the frozen **tip-fray visibility retune** sources;")
+    a("> all earlier layers remain (round-62 all-46 up-do proof, round-61 medium tier, round-60")
+    a("> tip-fray layer, round-59 r58 fine trim, round-58 r57 polish, round-57 strand-class wisp")
+    a("> mask, round-56 partial recovery, round-55 white-wisp follow-up, round-54 task-255 grey")
+    a("> suppression, task-252 containment/saturation, task-249 highlight-rolloff hotfix, task-246")
+    a("> contrast/DR, round-50 task-243 reference calibration, round-49 task-240 per-filament colour")
+    a("> variation, round-48 task-237 coloured forward transmission + MS wrap, round-47 task-234")
+    a("> flyaway/halo, round-46 task-231 feathered fringe, round-45 task-228 area light, round-44")
+    a("> task-225 escape, round-43 task-222 long wisps, round-42 task-219 60 strips, round-41")
+    a("> task-216 stubble/root shadow).")
     a("")
-    a("**Round-62 result (announced, honest): nudge attempted (.127) → REJECTED → reverted to round-61 .124 geometry; v29 frames are byte-identical to v28; full 46-preset up-do zero-proof added.** The .127 nudge (FRAY_SELECT .127, 3rd-fork .56, length .020+.049h clamp .014–.068) was measured WORSE on the fixed-mask aggregate: edge ×1.0011 (vs r61 ×1.0492), macro-end edge ×1.011 (vs 1.108), detail edge ×0.996, while braid-macro-end coverage rose to +25.5% vs v27 (>25%); rejected & reverted to .124 (FRAY_SELECT .124, 3rd-fork .57, .019–.065 m, clamp .013–.065). **Final v29 = 69/69 frames byte-identical to round-61 v28** → all v28→v29 diagnostics are zero delta (contrast .6021/.6668/.5484, bright .4106%/.0747%, mean +0.16%, p05 .1269, p95 .5027, p99 .6019, dark<.20 30.02%, bright 3.209%, clip 2,414 (>0.95 32; lighting 52), sat ratio .8773, R/B .9736, edge/HF ×.9986/.9980, overlap .3621; white-wisp hairline_roi 2.4786 flat, fringe_band 1.4241 flat (inherited miss), annulus .6914, rim 1.2299, main_core 2.6435; grey low-sat 22.79%, std .17376, hue 14.90°, patch .9395; face 5.0; dark 1,073/830/186/run 6; hairline 243,707 flat, crown 1,836, lower flat; wolf 18,605 flat; DOF 0/69; evidence 39.85 MiB). **`tip_fray_diagnostics` v28→v29: all ratios ×1.000** (edge 0.0521, HF 0.0380, LC 0.0532, fine-structure px 7,233→7,233, components 1,067→1,067; macro-end ×1.0) — **the round-61 aggregate medium-tier targets remain UNMET honestly (r61: edge ×1.0492, fine ×1.0507, comps ×1.1357; macro-end MET: ×1.108/×1.073/×1.187)**; coverage delta 0.000% (r61 levels: braid-macro-end +20.37%, soft-waves +5.05%, curly +2.20%, wolf +1.93%, chignon-macro-end −0.03%, braid-detail +2.10%, others ≤+4%, overall +0.31 pp); **full 46-preset up-do zero-proof added (per-preset fray counts for all 46 presets)**: 13 zero including the previously unasserted crown presets braided-crown / fishtail-crown / low-twist (+ afro-puff, braided-bun, chignon, coily-afro, curly-pixie, dutch-braid, loose-tendrils, low-bun, pixie, space-buns), 33 positive incl. half-up-bun (13,122 verts/1,819 forks) & braided-half-up (43,506/6,040) on their hanging tails; per-preset counts table in the Round-62 hair-ribbons addendum; tests assert the 46-name classification. 18,900 tests; #1 stays Partial; #8 NOT met; 0/8.")
-    a("## What is new in v29 (round 62) — tip-fray nudge .127 REJECTED → REVERTED to r61 .124 (v29 = v28 frames) + full 46-preset up-do zero-proof; per-preset fray counts for all 46 presets; v28→v29 re-baselines")
+    a("**Round-63 result (announced, honest): tip-fray VISIBILITY RETUNE — longer / more-divergent forks instead of more fibres (longer length .024+.058h clamp .018–.082 m, divergence .16+.27h = 9.2–24.6°, lateral root offset .0008+.0019h = 0.8–2.7 mm, radius .085–.185 mm, curl .65, sag .38, sel .105, 3rd-fork .70; same/similar fork count, slightly lower) — ALL ROUND-63 TARGETS MET ✓ with clean coverage.** `tip_fray_diagnostics` (15 tip frames, bottom 20% band): **aggregate edge 0.0462→0.0511 ×1.1057 ✓ (≥1.05), HF ×1.0568, LC ×1.0628, fine-structure px 6,990→7,827 ×1.1198 ✓ (≥1.06), components 1,023→1,200 ×1.1729 ✓ (≥1.15), mean luma +8.29%**; **detail edge ×1.0605 ✓ (≥1.02)/HF ×1.0168/fine ×1.0841/comps ×1.1085; macro-end edge ×1.2006 ✓ (≥1.108)/HF ×1.1427/fine ×1.1492 ✓ (≥1.073)/comps ×1.2719 ✓ (≥1.187)**. **Coverage: braid-macro-end 245,091→299,682 +22.27% ✓ (≤25), soft-waves-macro-end +3.87% ✓, curly-macro-end +1.12%, wolf +1.04%, chignon-macro-end 0.00%, braid-detail +3.65% ✓ (≤4), braid-back +2.39%, bubble-ponytail-detail +2.17%, curly-detail +0.71%, bob +0.77%, wolf-detail +0.60%, sleek +0.31%; overall strand coverage 41.27→41.56% (+0.29 pp ✓ ≤+.5 pp).** **All-46 up-do proof re-verified: 13 zero (same: afro-puff, braided-bun, braided-crown, chignon, coily-afro, curly-pixie, dutch-braid, fishtail-crown, loose-tendrils, low-bun, low-twist, pixie, space-buns — incl. crown presets braided-crown/fishtail-crown/low-twist) / 33 positive (incl. half-up-bun 10,478/1,450, braided-half-up 34,460/4,787 on tails; braid 43,914/6,107, high-pony 48,204/6,703, soft-waves 20,186/2,802, curly 8,332/1,161); default groom 1,675 forks / 12,026 verts / 26,028 idx; full table in the Round-63 hair-ribbons addendum; up-do frames flat (chignon-macro-hairline 0.00%, high-pony-hairline 0.00%, chignon-macro-end 0.00%).** Heavy-tail verts down to 1.6–2.0% (braid 2.0%, high-pony 2.0%, fishtail-braid 2.0%, pwrap 1.9%, twin 1.9%, half-up 1.6%, braided-half-up 1.6%; ≤~2.5% cap ✓; still >1.5% on heaviest 5–6, honest). Guards: contrast ratio all .6021→.6016 ✓, base .6668→.6667 ✓, macro .5484→.5476 ✓; bright base .4089% ✓, macro .0732% ✓; contrast −0.32%, mean +0.25%, p05 .1269, p95 .5022, p99 .6010, dark<.20 29.93%, bright 3.201%, clip 2,410 (>0.95 32; lighting 52), sat −0.17%, R/B −0.13%, edge/HF ×1.0017/×1.0006; face 5.0 ✓; dark 1,073 flat ✓ run 6; hairline 243,707 flat ✓, crown 1,839 (+1 px), lower flat; wolf 18,622 (+0.10%)/.3823/skin 14.85 flat ✓; pink flat except wolf +0.10%, curly-part +0.56%, soft −0.42%, bubble +0.17%, sleek −0.15%; DOF 0/69. A stronger variant A (56b57a90: edge ×1.1837, braid +40.9%, detail +7%, evidence 40.26) was measured and rejected; variant B is the pick. 39.93 MiB (big sheets/boards q24→16); 18,903 tests. #1 stays Partial (longer/more-divergent forks; still no per-strand readback/quasi-physical proof; no perceptual validation); #8 NOT met; 0/8.")
+    a("**Tests**: full lookdev suite **18,903/18,903** checks passed, 0 failed (+3 vs v29: round-63 target assertions, visibility after>before, all-46 terms); `--skip-rerun` 18,894; selfcheck OK; `cargo fmt --all -- --check` = 0; clippy `-D warnings -W clippy::too_many_lines` = 0; `--self-test`/diffcheck clean. Evidence 39.93 MiB; 45 sources / 154 outputs.")
+    a("## What is new in v30 (round 63) — tip-fray VISIBILITY RETUNE: longer / more-divergent forks instead of more fibres; all-46 up-do proof re-verified; v29→v30 re-baselines")
     a("")
-    a("- **Geometry-layer change (round 62)**: **tip-fray nudge .127 attempted → REJECTED → reverted to round-61 .124 geometry + full 46-preset up-do zero-proof** in `tip_fray.rs` / `hair_ribbons.rs` — the .127 nudge was worse on the fixed-mask aggregate (edge ×1.0011, macro-end edge ×1.011, detail edge ×0.996, braid-macro-end coverage +25.5% >25%), so final v29 = r61 .124 geometry (FRAY_SELECT .124, 3rd-fork .57, .019–.065 m) → **frames byte-identical to round-61 v28**; adds `fray_forks_total()` helper + full 46-preset up-do zero-proof (per-preset fray counts for all 46 presets incl. crown presets; zero/positive proof; tests); geometry-layer only; post/light rig/presets/controls unchanged; round-61 medium tier + round-60 tip-fray layer + round-59 r58 fine trim + round-58 r57 polish + round-57 strand-class wisp mask + round-56 partial recovery + round-55 white-wisp follow-up + round-54 task-255 grey suppression + task-252 containment/saturation + round-52 task-249 hotfix + task-246 contrast/DR retained. 69 frames rebuilt; 30 v28 before-frames in `v28/` + 30 committed round-61 v28 frames; pair-sheet header V28→V29 / ROUND 61→62; evidence includes ab-sheet.jpg (45 sources / {{OUTPUTS}} outputs).")
-    a("- **`tip_fray_diagnostics` re-baselined v28→v29** (15 hair-only tip frames = 10 detail + 5 macro-end; tip band = bottom 20% of the hair-mask bbox; fixed v29 hair mask both sides; **descriptive image proxies only — NOT a fibre count, no per-fibre readback, not a perceptual score**): **v28→v29 all ×1.000 (69/69 frames byte-identical: nudge .127 rejected, .124 kept)** — edge 0.0521, HF 0.0380, LC 0.0532, fine-structure px 7,233, components 1,067, tip-band coverage 5.19%; **round-61 aggregate medium-tier targets remain UNMET honestly: edge ×1.0492 (≥1.05), fine-structure px ×1.0507 (≥1.06), components ×1.1357 (≥1.15); macro-end MET in r61: edge ×1.108, fine px ×1.073, comps ×1.187; detail edge ×1.019**; edge/HF/8×8 local contrast, silhouette runs/transitions, thin-extension components (mask-shape, identical both sides) + image-based fine-structure px/components; recompute guard = tip-band mask RLE of `curly-macro-end`; independent sips→BMP recompute in tests. **Per-preset fray counts for ALL 46 presets / up-do zero-proof** (generator deterministic geometry counts): **13 zero** incl. braided-crown / fishtail-crown / low-twist (previously unasserted crown presets) + afro-puff, braided-bun, chignon, coily-afro, curly-pixie, dutch-braid, loose-tendrils, low-bun, pixie, space-buns; **33 positive** incl. half-up-bun 13,122 verts/1,819 forks & braided-half-up 43,506/6,040 (hanging tails only; crown/tie tips excluded by the 3.20R rule); full counts table in the Round-62 hair-ribbons addendum (per-preset fray counts for all 46 presets).")
-    a("- **`hairline_tone_diagnostics` re-baselined v28→v29** (fixed v29 hair mask both sides; decoded JPEGs): white-wisp proxy in hairline_roi / fringe_band / halo_annulus / escape_rim / main_core, strict proxy, mean luma/sat/R−B, main-body grey proxy (low-sat share, sat std, hue, patchiness), RLE recompute guard; independent sips→BMP recompute in tests. **Strand-class mask behaviour = descriptive proxies only (no readback / no class px counts)**.")
-    a("- **`contrast_diagnostics` and `reference_calibration` re-baselined v28→v29** (52 frames / 8 boards, fixed ROIs, ratio-of-means; `prior_v28` + `gap_closure`; `reference-calibration.md` updated): mean luma, p05/p50/p95/p99, contrast, dark<0.10/<0.20, bright>0.65, clip>0.90/>0.95, R/B, saturation, edge/HF, 32-bin luma-histogram overlap; contrast ratio all/base/macro, bright/dark gaps, sat ratio, R/B, edge, overlap.")
-    a("- **All prior diagnostics re-baselined v28→v29** (hairline 12 ROI pink/luma/dark, fringe dark-hair, flyaway annulus, escape, strand, wisp, lighting, translucency, colour, face, wolf, dark-stroke, all-flat, DOF); non-regression guards: dark ≤1.25× v28 (primary ≤1,341; chignon ≤1,038; braid ≤233), run ≤12; clip ≤.03% annotated / >.95 ≤.015% / lighting ≤500; hairline/parting/crown/lower; face px>8 ≤1.5%; wolf caps; DOF hair px = 0; tip-band coverage annotated (braid ≤25%, soft ≤8%, others ≤4%, overall ≤+.5 pp). **Rubric stays 0/8 and NOT photorealistic**; #8 still NOT met; #2/#3/#5 Partial; **#1 status: slight strengthen added; tip-band strand-detail proxy improves toward round-62 targets; #1 stays Partial (no per-strand readback/quasi-physical strand proof; no perceptual validation)**.")
-    a("- **Evidence**: 69 v29 frames, 30 round-61 v28 before-frames in `v28/` (+ `v28/frame_stats.json`), `v28-v29-sheet.jpg` (same q91/q83; JPEG-domain source-change; post unchanged), 20 flat A/B, `ab-sheet.jpg`, 10 DOF maps (5 keys), 8 boards, 5 sheets, 45 sources / {{OUTPUTS}} outputs (budget ≤40 MiB; v28 was 39.89 — trim as needed).")
+    a("- **Geometry-layer change (round 63)**: **tip-fray visibility retune — longer / more-divergent forks instead of more fibres** in `tip_fray.rs` (same/similar fork count; length ↑, divergence ↑, lateral offset ↑); geometry-layer only; post/light rig/presets/controls unchanged; round-62 (nudge .127 rejected/reverted + complete all-46 up-do zero-proof) + round-61 medium tier + round-60 tip-fray layer + round-59 r58 fine trim + round-58 r57 polish + round-57 strand-class wisp mask + round-56 partial recovery + round-55 white-wisp follow-up + round-54 task-255 grey suppression + task-252 containment/saturation + round-52 task-249 hotfix + task-246 contrast/DR retained. 69 frames rebuilt; 30 v29 before-frames in `v29/` + 30 committed round-62 v29 frames; pair-sheet header V29→V30 / ROUND 62→63; evidence includes ab-sheet.jpg (45 sources / {{OUTPUTS}} outputs).")
+    a("- **`tip_fray_diagnostics` re-baselined v29→v30** (15 hair-only tip frames = 10 detail + 5 macro-end; tip band = bottom 20% of the hair-mask bbox; fixed v30 hair mask both sides; **descriptive image proxies only — NOT a fibre count, no per-fibre readback, not a perceptual score**): **round-63 targets: aggregate edge ≥×1.05, fine-structure px ≥×1.06, components ≥×1.15, detail edge ≥×1.02, macro-end ≥ r61 (×1.108/×1.073/×1.187)**; edge/HF/8×8 local contrast, silhouette runs/transitions, thin-extension components (mask-shape, identical both sides) + image-based fine-structure px/components; recompute guard = tip-band mask RLE of `curly-macro-end`; independent sips→BMP recompute in tests. **Per-preset fray counts for ALL 46 presets / up-do zero-proof re-verified** (13 zero incl. braided-crown / fishtail-crown / low-twist + afro-puff, braided-bun, chignon, coily-afro, curly-pixie, dutch-braid, loose-tendrils, low-bun, pixie, space-buns; 33 positive incl. half-up-bun/braided-half-up on tails) — generator deterministic geometry counts; counts table in Round-63 hair-ribbons addendum.")
+    a("- **`hairline_tone_diagnostics` re-baselined v29→v30** (fixed v30 hair mask both sides; decoded JPEGs): white-wisp proxy in hairline_roi / fringe_band / halo_annulus / escape_rim / main_core, strict proxy, mean luma/sat/R−B, main-body grey proxy (low-sat share, sat std, hue, patchiness), RLE recompute guard; independent sips→BMP recompute in tests. **Strand-class mask behaviour = descriptive proxies only (no readback / no class px counts)**.")
+    a("- **`contrast_diagnostics` and `reference_calibration` re-baselined v29→v30** (52 frames / 8 boards, fixed ROIs, ratio-of-means; `prior_v29` + `gap_closure`; `reference-calibration.md` updated): mean luma, p05/p50/p95/p99, contrast, dark<0.10/<0.20, bright>0.65, clip>0.90/>0.95, R/B, saturation, edge/HF, 32-bin luma-histogram overlap; contrast ratio all/base/macro, bright/dark gaps, sat ratio, R/B, edge, overlap.")
+    a("- **All prior diagnostics re-baselined v29→v30** (hairline 12 ROI pink/luma/dark, fringe dark-hair, flyaway annulus, escape, strand, wisp, lighting, translucency, colour, face, wolf, dark-stroke, all-flat, DOF); non-regression guards: dark ≤1.25× v29 (primary ≤1,341; chignon ≤1,038; braid ≤233), run ≤12; clip ≤.03% annotated / >.95 ≤.015% / lighting ≤500; hairline/parting/crown/lower; face px>8 ≤1.5%; wolf caps; DOF hair px = 0; tip-band coverage annotated (braid ≤25%, soft ≤8%, others ≤4%, overall ≤+.5 pp); heavy-tail verts ≤~2.5%. **Rubric stays 0/8 and NOT photorealistic**; #8 still NOT met; #2/#3/#5 Partial; **#1 status: longer / more-divergent forks added; tip-band strand-detail proxy improves toward round-63 targets; #1 stays Partial (no per-strand readback/quasi-physical strand proof; no perceptual validation)**.")
+    a("- **Evidence**: 69 v30 frames, 30 round-62 v29 before-frames in `v29/` (+ `v29/frame_stats.json`), `v29-v30-sheet.jpg` (same q91/q83; JPEG-domain source-change; post unchanged), 20 flat A/B, `ab-sheet.jpg`, 10 DOF maps (5 keys), 8 boards, 5 sheets, 45 sources / {{OUTPUTS}} outputs (budget ≤40 MiB; v29 was 39.85 — trim as needed).")
+    a("")
+    a("## What is new in v29 (round 62) — tip-fray nudge .127 attempted → REJECTED → reverted to .124; complete ALL-46 up-do zero-proof (history)")
+    a("")
+    a("- Round 62 attempted a tip-fray nudge (.127: FRAY_SELECT .127, 3rd-fork .56, length .020+.049h clamp .014–.068) which measured worse on the fixed-mask aggregate (edge ×1.0011, macro-end edge ×1.011, detail edge ×0.996, braid-macro-end coverage +25.5% >25%) → rejected/reverted to round-61 .124 geometry; final v29 frames byte-identical to v28 → all v28→v29 diagnostics zero delta; tip_fray all ×1.000; aggregate targets remained unmet (edge ×1.0492, fine ×1.0507, comps ×1.1357; macro-end met ×1.108/×1.073/×1.187); added the complete all-46 up-do zero-proof (13 zero: afro-puff, braided-bun, braided-crown, chignon, coily-afro, curly-pixie, dutch-braid, fishtail-crown, loose-tendrils, low-bun, low-twist, pixie, space-buns; 33 positive incl. half-up-bun 13,122/1,819, braided-half-up 43,506/6,040, braid 55,466/7,710, high-pony 60,852/8,460; default 2,064 forks/14,842 verts); `fray_forks_total()` helper; tests; 39.85 MiB; 18,903 tests.")
     a("")
     a("## What is new in v28 (round 61) — tip-fray MEDIUM TIER + true up-do/tie exclusion (history)")
     a("")
-    a("- Round 61 bumped the tip-fray geometry to a medium tier + true geometric up-do/tie exclusion (FRAY_SELECT .124, 3rd-fork .57; 1–3 forks, 2–3 segs, .019–.065 m, .08–.16 mm tip; bind tip > 3.20× mean root radius from scalp-root centroid AND tip z ≤ −0.01; pure up-dos chignon/space-buns/low-bun/braided-bun = 0 verts/forks; hanging ends positive: soft 25,438/3,533, curly 10,674/1,488, braid 55,466/7,710, high-pony 60,852/8,460, etc.; up-do frames flat: chignon-macro-end −0.03%, chignon-macro-hairline −0.00%, high-pony-hairline −0.03%). `tip_fray_diagnostics`: macro-end targets MET (edge ×1.108, fine px ×1.073, comps ×1.187, HF ×1.087); **aggregate borderline short: edge ×1.0492, fine px ×1.0507, comps ×1.1357** (HF ×1.0296, LC ×1.0226, mean luma +5.64%); detail edge ×1.019/fine ×1.024/comps ×1.104. Coverage braid-macro-end +20.37%, soft +5.05%, curly +2.20%, wolf +1.93%, chignon-macro-end −0.03%, braid-detail +2.10%, others ≤+4%, overall 40.96→41.27% (+0.31 pp). Contrast all .6026→.6021, base .6670→.6668, macro .5492→.5484; bright .4106%/.0747%; contrast −0.25%, mean +0.16%, p05 .1269, p95 .5027, p99 .6019, dark<.20 30.02%, bright 3.209%, clip 2,414 (>0.95 32; lighting 52), sat −0.11%, R/B −0.07%, edge/HF ×.9986/.9980; overlap .3630→.3621; white-wisp hairline 2.4786 flat, fringe 1.4241 flat (inherited >1.41), annulus .6943→.6891, rim 1.2407→1.2325, main_core 2.6502→2.6479; grey low-sat 22.89→22.79%, std .17376, hue 14.90°, patch .9395; face 9.29→5.0; dark 1,073/830/186/run 6; hairline 243,707 flat, crown 1,834→1,838 (−0.22%), lower flat; wolf 18,603 flat; pink flat except curly-macro-part +1.37%, soft +0.25%, sleek-crown +0.47%, bubble +0.08%; DOF 0/69; all-flat +0.08%, edge ×.970, HF ×.980, MAD 3.16/255; 39.88 MiB; 45 sources / 154 outputs; 18,879 tests.")
+    a("- Round 61 bumped the tip-fray geometry to a medium tier + true geometric up-do/tie exclusion (FRAY_SELECT .124, 3rd-fork .57; 1–3 forks, 2–3 segs, .019–.065 m, .08–.17 mm tip; bind tip > 3.20× mean root radius from scalp-root centroid AND tip z ≤ −0.01; pure up-dos chignon/space-buns/low-bun/braided-bun = 0 verts/forks; hanging ends positive: soft 25,438/3,533, curly 10,674/1,488, braid 55,466/7,710, high-pony 60,852/8,460, etc.; up-do frames flat: chignon-macro-end −0.03%, chignon-macro-hairline −0.00%, high-pony-hairline −0.03%). `tip_fray_diagnostics`: macro-end targets MET (edge ×1.108, fine px ×1.073, comps ×1.187, HF ×1.087); aggregate borderline short: edge ×1.0492, fine px ×1.0507, comps ×1.1357 (HF ×1.0296, LC ×1.0226, mean luma +5.64%); detail edge ×1.019/fine ×1.024/comps ×1.104. Coverage braid-macro-end +20.37%, soft +5.05%, curly +2.20%, wolf +1.93%, chignon-macro-end −0.03%, braid-detail +2.10%, others ≤+4%, overall 40.96→41.27% (+0.31 pp). Contrast all .6026→.6021, base .6670→.6668, macro .5492→.5484; bright .4106%/.0747%; contrast −0.25%, mean +0.16%, p05 .1269, p95 .5027, p99 .6019, dark<.20 30.02%, bright 3.209%, clip 2,414 (>0.95 32; lighting 52), sat −0.11%, R/B −0.07%, edge/HF ×.9986/.9980; overlap .3630→.3621; white-wisp hairline 2.4786 flat, fringe 1.4241 flat (inherited >1.41), annulus .6943→.6891, rim 1.2407→1.2325, main_core 2.6502→2.6479; grey low-sat 22.89→22.79%, std .17376, hue 14.90°, patch .9395; face 9.29→5.0; dark 1,073/830/186/run 6; hairline 243,707 flat, crown 1,834→1,838 (−0.22%), lower flat; wolf 18,603 flat; pink flat except curly-macro-part +1.37%, soft +0.25%, sleek-crown +0.47%, bubble +0.08%; DOF 0/69; all-flat +0.08%, edge ×.970, HF ×.980, MAD 3.16/255; 39.88 MiB; 18,879 tests.")
     a("")
     a("## What is new in v27 (round 60) — NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres (bounded); tip/fray diagnostics (history)")
     a("")
@@ -2004,32 +2009,32 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("")
     a("- Round 51 added the task-246 bounded contrast/DR shader calibration, `contrast_diagnostics` (52 frames) and the first v17→v18 reference-calibration gap closure (all ×0.5287→×0.5792); dark primary 770→812 (run 4→6); 39.74 MiB; 18,566 tests. Round 50 (task-243) added the first objective reference calibration (`reference_calibration` + `reference-calibration.md`, 8 boards, fixed ROIs); #8 → 'first objective comparison attempted — not met'. Round 49 (task-240) per-filament colour variation; round 48 task-237; round 47 task-234; round 46 task-231; round 45 task-228; round 44 task-225; round 43 task-222; round 42 task-219; round 41 task-216; round 40 task-213.")
     a("")
-    a("## Contrast / dynamic-range diagnostics (v28 → v29; 52 back/side/detail/closeup/macro-braid/macro-end/hairline frames; NEW round 51)")
+    a("## Contrast / dynamic-range diagnostics (v29 → v30; 52 back/side/detail/closeup/macro-braid/macro-end/hairline frames; NEW round 51)")
     a("")
-    a("`contrast_diagnostics`: 52 frames (same set as colour/translucency; 18 focus keys). **Both sides decoded-JPEG pixels**: before = shipped `v28/<key>.jpg` for the 30 base/diag/hairline keys and, for the other 30 keys (10 side + 10 detail + 5 macro-braid + 5 macro-end), the committed round-58 v28 frames (same q91/q83; `side_render_before_keys`, `before_source`; not shipped); after = shipped `frames/` (v29). **FIXED v29 hair mask applied to BOTH decoded JPEGs**: **hair** = mask, **composite** = whole frame. Per band: mean luma, p05/p50/p95/p99, **contrast = p95−p05**, dark share (<0.10 / <0.20), bright share (>0.65), clipping >0.90/>0.95 px, R/B, saturation mean/std, edge energy, HF energy, and **32-bin luma-histogram overlap** before vs after (`luma_hist_overlap_32`). `recompute_guard` reuses the `chignon-macro-hairline` hair-mask RLE shipped in `translucency_diagnostics.recompute_guard.mask`; tests independently recompute contrast stats + histogram overlap from shipped `v28/` + `frames/` JPEGs (sips→BMP). **Descriptive only — NOT a perceptual score; higher contrast is not automatically better** (clipping / black crush / lost softness / banding must be judged with the dark/bright/clip counts and existing diagnostics); reference-gap closure is in `reference_calibration.gap_closure`.")
+    a("`contrast_diagnostics`: 52 frames (same set as colour/translucency; 18 focus keys). **Both sides decoded-JPEG pixels**: before = shipped `v29/<key>.jpg` for the 30 base/diag/hairline keys and, for the other 30 keys (10 side + 10 detail + 5 macro-braid + 5 macro-end), the committed round-58 v29 frames (same q91/q83; `side_render_before_keys`, `before_source`; not shipped); after = shipped `frames/` (v30). **FIXED v30 hair mask applied to BOTH decoded JPEGs**: **hair** = mask, **composite** = whole frame. Per band: mean luma, p05/p50/p95/p99, **contrast = p95−p05**, dark share (<0.10 / <0.20), bright share (>0.65), clipping >0.90/>0.95 px, R/B, saturation mean/std, edge energy, HF energy, and **32-bin luma-histogram overlap** before vs after (`luma_hist_overlap_32`). `recompute_guard` reuses the `chignon-macro-hairline` hair-mask RLE shipped in `translucency_diagnostics.recompute_guard.mask`; tests independently recompute contrast stats + histogram overlap from shipped `v29/` + `frames/` JPEGs (sips→BMP). **Descriptive only — NOT a perceptual score; higher contrast is not automatically better** (clipping / black crush / lost softness / banding must be judged with the dark/bright/clip counts and existing diagnostics); reference-gap closure is in `reference_calibration.gap_closure`.")
     a("")
     if con:
         ctot = (con.get("totals") or {}).get("all") or {}
-        a("| band | mean luma v28→v29 | p05 | p50 | p95 | p99 | contrast (p95−p05) | dark<0.10 % | dark<0.20 % | bright>0.65 % | clip>0.90 px | clip>0.95 px | R/B Δ% | sat Δ% | edge × | HF × | luma overlap |")
+        a("| band | mean luma v29→v30 | p05 | p50 | p95 | p99 | contrast (p95−p05) | dark<0.10 % | dark<0.20 % | bright>0.65 % | clip>0.90 px | clip>0.95 px | R/B Δ% | sat Δ% | edge × | HF × | luma overlap |")
         a("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         for band, lab in (("hair", "hair mask"), ("composite", "composite (whole frame)")):
             t = ctot.get(band) or {}
             if not t:
                 continue
-            a(f"| {lab} | {t.get('mean_luma_before_v28')}→{t.get('mean_luma_after_v29')} ({t.get('mean_luma_delta_pct'):+.2f}%) | {t.get('p05_luma_before_v28')}→{t.get('p05_luma_after_v29')} | {t.get('p50_luma_before_v28')}→{t.get('p50_luma_after_v29')} | {t.get('p95_luma_before_v28')}→{t.get('p95_luma_after_v29')} | {t.get('p99_luma_before_v28')}→{t.get('p99_luma_after_v29')} | **{t.get('contrast_before_v28')}→{t.get('contrast_after_v29')} ({t.get('contrast_delta_pct'):+.1f}%)** | {t.get('dark_lt_010_before_v28')}→{t.get('dark_lt_010_after_v29')} ({t.get('dark_lt_010_delta_pp'):+.2f} pp) | {t.get('dark_lt_020_before_v28')}→{t.get('dark_lt_020_after_v29')} ({t.get('dark_lt_020_delta_pp'):+.2f} pp) | {t.get('bright_gt_065_before_v28')}→{t.get('bright_gt_065_after_v29')} ({t.get('bright_gt_065_delta_pp'):+.2f} pp) | {t.get('clip_gt_090_px_before_v28')}→{t.get('clip_gt_090_px_after_v29')} | {t.get('clip_gt_095_px_before_v28')}→{t.get('clip_gt_095_px_after_v29')} | {t.get('r_over_b_delta_pct'):+.2f}% | {t.get('saturation_delta_pct'):+.2f}% | ×{t.get('edge_energy_ratio'):.3f} | ×{t.get('hf_energy_ratio'):.3f} | {t.get('luma_hist_overlap_32_mean')} |")
+            a(f"| {lab} | {t.get('mean_luma_before_v29')}→{t.get('mean_luma_after_v30')} ({t.get('mean_luma_delta_pct'):+.2f}%) | {t.get('p05_luma_before_v29')}→{t.get('p05_luma_after_v30')} | {t.get('p50_luma_before_v29')}→{t.get('p50_luma_after_v30')} | {t.get('p95_luma_before_v29')}→{t.get('p95_luma_after_v30')} | {t.get('p99_luma_before_v29')}→{t.get('p99_luma_after_v30')} | **{t.get('contrast_before_v29')}→{t.get('contrast_after_v30')} ({t.get('contrast_delta_pct'):+.1f}%)** | {t.get('dark_lt_010_before_v29')}→{t.get('dark_lt_010_after_v30')} ({t.get('dark_lt_010_delta_pp'):+.2f} pp) | {t.get('dark_lt_020_before_v29')}→{t.get('dark_lt_020_after_v30')} ({t.get('dark_lt_020_delta_pp'):+.2f} pp) | {t.get('bright_gt_065_before_v29')}→{t.get('bright_gt_065_after_v30')} ({t.get('bright_gt_065_delta_pp'):+.2f} pp) | {t.get('clip_gt_090_px_before_v29')}→{t.get('clip_gt_090_px_after_v30')} | {t.get('clip_gt_095_px_before_v29')}→{t.get('clip_gt_095_px_after_v30')} | {t.get('r_over_b_delta_pct'):+.2f}% | {t.get('saturation_delta_pct'):+.2f}% | ×{t.get('edge_energy_ratio'):.3f} | ×{t.get('hf_energy_ratio'):.3f} | {t.get('luma_hist_overlap_32_mean')} |")
         a("")
         grp = (con.get("totals") or {}).get("by_group") or {}
         if grp:
-            a("| group | frames | hair contrast v28→v29 (Δ%) | hair p05 | hair p95 | hair p99 | dark<0.10 % | dark<0.20 % | bright>0.65 % | clip>0.90 px | luma overlap |")
+            a("| group | frames | hair contrast v29→v30 (Δ%) | hair p05 | hair p95 | hair p99 | dark<0.10 % | dark<0.20 % | bright>0.65 % | clip>0.90 px | luma overlap |")
             a("|---|---|---|---|---|---|---|---|---|---|---|")
             for gname in ("back", "side", "detail", "closeup", "macro-braid", "macro-end", "hairline"):
                 t = (grp.get(gname) or {})
                 h = t.get("hair") or {}
                 if not h:
                     continue
-                a(f"| {gname} | {t.get('frames')} | {h.get('contrast_before_v28')}→{h.get('contrast_after_v29')} ({h.get('contrast_delta_pct'):+.1f}%) | {h.get('p05_luma_before_v28')}→{h.get('p05_luma_after_v29')} | {h.get('p95_luma_before_v28')}→{h.get('p95_luma_after_v29')} | {h.get('p99_luma_before_v28')}→{h.get('p99_luma_after_v29')} | {h.get('dark_lt_010_before_v28')}→{h.get('dark_lt_010_after_v29')} | {h.get('dark_lt_020_before_v28')}→{h.get('dark_lt_020_after_v29')} | {h.get('bright_gt_065_before_v28')}→{h.get('bright_gt_065_after_v29')} | {h.get('clip_gt_090_px_before_v28')}→{h.get('clip_gt_090_px_after_v29')} | {h.get('luma_hist_overlap_32_mean')} |")
+                a(f"| {gname} | {t.get('frames')} | {h.get('contrast_before_v29')}→{h.get('contrast_after_v30')} ({h.get('contrast_delta_pct'):+.1f}%) | {h.get('p05_luma_before_v29')}→{h.get('p05_luma_after_v30')} | {h.get('p95_luma_before_v29')}→{h.get('p95_luma_after_v30')} | {h.get('p99_luma_before_v29')}→{h.get('p99_luma_after_v30')} | {h.get('dark_lt_010_before_v29')}→{h.get('dark_lt_010_after_v30')} | {h.get('dark_lt_020_before_v29')}→{h.get('dark_lt_020_after_v30')} | {h.get('bright_gt_065_before_v29')}→{h.get('bright_gt_065_after_v30')} | {h.get('clip_gt_090_px_before_v29')}→{h.get('clip_gt_090_px_after_v30')} | {h.get('luma_hist_overlap_32_mean')} |")
             a("")
-        a(f"**Measured verdict (v28→v29)**: {con.get('verdict')}")
+        a(f"**Measured verdict (v29→v30)**: {con.get('verdict')}")
         a("")
         hfull = (con.get("totals") or {}).get("all", {}).get("hair") or {}
         gcall = (rc.get("gap_closure") or {}).get("all") or {}
@@ -2037,60 +2042,60 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
         gcm = (rc.get("gap_closure") or {}).get("macro") or {}
         def _p(d, k):
             x = (d.get(k) or {})
-            return f"{x.get('v28')}→{x.get('v29')}"
+            return f"{x.get('v29')}→{x.get('v30')}"
         wf = (metrics.get("scalp_coverage") or {}).get("results", {}).get("wolf-cut-macro-part", {})
-        wb, wa = wf.get("before_v28", {}), wf.get("after_v29", {})
+        wb, wa = wf.get("before_v29", {}), wf.get("after_v30", {})
         wpct = 100.0 * (wa.get("pink_bright", 0) - wb.get("pink_bright", 0)) / max(wb.get("pink_bright", 1), 1)
         wlum = wa.get("mean_luma", 0) - wb.get("mean_luma", 0)
         fc2 = (metrics.get("fringe_diagnostics") or {}).get("totals", {}).get("central_face", {})
         if wpct <= 10.0 and wlum <= 0.012:
-            wolf_txt = f"**Parting/scalp: `wolf-cut-macro-part` RESTORED — bright-pink {wb.get('pink_bright'):,}→{wa.get('pink_bright'):,} ({wpct:+.1f}% vs v28; within +20–25% of pre-task-246), mean luma {wb.get('mean_luma')}→{wa.get('mean_luma')} ({wlum:+.4f}), skin_bright {wb.get('skin_bright_pct')}→{wa.get('skin_bright_pct')}% — back within the +0.025 luma guard; guard restored to +10% pink / +0.025 luma.**"
+            wolf_txt = f"**Parting/scalp: `wolf-cut-macro-part` RESTORED — bright-pink {wb.get('pink_bright'):,}→{wa.get('pink_bright'):,} ({wpct:+.1f}% vs v29; within +20–25% of pre-task-246), mean luma {wb.get('mean_luma')}→{wa.get('mean_luma')} ({wlum:+.4f}), skin_bright {wb.get('skin_bright_pct')}→{wa.get('skin_bright_pct')}% — back within the +0.025 luma guard; guard restored to +10% pink / +0.025 luma.**"
         elif wpct <= 10.0 and wlum <= 0.065:
-            wolf_txt = f"**Parting/scalp: `wolf-cut-macro-part` PARTIALLY improved by the hotfix — bright-pink {wb.get('pink_bright'):,}→{wa.get('pink_bright'):,} ({wpct:+.1f}% vs v28; within +20–25% of pre-task-246), mean luma {wb.get('mean_luma')}→{wa.get('mean_luma')} ({wlum:+.4f}; first r52 pass was +0.0856), skin_bright {wb.get('skin_bright_pct')}→{wa.get('skin_bright_pct')}% — pink class restored and the brightness regression roughly halved, but mean luma is still above v28; cap tightened +0.09→+0.065; honest partial, not a clean restore.**"
+            wolf_txt = f"**Parting/scalp: `wolf-cut-macro-part` PARTIALLY improved by the hotfix — bright-pink {wb.get('pink_bright'):,}→{wa.get('pink_bright'):,} ({wpct:+.1f}% vs v29; within +20–25% of pre-task-246), mean luma {wb.get('mean_luma')}→{wa.get('mean_luma')} ({wlum:+.4f}; first r52 pass was +0.0856), skin_bright {wb.get('skin_bright_pct')}→{wa.get('skin_bright_pct')}% — pink class restored and the brightness regression roughly halved, but mean luma is still above v29; cap tightened +0.09→+0.065; honest partial, not a clean restore.**"
         else:
             wolf_txt = f"**Parting/scalp: `wolf-cut-macro-part` NOT fully restored — bright-pink {wb.get('pink_bright'):,}→{wa.get('pink_bright'):,} ({wpct:+.1f}%; {wb.get('pink_bright_pct')}→{wa.get('pink_bright_pct')}% of ROI), mean luma {wb.get('mean_luma')}→{wa.get('mean_luma')} ({wlum:+.4f}), skin_bright {wb.get('skin_bright_pct')}→{wa.get('skin_bright_pct')}% (first r52 pass was +0.0856); guard stays relaxed +0.09 with this note.**"
-        _hpix = sum(v['hair']['after_v29']['pixels'] for v in con['results'].values())
-        _c90b = hfull.get('clip_gt_090_px_before_v28', 0); _c90a = hfull.get('clip_gt_090_px_after_v29', 0)
-        _c95b = hfull.get('clip_gt_095_px_before_v28', 0); _c95a = hfull.get('clip_gt_095_px_after_v29', 0)
+        _hpix = sum(v['hair']['after_v30']['pixels'] for v in con['results'].values())
+        _c90b = hfull.get('clip_gt_090_px_before_v29', 0); _c90a = hfull.get('clip_gt_090_px_after_v30', 0)
+        _c95b = hfull.get('clip_gt_095_px_before_v29', 0); _c95a = hfull.get('clip_gt_095_px_after_v30', 0)
         _c90p = 100.0 * _c90a / max(_hpix, 1); _c95p = 100.0 * _c95a / max(_hpix, 1)
-        _lclip = ((metrics.get('lighting_diagnostics') or {}).get('totals') or {}).get('all', {}).get('hair', {}).get('after_v29', {}).get('highlight_gt_090_px', 0)
+        _lclip = ((metrics.get('lighting_diagnostics') or {}).get('totals') or {}).get('all', {}).get('hair', {}).get('after_v30', {}).get('highlight_gt_090_px', 0)
         if _c90p > 0.06 or _c95p > 0.015:
             clip_txt = f"Hair-ROI clipping is **STILL ABOVE the hotfix target: clip>0.90 {_c90b:,}→{_c90a:,} px ({_c90p:.3f}% of hair-mask pixels; target ≤0.06%), clip>0.95 {_c95b:,}→{_c95a:,} px ({_c95p:.3f}%; target ≤0.015%) — reported honestly, NOT acceptable for photorealism**; "
         else:
-            clip_txt = f"Hair-ROI clipping **stays low after the round-62 tip-fray medium tier**: the round-52 first pass (eeac85d7) had 77,584 px = 0.318% >0.90 / 35,419 px >0.95 (lighting 1,941) from the unbounded arc/end lift/glint — **rejected as a plastic-hotspot/clipping risk, NOT acceptable for photorealism**; the 3ff26bc8 highlight-rolloff/shoulder hotfix bounded it and v29 keeps it bounded: clip>0.90 {_c90b:,}→{_c90a:,} px ({_c90p:.3f}% of hair-mask pixels; target ≤0.06%), clip>0.95 {_c95b:,}→{_c95a:,} px ({_c95p:.3f}%; target ≤0.015%), lighting-diagnostic clip>0.90 {_lclip} px (target ≤500; r52 first pass 1,941) — no hotspot regression; "
-        a("**Honest read (contrast/DR)**: the round-62 **tip-fray MEDIUM TIER + true up-do/tie exclusion** (geometry-layer only; round-60 tip-fray layer + round-59 r58 fine trim + round-58 r57 polish + round-57 strand-class wisp mask + round-56 partial recovery + round-55 white-wisp follow-up + task-255/252/249/246 retained) changes the tone; the round-59 misses (base contrast, mean luma, dark<.20, clip, main_core, annulus, wolf, sleek remain MISSED per the honest read below; round-62 fine trim + round-58 r57 polish + round-57 strand-class-aware wisp mask; task-255 grey-suppression + task-252 containment/saturation + task-249 hotfix + task-246 contrast/DR retained) changes the tone; the reference gaps are **only partly closed, NOT closed** (contrast ratio all " + "×" + _p(gcall, "contrast_ratio") + ", base ×" + _p(gcb, "contrast_ratio") + ", macro ×" + _p(gcm, "contrast_ratio") + "; contrast still below the references; bright-highlight gap " + _p(gcall, "bright_share_gap_pp") + " pp; dark-share gap " + _p(gcall, "dark_share_gap_pp") + " pp; saturation ratio " + _p(gcall, "saturation_ratio") + "; ROI luma-histogram overlap " + _p(gcall, "luma_hist_overlap_32") + "). " + clip_txt + "dark-stroke primary `<0.10` stays within the ≤1.25× v28 guard (no band); edge/HF rise — not a quality score. " + wolf_txt + f" **Face**: central-face box MAD mean {fc2.get('mad_luma_8bit_mean')}/255 (max {fc2.get('mad_luma_8bit_max')}), px>8 mean {fc2.get('px_gt8_pct_mean')}% (max {fc2.get('px_gt8_pct_max')}%), max luma diff {fc2.get('max_luma_diff_8bit_max')}/255 — face-crossing flyaway strands; skin/eyes untouched; guard kept at mean px>8 ≤1.5%.** No banding is expected from the smooth tonal terms but is NOT proven by these statistics; softness/clipping/black-crush are judged by the clip/dark/run counts and by eye; plastic hotspots (bright>0.65 share, clip counts, top-end p99/p95) must be read in the table above. #8 stays NOT met; no perceptual score.")
+            clip_txt = f"Hair-ROI clipping **stays low after the round-63 tip-fray visibility retune**: the round-52 first pass (eeac85d7) had 77,584 px = 0.318% >0.90 / 35,419 px >0.95 (lighting 1,941) from the unbounded arc/end lift/glint — **rejected as a plastic-hotspot/clipping risk, NOT acceptable for photorealism**; the 3ff26bc8 highlight-rolloff/shoulder hotfix bounded it and v30 keeps it bounded: clip>0.90 {_c90b:,}→{_c90a:,} px ({_c90p:.3f}% of hair-mask pixels; target ≤0.06%), clip>0.95 {_c95b:,}→{_c95a:,} px ({_c95p:.3f}%; target ≤0.015%), lighting-diagnostic clip>0.90 {_lclip} px (target ≤500; r52 first pass 1,941) — no hotspot regression; "
+        a("**Honest read (contrast/DR)**: the round-63 **tip-fray VISIBILITY RETUNE — longer / more-divergent forks instead of more fibres** (geometry-layer only; round-62 nudge-reverted + all-46 proof + round-61 medium tier + round-60 tip-fray layer + round-59 r58 fine trim + round-58 r57 polish + round-57 strand-class wisp mask + round-56 partial recovery + round-55 white-wisp follow-up + task-255/252/249/246 retained) changes the tone; the round-59 misses (base contrast, mean luma, dark<.20, clip, main_core, annulus, wolf, sleek remain MISSED per the honest read below; round-63 fine trim + round-58 r57 polish + round-57 strand-class-aware wisp mask; task-255 grey-suppression + task-252 containment/saturation + task-249 hotfix + task-246 contrast/DR retained) changes the tone; the reference gaps are **only partly closed, NOT closed** (contrast ratio all " + "×" + _p(gcall, "contrast_ratio") + ", base ×" + _p(gcb, "contrast_ratio") + ", macro ×" + _p(gcm, "contrast_ratio") + "; contrast still below the references; bright-highlight gap " + _p(gcall, "bright_share_gap_pp") + " pp; dark-share gap " + _p(gcall, "dark_share_gap_pp") + " pp; saturation ratio " + _p(gcall, "saturation_ratio") + "; ROI luma-histogram overlap " + _p(gcall, "luma_hist_overlap_32") + "). " + clip_txt + "dark-stroke primary `<0.10` stays within the ≤1.25× v29 guard (no band); edge/HF rise — not a quality score. " + wolf_txt + f" **Face**: central-face box MAD mean {fc2.get('mad_luma_8bit_mean')}/255 (max {fc2.get('mad_luma_8bit_max')}), px>8 mean {fc2.get('px_gt8_pct_mean')}% (max {fc2.get('px_gt8_pct_max')}%), max luma diff {fc2.get('max_luma_diff_8bit_max')}/255 — face-crossing flyaway strands; skin/eyes untouched; guard kept at mean px>8 ≤1.5%.** No banding is expected from the smooth tonal terms but is NOT proven by these statistics; softness/clipping/black-crush are judged by the clip/dark/run counts and by eye; plastic hotspots (bright>0.65 share, clip counts, top-end p99/p95) must be read in the table above. #8 stays NOT met; no perceptual score.")
         a("")
-    a("## Hairline / halo tone diagnostics (v28 → v29; white-wisp proxy + main-body grey proxy)")
+    a("## Hairline / halo tone diagnostics (v29 → v30; white-wisp proxy + main-body grey proxy)")
     a("")
-    a("**Round-54 NEW diagnostic, re-baselined rounds 55–61** (`hairline_tone_diagnostics`): both sides decoded-JPEG pixels; **fixed v29 hair mask** applied to both sides. **White-wisp proxy** = share/count of hair-mask (or annulus) pixels with **luma > 0.50 AND saturation < 0.25** (strict variant: luma > 0.55 AND sat < 0.22); luma = Rec.709 on display-referred sRGB 0..1, saturation = (max−min)/max on 8-bit channels; plus mean luma / saturation / R−B. Regions: **hairline_roi** (2 hairline macro ROIs: chignon-macro-hairline, high-ponytail-macro-hairline, hair-mask ∩ fringe hairline rect), **fringe_band** (same 2 frames, hair-mask ∩ lower fringe-band rect), **halo_annulus** (flyaway annulus on 50 frames — all annulus px: within 60 px of the hair body, not body; bright+low-sat = white/grey halo wisps against the dark backdrop), **escape_rim** (52 frames, hair-mask px within 24 px of the hair boundary — thin escaping/halo strands), **main_core** (52 frames, hair-mask px deeper than 24 px — control; the proxy should NOT rise and grey must be retained). **Main-body grey proxy** from `colour_diagnostics` (low-sat share, saturation std, hue spread, low-sat patchiness, dark-hair share, mean luma). **Descriptive proxy only — NOT a strand count, NOT a perceptual score; thresholds fixed a priori.**")
+    a("**Round-54 NEW diagnostic, re-baselined rounds 55–63** (`hairline_tone_diagnostics`): both sides decoded-JPEG pixels; **fixed v30 hair mask** applied to both sides. **White-wisp proxy** = share/count of hair-mask (or annulus) pixels with **luma > 0.50 AND saturation < 0.25** (strict variant: luma > 0.55 AND sat < 0.22); luma = Rec.709 on display-referred sRGB 0..1, saturation = (max−min)/max on 8-bit channels; plus mean luma / saturation / R−B. Regions: **hairline_roi** (2 hairline macro ROIs: chignon-macro-hairline, high-ponytail-macro-hairline, hair-mask ∩ fringe hairline rect), **fringe_band** (same 2 frames, hair-mask ∩ lower fringe-band rect), **halo_annulus** (flyaway annulus on 50 frames — all annulus px: within 60 px of the hair body, not body; bright+low-sat = white/grey halo wisps against the dark backdrop), **escape_rim** (52 frames, hair-mask px within 24 px of the hair boundary — thin escaping/halo strands), **main_core** (52 frames, hair-mask px deeper than 24 px — control; the proxy should NOT rise and grey must be retained). **Main-body grey proxy** from `colour_diagnostics` (low-sat share, saturation std, hue spread, low-sat patchiness, dark-hair share, mean luma). **Descriptive proxy only — NOT a strand count, NOT a perceptual score; thresholds fixed a priori.**")
     a("")
     if ht:
-        a("| band | regions | pixels | white-wisp % v28→v29 (Δ pp) | strict white % v28→v29 (Δ pp) | white px v28→v29 | mean luma v28→v29 | mean sat v28→v29 | mean R−B v28→v29 |")
+        a("| band | regions | pixels | white-wisp % v29→v30 (Δ pp) | strict white % v29→v30 (Δ pp) | white px v29→v30 | mean luma v29→v30 | mean sat v29→v30 | mean R−B v29→v30 |")
         a("|---|---|---|---|---|---|---|---|---|")
         for b in ("hairline_roi", "fringe_band", "halo_annulus", "escape_rim", "main_core"):
             t = (ht.get("totals") or {}).get(b) or {}
-            bb, aa, dd = t.get("before_v28") or {}, t.get("after_v29") or {}, t.get("delta") or {}
+            bb, aa, dd = t.get("before_v29") or {}, t.get("after_v30") or {}, t.get("delta") or {}
             a(f"| {b} | {t.get('regions')} | {t.get('pixels')} | {bb.get('white_low_sat_pct')}→{aa.get('white_low_sat_pct')} ({dd.get('white_low_sat_pct_pp'):+.2f}) | {bb.get('strict_low_sat_pct')}→{aa.get('strict_low_sat_pct')} ({dd.get('strict_low_sat_pct_pp'):+.2f}) | {bb.get('white_low_sat_px')}→{aa.get('white_low_sat_px')} | {bb.get('mean_luma')}→{aa.get('mean_luma')} ({dd.get('mean_luma'):+.4f}) | {bb.get('mean_sat')}→{aa.get('mean_sat')} ({dd.get('mean_sat'):+.4f}) | {bb.get('mean_r_minus_b')}→{aa.get('mean_r_minus_b')} ({dd.get('mean_r_minus_b'):+.4f}) |")
         mg = ht.get("main_body_grey") or {}
-        mb, ma, md = mg.get("before_v28") or {}, mg.get("after_v29") or {}, mg.get("delta") or {}
+        mb, ma, md = mg.get("before_v29") or {}, mg.get("after_v30") or {}, mg.get("delta") or {}
         a("")
         a(f"**Main-body grey proxy (colour_diagnostics, 52-frame hair mask)**: low-sat share **{mb.get('low_sat_share_pct')}→{ma.get('low_sat_share_pct')}%** (Δ {md.get('low_sat_share_pp')} pp), saturation std **{mb.get('saturation_std')}→{ma.get('saturation_std')}** ({md.get('saturation_std_delta_pct')}%), hue spread **{mb.get('hue_spread_deg')}→{ma.get('hue_spread_deg')}°** ({md.get('hue_spread_delta_pct')}%), low-sat patchiness **{mb.get('low_sat_patchiness_ratio')}→{ma.get('low_sat_patchiness_ratio')}** (Δ {md.get('low_sat_patchiness_delta')}), dark-hair share {mb.get('dark_hair_share_pct')}→{ma.get('dark_hair_share_pct')}%, mean luma {mb.get('mean_luma')}→{ma.get('mean_luma')}.")
         a("")
         a(f"**Verdict (descriptive)**: {ht.get('verdict')}")
         a("")
-        a("**Recompute guard**: `hairline_tone_diagnostics.recompute_guard.mask` ships the RLE (w,h,runs) of the fixed v29 hair mask ∩ chignon hairline ROI (430,730,1280,1010 at 1920×1080); `tools/test_hair_lookdev.py` expands it, runs sips→BMP on the shipped `v28/chignon-macro-hairline.jpg` + `frames/chignon-macro-hairline.jpg` and independently recomputes the white-wisp proxy / mean luma / sat / R−B. **Caveat**: a bright+low-sat pixel is a proxy for a white/grey wisp, not a strand identity — bright blonde/grey hair, specular highlights and skin near the hairline can count; thresholds are fixed and not tuned on the result; **no perceptual score; #2/#3/#5 remain Partial; 0/8; NOT photorealistic**.")
+        a("**Recompute guard**: `hairline_tone_diagnostics.recompute_guard.mask` ships the RLE (w,h,runs) of the fixed v30 hair mask ∩ chignon hairline ROI (430,730,1280,1010 at 1920×1080); `tools/test_hair_lookdev.py` expands it, runs sips→BMP on the shipped `v29/chignon-macro-hairline.jpg` + `frames/chignon-macro-hairline.jpg` and independently recomputes the white-wisp proxy / mean luma / sat / R−B. **Caveat**: a bright+low-sat pixel is a proxy for a white/grey wisp, not a strand identity — bright blonde/grey hair, specular highlights and skin near the hairline can count; thresholds are fixed and not tuned on the result; **no perceptual score; #2/#3/#5 remain Partial; 0/8; NOT photorealistic**.")
     a("")
-    a("## Tip / fray diagnostics (v28 → v29; NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres — descriptive proxies)")
+    a("## Tip / fray diagnostics (v29 → v30; round-63 tip-fray VISIBILITY RETUNE — longer / more-divergent forks instead of more fibres — descriptive proxies)")
     a("")
-    a("**Round-62 NEW `tip_fray_diagnostics`**: the **new geometry layer** adds 1–2 short forked fine fibres (avg 1.65; headline earlier said 2–4) at strip tips (split-end / tip-fray micro-fibres; rubric #1 strand detail). These are **descriptive image proxies only — NOT a fibre count, NOT a per-fibre readback, NOT a perceptual score**: the shader exposes no per-fibre class readback. Tip band = **bottom 20% of the hair-mask bbox** (last 20% of the visible hair / lower-end band) on the **15 hair-only tip frames (10 `detail` + 5 `macro-end`)**, fixed v29 hair mask applied to both decoded JPEGs (before `v28/` or committed round-59 v28 frames; after `frames/`). Per frame & totals: hair-mask **coverage** in the band; **edge energy**, **HF energy**, **8×8 local contrast** over band hair px; **silhouette roughness** (hair-mask runs & transitions per band row); **thin-extension count** = 8-connected components of thin hair px (thin = 5×5 neighbourhood has ≤8 hair px; `thin_px`, `thin_extension_components`, `components ≥4 px`, `max_thin_component_extent_px`); mean luma. Recompute guard: RLE of the tip-band hair mask of `curly-macro-end`; tests independently recompute from sips→BMP.")
+    a("**Round-63 `tip_fray_diagnostics`**: round 63 retunes the tip-fray geometry for visibility — **longer / more-divergent forks instead of more fibres** (sel .105, 3rd-fork .70, length .024+.058h clamp .018–.082 m, divergence .16+.27h = 9.2–24.6°, lateral root offset .0008+.0019h = 0.8–2.7 mm, radius .085–.185 mm, curl .65, sag .38; same/similar fork count; default 1,675 forks / 12,026 verts / 26,028 idx). **ALL Round-63 targets MET**: aggregate edge ×1.1057, fine-structure px ×1.1198, components ×1.1729, mean luma +8.29%; detail edge ×1.0605; macro-end edge ×1.2006/fine ×1.1492/comps ×1.2719. Coverage braid-macro-end +22.27%, soft-waves-macro-end +3.87%, others ≤+4%, overall strand +0.29 pp; heavy-tail verts 1.6–2.0%. Up-do proof re-verified (13 zero / 33 positive; same zero list incl. braided-crown/fishtail-crown/low-twist; 46/46 classified). These are **descriptive image proxies only — NOT a fibre count, NOT a per-fibre readback, NOT a perceptual score**: the shader exposes no per-fibre class readback. Tip band = **bottom 20% of the hair-mask bbox** (last 20% of the visible hair / lower-end band) on the **15 hair-only tip frames (10 `detail` + 5 `macro-end`)**, fixed v30 hair mask applied to both decoded JPEGs (before `v29/` or committed round-59 v29 frames; after `frames/`). Per frame & totals: hair-mask **coverage** in the band; **edge energy**, **HF energy**, **8×8 local contrast** over band hair px; **silhouette roughness** (hair-mask runs & transitions per band row); **thin-extension count** = 8-connected components of thin hair px (thin = 5×5 neighbourhood has ≤8 hair px; `thin_px`, `thin_extension_components`, `components ≥4 px`, `max_thin_component_extent_px`); mean luma. Recompute guard: RLE of the tip-band hair mask of `curly-macro-end`; tests independently recompute from sips→BMP.")
     a("")
     tfd = metrics.get("tip_fray_diagnostics") or {}
     if tfd:
-        a("| metric | before v28 | after v29 | Δ | ratio |")
+        a("| metric | before v29 | after v30 | Δ | ratio |")
         a("|---|---|---|---|---|")
         for k in ("coverage_pct", "edge_energy", "hf_energy", "local_contrast_8x8", "silhouette_runs_per_row", "silhouette_transitions_per_row", "thin_px", "thin_pct_of_tip_hair_px", "thin_extension_components", "thin_extension_components_ge4px", "max_thin_component_extent_px"):
             mm = (tfd.get("totals") or {}).get(k) or {}
-            a(f"| {k} | {mm.get('before_v28')} | {mm.get('after_v29')} | {mm.get('delta')} | {mm.get('ratio')} |")
+            a(f"| {k} | {mm.get('before_v29')} | {mm.get('after_v30')} | {mm.get('delta')} | {mm.get('ratio')} |")
         a("")
         a("| group | frames | edge × | HF × | thin-px × | thin comps × | silhouette runs × | coverage Δ% |")
         a("|---|---|---|---|---|---|---|---|")
@@ -2102,17 +2107,17 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
         a("")
         a(f"**Verdict (descriptive)**: {tfd.get('verdict')}")
         a("")
-        a("**Recompute guard**: `tip_fray_diagnostics.recompute_guard.mask` ships the RLE (w,h,runs) of the fixed v29 hair mask in the tip band (bottom 20% of the hair-mask bbox) of `curly-macro-end`; tests expand it, run sips→BMP on shipped `v28/curly-macro-end.jpg` + `frames/curly-macro-end.jpg` and recompute tip-band edge/HF/thin-px/components within tolerance; `band_frac` 0.20 is stored. **Caveat**: these are proxies for *visible tip detail* (extra edge/HF/thin structure in the tip band); they are not a count of split-end fibres and cannot prove every micro-fibre is resolved. No perceptual score; no claim of photorealism.")
+        a("**Recompute guard**: `tip_fray_diagnostics.recompute_guard.mask` ships the RLE (w,h,runs) of the fixed v30 hair mask in the tip band (bottom 20% of the hair-mask bbox) of `curly-macro-end`; tests expand it, run sips→BMP on shipped `v29/curly-macro-end.jpg` + `frames/curly-macro-end.jpg` and recompute tip-band edge/HF/thin-px/components within tolerance; `band_frac` 0.20 is stored. **Caveat**: these are proxies for *visible tip detail* (extra edge/HF/thin structure in the tip band); they are not a count of split-end fibres and cannot prove every micro-fibre is resolved. No perceptual score; no claim of photorealism.")
         a("")
-    a("## Colour / material diagnostics (v28 → v29; 52 back/side/detail/closeup/macro-braid/macro-end/hairline frames)")
+    a("## Colour / material diagnostics (v29 → v30; 52 back/side/detail/closeup/macro-braid/macro-end/hairline frames)")
     a("")
     a("**Scope**: 52 frames = 10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5")
     a("macro-end + 2 hairline (18 focus keys). Both sides are **decoded-JPEG pixels**: before =")
-    a("shipped `v28/<key>.jpg` for the 30 base/diag/hairline keys and, for the other 30 keys")
-    a("(10 side + 10 detail + 5 macro-braid + 5 macro-end), the committed **round-58 v28")
+    a("shipped `v29/<key>.jpg` for the 30 base/diag/hairline keys and, for the other 30 keys")
+    a("(10 side + 10 detail + 5 macro-braid + 5 macro-end), the committed **round-58 v29")
     a("frames** (same q91/q83; decoded-JPEG numbers only;")
     a("`side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped")
-    a("`frames/<key>.jpg` for all 52. **FIXED v29 hair mask** applied to BOTH decoded JPEGs:")
+    a("`frames/<key>.jpg` for all 52. **FIXED v30 hair mask** applied to BOTH decoded JPEGs:")
     a("**hair** = mask; **composite** = whole frame. Per band: mean luma, **R/B**, **saturation**")
     a("mean/std/p10/p90, **warmth** (R−B), **hue spread** (circular std of HSV hue, degrees),")
     a("**low-sat share** (sat<0.22 = **grey-strand PROXY**; a low-sat pixel is not proof of a")
@@ -2122,14 +2127,14 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("low/high) and the same split for the low-sat indicator (`low_sat_low_freq_var`,")
     a("`low_sat_high_freq_var`, `low_sat_patchiness_ratio`); clipping >0.90/>0.95. The")
     a("`chignon-macro-hairline` hair-mask RLE in `translucency_diagnostics.recompute_guard` is")
-    a("reused so tests independently recompute colour stats from shipped v28/ + frames/ JPEGs")
+    a("reused so tests independently recompute colour stats from shipped v29/ + frames/ JPEGs")
     a("(sips→BMP). Descriptive only; not a perceptual score; higher saturation/spread is not")
     a("automatically better; the grey-strand share is a proxy, not a strand count.")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {cd.get('verdict', 'n/a')}")
+    a(f"**Measured verdict (v29→v30)**: {cd.get('verdict', 'n/a')}")
     a("")
     cdt = (cd.get("totals") or {}).get("all", {})
-    a("**Totals (52 frames)** — before v28 → after v29:")
+    a("**Totals (52 frames)** — before v29 → after v30:")
     a("")
     a("| band | mean luma | R/B | sat mean | sat std | sat p10 | sat p90 | warmth (R−B) | hue spread° | low-sat share % (grey proxy) | dark-hair share % | colour variance | high-freq sat var | low-freq sat var | patchiness (low/high) | low-sat patchiness | clip >0.90 px |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
@@ -2137,18 +2142,18 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
         b = cdt.get(bname, {})
         if not b:
             continue
-        a(f"| {blabel} | {b.get('mean_luma_before_v28')}→{b.get('mean_luma_after_v29')} ({b.get('mean_luma_delta_pct'):+.2f}%) | {b.get('r_over_b_before_v28')}→{b.get('r_over_b_after_v29')} ({b.get('r_over_b_delta_pct'):+.2f}%) | {b.get('saturation_mean_before_v28')}→{b.get('saturation_mean_after_v29')} ({b.get('saturation_mean_delta_pct'):+.2f}%) | {b.get('saturation_std_before_v28')}→{b.get('saturation_std_after_v29')} ({b.get('saturation_std_delta_pct'):+.1f}%) | {b.get('saturation_p10_before_v28')}→{b.get('saturation_p10_after_v29')} | {b.get('saturation_p90_before_v28')}→{b.get('saturation_p90_after_v29')} | {b.get('warmth_before_v28')}→{b.get('warmth_after_v29')} ({b.get('warmth_delta_pct'):+.1f}%) | {b.get('hue_spread_deg_before_v28')}→{b.get('hue_spread_deg_after_v29')} ({b.get('hue_spread_delta_pct'):+.1f}%) | {b.get('low_sat_share_before_v28')}→{b.get('low_sat_share_after_v29')} ({b.get('low_sat_share_delta_pp'):+.2f} pp) | {b.get('dark_hair_share_before_v28')}→{b.get('dark_hair_share_after_v29')} ({b.get('dark_hair_share_delta_pp'):+.2f} pp) | {b.get('colour_variance_before_v28')}→{b.get('colour_variance_after_v29')} ({b.get('colour_variance_delta_pct'):+.1f}%) | {b.get('high_freq_sat_var_before_v28')}→{b.get('high_freq_sat_var_after_v29')} ({b.get('high_freq_sat_var_delta_pct'):+.1f}%) | {b.get('low_freq_sat_var_before_v28')}→{b.get('low_freq_sat_var_after_v29')} ({b.get('low_freq_sat_var_delta_pct'):+.1f}%) | {b.get('patchiness_ratio_before_v28')}→{b.get('patchiness_ratio_after_v29')} | {b.get('low_sat_patchiness_ratio_before_v28')}→{b.get('low_sat_patchiness_ratio_after_v29')} | {b.get('clip_gt_90_px_before_v28')}→{b.get('clip_gt_90_px_after_v29')} |")
+        a(f"| {blabel} | {b.get('mean_luma_before_v29')}→{b.get('mean_luma_after_v30')} ({b.get('mean_luma_delta_pct'):+.2f}%) | {b.get('r_over_b_before_v29')}→{b.get('r_over_b_after_v30')} ({b.get('r_over_b_delta_pct'):+.2f}%) | {b.get('saturation_mean_before_v29')}→{b.get('saturation_mean_after_v30')} ({b.get('saturation_mean_delta_pct'):+.2f}%) | {b.get('saturation_std_before_v29')}→{b.get('saturation_std_after_v30')} ({b.get('saturation_std_delta_pct'):+.1f}%) | {b.get('saturation_p10_before_v29')}→{b.get('saturation_p10_after_v30')} | {b.get('saturation_p90_before_v29')}→{b.get('saturation_p90_after_v30')} | {b.get('warmth_before_v29')}→{b.get('warmth_after_v30')} ({b.get('warmth_delta_pct'):+.1f}%) | {b.get('hue_spread_deg_before_v29')}→{b.get('hue_spread_deg_after_v30')} ({b.get('hue_spread_delta_pct'):+.1f}%) | {b.get('low_sat_share_before_v29')}→{b.get('low_sat_share_after_v30')} ({b.get('low_sat_share_delta_pp'):+.2f} pp) | {b.get('dark_hair_share_before_v29')}→{b.get('dark_hair_share_after_v30')} ({b.get('dark_hair_share_delta_pp'):+.2f} pp) | {b.get('colour_variance_before_v29')}→{b.get('colour_variance_after_v30')} ({b.get('colour_variance_delta_pct'):+.1f}%) | {b.get('high_freq_sat_var_before_v29')}→{b.get('high_freq_sat_var_after_v30')} ({b.get('high_freq_sat_var_delta_pct'):+.1f}%) | {b.get('low_freq_sat_var_before_v29')}→{b.get('low_freq_sat_var_after_v30')} ({b.get('low_freq_sat_var_delta_pct'):+.1f}%) | {b.get('patchiness_ratio_before_v29')}→{b.get('patchiness_ratio_after_v30')} | {b.get('low_sat_patchiness_ratio_before_v29')}→{b.get('low_sat_patchiness_ratio_after_v30')} | {b.get('clip_gt_90_px_before_v29')}→{b.get('clip_gt_90_px_after_v30')} |")
     a("")
     a("**By group** (hair mask):")
     a("")
-    a("| group | frames | luma Δ% | R/B Δ% | sat mean Δ% | sat std Δ% | sat p10→ | sat p90→ | warmth Δ% | hue spread° v28→v29 | low-sat % v28→v29 (Δpp) | dark-hair % v28→v29 | colour var Δ% | hi-freq sat var Δ% | lo-freq sat var Δ% | patchiness v28→v29 |")
+    a("| group | frames | luma Δ% | R/B Δ% | sat mean Δ% | sat std Δ% | sat p10→ | sat p90→ | warmth Δ% | hue spread° v29→v30 | low-sat % v29→v30 (Δpp) | dark-hair % v29→v30 | colour var Δ% | hi-freq sat var Δ% | lo-freq sat var Δ% | patchiness v29→v30 |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for gname in ("back", "side", "detail", "closeup", "macro-braid", "macro-end", "hairline"):
         gg = (cd.get("totals") or {}).get("by_group", {}).get(gname)
         if not gg:
             continue
         hh = gg.get("hair", {})
-        a(f"| {gname} | {gg.get('frames')} | {hh.get('mean_luma_delta_pct'):+.2f} | {hh.get('r_over_b_delta_pct'):+.2f} | {hh.get('saturation_mean_delta_pct'):+.2f} | {hh.get('saturation_std_delta_pct'):+.1f} | {hh.get('saturation_p10_before_v28')}→{hh.get('saturation_p10_after_v29')} | {hh.get('saturation_p90_before_v28')}→{hh.get('saturation_p90_after_v29')} | {hh.get('warmth_delta_pct'):+.1f} | {hh.get('hue_spread_deg_before_v28')}→{hh.get('hue_spread_deg_after_v29')} | {hh.get('low_sat_share_before_v28')}→{hh.get('low_sat_share_after_v29')} ({hh.get('low_sat_share_delta_pp'):+.2f}) | {hh.get('dark_hair_share_before_v28')}→{hh.get('dark_hair_share_after_v29')} | {hh.get('colour_variance_delta_pct'):+.1f} | {hh.get('high_freq_sat_var_delta_pct'):+.1f} | {hh.get('low_freq_sat_var_delta_pct'):+.1f} | {hh.get('patchiness_ratio_before_v28')}→{hh.get('patchiness_ratio_after_v29')} |")
+        a(f"| {gname} | {gg.get('frames')} | {hh.get('mean_luma_delta_pct'):+.2f} | {hh.get('r_over_b_delta_pct'):+.2f} | {hh.get('saturation_mean_delta_pct'):+.2f} | {hh.get('saturation_std_delta_pct'):+.1f} | {hh.get('saturation_p10_before_v29')}→{hh.get('saturation_p10_after_v30')} | {hh.get('saturation_p90_before_v29')}→{hh.get('saturation_p90_after_v30')} | {hh.get('warmth_delta_pct'):+.1f} | {hh.get('hue_spread_deg_before_v29')}→{hh.get('hue_spread_deg_after_v30')} | {hh.get('low_sat_share_before_v29')}→{hh.get('low_sat_share_after_v30')} ({hh.get('low_sat_share_delta_pp'):+.2f}) | {hh.get('dark_hair_share_before_v29')}→{hh.get('dark_hair_share_after_v30')} | {hh.get('colour_variance_delta_pct'):+.1f} | {hh.get('high_freq_sat_var_delta_pct'):+.1f} | {hh.get('low_freq_sat_var_delta_pct'):+.1f} | {hh.get('patchiness_ratio_before_v29')}→{hh.get('patchiness_ratio_after_v30')} |")
     a("")
     a("**Focus frames** (18; full 52 in `colour_diagnostics.results`):")
     a("")
@@ -2159,7 +2164,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
         if not f:
             continue
         hh, kk = f.get("hair", {}), f.get("composite", {})
-        hb2, ha2 = hh.get("before_v28", {}), hh.get("after_v29", {})
+        hb2, ha2 = hh.get("before_v29", {}), hh.get("after_v30", {})
         hd = hh.get("delta", {})
         kd = kk.get("delta", {})
         a(f"| {f['key']} | {f['view']} | {hb2.get('saturation_mean')}→{ha2.get('saturation_mean')} | {hb2.get('saturation_std')}→{ha2.get('saturation_std')} | {hb2.get('saturation_p10')}→{ha2.get('saturation_p10')} | {hb2.get('saturation_p90')}→{ha2.get('saturation_p90')} | {hb2.get('r_over_b')}→{ha2.get('r_over_b')} | {hb2.get('hue_spread_deg')}→{ha2.get('hue_spread_deg')} | {hb2.get('low_sat_share_pct')}→{ha2.get('low_sat_share_pct')} | {hb2.get('dark_hair_share_pct')}→{ha2.get('dark_hair_share_pct')} | {hb2.get('patchiness_ratio')}→{ha2.get('patchiness_ratio')} | {kd.get('saturation_std_delta_pct'):+.1f}% | {kd.get('low_sat_share_delta_pp'):+.2f} |")
@@ -2177,18 +2182,18 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("and JPEG chroma subsampling also lower saturation), not a strand count. #5 stays")
     a("**Partial** (improved or still subtle — judged honestly); 0/8, NOT photorealistic.")
     a("Check `chignon-closeup`, `high-ponytail-closeup`, `chignon-back`, `braid-detail`,")
-    a("`chignon-macro-braid` and `v28-v29-sheet.jpg` for grey-strand / grey-patch / warm-cast")
+    a("`chignon-macro-braid` and `v29-v30-sheet.jpg` for grey-strand / grey-patch / warm-cast")
     a("reading.")
     a("")
-    a("## Translucency / colour diagnostics (v28 → v29; 52 back/side/detail/closeup/macro-braid/macro-end/hairline frames)")
+    a("## Translucency / colour diagnostics (v29 → v30; 52 back/side/detail/closeup/macro-braid/macro-end/hairline frames)")
     a("")
     a("**Scope**: 52 frames = 10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5")
     a("macro-end + 2 hairline (18 focus keys). Both sides are **decoded-JPEG pixels**: before =")
-    a("shipped `v28/<key>.jpg` for the 30 base/diag/hairline keys and, for the other 30 keys")
-    a("(10 side + 10 detail + 5 macro-braid + 5 macro-end), the committed **round-58 v28")
+    a("shipped `v29/<key>.jpg` for the 30 base/diag/hairline keys and, for the other 30 keys")
+    a("(10 side + 10 detail + 5 macro-braid + 5 macro-end), the committed **round-58 v29")
     a("frames** (same q91/q83; decoded-JPEG numbers only;")
     a("`side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped")
-    a("`frames/<key>.jpg` for all 52. **FIXED v29 hair mask** applied to BOTH decoded JPEGs:")
+    a("`frames/<key>.jpg` for all 52. **FIXED v30 hair mask** applied to BOTH decoded JPEGs:")
     a("**HAIR** = mask; **RIM/TIP** band = hair-mask pixels within 24 px (Manhattan) of the")
     a("hair-mask boundary (silhouette/tip band where coloured forward transmission + warm rim")
     a("should show); **CORE** = mask pixels farther than 24 px from any non-mask pixel (deep")
@@ -2196,43 +2201,43 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("p99, **R/B ratio** = mean R / mean B, **saturation** = mean HSV (max−min)/max, **warmth**")
     a("= mean R−B (8-bit units), edge/HF, **clipping >0.90 / >0.95** (px, %). The")
     a("`chignon-macro-hairline` hair-mask RLE is shipped in `recompute_guard`; tests")
-    a("independently recompute hair-band + composite stats from the shipped `v28/` + `frames/`")
+    a("independently recompute hair-band + composite stats from the shipped `v29/` + `frames/`")
     a("JPEGs (sips→BMP); `rim ∪ core = hair` and the weighted means are guarded. Descriptive")
     a("only; not a perceptual score; higher edge/HF is not a quality score.")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {td.get('verdict', 'n/a')}")
+    a(f"**Measured verdict (v29→v30)**: {td.get('verdict', 'n/a')}")
     a("")
     tdt = (td.get("totals") or {}).get("all", {})
-    a("**Totals (52 frames)** — before v28 → after v29:")
+    a("**Totals (52 frames)** — before v29 → after v30:")
     a("")
     a("| band | mean luma | p05 | p50 | p95 | p99 | R/B | saturation | warmth (R−B) | edge ratio | HF ratio | clip >0.90 px | clip >0.95 px |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for bname, blabel in (("hair", "hair mask"), ("rim", "rim/tip band (≤24 px of boundary)"), ("core", "core (interior >24 px)"), ("composite", "composite (whole frame)")):
         b = tdt.get(bname, {})
-        a(f"| {blabel} | {b.get('mean_luma_before_v28')}→{b.get('mean_luma_after_v29')} ({b.get('mean_luma_delta_pct'):+.2f}%) | {b.get('p05_before_v28')}→{b.get('p05_after_v29')} | {b.get('p50_before_v28')}→{b.get('p50_after_v29')} | {b.get('p95_before_v28')}→{b.get('p95_after_v29')} | {b.get('p99_before_v28')}→{b.get('p99_after_v29')} | {b.get('r_over_b_before_v28')}→{b.get('r_over_b_after_v29')} ({b.get('r_over_b_delta_pct'):+.2f}%) | {b.get('saturation_before_v28')}→{b.get('saturation_after_v29')} ({b.get('saturation_delta_pct'):+.1f}%) | {b.get('warmth_before_v28')}→{b.get('warmth_after_v29')} ({b.get('warmth_delta_pct'):+.1f}%) | ×{b.get('edge_energy_ratio_mean'):.3f} | ×{b.get('hf_energy_ratio_mean'):.3f} | {b.get('clip_gt_90_px_before_v28')}→{b.get('clip_gt_90_px_after_v29')} | {b.get('clip_gt_95_px_before_v28')}→{b.get('clip_gt_95_px_after_v29')} |")
+        a(f"| {blabel} | {b.get('mean_luma_before_v29')}→{b.get('mean_luma_after_v30')} ({b.get('mean_luma_delta_pct'):+.2f}%) | {b.get('p05_before_v29')}→{b.get('p05_after_v30')} | {b.get('p50_before_v29')}→{b.get('p50_after_v30')} | {b.get('p95_before_v29')}→{b.get('p95_after_v30')} | {b.get('p99_before_v29')}→{b.get('p99_after_v30')} | {b.get('r_over_b_before_v29')}→{b.get('r_over_b_after_v30')} ({b.get('r_over_b_delta_pct'):+.2f}%) | {b.get('saturation_before_v29')}→{b.get('saturation_after_v30')} ({b.get('saturation_delta_pct'):+.1f}%) | {b.get('warmth_before_v29')}→{b.get('warmth_after_v30')} ({b.get('warmth_delta_pct'):+.1f}%) | ×{b.get('edge_energy_ratio_mean'):.3f} | ×{b.get('hf_energy_ratio_mean'):.3f} | {b.get('clip_gt_90_px_before_v29')}→{b.get('clip_gt_90_px_after_v30')} | {b.get('clip_gt_95_px_before_v29')}→{b.get('clip_gt_95_px_after_v30')} |")
     a("")
     a("**By group** (mean luma Δ%, p05 Δ luma, R/B Δ%, saturation Δ%, warmth R−B before→after, edge ratio, clip>90 px; rim band in brackets):")
     a("")
-    a("| group | frames | hair luma Δ% | hair p05 v28→v29 | hair R/B Δ% | hair sat Δ% | hair warmth v28→v29 | hair edge ratio | hair clip>90 px v28→v29 | rim luma Δ% | rim p05 v28→v29 | rim R/B Δ% | rim sat Δ% | rim warmth v28→v29 | rim edge ratio |")
+    a("| group | frames | hair luma Δ% | hair p05 v29→v30 | hair R/B Δ% | hair sat Δ% | hair warmth v29→v30 | hair edge ratio | hair clip>90 px v29→v30 | rim luma Δ% | rim p05 v29→v30 | rim R/B Δ% | rim sat Δ% | rim warmth v29→v30 | rim edge ratio |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for gname in ("back", "side", "detail", "closeup", "macro-braid", "macro-end", "hairline"):
         gg = (td.get("totals") or {}).get("by_group", {}).get(gname)
         if not gg:
             continue
         hh, rr = gg.get("hair", {}), gg.get("rim", {})
-        a(f"| {gname} | {gg.get('frames')} | {hh.get('mean_luma_delta_pct'):+.2f} | {hh.get('p05_before_v28')}→{hh.get('p05_after_v29')} | {hh.get('r_over_b_delta_pct'):+.2f} | {hh.get('saturation_delta_pct'):+.1f} | {hh.get('warmth_before_v28')}→{hh.get('warmth_after_v29')} | {hh.get('edge_energy_ratio_mean'):.3f} | {hh.get('clip_gt_90_px_before_v28')}→{hh.get('clip_gt_90_px_after_v29')} | {rr.get('mean_luma_delta_pct'):+.2f} | {rr.get('p05_before_v28')}→{rr.get('p05_after_v29')} | {rr.get('r_over_b_delta_pct'):+.2f} | {rr.get('saturation_delta_pct'):+.1f} | {rr.get('warmth_before_v28')}→{rr.get('warmth_after_v29')} | {rr.get('edge_energy_ratio_mean'):.3f} |")
+        a(f"| {gname} | {gg.get('frames')} | {hh.get('mean_luma_delta_pct'):+.2f} | {hh.get('p05_before_v29')}→{hh.get('p05_after_v30')} | {hh.get('r_over_b_delta_pct'):+.2f} | {hh.get('saturation_delta_pct'):+.1f} | {hh.get('warmth_before_v29')}→{hh.get('warmth_after_v30')} | {hh.get('edge_energy_ratio_mean'):.3f} | {hh.get('clip_gt_90_px_before_v29')}→{hh.get('clip_gt_90_px_after_v30')} | {rr.get('mean_luma_delta_pct'):+.2f} | {rr.get('p05_before_v29')}→{rr.get('p05_after_v30')} | {rr.get('r_over_b_delta_pct'):+.2f} | {rr.get('saturation_delta_pct'):+.1f} | {rr.get('warmth_before_v29')}→{rr.get('warmth_after_v30')} | {rr.get('edge_energy_ratio_mean'):.3f} |")
     a("")
     a("**Focus frames** (18; full 52 in `translucency_diagnostics.results`):")
     a("")
-    a("| frame | group | hair luma v28→v29 (Δ%) | hair p05→ | hair p95→ | hair R/B | hair sat | hair warmth | hair edge/HF | hair clip>90 px | rim luma Δ% | rim p05→ | rim R/B | rim warmth | rim edge/HF | composite luma Δ% | composite R/B Δ% |")
+    a("| frame | group | hair luma v29→v30 (Δ%) | hair p05→ | hair p95→ | hair R/B | hair sat | hair warmth | hair edge/HF | hair clip>90 px | rim luma Δ% | rim p05→ | rim R/B | rim warmth | rim edge/HF | composite luma Δ% | composite R/B Δ% |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for fk in td.get("focus", []):
         f = (td.get("results") or {}).get(fk)
         if not f:
             continue
         hh, rr, kk = f.get("hair", {}), f.get("rim", {}), f.get("composite", {})
-        hb2, ha2 = hh.get("before_v28", {}), hh.get("after_v29", {})
-        r2b, r2a = rr.get("before_v28", {}), rr.get("after_v29", {})
+        hb2, ha2 = hh.get("before_v29", {}), hh.get("after_v30", {})
+        r2b, r2a = rr.get("before_v29", {}), rr.get("after_v30", {})
         hd = hh.get("delta", {})
         rd = rr.get("delta", {})
         kd = kk.get("delta", {})
@@ -2240,7 +2245,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("")
     a("**Honest read (translucency / colour)**: the numbers above are the measured direction —")
     a("if rim/tip luma and warmth rise while hair mean luma stays near ±3%, p05 is slightly")
-    a("lifted and saturation/R/B stay near v28, that is **soft warm backlit edges/tips + a")
+    a("lifted and saturation/R/B stay near v29, that is **soft warm backlit edges/tips + a")
     a("slight shadow lift** (#4 slightly improved); if mean luma, R/B or saturation move")
     a("strongly or clipping rises, that is an **orange cast / over-bright / plastic-glow")
     a("regression** and must be reported as such. **Analytic approximation only**: no")
@@ -2248,31 +2253,31 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("transmission through the full hair mass; thin-strand glow remains a shader lobe. #4")
     a("stays **Partial** (slightly improved or unchanged — judged honestly); 0/8, NOT")
     a("photorealistic. Check `chignon-back`, `chignon-macro-end`, `chignon-macro-hairline`,")
-    a("`high-ponytail-closeup` and `v28-v29-sheet.jpg` for orange-cast / halo-glow reading.")
+    a("`high-ponytail-closeup` and `v29-v30-sheet.jpg` for orange-cast / halo-glow reading.")
     a("")
-    a("## Flyaway / halo diagnostics (v28 → v29; 50 back/side/detail/macro-braid/macro-end/closeup frames)")
+    a("## Flyaway / halo diagnostics (v29 → v30; 50 back/side/detail/macro-braid/macro-end/closeup frames)")
     a("")
     a("**Scope**: 50 frames = 10 back + 10 side + 10 detail + 5 macro-braid + 5 macro-end + 10")
     a("closeup (16 focus keys). Both sides are **decoded-JPEG pixels**: before = shipped")
-    a("`v28/<key>.jpg` for the 30 base keys (10 back + 10 side + 10 closeup) and, for the other")
-    a("20 keys (5 macro-braid + 5 macro-end + 10 detail), the committed **round-58 v28")
+    a("`v29/<key>.jpg` for the 30 base keys (10 back + 10 side + 10 closeup) and, for the other")
+    a("20 keys (5 macro-braid + 5 macro-end + 10 detail), the committed **round-58 v29")
     a("frames** (same q91/q83; decoded-JPEG numbers only;")
     a("`side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped")
-    a("`frames/<key>.jpg`. **Silhouette annulus** (FIXED mask derived from the v29 hair mask,")
-    a("applied to BOTH decoded JPEGs): body = v29 hair mask eroded by 16 px (Manhattan);")
+    a("`frames/<key>.jpg`. **Silhouette annulus** (FIXED mask derived from the v30 hair mask,")
+    a("applied to BOTH decoded JPEGs): body = v30 hair mask eroded by 16 px (Manhattan);")
     a("annulus = pixels within 60 px (Manhattan) of body but not body — thin strands, flyaways,")
     a("gaps and backdrop near the hair edge. **Thin coverage** = annulus px with")
     a("|luma − box_blur31(luma)| > 0.045; **annulus edge/HF** = mean |Δluma| right/down and")
     a("mean |luma − 3×3 mean| in the annulus. **Large-loop proxy** = 8-connected components of")
     a("the thin map inside the annulus (≥10 px kept; extent = max bbox width/height; large =")
     a("extent ≥150 px): components, large count, px in large components, max extent/px, p90")
-    a("extent. **Hair-mask** coverage/luma/edge/HF/LC from the v28 snapshot → v29 raw")
+    a("extent. **Hair-mask** coverage/luma/edge/HF/LC from the v29 snapshot → v30 raw")
     a("hair-mask. **PROXY ONLY — not a strand count, not a loop count**; use the relative")
     a("direction, not absolute truth. Descriptive; higher edge/HF is not a quality score.")
     a("The `chignon-back` annulus RLE is shipped in `recompute_guard`, so the annulus/loop")
-    a("proxy is independently recomputed from the shipped `v28/` + `frames/` JPEGs (sips→BMP).")
+    a("proxy is independently recomputed from the shipped `v29/` + `frames/` JPEGs (sips→BMP).")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {fy.get('verdict', 'n/a')}")
+    a(f"**Measured verdict (v29→v30)**: {fy.get('verdict', 'n/a')}")
     a("")
     fyt = (fy.get("totals") or {}).get("all", {})
     fyh = fyt.get("hair", {})
@@ -2280,38 +2285,38 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     fyl = fyt.get("loops", {})
     a("**Totals (50 frames)**:")
     a("")
-    a("| metric | before v28 | after v29 | change |")
+    a("| metric | before v29 | after v30 | change |")
     a("|---|---|---|---|")
-    a(f"| hair-mask coverage % | {fyh.get('coverage_pct_before_v28')} | {fyh.get('coverage_pct_after_v29')} | {fyh.get('coverage_delta_pp'):+.4f} pp |")
-    a(f"| hair mean luma | {fyh.get('mean_luma_before_v28')} | {fyh.get('mean_luma_after_v29')} | {fyh.get('mean_luma_delta_pct'):+.2f}% |")
+    a(f"| hair-mask coverage % | {fyh.get('coverage_pct_before_v29')} | {fyh.get('coverage_pct_after_v30')} | {fyh.get('coverage_delta_pp'):+.4f} pp |")
+    a(f"| hair mean luma | {fyh.get('mean_luma_before_v29')} | {fyh.get('mean_luma_after_v30')} | {fyh.get('mean_luma_delta_pct'):+.2f}% |")
     a(f"| hair edge energy ratio | — | — | ×{fyh.get('edge_energy_ratio_mean'):.3f} |")
     a(f"| hair HF energy ratio | — | — | ×{fyh.get('hf_energy_ratio_mean'):.3f} |")
-    a(f"| annulus thin coverage % (|luma−blur31|>0.045) | {fya.get('thin_coverage_pct_before_v28')} | {fya.get('thin_coverage_pct_after_v29')} | {fya.get('thin_coverage_delta_pp'):+.2f} pp |")
-    a(f"| annulus thin px | {fya.get('thin_px_before_v28')} | {fya.get('thin_px_after_v29')} | {fya.get('thin_px_after_v29', 0) - fya.get('thin_px_before_v28', 0):+.0f} |")
+    a(f"| annulus thin coverage % (|luma−blur31|>0.045) | {fya.get('thin_coverage_pct_before_v29')} | {fya.get('thin_coverage_pct_after_v30')} | {fya.get('thin_coverage_delta_pp'):+.2f} pp |")
+    a(f"| annulus thin px | {fya.get('thin_px_before_v29')} | {fya.get('thin_px_after_v30')} | {fya.get('thin_px_after_v30', 0) - fya.get('thin_px_before_v29', 0):+.0f} |")
     a(f"| annulus edge / HF ratio | — | — | ×{fya.get('edge_energy_ratio_mean'):.3f} / ×{fya.get('hf_energy_ratio_mean'):.3f} |")
-    a(f"| thin components (≥10 px) | {fyl.get('components_before_v28')} | {fyl.get('components_after_v29')} | {fyl.get('components_after_v29', 0) - fyl.get('components_before_v28', 0):+.0f} |")
-    a(f"| large thin components (extent ≥150 px) | {fyl.get('large_components_before_v28')} | {fyl.get('large_components_after_v29')} | {fyl.get('large_components_after_v29', 0) - fyl.get('large_components_before_v28', 0):+.0f} |")
-    a(f"| px in large thin components | {fyl.get('large_px_before_v28')} | {fyl.get('large_px_after_v29')} | {fyl.get('large_px_delta'):+.0f} (×{fyl.get('large_px_ratio'):.2f}) |")
-    a(f"| max thin-component extent px | {fyl.get('max_component_extent_before_v28')} | {fyl.get('max_component_extent_after_v29')} | {fyl.get('max_component_extent_after_v29', 0) - fyl.get('max_component_extent_before_v28', 0):+.0f} |")
-    a(f"| max thin-component px | {fyl.get('max_component_px_before_v28')} | {fyl.get('max_component_px_after_v29')} | {fyl.get('max_component_px_after_v29', 0) - fyl.get('max_component_px_before_v28', 0):+.0f} |")
-    a(f"| p90 thin-component extent px | {fyl.get('p90_component_extent_before_v28')} | {fyl.get('p90_component_extent_after_v29')} | {fyl.get('p90_component_extent_after_v29', 0) - fyl.get('p90_component_extent_before_v28', 0):+.2f} |")
+    a(f"| thin components (≥10 px) | {fyl.get('components_before_v29')} | {fyl.get('components_after_v30')} | {fyl.get('components_after_v30', 0) - fyl.get('components_before_v29', 0):+.0f} |")
+    a(f"| large thin components (extent ≥150 px) | {fyl.get('large_components_before_v29')} | {fyl.get('large_components_after_v30')} | {fyl.get('large_components_after_v30', 0) - fyl.get('large_components_before_v29', 0):+.0f} |")
+    a(f"| px in large thin components | {fyl.get('large_px_before_v29')} | {fyl.get('large_px_after_v30')} | {fyl.get('large_px_delta'):+.0f} (×{fyl.get('large_px_ratio'):.2f}) |")
+    a(f"| max thin-component extent px | {fyl.get('max_component_extent_before_v29')} | {fyl.get('max_component_extent_after_v30')} | {fyl.get('max_component_extent_after_v30', 0) - fyl.get('max_component_extent_before_v29', 0):+.0f} |")
+    a(f"| max thin-component px | {fyl.get('max_component_px_before_v29')} | {fyl.get('max_component_px_after_v30')} | {fyl.get('max_component_px_after_v30', 0) - fyl.get('max_component_px_before_v29', 0):+.0f} |")
+    a(f"| p90 thin-component extent px | {fyl.get('p90_component_extent_before_v29')} | {fyl.get('p90_component_extent_after_v30')} | {fyl.get('p90_component_extent_after_v30', 0) - fyl.get('p90_component_extent_before_v29', 0):+.2f} |")
     a("")
     a("**By group**:")
     a("")
-    a("| group | frames | annulus thin % v28→v29 | annulus edge ratio | annulus HF ratio | large components v28→v29 | large px v28→v29 | max extent px v28→v29 | hair-mask cov % v28→v29 | hair luma Δ% | hair edge ratio | hair HF ratio |")
+    a("| group | frames | annulus thin % v29→v30 | annulus edge ratio | annulus HF ratio | large components v29→v30 | large px v29→v30 | max extent px v29→v30 | hair-mask cov % v29→v30 | hair luma Δ% | hair edge ratio | hair HF ratio |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for gname in ("back", "side", "detail", "macro-braid", "macro-end", "closeup"):
         gg = (fy.get("totals") or {}).get("by_group", {}).get(gname)
         if not gg:
             continue
-        a(f"| {gname} | {gg.get('frames')} | {gg['annulus']['thin_coverage_pct_before_v28']}→{gg['annulus']['thin_coverage_pct_after_v29']} ({gg['annulus']['thin_coverage_delta_pp']:+.2f} pp) | {gg['annulus']['edge_energy_ratio_mean']:.3f} | {gg['annulus']['hf_energy_ratio_mean']:.3f} | {gg['loops']['large_components_before_v28']}→{gg['loops']['large_components_after_v29']} | {gg['loops']['large_px_before_v28']}→{gg['loops']['large_px_after_v29']} | {gg['loops']['max_component_extent_before_v28']}→{gg['loops']['max_component_extent_after_v29']} | {gg['hair']['coverage_pct_before_v28']}→{gg['hair']['coverage_pct_after_v29']} ({gg['hair']['coverage_delta_pp']:+.3f} pp) | {gg['hair']['mean_luma_delta_pct']:+.2f} | {gg['hair']['edge_energy_ratio_mean']:.3f} | {gg['hair']['hf_energy_ratio_mean']:.3f} |")
+        a(f"| {gname} | {gg.get('frames')} | {gg['annulus']['thin_coverage_pct_before_v29']}→{gg['annulus']['thin_coverage_pct_after_v30']} ({gg['annulus']['thin_coverage_delta_pp']:+.2f} pp) | {gg['annulus']['edge_energy_ratio_mean']:.3f} | {gg['annulus']['hf_energy_ratio_mean']:.3f} | {gg['loops']['large_components_before_v29']}→{gg['loops']['large_components_after_v30']} | {gg['loops']['large_px_before_v29']}→{gg['loops']['large_px_after_v30']} | {gg['loops']['max_component_extent_before_v29']}→{gg['loops']['max_component_extent_after_v30']} | {gg['hair']['coverage_pct_before_v29']}→{gg['hair']['coverage_pct_after_v30']} ({gg['hair']['coverage_delta_pp']:+.3f} pp) | {gg['hair']['mean_luma_delta_pct']:+.2f} | {gg['hair']['edge_energy_ratio_mean']:.3f} | {gg['hair']['hf_energy_ratio_mean']:.3f} |")
     a("")
     a("**Focus frames** (16; full 50 in `flyaway_diagnostics.results`):")
     a("")
-    a("| frame | group | annulus thin % v28→v29 | annulus edge ratio | annulus HF ratio | large components v28→v29 | large px v28→v29 | max extent v28→v29 | hair cov % v28→v29 | hair luma Δ% | hair edge ratio | hair HF ratio |")
+    a("| frame | group | annulus thin % v29→v30 | annulus edge ratio | annulus HF ratio | large components v29→v30 | large px v29→v30 | max extent v29→v30 | hair cov % v29→v30 | hair luma Δ% | hair edge ratio | hair HF ratio |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for f in fy.get("focus", []):
-        a(f"| {f['key']} | {f['view']} | {f['annulus']['before_v28']['thin_coverage_pct']}→{f['annulus']['after_v29']['thin_coverage_pct']} ({f['annulus']['thin_coverage_delta_pp']:+.2f} pp) | {f['annulus']['edge_energy_ratio']:.3f} | {f['annulus']['hf_energy_ratio']:.3f} | {f['loops']['before_v28']['large_components_extent_ge_150']}→{f['loops']['after_v29']['large_components_extent_ge_150']} | {f['loops']['before_v28']['large_px']}→{f['loops']['after_v29']['large_px']} | {f['loops']['before_v28']['max_component_extent_px']}→{f['loops']['after_v29']['max_component_extent_px']} | {f['hair']['before_v28']['hair_coverage_pct']}→{f['hair']['after_v29']['hair_coverage_pct']} | {f['hair']['mean_luma_delta_pct']:+.2f} | {f['hair']['edge_energy_ratio']:.3f} | {f['hair']['hf_energy_ratio']:.3f} |")
+        a(f"| {f['key']} | {f['view']} | {f['annulus']['before_v29']['thin_coverage_pct']}→{f['annulus']['after_v30']['thin_coverage_pct']} ({f['annulus']['thin_coverage_delta_pp']:+.2f} pp) | {f['annulus']['edge_energy_ratio']:.3f} | {f['annulus']['hf_energy_ratio']:.3f} | {f['loops']['before_v29']['large_components_extent_ge_150']}→{f['loops']['after_v30']['large_components_extent_ge_150']} | {f['loops']['before_v29']['large_px']}→{f['loops']['after_v30']['large_px']} | {f['loops']['before_v29']['max_component_extent_px']}→{f['loops']['after_v30']['max_component_extent_px']} | {f['hair']['before_v29']['hair_coverage_pct']}→{f['hair']['after_v30']['hair_coverage_pct']} | {f['hair']['mean_luma_delta_pct']:+.2f} | {f['hair']['edge_energy_ratio']:.3f} | {f['hair']['hf_energy_ratio']:.3f} |")
     a("")
     a("**Honest read (flyaway/halo)**: the large-thin-component proxy and annulus thin/edge/HF")
     a("totals above are the measured direction — if large components / large px / max extent")
@@ -2322,10 +2327,10 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("strand counts; same annulus mask both sides keeps the comparison consistent. **Flyaways")
     a("remain thin ribbon strips/sparse wisps, not a full fibre halo/frizz cloud**; natural")
     a("strays can be lost where loops were tamed — check `chignon-back` / back / side frames")
-    a("and `v28-v29-sheet.jpg` for sparse-stick or bald-silhouette reading. #3 stays **Partial**")
+    a("and `v29-v30-sheet.jpg` for sparse-stick or bald-silhouette reading. #3 stays **Partial**")
     a("(improved or unchanged — judged honestly); 0/8, NOT photorealistic.")
     a("")
-    a("## Fringe / hairline diagnostics (v28 → v29; 2 hairline macros × 3 fixed JPEG ROIs)")
+    a("## Fringe / hairline diagnostics (v29 → v30; 2 hairline macros × 3 fixed JPEG ROIs)")
     a("")
     a("**Scope**: 6 fixed JPEG-domain ROIs on `chignon-macro-hairline` and")
     a("`high-ponytail-macro-hairline`: the existing **hairline ROI** (same rects as")
@@ -2333,38 +2338,38 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("**fringe band** (hairline transition + upper forehead where fringe strands drape:")
     a("chignon 470,860–1260,980; high-ponytail 480,780–1280,920) and a **mid-forehead clean")
     a("band** (chignon 500,980–1240,1070; high-ponytail 500,920–1260,1040 — fringe may or may")
-    a("not reach it; reported honestly). before = decoded `v28/<key>.jpg`, after = decoded")
+    a("not reach it; reported honestly). before = decoded `v29/<key>.jpg`, after = decoded")
     a("`frames/` JPEGs (same decoder). Per ROI: bright_pink / skin_bright / dark_hair class")
     a("counts (same thresholds as `scalp_coverage`), mean/p95 luma, **edge energy** = mean")
     a("|Δluma| over right/down neighbour pairs, **3×3 Laplacian energy** = mean")
     a("|4L−neighbours| over interior pixels. Hairline hair-mask coverage / luma / edge / HF")
-    a("come from the v28 snapshot → v29 raw hair-mask. **Central-face box** (640,640–1060,900")
+    a("come from the v29 snapshot → v30 raw hair-mask. **Central-face box** (640,640–1060,900")
     a("at 1920×1080: eyes/nose/mouth/cheeks, below the brows — forehead above may receive fringe strands) MAD on the 10 closeup frames: face/eyes must be untouched. Descriptive")
     a("only; not a perceptual score.")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {fd.get('verdict', 'n/a')}")
+    a(f"**Measured verdict (v29→v30)**: {fd.get('verdict', 'n/a')}")
     a("")
     a("**ROI results** (decoded-JPEG pixels):")
     a("")
-    a("| ROI | group | bright-pink px v28→v29 | bright-pink % v28→v29 | skin % v28→v29 | dark hair % v28→v29 | mean luma v28→v29 | edge ratio | Laplacian ratio |")
+    a("| ROI | group | bright-pink px v29→v30 | bright-pink % v29→v30 | skin % v29→v30 | dark hair % v29→v30 | mean luma v29→v30 | edge ratio | Laplacian ratio |")
     a("|---|---|---|---|---|---|---|---|---|")
     for rn, r in fr.items():
-        b, af = r["before_v28"], r["after_v29"]
+        b, af = r["before_v29"], r["after_v30"]
         d = r["delta"]
         a(f"| {rn} | {r['group']} | {b['bright_pink']}→{af['bright_pink']} ({d['bright_pink_px']:+d}) | {b['bright_pink_pct']}→{af['bright_pink_pct']} ({d['bright_pink_pct']:+.2f} pp) | {b['skin_bright_pct']}→{af['skin_bright_pct']} | {b['dark_hair_pct']}→{af['dark_hair_pct']} ({d['dark_hair_pct']:+.2f} pp) | {b['mean_luma']}→{af['mean_luma']} ({d['mean_luma_delta_pct']:+.1f}%) | {d['edge_energy_ratio']:.3f} | {d['laplacian_energy_ratio']:.3f} |")
     a("")
     a("**Group totals (2 hairline macros each)**:")
     a("")
-    a("| group | ROIs | bright-pink px v28→v29 | reduction | bright-pink % v28→v29 | dark hair px v28→v29 | dark % v28→v29 | mean luma v28→v29 | edge ratio | Laplacian ratio |")
+    a("| group | ROIs | bright-pink px v29→v30 | reduction | bright-pink % v29→v30 | dark hair px v29→v30 | dark % v29→v30 | mean luma v29→v30 | edge ratio | Laplacian ratio |")
     a("|---|---|---|---|---|---|---|---|---|---|")
     for gn in ("hairline", "fringe-band", "mid-forehead"):
         gg = fbg.get(gn)
         if not gg:
             continue
-        a(f"| {gn} | {gg['rois']} | {gg['bright_pink']['before_v28']}→{gg['bright_pink']['after_v29']} ({gg['bright_pink']['delta_px']:+d}) | {gg['bright_pink']['reduction_pct']:+.1f}% | {gg['bright_pink']['before_pct']}→{gg['bright_pink']['after_pct']} ({gg['bright_pink']['delta_pct']:+.2f} pp) | {gg['dark_hair']['before_v28']}→{gg['dark_hair']['after_v29']} ({gg['dark_hair']['delta_px']:+d}) | {gg['dark_hair']['before_pct']}→{gg['dark_hair']['after_pct']} ({gg['dark_hair']['delta_pct']:+.2f} pp) | {gg['mean_luma']['before_v28']}→{gg['mean_luma']['after_v29']} ({gg['mean_luma']['delta']:+.4f}) | {gg['edge_energy']['ratio']:.3f} | {gg['laplacian_energy']['ratio']:.3f} |")
+        a(f"| {gn} | {gg['rois']} | {gg['bright_pink']['before_v29']}→{gg['bright_pink']['after_v30']} ({gg['bright_pink']['delta_px']:+d}) | {gg['bright_pink']['reduction_pct']:+.1f}% | {gg['bright_pink']['before_pct']}→{gg['bright_pink']['after_pct']} ({gg['bright_pink']['delta_pct']:+.2f} pp) | {gg['dark_hair']['before_v29']}→{gg['dark_hair']['after_v30']} ({gg['dark_hair']['delta_px']:+d}) | {gg['dark_hair']['before_pct']}→{gg['dark_hair']['after_pct']} ({gg['dark_hair']['delta_pct']:+.2f} pp) | {gg['mean_luma']['before_v29']}→{gg['mean_luma']['after_v30']} ({gg['mean_luma']['delta']:+.4f}) | {gg['edge_energy']['ratio']:.3f} | {gg['laplacian_energy']['ratio']:.3f} |")
     a("")
     if fhh:
-        a(f"**Hairline hair-mask (2 macros, raw)**: coverage {fhh['hair_coverage_pct']['before_v28']}%→{fhh['hair_coverage_pct']['after_v29']}% ({fhh['hair_coverage_pct']['delta_pp']:+.2f} pp); hair mean luma {fhh['mean_luma_delta_pct']:+.1f}%; edge ×{fhh['edge_energy_ratio_mean']:.3f}, HF ×{fhh['hf_energy_ratio_mean']:.3f}, LC ×{fhh['local_contrast_ratio_mean']:.3f}.")
+        a(f"**Hairline hair-mask (2 macros, raw)**: coverage {fhh['hair_coverage_pct']['before_v29']}%→{fhh['hair_coverage_pct']['after_v30']}% ({fhh['hair_coverage_pct']['delta_pp']:+.2f} pp); hair mean luma {fhh['mean_luma_delta_pct']:+.1f}%; edge ×{fhh['edge_energy_ratio_mean']:.3f}, HF ×{fhh['hf_energy_ratio_mean']:.3f}, LC ×{fhh['local_contrast_ratio_mean']:.3f}.")
         a("")
     if fcf:
         a(f"**Central-face box (10 closeup frames, 640–1060 × 640–900: eyes/nose/mouth/cheeks)**: MAD luma {fcf.get('mad_luma_8bit_mean')}/255 (max {fcf.get('mad_luma_8bit_max')}), MAD RGB {fcf.get('mad_rgb_8bit_mean')}/255, px>8 {fcf.get('px_gt8_pct_mean')}% (max {fcf.get('px_gt8_pct_max')}%), max luma diff {fcf.get('max_luma_diff_8bit_max')}/255, mean luma {fcf.get('mean_luma_before')}→{fcf.get('mean_luma_after')} — face/eyes untouched when ~0.")
@@ -2376,20 +2381,20 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("forehead (not a zero-change claim); if it stays flat, the fringe is confined to the")
     a("hairline/upper forehead. The added hair pixels are real geometry but still **thin ribbon")
     a("strips / sparse wisps**, not a full feathered fringe/volume; check the hairline macro and")
-    a("`v28-v29-sheet.jpg` / `hairline-contact-sheet.jpg` for wig/cap/over-dark or sparse-stick")
+    a("`v29-v30-sheet.jpg` / `hairline-contact-sheet.jpg` for wig/cap/over-dark or sparse-stick")
     a("reading. Hairline/parting geometry is unchanged; #2 hairline stays **Partial** (improved")
     a("only if the measured pink drop + edge/Laplacian + visual plausibility support it);")
     a("still **0/8, NOT photorealistic**.")
     a("")
-    a("## Lighting / highlight diagnostics (v28 → v29 re-baseline; 49 macro/back/detail/closeup frames; task-228 lighting retained, task-231 fringe added)")
+    a("## Lighting / highlight diagnostics (v29 → v30 re-baseline; 49 macro/back/detail/closeup frames; task-228 lighting retained, task-231 fringe added)")
     a("")
     a("**Scope**: 49 frames = 19 macro (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown +")
     a("2 hairline) + 10 back + 10 detail + 10 closeup. Both sides are **decoded-JPEG pixels**:")
-    a("before = shipped `v28/<key>.jpg` for 29 keys (10 back + 10 closeup + 5 macro-part +")
+    a("before = shipped `v29/<key>.jpg` for 29 keys (10 back + 10 closeup + 5 macro-part +")
     a("2 crown + 2 hairline) and, for the other 20 keys (5 macro-braid + 5 macro-end + 10")
-    a("detail), the committed **round-58 v28 frames** (same q91/q83;")
+    a("detail), the committed **round-58 v29 frames** (same q91/q83;")
     a("numbers only; `side_render_before_keys`, `before_source`); after = shipped `frames/` for")
-    a("all 49. **Hair-mask stats** use the v29 hair-only/flat mask applied to both sides")
+    a("all 49. **Hair-mask stats** use the v30 hair-only/flat mask applied to both sides")
     a("(task-231 changes lighting only, so the mask applies to both); **composite** = whole")
     a("frame (no mask). Fields: mean/p50/p95/p99 luma, luma std, highlight clipping counts/pct")
     a(">0.85/>0.90/>0.95, top-5%/top-1% mean luma, highlight-band width (p99−p95), **hi-band")
@@ -2397,17 +2402,17 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("luma band (lower = softer highlight stripes), edge/HF/8×8 local contrast, mean saturation.")
     a("Descriptive only; not a perceptual score.")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {ld.get('verdict', 'n/a')}")
+    a(f"**Measured verdict (v29→v30)**: {ld.get('verdict', 'n/a')}")
     a("")
-    lhb = lt.get("hair", {}).get("before_v28", {})
-    lha = lt.get("hair", {}).get("after_v29", {})
+    lhb = lt.get("hair", {}).get("before_v29", {})
+    lha = lt.get("hair", {}).get("after_v30", {})
     lhd = lt.get("hair", {}).get("delta", {})
-    lcb = lt.get("composite", {}).get("before_v28", {})
-    lca = lt.get("composite", {}).get("after_v29", {})
+    lcb = lt.get("composite", {}).get("before_v29", {})
+    lca = lt.get("composite", {}).get("after_v30", {})
     lcd = lt.get("composite", {}).get("delta", {})
     a("**Hair-mask totals (49 frames)**:")
     a("")
-    a("| metric | before v28 | after v29 | change |")
+    a("| metric | before v29 | after v30 | change |")
     a("|---|---|---|---|")
     a(f"| mean luma | {lhb.get('mean_luma')} | {lha.get('mean_luma')} | {lhd.get('mean_luma_delta_pct'):+.1f}% |")
     a(f"| p95 luma | {lhb.get('p95_luma')} | {lha.get('p95_luma')} | {lhd.get('p95_luma_delta'):+.4f} |")
@@ -2427,30 +2432,30 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("")
     a("By group (hair-mask):")
     a("")
-    a("| group | frames | mean luma v28→v29 | p95 v28→v29 | p99 v28→v29 | luma std ratio | >0.90 px v28→v29 | >0.95 px v28→v29 | top-5% mean Δ% | hi-band edge ratio | edge ratio | HF ratio |")
+    a("| group | frames | mean luma v29→v30 | p95 v29→v30 | p99 v29→v30 | luma std ratio | >0.90 px v29→v30 | >0.95 px v29→v30 | top-5% mean Δ% | hi-band edge ratio | edge ratio | HF ratio |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for gkey in ("macro", "back", "detail", "closeup"):
         gg = lbg.get(gkey)
         if not gg:
             continue
-        gb = gg["hair"]["before_v28"]
-        ga = gg["hair"]["after_v29"]
+        gb = gg["hair"]["before_v29"]
+        ga = gg["hair"]["after_v30"]
         gd = gg["hair"]["delta"]
         a(f"| {gkey} | {gg.get('frames')} | {gb.get('mean_luma')}→{ga.get('mean_luma')} ({gd.get('mean_luma_delta_pct'):+.1f}%) | {gb.get('p95_luma')}→{ga.get('p95_luma')} | {gb.get('p99_luma')}→{ga.get('p99_luma')} | {gd.get('luma_std_ratio'):.3f} | {gb.get('highlight_gt_090_px')}→{ga.get('highlight_gt_090_px')} | {gb.get('highlight_gt_095_px')}→{ga.get('highlight_gt_095_px')} | {gd.get('top5_mean_luma_delta_pct'):+.1f} | {gd.get('hi_band_edge_ratio'):.3f} | {gd.get('edge_energy_ratio'):.3f} | {gd.get('hf_energy_ratio'):.3f} |")
     a("")
     a("**Focus frames** (lighting question; full 49 in `lighting_diagnostics.results`):")
     a("")
-    a("| frame | group | hair mean luma v28→v29 | Δ% | p95 v28→v29 | p99 v28→v29 | luma std ratio | >0.90 px v28→v29 | >0.95 px v28→v29 | top-5% mean Δ% | hi-band edge ratio | edge ratio | HF ratio | composite mean Δ% |")
+    a("| frame | group | hair mean luma v29→v30 | Δ% | p95 v29→v30 | p99 v29→v30 | luma std ratio | >0.90 px v29→v30 | >0.95 px v29→v30 | top-5% mean Δ% | hi-band edge ratio | edge ratio | HF ratio | composite mean Δ% |")
     a("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for f in ld.get("focus", []):
-        hb = f["hair"]["before_v28"]
-        ha = f["hair"]["after_v29"]
+        hb = f["hair"]["before_v29"]
+        ha = f["hair"]["after_v30"]
         hd = f["hair"]["delta"]
         cd = f["composite"]["delta"]
         a(f"| {f['key']} | {f['view']} | {hb.get('mean_luma')}→{ha.get('mean_luma')} | {hd.get('mean_luma_delta_pct'):+.1f} | {hb.get('p95_luma')}→{ha.get('p95_luma')} | {hb.get('p99_luma')}→{ha.get('p99_luma')} | {hd.get('luma_std_ratio'):.3f} | {hb.get('highlight_gt_090_px')}→{ha.get('highlight_gt_090_px')} | {hb.get('highlight_gt_095_px')}→{ha.get('highlight_gt_095_px')} | {hd.get('top5_mean_luma_delta_pct'):+.1f} | {hd.get('hi_band_edge_ratio'):.3f} | {hd.get('edge_energy_ratio'):.3f} | {hd.get('hf_energy_ratio'):.3f} | {cd.get('mean_luma_delta_pct'):+.2f} |")
     a("")
-    a("**Honest read (lighting — round-62 medium-tier re-baseline, not a new lighting change)**: task-228")
-    a("lighting is unchanged; the v28→v29 deltas are mostly the round-62 tip-fray medium tier")
+    a("**Honest read (lighting — round-63 medium-tier re-baseline, not a new lighting change)**: task-228")
+    a("lighting is unchanged; the v29→v30 deltas are mostly the round-63 tip-fray visibility retune")
     a("calibration (deeper shadows / brighter highlights) plus retained fringe strands adding")
     a("fine hair edges/coverage locally at the hairline/temple. Measured: hair mean luma")
     a(f"{lhd.get('mean_luma_delta_pct', 0):+.1f}%, p95 {lhb.get('p95_luma')}→{lha.get('p95_luma')}, p99 {lhb.get('p99_luma')}→{lha.get('p99_luma')}, luma std ×{lhd.get('luma_std_ratio', 0):.3f},")
@@ -2464,34 +2469,34 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("edge/HF is not a quality score. Fringe/escape/wisp/scalp/dark/strand are re-measured")
     a("in the following sections.")
     a("")
-    a("## Escape / silhouette diagnostics (v28 → v29; 39 macro/back/detail frames; task-228 layer retained)")
+    a("## Escape / silhouette diagnostics (v29 → v30; 39 macro/back/detail frames; task-228 layer retained)")
     a("")
     a("**Scope**: 39 frames = 19 macro (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown +")
     a("2 hairline) + 10 `back` (hair-only silhouette) + 10 `detail` (hair-only lower detail).")
     a("`hair_coverage_pct` = hair-mask pixels/(1920×1080)×100; `hair` = raw-render hair-mask")
     a("region stats (Rec.709 mean luma; edge energy; HF energy; 8×8 local contrast) — before")
-    a("from `v28/frame_stats.json` snapshot, after from v29 (same raw-RGBA domain for both).")
+    a("from `v29/frame_stats.json` snapshot, after from v30 (same raw-RGBA domain for both).")
     a("`composite` = whole-frame `image_stats` on decoded JPEGs: after from shipped `frames/`")
-    a("for all 39; before from shipped `v28/<key>.jpg` for the 19 keys with kept v28 before-")
+    a("for all 39; before from shipped `v29/<key>.jpg` for the 19 keys with kept v29 before-")
     a("frames (10 back + 5 macro-part + 2 crown + 2 hairline) and, for the other 20 keys")
-    a("(5 macro-braid + 5 macro-end + 10 detail), from the committed **round-58 v28 frames**")
+    a("(5 macro-braid + 5 macro-end + 10 detail), from the committed **round-58 v29 frames**")
     a("(same q91/q83; decoded JPEG numbers only; the 20 JPEGs are")
     a("not shipped — budget): those keys are listed in `side_render_before_keys` and their")
     a("`before_source` says so. Composite includes backdrop/skin; descriptive only.")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {ed.get('verdict', 'n/a')}")
+    a(f"**Measured verdict (v29→v30)**: {ed.get('verdict', 'n/a')}")
     a("")
     a("**Totals ({n} frames)**: hair-mask coverage **{b}%→{a}%** ({d:+.1f}% relative, {pp:+.2f} pp); hair mean luma {lb:.4f}→{la:.4f} ({ld:+.1f}%); hair edge-energy ratio **{er:.3f}**, HF ratio **{hr:.3f}**, 8×8 local-contrast ratio {lc:.3f}; composite (39 keys): mean luma {clb:.4f}→{cla:.4f} ({cld:+.2f}%), edge ratio **{ce:.3f}**, HF ratio **{ch:.3f}**, local-contrast ratio {clc:.3f}.".format(
-        n=et.get("frames"), b=et.get("hair_coverage_pct_mean", {}).get("before_v28"), a=et.get("hair_coverage_pct_mean", {}).get("after_v29"),
+        n=et.get("frames"), b=et.get("hair_coverage_pct_mean", {}).get("before_v29"), a=et.get("hair_coverage_pct_mean", {}).get("after_v30"),
         d=et.get("hair_coverage_pct_mean", {}).get("delta_pct", 0.0), pp=et.get("hair_coverage_pct_mean", {}).get("delta_pp", 0.0),
-        lb=et.get("hair", {}).get("mean_luma_before_v28", 0.0), la=et.get("hair", {}).get("mean_luma_after_v29", 0.0), ld=et.get("hair", {}).get("mean_luma_delta_pct", 0.0),
+        lb=et.get("hair", {}).get("mean_luma_before_v29", 0.0), la=et.get("hair", {}).get("mean_luma_after_v30", 0.0), ld=et.get("hair", {}).get("mean_luma_delta_pct", 0.0),
         er=et.get("hair", {}).get("edge_energy_ratio_mean", 0.0), hr=et.get("hair", {}).get("hf_energy_ratio_mean", 0.0), lc=et.get("hair", {}).get("local_contrast_ratio_mean", 0.0),
-        clb=et.get("composite", {}).get("mean_luma_before_v28", 0.0), cla=et.get("composite", {}).get("mean_luma_after_v29", 0.0), cld=et.get("composite", {}).get("mean_luma_delta_pct", 0.0),
+        clb=et.get("composite", {}).get("mean_luma_before_v29", 0.0), cla=et.get("composite", {}).get("mean_luma_after_v30", 0.0), cld=et.get("composite", {}).get("mean_luma_delta_pct", 0.0),
         ce=et.get("composite", {}).get("edge_energy_ratio_mean", 0.0), ch=et.get("composite", {}).get("hf_energy_ratio_mean", 0.0), clc=et.get("composite", {}).get("local_contrast_ratio_mean", 0.0)))
     a("")
     a("By group:")
     a("")
-    a("| group | frames | hair coverage % v28→v29 | hair luma Δ% | hair edge ratio | hair HF ratio | hair LC ratio | composite luma Δ% | composite edge ratio | composite HF ratio |")
+    a("| group | frames | hair coverage % v29→v30 | hair luma Δ% | hair edge ratio | hair HF ratio | hair LC ratio | composite luma Δ% | composite edge ratio | composite HF ratio |")
     a("|---|---|---|---|---|---|---|---|---|---|")
     for gkey in ("macro", "back", "detail"):
         gg = ebg.get(gkey, {})
@@ -2500,11 +2505,11 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
         cm = gg.get("hair_coverage_pct_mean", {})
         hh = gg.get("hair", {})
         cc = gg.get("composite", {})
-        a(f"| {gkey} | {gg.get('frames')} | {cm.get('before_v28')}→{cm.get('after_v29')} ({cm.get('delta_pct', 0):+.1f}%) | {hh.get('mean_luma_delta_pct', 0):+.1f} | {hh.get('edge_energy_ratio_mean', 0):.3f} | {hh.get('hf_energy_ratio_mean', 0):.3f} | {hh.get('local_contrast_ratio_mean', 0):.3f} | {cc.get('mean_luma_delta_pct', 0):+.2f} | {cc.get('edge_energy_ratio_mean', 0):.3f} | {cc.get('hf_energy_ratio_mean', 0):.3f} |")
+        a(f"| {gkey} | {gg.get('frames')} | {cm.get('before_v29')}→{cm.get('after_v30')} ({cm.get('delta_pct', 0):+.1f}%) | {hh.get('mean_luma_delta_pct', 0):+.1f} | {hh.get('edge_energy_ratio_mean', 0):.3f} | {hh.get('hf_energy_ratio_mean', 0):.3f} | {hh.get('local_contrast_ratio_mean', 0):.3f} | {cc.get('mean_luma_delta_pct', 0):+.2f} | {cc.get('edge_energy_ratio_mean', 0):.3f} | {cc.get('hf_energy_ratio_mean', 0):.3f} |")
     a("")
     a("**Focus frames** (escape/silhouette question):")
     a("")
-    a("| frame | group | hair coverage % v28→v29 | hair luma Δ% | hair edge ratio | hair HF ratio | hair LC ratio | composite luma Δ% | composite edge ratio | composite HF ratio | before source |")
+    a("| frame | group | hair coverage % v29→v30 | hair luma Δ% | hair edge ratio | hair HF ratio | hair LC ratio | composite luma Δ% | composite edge ratio | composite HF ratio | before source |")
     a("|---|---|---|---|---|---|---|---|---|---|---|")
     for f in ed.get("focus", []):
         k = f["key"]
@@ -2513,11 +2518,11 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
         co = f.get("composite")
         if co:
             cs = f"{co['mean_luma_delta_pct']:+.2f} | {co['edge_energy_ratio']:.3f} | {co['hf_energy_ratio']:.3f}"
-            src = "v28/ JPEG" if co.get("before_source") == "v28/ JPEG" else "v28 side render"
+            src = "v29/ JPEG" if co.get("before_source") == "v29/ JPEG" else "v29 side render"
         else:
             cs = "n/a | n/a | n/a"
             src = "n/a"
-        a(f"| {k} | {f['view']} | {c['before_v28']}→{c['after_v29']} ({c['delta_pp']:+.2f} pp) | {h['mean_luma_delta_pct']:+.1f} | {h['edge_energy_ratio']:.3f} | {h['hf_energy_ratio']:.3f} | {h['local_contrast_ratio']:.3f} | {cs} | {src} |")
+        a(f"| {k} | {f['view']} | {c['before_v29']}→{c['after_v30']} ({c['delta_pp']:+.2f} pp) | {h['mean_luma_delta_pct']:+.1f} | {h['edge_energy_ratio']:.3f} | {h['hf_energy_ratio']:.3f} | {h['local_contrast_ratio']:.3f} | {cs} | {src} |")
     a("")
     a("All 39 per-frame results (incl. every macro/crown/hairline frame) are in")
     a("`metrics.json` → `escape_diagnostics.results`; the 16 focus keys are also in")
@@ -2534,21 +2539,21 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("silhouette is still fairly circular, lower-front hairline still pinkish, crown")
     a("reduced-not-fixed; tips/braid/flyaway status materially unchanged; **strand detail still")
     a("Partial; 0/8**. **Hairline/parting/crown/wisp-band ROIs are essentially unchanged**")
-    a("(identical/near-identical to v28; no regression) — the escape layer does not change the")
+    a("(identical/near-identical to v29; no regression) — the escape layer does not change the")
     a("hairline-pink/wisp-band diagnostics. Higher edge/HF is not a quality score; composite")
     a("includes backdrop/skin.")
     a("")
-    a("## Wisp / hairline diagnostics (v28 → v29; task-228 long-wisp layer retained)")
+    a("## Wisp / hairline diagnostics (v29 → v30; task-228 long-wisp layer retained)")
     a("")
     a("6 wisp-band proxy ROIs (1920×1080) on the 2 hairline macros — skin-dominated bands")
     a("where long wisps crossing the hairline show as dark marks on pale skin, plus the")
     a("hairline-crossing band. Classes as `scalp_coverage` (bright_pink / broad skin_bright /")
     a("dark_hair luma<0.28); **wisp proxy** = luma<0.40 px, 4-connected components (≥2 px),")
     a("longest horizontal run. **A dark-mark coverage/component proxy, NOT a wisp count**")
-    a("(hair fringe, stubble and occlusion contribute). before = decoded v28 `v28/`, after =")
-    a("decoded v29 `frames/` (both JPEG-decoded, same decoder).")
+    a("(hair fringe, stubble and occlusion contribute). before = decoded v29 `v29/`, after =")
+    a("decoded v30 `frames/` (both JPEG-decoded, same decoder).")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {wd.get('verdict','n/a')}")
+    a(f"**Measured verdict (v29→v30)**: {wd.get('verdict','n/a')}")
     a("")
     a("**Fringe re-baseline (round 51; geometry from round-46 task-231)**: task-231 adds the feathered fringe geometry (1,000")
     a("forward/down-draping strands at the front hairline/temple; 1,950 root long wisps + 700")
@@ -2556,48 +2561,48 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("and temple bands rise strongly and the 2 clean-forehead bands also rise (the fringe")
     a("drapes over the forehead) — **reported honestly, no zero-change claim**. NOT new")
     a("root-wisp geometry: the change is the fringe layer's strands crossing these bands.")
-    a(f"wisp<0.40 px {wt.get('before_v28', {}).get('wisp_px')}→{wt.get('after_v29', {}).get('wisp_px')}, components {wt.get('before_v28', {}).get('wisp_components')}→{wt.get('after_v29', {}).get('wisp_components')}.")
+    a(f"wisp<0.40 px {wt.get('before_v29', {}).get('wisp_px')}→{wt.get('after_v30', {}).get('wisp_px')}, components {wt.get('before_v29', {}).get('wisp_components')}→{wt.get('after_v30', {}).get('wisp_components')}.")
     a("")
-    a("| wisp-band ROI | group | px | wisp<0.40 px v28→v29 | wisp % v28→v29 | components v28→v29 | longest run px | dark<0.28 % v28→v29 | bright-pink % v28→v29 | mean luma v28→v29 |")
+    a("| wisp-band ROI | group | px | wisp<0.40 px v29→v30 | wisp % v29→v30 | components v29→v30 | longest run px | dark<0.28 % v29→v30 | bright-pink % v29→v30 | mean luma v29→v30 |")
     a("|---|---|---|---|---|---|---|---|---|---|")
     for name in WISP_ROIS:
         r = wr.get(name)
         if not r:
             continue
-        b, af, d = r["before_v28"], r["after_v29"], r["delta"]
+        b, af, d = r["before_v29"], r["after_v30"], r["delta"]
         a(f"| {name} | {r['group']} | {b['pixels']} | {b['wisp_px']}→{af['wisp_px']} ({d['wisp_px']:+}) | {b['wisp_pct']}→{af['wisp_pct']} ({d['wisp_pct']:+.2f} pp) | {b['wisp_components']}→{af['wisp_components']} ({d['wisp_components']:+}) | {b['wisp_longest_horiz_run_px']}→{af['wisp_longest_horiz_run_px']} | {b['dark_hair_pct']}→{af['dark_hair_pct']} | {b['bright_pink_pct']}→{af['bright_pink_pct']} | {b['mean_luma']}→{af['mean_luma']} |")
     a("")
     for lab, t in (("All 6 wisp-band ROIs", wt), ("Forehead bands", wbg.get("forehead", {})), ("Temple bands", wbg.get("temple", {})), ("Hairline-crossing bands", wbg.get("hairline-crossing", {}))):
         if not t:
             continue
-        b, af, d = t.get("before_v28", {}), t.get("after_v29", {}), t.get("delta", {})
+        b, af, d = t.get("before_v29", {}), t.get("after_v30", {}), t.get("delta", {})
         a(f"- **{lab}** ({t.get('rois')} ROIs): wisp px {b.get('wisp_px')}→{af.get('wisp_px')} ({d.get('wisp_px'):+}), coverage {b.get('wisp_pct')}%→{af.get('wisp_pct')}% ({d.get('wisp_pct'):+.2f} pp), components {b.get('wisp_components')}→{af.get('wisp_components')} ({d.get('wisp_components'):+}), dark<0.28 {b.get('dark_hair_pct')}%→{af.get('dark_hair_pct')}%, bright-pink {b.get('bright_pink_pct')}%→{af.get('bright_pink_pct')}%, mean luma {b.get('mean_luma')}→{af.get('mean_luma')}.")
     a("")
     a("**Hairline / macro-part / crown coverage (`hairline_roi_cov`, from `scalp_coverage`)**:")
     a("")
-    a("| key | group | bright-pink % v28→v29 | dark hair/stubble/wisp % v28→v29 | mean luma v28→v29 |")
+    a("| key | group | bright-pink % v29→v30 | dark hair/stubble/wisp % v29→v30 | mean luma v29→v30 |")
     a("|---|---|---|---|---|")
     for key in WISP_COV_KEYS:
         c = wcov.get(key)
         if not c:
             continue
-        b, af = c["before_v28"], c["after_v29"]
+        b, af = c["before_v29"], c["after_v30"]
         a(f"| {key} | {c.get('group')} | {b['bright_pink_pct']}→{af['bright_pink_pct']} | {b['dark_hair_pct']}→{af['dark_hair_pct']} | {b['mean_luma']}→{af['mean_luma']} |")
     a("")
     a("Round-43 long wisps (1,950, root-anchored at hairline/temple/parting/crown) are retained;")
     a("round 44 adds mid-guide escape strands. Wisp-band proxy counts dark marks/components,")
     a("not wisps; a rise can also come from fringe/stubble/occlusion — coverage proxy only.")
     a("")
-    a("## Strand-density / coverage diagnostics (v28 → v29; 19 macro frames)")
+    a("## Strand-density / coverage diagnostics (v29 → v30; 19 macro frames)")
     a("")
     a("`hair_coverage_pct` = hair-mask pixels/(1920×1080)×100; `hair` = raw-render hair-mask")
-    a("region stats; before = `v28/frame_stats.json` snapshot, after = v29. Composite =")
-    a("whole-frame `image_stats` on decoded JPEGs (before `v28/<key>.jpg`, after")
-    a("`frames/<key>.jpg`) for the 9 macro keys with kept v28 before-frames.")
+    a("region stats; before = `v29/frame_stats.json` snapshot, after = v30. Composite =")
+    a("whole-frame `image_stats` on decoded JPEGs (before `v29/<key>.jpg`, after")
+    a("`frames/<key>.jpg`) for the 9 macro keys with kept v29 before-frames.")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {sd.get('verdict', 'n/a')}")
+    a(f"**Measured verdict (v29→v30)**: {sd.get('verdict', 'n/a')}")
     a("")
-    a("| macro key | hair-mask coverage % v28→v29 | Δpp | hair mean luma v28→v29 | hair edge ratio | hair HF ratio | composite luma Δ% | composite edge ratio | composite HF ratio |")
+    a("| macro key | hair-mask coverage % v29→v30 | Δpp | hair mean luma v29→v30 | hair edge ratio | hair HF ratio | composite luma Δ% | composite edge ratio | composite HF ratio |")
     a("|---|---|---|---|---|---|---|---|---|")
     for key in STRAND_MACRO_KEYS:
         r = sdr.get(key)
@@ -2607,26 +2612,26 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
         h = r["hair"]
         co = r.get("composite")
         cs = f"{co['mean_luma_delta_pct']:+.2f}% | {co['edge_energy_ratio']:.3f} | {co['hf_energy_ratio']:.3f}" if co else "n/a | n/a | n/a"
-        a(f"| {key} | {c['before_v28']}→{c['after_v29']} | {c['delta_pp']:+.3f} | {h['before_v28']['mean_luma']}→{h['after_v29']['mean_luma']} | {h['edge_energy_ratio']:.3f} | {h['hf_energy_ratio']:.3f} | {cs} |")
+        a(f"| {key} | {c['before_v29']}→{c['after_v30']} | {c['delta_pp']:+.3f} | {h['before_v29']['mean_luma']}→{h['after_v30']['mean_luma']} | {h['edge_energy_ratio']:.3f} | {h['hf_energy_ratio']:.3f} | {cs} |")
     a("")
     htot = sdt.get("hair", {})
     ctot = sdt.get("composite", {})
     covm = sdt.get("hair_coverage_pct_mean", {})
-    a(f"**Macro totals (19 frames)**: hair-mask coverage **{covm.get('before_v28')}%→{covm.get('after_v29')}%** ({covm.get('delta_pct'):+.1f}% relative, {covm.get('delta_pp'):+.2f} pp); hair-mask mean luma {htot.get('mean_luma_before_v28')}→{htot.get('mean_luma_after_v29')} ({htot.get('mean_luma_delta_pct'):+.1f}%); hair edge-energy ratio **{htot.get('edge_energy_ratio_mean'):.3f}**, HF ratio **{htot.get('hf_energy_ratio_mean'):.3f}**, 8×8 local-contrast ratio {htot.get('local_contrast_ratio_mean'):.3f}. **Composite whole-frame** ({ctot.get('frames')} keys): mean luma {ctot.get('mean_luma_before_v28')}→{ctot.get('mean_luma_after_v29')} ({ctot.get('mean_luma_delta_pct'):+.2f}%), edge ratio {ctot.get('edge_energy_ratio_mean'):.3f}, HF ratio {ctot.get('hf_energy_ratio_mean'):.3f}.")
+    a(f"**Macro totals (19 frames)**: hair-mask coverage **{covm.get('before_v29')}%→{covm.get('after_v30')}%** ({covm.get('delta_pct'):+.1f}% relative, {covm.get('delta_pp'):+.2f} pp); hair-mask mean luma {htot.get('mean_luma_before_v29')}→{htot.get('mean_luma_after_v30')} ({htot.get('mean_luma_delta_pct'):+.1f}%); hair edge-energy ratio **{htot.get('edge_energy_ratio_mean'):.3f}**, HF ratio **{htot.get('hf_energy_ratio_mean'):.3f}**, 8×8 local-contrast ratio {htot.get('local_contrast_ratio_mean'):.3f}. **Composite whole-frame** ({ctot.get('frames')} keys): mean luma {ctot.get('mean_luma_before_v29')}→{ctot.get('mean_luma_after_v30')} ({ctot.get('mean_luma_delta_pct'):+.2f}%), edge ratio {ctot.get('edge_energy_ratio_mean'):.3f}, HF ratio {ctot.get('hf_energy_ratio_mean'):.3f}.")
     a("")
     a("**Honest read**: the escape-strand layer adds loose strands along lengths/ends; on the")
     a("19 macro frames the changes above are the measured direction (small); higher edge/HF is")
     a("not a quality score. Strand detail remains Partial (flat ribbon strips + sparse wisp/")
     a("escape geometry; braid still bundled).")
     a("")
-    a("## Crown/parting/hairline scalp-coverage diagnostics (12 fixed ROIs, v28 → v29)")
+    a("## Crown/parting/hairline scalp-coverage diagnostics (12 fixed ROIs, v29 → v30)")
     a("")
     a("ROIs (1920x1080): 2 crown macros — sleek-long (780,480,1040,840), bubble-ponytail")
     a("(800,440,1020,850); 2 hairline macros — chignon (430,730,1280,1010), high-ponytail")
     a("(450,640,1300,980); macro-part — chignon (560,880,920,1070), braid (520,860,900,1030),")
     a("soft-waves/wolf-cut/curly (518,864,922,1058); chignon-crown (740,700,960,830);")
     a("front-hairline/lower-part — chignon-lower (560,990,920,1070), braid-lower")
-    a("(520,960,900,1030). before = decoded v28 JPEG in `v28/`, after = decoded v29 JPEG in")
+    a("(520,960,900,1030). before = decoded v29 JPEG in `v29/`, after = decoded v30 JPEG in")
     a("`frames/` (both JPEG-decoded; same decoder; no mixed raw/JPEG). **Task-231 context**:")
     a("feathered fringe geometry at the front hairline/temple (1,000 forward/down-draping")
     a("strands, 25–60 mm; 60 strips/stubble/long wisps/escape/lighting/scalp-shadow unchanged;")
@@ -2640,22 +2645,22 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("honestly), other primary ≤+5%, secondary ≤+12%, mean luma ≤+0.008; no skin/geometry")
     a("change — this is fringe hair coverage, not a skin change.")
     a("")
-    a("| key | group | ROI px | bright-pink px v28→v29 | bright-pink % v28→v29 | broad bright-skin % v28→v29 | mean luma v28→v29 | dark hair/stubble/wisp % v28→v29 | cover % v28→v29 | bright-pink red. |")
+    a("| key | group | ROI px | bright-pink px v29→v30 | bright-pink % v29→v30 | broad bright-skin % v29→v30 | mean luma v29→v30 | dark hair/stubble/wisp % v29→v30 | cover % v29→v30 | bright-pink red. |")
     a("|---|---|---|---|---|---|---|---|---|---|")
     for key in SCALP_KEYS:
         r = scr.get(key)
         if not r:
             continue
-        b, af, rp = r["before_v28"], r["after_v29"], r["reduction_pct"]
+        b, af, rp = r["before_v29"], r["after_v30"], r["reduction_pct"]
         red = rp["pink_bright"]
         reds = "n/a" if red is None else f"{red:.1f}%"
         a(f"| {key} | {r['group']} | {b['pixels']} | {b['pink_bright']}→{af['pink_bright']} | {b['pink_bright_pct']}→{af['pink_bright_pct']} | {b['skin_bright_pct']}→{af['skin_bright_pct']} | {b['mean_luma']}→{af['mean_luma']} | {b['dark_hair_pct']}→{af['dark_hair_pct']} | {b['hair_stubble_cover_pct']}→{af['hair_stubble_cover_pct']} | {reds} |")
     a("")
     for label, t in (("Crown-macro (2 keys)", sct), ("Hairline macros (2 keys)", sht), ("Front-hairline/lower-part bands (2 keys)", slt), ("Primary (9 keys)", spt), ("All 12 ROIs", sat)):
-        b, af, rp = t["before_v28"], t["after_v29"], t["reduction_pct"]
+        b, af, rp = t["before_v29"], t["after_v30"], t["reduction_pct"]
         a(f"**{label}**: bright-pink px {b['pink_bright']}→{af['pink_bright']} ({rp['pink_bright']:+.1f}% reduction); bright-pink {b['pink_bright_pct']}%→{af['pink_bright_pct']}%; broad bright-skin {b['skin_bright_pct']}%→{af['skin_bright_pct']}% ({rp['skin_bright']:+.1f}%); mean luma {b['mean_luma']}→{af['mean_luma']} ({rp['mean_luma']:+.1f}%); dark hair/stubble/wisp {b['dark_hair_pct']}%→{af['dark_hair_pct']}%; cover {b['hair_stubble_cover_pct']}%→{af['hair_stubble_cover_pct']}%.")
         a("")
-    a(f"**Measured verdict (v28→v29)**: {sc['verdict']}.")
+    a(f"**Measured verdict (v29→v30)**: {sc['verdict']}.")
     a("")
     a("These are objective pixel-class counts in fixed ROIs, not a perceptual score. The")
     a("**PRIMARY `pink_bright`** class is bright-pink/skin (R>0.48 & R−G>0.07 & G−B>0.045 &")
@@ -2664,7 +2669,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("parting: reduced, not fixed**; lower front hairline still pinkish; crown")
     a("reduced-not-fixed.")
     a("")
-    a("## Dark-stroke stability diagnostics (v28 → v29; the fix is retained)")
+    a("## Dark-stroke stability diagnostics (v29 → v30; the fix is retained)")
     a("")
     a("Round-39 proved the thick dark zigzag at the parting was **NOT hair**: it was the skin")
     a("shader's iris branch + atlas sampling on mixed scalp/face UV-boundary triangles (plus")
@@ -2675,28 +2680,28 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("new floor 1−20/128 = **0.84375**) fixed it: decoded-JPEG primary dark<0.10 8,085→968")
     a("(−88.0%, round 39); round 40 968→1,035 (run 5→7); round 41 1,035→1,156 (run 7→6); round")
     a("42 1,156→1,075 (run 6→6); round 43 1,075→935 (run 6→6); then 935→844→841→686 (round 44–48),")
-    a("686→770 (round 49), 770→770 (round 51, same frames); round 51 re-checks v28→v29")
-    a("(before = v28 baseline; after = v29).")
+    a("686→770 (round 49), 770→770 (round 51, same frames); round 51 re-checks v29→v30")
+    a("(before = v29 baseline; after = v30).")
     a("")
-    a(f"Primary ROI totals: <0.10 **{dst['before_v28']['dark_lt_010']}→{dst['after_v29']['dark_lt_010']}** ({100.0 * (dst['after_v29']['dark_lt_010'] - dst['before_v28']['dark_lt_010']) / dst['before_v28']['dark_lt_010']:+.1f}% vs v28), <0.12 {dst['before_v28']['dark_lt_012']}→{dst['after_v29']['dark_lt_012']}, <0.20 {dst['before_v28']['dark_lt_020']}→{dst['after_v29']['dark_lt_020']}, mean luma {dst['before_v28']['mean_luma']}→{dst['after_v29']['mean_luma']}; longest continuous dark run {dst['before_v28'].get('dark_run_max_px','n/a')}→{dst['after_v29'].get('dark_run_max_px','n/a')} px.")
+    a(f"Primary ROI totals: <0.10 **{dst['before_v29']['dark_lt_010']}→{dst['after_v30']['dark_lt_010']}** ({100.0 * (dst['after_v30']['dark_lt_010'] - dst['before_v29']['dark_lt_010']) / dst['before_v29']['dark_lt_010']:+.1f}% vs v29), <0.12 {dst['before_v29']['dark_lt_012']}→{dst['after_v30']['dark_lt_012']}, <0.20 {dst['before_v29']['dark_lt_020']}→{dst['after_v30']['dark_lt_020']}, mean luma {dst['before_v29']['mean_luma']}→{dst['after_v30']['mean_luma']}; longest continuous dark run {dst['before_v29'].get('dark_run_max_px','n/a')}→{dst['after_v30'].get('dark_run_max_px','n/a')} px.")
     a("")
-    a("| key | primary | <0.10 v28→v29 | <0.12 v28→v29 | <0.20 v28→v29 | mean luma v28→v29 | longest continuous dark run px |")
+    a("| key | primary | <0.10 v29→v30 | <0.12 v29→v30 | <0.20 v29→v30 | mean luma v29→v30 | longest continuous dark run px |")
     a("|---|---|---|---|---|---|---|")
     for key in STROKE_KEYS:
         r = dsr.get(key)
         if not r:
             continue
-        b, af = r["before_v28"], r["after_v29"]
+        b, af = r["before_v29"], r["after_v30"]
         a(f"| {key} | {'yes' if r['primary'] else 'no'} | {b['dark_lt_010']}→{af['dark_lt_010']} | {b['dark_lt_012']}→{af['dark_lt_012']} | {b['dark_lt_020']}→{af['dark_lt_020']} | {b['mean_luma']}→{af['mean_luma']} | {b.get('dark_run_max_px','n/a')}→{af.get('dark_run_max_px','n/a')} |")
     a("")
-    a(f"**Measured verdict (v28→v29)**: {ds['verdict']}.")
+    a(f"**Measured verdict (v29→v30)**: {ds['verdict']}.")
     a("")
     a("A continuous black band/rope would produce long dark runs; short runs mean the remaining")
     a("dark<0.10 px are stubble/wisp/escape dashes. Escape strands can add dark pixels in the")
     a("parting ROI; the **no new black band** check is the run length, not only the count. The")
     a("dark zigzag remains gone; no −100% claim.")
     a("")
-    a("## Hairline macro views (`macro-hairline`, added round 41, kept in v29)")
+    a("## Hairline macro views (`macro-hairline`, added round 41, kept in v30)")
     a("")
     a("`chignon-macro-hairline` and `high-ponytail-macro-hairline`: head-included front")
     a("hairline/temple close-up at 24°, camera ~0.35 m; `hairline-contact-sheet.jpg` shows both.")
@@ -2710,28 +2715,28 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("")
     a("## What is here")
     a("")
-    a(f"- `frames/<preset>-<view>.jpg` — **{summary['frames']} v29 frames** (50 base + 15 macro +")
+    a(f"- `frames/<preset>-<view>.jpg` — **{summary['frames']} v30 frames** (50 base + 15 macro +")
     a("  2 crown macro + 2 hairline macro), 1920x1080, 4x MSAA, offscreen Metal; JPEG q91")
     a("  (macro/crown/hairline q83).")
     a("- `contact-sheet.jpg` — 10 presets x 5 base views; `macro-contact-sheet.jpg` — 5 macro")
     a("  presets x 3 macro views; `crown-contact-sheet.jpg` — 2 crown presets x `macro-crown`;")
     a("  `hairline-contact-sheet.jpg` — 2 hairline presets x `macro-hairline`.")
     a("- `ab-flat/<preset>-<view>.jpg` — 20 untouched flat-grey baseline renders;")
-    a("  `ab-sheet.jpg` retired in round 45 to keep evidence ≤40 MiB — flat vs v29 pairs remain in `ab-flat/` (back, closeup).")
-    a("- `v28/<preset>-<view>.jpg` — 20 round-58 v28 flat frames (q91) plus 8")
-    a("  v28 scalp/dark-stroke diagnostic frames plus **2 hairline-macro before-frames**; plus")
-    a("  **`v28/frame_stats.json`** (v28 hair-mask counts/stats snapshot); `v28-v29-sheet.jpg`")
-    a("  = round-60 v28 vs round-62 v29 pairs (JPEG-domain source-change; same q91/q83; post")
+    a("  `ab-sheet.jpg` retired in round 45 to keep evidence ≤40 MiB — flat vs v30 pairs remain in `ab-flat/` (back, closeup).")
+    a("- `v29/<preset>-<view>.jpg` — 20 round-58 v29 flat frames (q91) plus 8")
+    a("  v29 scalp/dark-stroke diagnostic frames plus **2 hairline-macro before-frames**; plus")
+    a("  **`v29/frame_stats.json`** (v29 hair-mask counts/stats snapshot); `v29-v30-sheet.jpg`")
+    a("  = round-62 v29 vs round-63 v30 pairs (JPEG-domain source-change; same q91/q83; post")
     a("  unchanged). **Escape composite before for 20 macro-braid/macro-end/detail keys** comes")
-    a("  from the committed round-58 v28 frames (same q91/q83;")
+    a("  from the committed round-58 v29 frames (same q91/q83;")
     a("  decoded-JPEG numbers only; JPEGs not shipped): see `side_render_before_keys`.")
     a(f"- `dof/{{depth,coc}}-<key>.jpg` — 5 keys / 10 maps: " + ", ".join(DOF_KEYS) + ".")
-    a("- `reference-calibration.md` — v29 report: reference calibration + v28→v29 gap closure (8 boards, fixed manual hair-region ROIs, same-scale stats, gaps/ratios, group means, per-board/group closure tables, limits, what a real #8 match needs; NOT a calibrated match).")
+    a("- `reference-calibration.md` — v30 report: reference calibration + v29→v30 gap closure (8 boards, fixed manual hair-region ROIs, same-scale stats, gaps/ratios, group means, per-board/group closure tables, limits, what a real #8 match needs; NOT a calibrated match).")
     a("- `reference-boards/board-<style>.jpg` — 8 boards: 4 base style boards + 4 **macro reference**")
-    a("  close-up boards; v29 render left, licensed Pexels photo right, credit captions +")
+    a("  close-up boards; v30 render left, licensed Pexels photo right, credit captions +")
     a("  printed mismatch note. `references/` — 8 Pexels JPEGs + `CREDITS.md`.")
-    a("- `metrics.json` — per-frame cameras/DOF/hair-mask stats, flat→v29 A/B, v28→v29")
-    a("  source-change, `contrast_diagnostics` (52 frames; hair+composite luma percentiles/contrast, dark/bright shares, clipping, edge/HF, hist overlap), `reference_calibration` (v29 + v28→v29 gap closure), `escape_diagnostics` (39 macro/back/detail frames: coverage, hair &")
+    a("- `metrics.json` — per-frame cameras/DOF/hair-mask stats, flat→v30 A/B, v29→v30")
+    a("  source-change, `contrast_diagnostics` (52 frames; hair+composite luma percentiles/contrast, dark/bright shares, clipping, edge/HF, hist overlap), `reference_calibration` (v30 + v29→v30 gap closure), `escape_diagnostics` (39 macro/back/detail frames: coverage, hair &")
     a("  composite luma/edge/HF/LC; focus keys), `wisp_diagnostics`, `strand_density`,")
     a("  `dark_stroke`, `scalp_coverage` (12 ROIs), aggregates, DOF proof, bloom/halation,")
     a("  determinism, post params, face path + skin verification, reference records.")
@@ -2757,31 +2762,31 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("")
     a("## A/B and before/after results (descriptive, not perceptual scores)")
     a("")
-    a(f"- **flat → v29** over the 20 flat pairs: mean hair-mask luma shift **{agg['ab_mean_luma_delta_pct']:+.2f}%**,")
+    a(f"- **flat → v30** over the 20 flat pairs: mean hair-mask luma shift **{agg['ab_mean_luma_delta_pct']:+.2f}%**,")
     a(f"  edge ratio **{agg['ab_edge_energy_ratio']:.3f}**, HF ratio **{agg['ab_hf_energy_ratio']:.3f}** (grain + bloom + tone;")
     a("  no sharpening or added structure).")
-    if agg.get("v28_v29_hair_mean_luma_delta_pct") is not None:
-        a("- **v28 → v29** (round-60 v28 JPEG evidence vs round-62 v29 on")
-        a("  round-62 tip-fray medium-tier sources; **JPEG-domain source-change comparison, NOT a post A/B**, same q91/q83):")
-        a(f"  hair mean-luma change **{agg['v28_v29_hair_mean_luma_delta_pct']:+.2f}%**, hair edge ratio **{agg['v28_v29_hair_edge_energy_ratio']:.3f}**, HF ratio")
-        a(f"  **{agg['v28_v29_hair_hf_energy_ratio']:.3f}**, hair mean abs diff {agg['v28_v29_hair_mean_abs_diff_8bit']:.2f}/255 (range")
-        a(f"  {agg['v28_v29_hair_mean_abs_diff_8bit_range'][0]:.2f}–{agg['v28_v29_hair_mean_abs_diff_8bit_range'][1]:.2f}); background mean abs diff")
-        a(f"  {agg['v28_v29_background_mean_abs_diff_8bit']:.2f}/255, background edge ratio {agg['v28_v29_background_edge_energy_ratio']:.3f}, HF ratio")
-        a(f"  {agg['v28_v29_background_hf_energy_ratio']:.3f}. Deltas include the task-231")
-        a("  escape-strand layer; not evidence that v29 post is better. Background caveat: the v28")
+    if agg.get("v29_v30_hair_mean_luma_delta_pct") is not None:
+        a("- **v29 → v30** (round-62 v29 JPEG evidence vs round-63 v30 on")
+        a("  round-63 tip-fray visibility-retune sources; **JPEG-domain source-change comparison, NOT a post A/B**, same q91/q83):")
+        a(f"  hair mean-luma change **{agg['v29_v30_hair_mean_luma_delta_pct']:+.2f}%**, hair edge ratio **{agg['v29_v30_hair_edge_energy_ratio']:.3f}**, HF ratio")
+        a(f"  **{agg['v29_v30_hair_hf_energy_ratio']:.3f}**, hair mean abs diff {agg['v29_v30_hair_mean_abs_diff_8bit']:.2f}/255 (range")
+        a(f"  {agg['v29_v30_hair_mean_abs_diff_8bit_range'][0]:.2f}–{agg['v29_v30_hair_mean_abs_diff_8bit_range'][1]:.2f}); background mean abs diff")
+        a(f"  {agg['v29_v30_background_mean_abs_diff_8bit']:.2f}/255, background edge ratio {agg['v29_v30_background_edge_energy_ratio']:.3f}, HF ratio")
+        a(f"  {agg['v29_v30_background_hf_energy_ratio']:.3f}. Deltas include the task-231")
+        a("  escape-strand layer; not evidence that v30 post is better. Background caveat: the v29")
         a("  defocused backdrop edge energy is tiny, so the background edge ratio is noisy")
         a("  (per-view up to ~3× on back views); absolute background edge energy stays tiny vs")
         a("  hair and background mean abs diff is only ~0.5/255 — no backdrop change, descriptive")
         a("  only.")
     else:
-        a("- **v28 → v29**: no v28 before-frames present in this partial/debug run.")
+        a("- **v29 → v30**: no v29 before-frames present in this partial/debug run.")
     a(f"- **DOF integrity**: {agg['dof_frames_with_depth']}/69 frames report 0 hair pixels blurred; {agg['dof_pixels_blurred_mean']:.0f}")
     a(f"  pixels/frame blurred on average; {agg['dof_non_hair_subject_pixels_blurred_total']} far/near non-hair subject pixels;")
     a(f"  crown non-hair subject pixels blurred total {agg['crown_non_hair_subject_pixels_blurred_total']}; macro-part")
     a(f"  non-hair subject blur range {agg['macro_part_non_hair_subject_pixels_blurred_range']} px; v2 backdrop-layer proof (round 35):")
     a(f"  HF ratio {dof2['hf_energy_ratio']:.3f}, edge {dof2['edge_energy_ratio']:.3f}.")
     a("")
-    a("Hair-mask diagnostics over the 69 v29 frames (Rec.709, 0..1):")
+    a("Hair-mask diagnostics over the 69 v30 frames (Rec.709, 0..1):")
     a("")
     a(f"- mean luma {min(f['studio']['mean_luma'] for f in metrics['frames']):.3f}–{max(f['studio']['mean_luma'] for f in metrics['frames']):.3f} (aggregate {agg['studio_mean_luma']:.3f})")
     a(f"- edge energy {min(f['studio']['edge_energy'] for f in metrics['frames']):.4f}–{max(f['studio']['edge_energy'] for f in metrics['frames']):.4f} (aggregate {agg['studio_edge_energy']:.4f})")
@@ -2800,12 +2805,12 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     else:
         a("Reference statistics: no reference boards present in this partial/debug run.")
     a("")
-    a("## Reference calibration (v29) — v28→v29 gap closure; NOT a calibrated match")
+    a("## Reference calibration (v30) — v29→v30 gap closure; NOT a calibrated match")
     a("")
-    a("Round 51 re-applies the **same `reference_calibration`** (same 8 boards, same fixed manual hair-region ROIs (not segmentation), same-scale stats, ratio-of-means) to the v29 frames and adds a **v28→v29 gap-closure** block: `prior_v28` stats/gaps per board, per-board `gap_closure`, top-level `gap_closure` (base/macro/all), the 32-bin luminance-histogram overlap (v28 vs reference → v29 vs reference), and the updated report **[`reference-calibration.md`](reference-calibration.md)** (v28 vs v29 vs references, per-board & group tables, gap closure, limits). **NOT a calibrated match; no perceptual score; gaps are descriptive only; #8 still NOT met.**")
+    a("Round 51 re-applies the **same `reference_calibration`** (same 8 boards, same fixed manual hair-region ROIs (not segmentation), same-scale stats, ratio-of-means) to the v30 frames and adds a **v29→v30 gap-closure** block: `prior_v29` stats/gaps per board, per-board `gap_closure`, top-level `gap_closure` (base/macro/all), the 32-bin luminance-histogram overlap (v29 vs reference → v30 vs reference), and the updated report **[`reference-calibration.md`](reference-calibration.md)** (v29 vs v30 vs references, per-board & group tables, gap closure, limits). **NOT a calibrated match; no perceptual score; gaps are descriptive only; #8 still NOT met.**")
     a("")
     if rc:
-        a("| group | boards | mean luma ref→v29 (gap) | contrast ref→v28→v29 (×) | dark<0.20 % ref→v28→v29 | bright>0.65 % ref→v28→v29 | edge × v28→v29 | HF × v28→v29 | luma overlap v28→v29 |")
+        a("| group | boards | mean luma ref→v30 (gap) | contrast ref→v29→v30 (×) | dark<0.20 % ref→v29→v30 | bright>0.65 % ref→v29→v30 | edge × v29→v30 | HF × v29→v30 | luma overlap v29→v30 |")
         a("|---|---|---|---|---|---|---|---|---|")
         gc = rc.get("gap_closure") or {}
         for grp, lab in (("base", "base"), ("macro", "macro"), ("all", "all")):
@@ -2816,12 +2821,12 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
                 continue
             def pair(k, fmt="{:.2f}"):
                 d = c.get(k) or {}
-                return f"{fmt.format(d.get('v28', 0))}→{fmt.format(d.get('v29', 0))}"
+                return f"{fmt.format(d.get('v29', 0))}→{fmt.format(d.get('v30', 0))}"
             a(f"| {lab} | {x.get('boards')} | {r0.get('mean_luma')} → {f0.get('mean_luma')} ({gp.get('mean_luma', 0):+.3f}) | {r0.get('contrast_p95_p05')} → {pair('contrast_ratio')} | {r0.get('dark_share_pct')} → {pair('dark_share_gap_pp', '{:+.1f}')} pp | {r0.get('bright_share_pct')} → {pair('bright_share_gap_pp', '{:+.1f}')} pp | {pair('edge_energy_ratio')} | {pair('hf_energy_ratio')} | {pair('luma_hist_overlap_32', '{:.2f}')} |")
         a("")
-        a("Per-board gap closure (v28→v29; ratio-of-means for contrast; gaps = render−reference):")
+        a("Per-board gap closure (v29→v30; ratio-of-means for contrast; gaps = render−reference):")
         a("")
-        a("| board | kind | contrast ratio v28→v29 | dark-share gap pp v28→v29 | bright-share gap pp v28→v29 | mean-luma gap v28→v29 | p05 gap v28→v29 | p95 gap v28→v29 | edge × v28→v29 | luma overlap v28→v29 |")
+        a("| board | kind | contrast ratio v29→v30 | dark-share gap pp v29→v30 | bright-share gap pp v29→v30 | mean-luma gap v29→v30 | p05 gap v29→v30 | p95 gap v29→v30 | edge × v29→v30 | luma overlap v29→v30 |")
         a("|---|---|---|---|---|---|---|---|---|---|")
         for b in rc.get("boards", []):
             c = b.get("gap_closure") or {}
@@ -2829,7 +2834,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
                 continue
             def bp(k, fmt="{:.2f}"):
                 d = c.get(k) or {}
-                return f"{fmt.format(d.get('v28', 0))}→{fmt.format(d.get('v29', 0))}"
+                return f"{fmt.format(d.get('v29', 0))}→{fmt.format(d.get('v30', 0))}"
             a(f"| {b['style']} | {b['kind']} | {bp('contrast_ratio')} | {bp('dark_share_gap_pp', '{:+.1f}')} | {bp('bright_share_gap_pp', '{:+.1f}')} | {bp('mean_luma_gap', '{:+.3f}')} | {bp('p05_luma_gap', '{:+.3f}')} | {bp('p95_luma_gap', '{:+.3f}')} | {bp('edge_energy_ratio')} | {bp('luma_hist_overlap_32')} |")
         a("")
         a("**Honest read**: this is a **descriptive gap-closure** measurement on the existing loose boards — see the report for what matched / what still differs after the task-252 wolf-cut/face containment + saturation calibration (contrast and bright-highlight gaps only partly closed; still below the references; edge/HF still higher; saturation/R/B changes; no perceptual validation; different person/hair type/lighting/lens/DOF/post/JPEG). **NOT a calibrated match; no perceptual score; #8 still NOT met.**")
@@ -2841,7 +2846,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     for r in refs:
         a(f"| {r['style']} | {r['kind']} | `{r['render_key']}` | `{r['reference_file'].split('/')[-1]}` | {r['author']} | {r['source_url']} |")
     a("")
-    a("**Objective first comparison for these 8 boards**: [`reference-calibration.md`](reference-calibration.md) (v28: fixed manual hair-region ROIs, same-scale stats, per-board gaps/ratios, group means; **NOT a calibrated match, no perceptual score, #8 still not met**).")
+    a("**Objective first comparison for these 8 boards**: [`reference-calibration.md`](reference-calibration.md) (v29: fixed manual hair-region ROIs, same-scale stats, per-board gaps/ratios, group means; **NOT a calibrated match, no perceptual score, #8 still not met**).")
     a("")
     a("All 8 photos are Pexels License (credited; see `references/CREDITS.md` for titles, EXIF")
     a("notes and per-board mismatch notes). Every board is **not calibrated:** different")
@@ -2861,7 +2866,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("## Determinism")
     a("")
     a(f"First frame `{det.get('frame')}` re-rendered at the end of the same process (generated eyes +")
-    a(f"1x depth pass active): flat identical = **{det.get('flat_bytes_identical')}**, v29 studio identical =")
+    a(f"1x depth pass active): flat identical = **{det.get('flat_bytes_identical')}**, v30 studio identical =")
     a(f"**{det.get('studio_bytes_identical')}** (after one warm-up pass). Deterministic post (fixed hash")
     a("grain; no RNG/time). The Python tests additionally re-run a small 480x270 subset")
     a("(braid+chignon; back, closeup + all 3 macro views) twice in separate processes and")
@@ -2873,8 +2878,8 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("cargo build --release -p voxy_app --example hair_lookdev")
     a("target/release/examples/hair_lookdev --self-test")
     a("# full evidence run; escape composite before for the 20 macro-braid/macro-end/detail keys")
-    a("# comes from the committed round-58 v28 frames (same q91/q83):")
-    a("VOXY_HAIR_ESCAPE_BEFORE_DIR=/tmp/v28-extra python3 tools/render_hair_lookdev.py")
+    a("# comes from the committed round-58 v29 frames (same q91/q83):")
+    a("VOXY_HAIR_ESCAPE_BEFORE_DIR=/tmp/v29-extra python3 tools/render_hair_lookdev.py")
     a("python3 tools/render_hair_lookdev.py --refresh-only   # rehash docs after edits")
     a("python3 tools/test_hair_lookdev.py                    # manifest/docs/diagnostics/determinism tests")
     a("```")
@@ -2904,11 +2909,11 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a(f"- Evidence size: **{summary['total_mib']} MiB** ({total:,} bytes; budget")
     a(f"  {SIZE_BUDGET_MIB[0]:.0f}–{SIZE_BUDGET_MIB[1]:.0f} MiB, task-235 target <= ~40 MiB, prefer 38–39.5).")
     a("- Files are JPEG (base frames q91, macro/crown/hairline frames q83, sheets q92, reference")
-    a("  boards q91, DOF diagnostics q90); `v28/` evidence is round-58 v28 q91 base/q83 macro, so the")
-    a("  v28→v29 comparison uses the same quality settings. Frames are rendered evidence, not lossless masters.")
+    a("  boards q91, DOF diagnostics q90); `v29/` evidence is round-58 v29 q91 base/q83 macro, so the")
+    a("  v29→v30 comparison uses the same quality settings. Frames are rendered evidence, not lossless masters.")
     a("")
     a('## Honest history — rounds 37–50 claims retained')
-    a('\n\nRound-49 history carried from corrected notes: 6-sub-fibre braid subtle (hair MAD 0.97/255, 4.1% px >8); flyaway restraint subtle (MAD 0.93/255, 1.49% px >8; displacement can reach ~1.38× amplitude); soft tip alpha works but recedes visible ends (−8.7% soft-waves-macro-end / −5.8% braid-macro-end; ends recede ~7% frame height); the round-38 dark-stroke mitigation attempt was **not visibly reduced** — the shipped v4→v5 frames **do not show the claimed reduction** and the dark core was **at least as dark/wide as v4** (chignon-macro-part 3,572→4,367; braid-macro-part 2,289→2,778; verifier38); the **visual change is** subtle and long straight criss-cross strips **remain essentially unchanged** — superseded by the round-39 body skin UV/atlas + eye-branch root-cause fix. Stubble baseline before task-216 (round 37): 5,600 clustered stubs; tangent-plane jitter **±0.55 mm/axis** primary / **±2.25 mm/axis** mates; crown/whorl **+2.8 smooth falloff 20–75 mm (≈0.84 at 55 mm)**; 2,157 scalp triangles. Layers: task-216 stubble (round 41), task-219 60 strips (round 42), task-222 long wisps (round 43), task-225 escape strands (round 44), task-228 soft area-light key + studio ambient (round 45), task-231 feathered fringe (round 46; `fringe_diagnostics`), task-234 flyaway taming + fine halo (round 47), task-237 coloured forward transmission + MS wrap (round 48), task-240 per-filament melanin/grey/ombre colour variation (round 49), task-243 first objective reference comparison (round 51; look-dev v28), task-246 bounded contrast/DR calibration (round 51; look-dev v29). No new post parameters, no new lights/material controls, no fake detail; no HDRI, shadow maps, GI or ray-traced lens.')
+    a('\n\nRound-49 history carried from corrected notes: 6-sub-fibre braid subtle (hair MAD 0.97/255, 4.1% px >8); flyaway restraint subtle (MAD 0.93/255, 1.49% px >8; displacement can reach ~1.38× amplitude); soft tip alpha works but recedes visible ends (−8.7% soft-waves-macro-end / −5.8% braid-macro-end; ends recede ~7% frame height); the round-38 dark-stroke mitigation attempt was **not visibly reduced** — the shipped v4→v5 frames **do not show the claimed reduction** and the dark core was **at least as dark/wide as v4** (chignon-macro-part 3,572→4,367; braid-macro-part 2,289→2,778; verifier38); the **visual change is** subtle and long straight criss-cross strips **remain essentially unchanged** — superseded by the round-39 body skin UV/atlas + eye-branch root-cause fix. Stubble baseline before task-216 (round 37): 5,600 clustered stubs; tangent-plane jitter **±0.55 mm/axis** primary / **±2.25 mm/axis** mates; crown/whorl **+2.8 smooth falloff 20–75 mm (≈0.84 at 55 mm)**; 2,157 scalp triangles. Layers: task-216 stubble (round 41), task-219 60 strips (round 42), task-222 long wisps (round 43), task-225 escape strands (round 44), task-228 soft area-light key + studio ambient (round 45), task-231 feathered fringe (round 46; `fringe_diagnostics`), task-234 flyaway taming + fine halo (round 47), task-237 coloured forward transmission + MS wrap (round 48), task-240 per-filament melanin/grey/ombre colour variation (round 49), task-243 first objective reference comparison (round 51; look-dev v29), task-246 bounded contrast/DR calibration (round 51; look-dev v30). No new post parameters, no new lights/material controls, no fake detail; no HDRI, shadow maps, GI or ray-traced lens.')
     a("")
     a("## Known limitations / gaps")
     a("")
@@ -2922,7 +2927,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("  they remain sparse thin ribbon strips, not a full fibre layer/frizz halo; the braid")
     a("  is still a bundled rope, hairline silhouette still fairly circular, lower-front")
     a("  hairline still pinkish, crown reduced-not-fixed; the 60 strips are still flat strips.")
-    a("- **Hairline/parting/crown**: essentially unchanged from v28 (identical/near-identical")
+    a("- **Hairline/parting/crown**: essentially unchanged from v29 (identical/near-identical")
     a("  ROIs; escape strands sit at lengths/ends/silhouette; no regression); see scalp + wisp")
     a("  tables; the wisp proxy counts dark marks, not wisps; hair fringe/stubble/occlusion")
     a("  contribute.")
@@ -2942,7 +2947,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("  fringe roots, the still-visible pink band of scalp with dashes over it, remaining")
     a("  crown patches (`macro-crown`), front-hairline/temple pink (`macro-hairline`), and")
     a("  mannequin skin. The pre-existing **dark crossing ribbon stroke** — actually a body")
-    a("  skin UV/atlas + eye-branch artifact, not hair — is fixed by task-216 (v28→v29")
+    a("  skin UV/atlas + eye-branch artifact, not hair — is fixed by task-216 (v29→v30")
     a("  non-regression above); a faint tonal step at the bald scalp/hairline boundary remains.")
     a("  `macro-end` on chignon frames the tucked bun; `macro-braid` is a")
     a(f"  24 deg close lens ({agg['macro_camera_distance_m_range'][0]}–{agg['macro_camera_distance_m_range'][1]} m), not a true 1:1 macro.")

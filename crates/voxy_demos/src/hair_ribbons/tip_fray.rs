@@ -1,29 +1,29 @@
-//! Round-60/61 deterministic tip-fray / split-end micro-fibre layer.
+//! Round-60/61/63 deterministic tip-fray / split-end micro-fibre layer.
 //!
-//! Round 61 medium tier: at the last ~8–15% (root arc 0.86–0.94) of a
-//! hash-selected ~12% of strips on **free hanging ends only**, emit 1–2 forked
-//! fine fibres (2–3 on long guides ≥ 0.30 m; 2–3 segments each) that diverge
-//! 6.9–19.5° in azimuth/elevation, get a 0.6–2.2 mm lateral root offset, taper
-//! from 0.08–0.17 mm to a thin tip and extend 0.014–0.070 m past the root so
-//! the end reads as frayed/split fibres rather than one clean ribbon tip.
+//! Round 63 visibility retune ("longer / more-divergent forks, not more
+//! fibres"): at the last ~8–15% (root arc 0.86–0.94) of a hash-selected ~10.5%
+//! of strips on **free hanging ends only**, emit 1–2 forked fine fibres (2–3 on
+//! long guides ≥ 0.30 m; 2–3 segments each). Compared with the r61 .124 tier
+//! the forks are **longer** (0.018–0.082 m), **more divergent** (9.2–24.6°),
+//! **more laterally offset** (0.8–2.7 mm) and slightly thicker (0.085–0.185 mm
+//! → thin tip), with a bit more curl/sag; the fork count is slightly *lower*
+//! (sel .105, 3rd fork only when hash > .70) so the added mask area stays
+//! modest while separated split tips read more strongly.
 //! **True up-do/tie exclusion**: a guide's bind tip must be farther than
-//! **3.20× the mean root radius from the scalp-root centroid** (bun/tie/crown
-//! tips: chignon 2.83 R, low-bun 2.66 R, braided-bun 2.14 R, space-buns 2.04 R
-//! are excluded; only far hanging ends like soft-waves 7.5 R, sleek-long 9.3 R,
-//! braid 6.5 R, curly 4.1 R pass) **and** behind the head plane (`tip.z ≤ -0.01`,
-//! excluding front/face-framing curls). Per-preset counts: chignon / space-buns /
-//! low-bun / braided-bun = 0; high-pony/braid/soft-waves/curly/bob/sleek-long/
-//! wolf-cut etc. > 0 at their hanging ends.
-//! The layer is main-class (footprint 1.0, `uv.x = -7` hair marker, visibility
-//! 0.68–0.82, no wisp flag), so the class-aware wisp treatment is untouched.
-//! Full LOD only; lower LODs emit no fray layer. Physics/guides/presets/controls
-//! are unchanged; deterministic from hashes.
+//! **3.20× the mean root radius from the scalp-root centroid** and behind the
+//! head plane (`tip.z ≤ -0.01`). Per-preset counts: chignon / space-buns /
+//! low-bun / braided-bun / braided-crown / fishtail-crown / low-twist /
+//! afro-puff / coily-afro / curly-pixie / dutch-braid / loose-tendrils / pixie
+//! = 0; hanging ends (33 presets) > 0. The layer is main-class (footprint 1.0,
+//! `uv.x = -7` hair marker, visibility 0.68–0.82, no wisp flag). Full LOD only;
+//! lower LODs emit no fray layer. Physics/guides/presets/controls unchanged;
+//! deterministic from hashes.
 
 use super::*;
 use crate::hair_generator::hash_stream;
 
 /// Fraction of long-guide strips that receive a split-end tip (deterministic).
-pub(super) const FRAY_SELECT: f32 = 0.124;
+pub(super) const FRAY_SELECT: f32 = 0.105;
 /// Guides shorter than this (fringe/baby/short) get no split ends.
 const MIN_GUIDE_LEN: f32 = 0.11;
 
@@ -103,7 +103,7 @@ pub(super) fn plan(rods: &[Guide<'_>], detail: RibbonDetail) -> Vec<PlanItem> {
             // Medium tier: long guides get 2–3 forks, shorter hanging ends 1–2.
             let long = guide_len(rod) >= 0.30;
             let forks = if long {
-                2 + u8::from(hash_stream(gi as u32, 0x60F2, strip) > 0.57)
+                2 + u8::from(hash_stream(gi as u32, 0x60F2, strip) > 0.70)
             } else {
                 1 + u8::from(hash_stream(gi as u32, 0x60F2, strip) > 0.35)
             };
@@ -277,7 +277,7 @@ pub(super) fn build<S: StrandSource>(rods: &[Guide<'_>], detail: RibbonDetail, s
             let h_vis = hash_stream(it.guide as u32, st + 8, it.strip);
             let h_arc = hash_stream(it.guide as u32, st + 9, it.strip);
             let phi = h_phi * std::f32::consts::TAU;
-            let theta = 0.12 + 0.22 * h_theta; // ~6.9–19.5 deg divergence
+            let theta = 0.16 + 0.27 * h_theta; // ~9.2–24.6 deg divergence
             let lat = side * phi.cos() + nrm * phi.sin();
             let dir = (t_dir * theta.cos() + lat * theta.sin()).normalize_or_zero();
             let dir = if dir.length_squared() < 0.5 {
@@ -285,12 +285,12 @@ pub(super) fn build<S: StrandSource>(rods: &[Guide<'_>], detail: RibbonDetail, s
             } else {
                 dir
             };
-            let root = p_root + lat * (0.0006 + 0.0016 * h_root) + t_dir * (-0.001 - 0.004 * h_arc);
+            let root = p_root + lat * (0.0008 + 0.0019 * h_root) + t_dir * (-0.001 - 0.004 * h_arc);
             let len_scale = (glen / 0.36).clamp(0.60, 1.15);
-            let lon = ((0.019 + 0.046 * h_len) * len_scale).clamp(0.013, 0.065);
-            let curl = (h_curl - 0.5) * 0.55;
-            let sag = (h_sag - 0.5) * 0.30;
-            let r0 = (0.00008 + 0.00009 * h_rad) * (rt / 0.00022).clamp(0.85, 1.15);
+            let lon = ((0.024 + 0.058 * h_len) * len_scale).clamp(0.018, 0.082);
+            let curl = (h_curl - 0.5) * 0.65;
+            let sag = (h_sag - 0.5) * 0.38;
+            let r0 = (0.000085 + 0.00010 * h_rad) * (rt / 0.00022).clamp(0.85, 1.15);
             let a0 = 0.86 + 0.06 * h_arc;
             let n = it.segs[f];
             let tone = 0.92 + 0.12 * h_tone;
