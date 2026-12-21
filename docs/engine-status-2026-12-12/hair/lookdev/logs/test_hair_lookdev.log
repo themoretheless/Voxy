@@ -1,123 +1,139 @@
-hair lookdev tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
-Rust self-test (post/camera/metrics pure checks)
+hair lookdev v3 tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
+Rust self-test (post/camera/metrics pure checks, incl. depth DOF)
   [ok] hair_lookdev --self-test passes
-Evidence manifest / provenance / scope / size
+Evidence manifest / provenance / depth-DOF / scope / size
   [ok] render_hair_lookdev selfcheck passes (0 errors)
   [ok] 10 presets (10)
   [ok] 5 hair-focused views in order
-  [ok] 50 studio frames (50)
-  [ok] 20 flat/studio A/B pairs
-  [ok] 20 v1/v2 before/after pairs
-  [ok] 20 round-34 v1 frames recorded
+  [ok] 50 v3 studio frames (50)
+  [ok] 20 flat/v3 A/B pairs
+  [ok] 20 v2/v3 before/after pairs
+  [ok] 20 round-35 v2 frames recorded
   [ok] 4 reference boards + diagnostics
   [ok] flat determinism identical
-  [ok] round-34 v1 determinism identical
-  [ok] v2 studio determinism identical
+  [ok] round-35 v2 determinism identical
+  [ok] v3 depth-DOF determinism identical
   [ok] frame braid-closeup.jpg
   [ok] flat A/B braid-back.jpg
-  [ok] round-34 v1 frame braid-back.jpg
+  [ok] round-35 v2 frame braid-back.jpg
   [ok] frame soft-waves-closeup.jpg
   [ok] flat A/B soft-waves-back.jpg
-  [ok] round-34 v1 frame soft-waves-back.jpg
+  [ok] round-35 v2 frame soft-waves-back.jpg
   [ok] frame high-ponytail-closeup.jpg
   [ok] flat A/B high-ponytail-back.jpg
-  [ok] round-34 v1 frame high-ponytail-back.jpg
+  [ok] round-35 v2 frame high-ponytail-back.jpg
   [ok] frame bubble-ponytail-closeup.jpg
   [ok] flat A/B bubble-ponytail-back.jpg
-  [ok] round-34 v1 frame bubble-ponytail-back.jpg
+  [ok] round-35 v2 frame bubble-ponytail-back.jpg
   [ok] frame wolf-cut-closeup.jpg
   [ok] flat A/B wolf-cut-back.jpg
-  [ok] round-34 v1 frame wolf-cut-back.jpg
+  [ok] round-35 v2 frame wolf-cut-back.jpg
   [ok] frame chignon-closeup.jpg
   [ok] flat A/B chignon-back.jpg
-  [ok] round-34 v1 frame chignon-back.jpg
+  [ok] round-35 v2 frame chignon-back.jpg
   [ok] frame bob-closeup.jpg
   [ok] flat A/B bob-back.jpg
-  [ok] round-34 v1 frame bob-back.jpg
+  [ok] round-35 v2 frame bob-back.jpg
   [ok] frame sleek-long-closeup.jpg
   [ok] flat A/B sleek-long-back.jpg
-  [ok] round-34 v1 frame sleek-long-back.jpg
+  [ok] round-35 v2 frame sleek-long-back.jpg
   [ok] frame curly-closeup.jpg
   [ok] flat A/B curly-back.jpg
-  [ok] round-34 v1 frame curly-back.jpg
+  [ok] round-35 v2 frame curly-back.jpg
   [ok] frame ponytail-wrap-closeup.jpg
   [ok] flat A/B ponytail-wrap-back.jpg
-  [ok] round-34 v1 frame ponytail-wrap-back.jpg
+  [ok] round-35 v2 frame ponytail-wrap-back.jpg
   [ok] sheet contact-sheet.jpg
   [ok] sheet ab-sheet.jpg
-  [ok] sheet v1-v2-sheet.jpg
-  [ok] reference board braid (154987 B)
-  [ok] reference board soft-waves (154146 B)
-  [ok] reference board curly (177369 B)
-  [ok] reference board chignon (190136 B)
-  [ok] evidence size 29.33 MiB in 20-30 MiB budget
+  [ok] sheet v2-v3-sheet.jpg
+  [ok] DOF diagnostic dof/depth-braid-back.jpg
+  [ok] DOF diagnostic dof/coc-braid-back.jpg
+  [ok] DOF diagnostic dof/depth-braid-closeup.jpg
+  [ok] DOF diagnostic dof/coc-braid-closeup.jpg
+  [ok] DOF diagnostic dof/depth-curly-closeup.jpg
+  [ok] DOF diagnostic dof/coc-curly-closeup.jpg
+  [ok] DOF diagnostic dof/depth-chignon-crown.jpg
+  [ok] DOF diagnostic dof/coc-chignon-crown.jpg
+  [ok] reference board braid (155711 B)
+  [ok] reference board soft-waves (154744 B)
+  [ok] reference board curly (177948 B)
+  [ok] reference board chignon (193204 B)
+  [ok] evidence size 30.37 MiB in 30-36 MiB budget
   [ok] filtered_scope names anatomy/HDR only
   [ok] anatomy/HDR filtered entries recorded (454)
   [ok] non_hair_external_entries recorded (24)
   [ok] no anatomy/HDR entry in kept status
-  [ok] provenance lists 106 outputs
-  [ok] provenance refresh mode: refresh_only (docs/formatting edits after render; pixels/inputs unchanged; rebuilt binary would be byte-different but semantically identical)
+  [ok] provenance lists 114 outputs
+  [ok] provenance refresh mode: full render
   [ok] provenance carries NOT-photorealistic callout
-  [ok] A/B edge/hf ratios bounded (max edge 1.147, max hf 1.153)
-  [ok] A/B mean-luma deltas modest (-7.16%..+6.23%)
-  [ok] v1->v2 hair edge ratio near 1 (DOF never filters hair): 0.990..1.029
-  [ok] v1->v2 hair HF ratio near 1: 0.987..1.030
-  [ok] v1->v2 background changed (mean abs diff 4.54..4.85/255)
-  [ok] DOF metadata: background blur only, subject sigma 0
-  [ok] DOF proof: backdrop HF ratio 0.221 (<1, blurred)
-  [ok] DOF proof: sharp backdrop has HF energy
+  [ok] A/B edge/hf ratios bounded (max edge 1.147, max hf 1.154)
+  [ok] A/B mean-luma deltas modest (-7.16%..+6.24%)
+  [ok] v2->v3 hair mean abs diff = 0 (hair byte-identical; max 0.0)
+  [ok] v2->v3 hair edge ratio = 1.000 (1.000..1.000)
+  [ok] v2->v3 hair HF ratio = 1.000 (1.000..1.000)
+  [ok] v2->v3 depth DOF further defocuses background (HF ratio 0.126..0.331)
+  [ok] v2->v3 background changed (mean abs diff 0.47..0.88/255)
+  [ok] depth source recorded as 1x Depth32Float pass
+  [ok] DOF stats: 0 hair pixels blurred
+  [ok] DOF stats: pixels blurred
+  [ok] DOF stats: some out-of-focus non-hair subject pixels blurred
+  [ok] DOF focus = camera target distance
+  [ok] DOF stats: meaningful blurred fraction
+  [ok] DOF metadata: hair pinned CoC 0
+  [ok] DOF metadata: depth source
+  [ok] v2 backdrop-layer DOF proof HF ratio 0.221
   [ok] bloom/halation: highlights fed on some frames
   [ok] bloom bounded (max added 42.6/255)
-  [ok] bloom stats present
   [ok] generated eyes path active
   [ok] parameter-aware complexion atlas active
   [ok] brows/lashes path recorded
+  [ok] skin microdetail status recorded
   [ok] hair-only views = ['back', 'detail']
   [ok] braid-back hair mask pixels 88020
   [ok] braid-back camera distance 1.28 m
-  [ok] braid-side hair mask pixels 240344
+  [ok] braid-side hair mask pixels 240585
   [ok] braid-side camera distance 0.78 m
-  [ok] braid-crown hair mask pixels 447886
+  [ok] braid-crown hair mask pixels 453748
   [ok] braid-crown camera distance 0.50 m
-  [ok] braid-detail hair mask pixels 141304
+  [ok] braid-detail hair mask pixels 141305
   [ok] braid-detail camera distance 0.95 m
-  [ok] braid-closeup hair mask pixels 283098
+  [ok] braid-closeup hair mask pixels 283168
   [ok] braid-closeup camera distance 0.72 m
   [ok] soft-waves-back hair mask pixels 168407
   [ok] soft-waves-back camera distance 1.61 m
-  [ok] soft-waves-side hair mask pixels 472860
+  [ok] soft-waves-side hair mask pixels 472862
   [ok] soft-waves-side camera distance 0.78 m
-  [ok] soft-waves-crown hair mask pixels 585344
+  [ok] soft-waves-crown hair mask pixels 585495
   [ok] soft-waves-crown camera distance 0.50 m
   [ok] soft-waves-detail hair mask pixels 445911
   [ok] soft-waves-detail camera distance 0.95 m
-  [ok] soft-waves-closeup hair mask pixels 567852
+  [ok] soft-waves-closeup hair mask pixels 567858
   [ok] soft-waves-closeup camera distance 0.72 m
-  [ok] high-ponytail-back hair mask pixels 80251
+  [ok] high-ponytail-back hair mask pixels 80252
   [ok] high-ponytail-back camera distance 1.40 m
-  [ok] high-ponytail-side hair mask pixels 259087
+  [ok] high-ponytail-side hair mask pixels 259418
   [ok] high-ponytail-side camera distance 0.78 m
-  [ok] high-ponytail-crown hair mask pixels 460489
+  [ok] high-ponytail-crown hair mask pixels 462556
   [ok] high-ponytail-crown camera distance 0.50 m
-  [ok] high-ponytail-detail hair mask pixels 159260
+  [ok] high-ponytail-detail hair mask pixels 159263
   [ok] high-ponytail-detail camera distance 0.95 m
-  [ok] high-ponytail-closeup hair mask pixels 280696
+  [ok] high-ponytail-closeup hair mask pixels 280755
   [ok] high-ponytail-closeup camera distance 0.72 m
-  [ok] bubble-ponytail-back hair mask pixels 107624
+  [ok] bubble-ponytail-back hair mask pixels 107634
   [ok] bubble-ponytail-back camera distance 1.14 m
-  [ok] bubble-ponytail-side hair mask pixels 276093
+  [ok] bubble-ponytail-side hair mask pixels 276126
   [ok] bubble-ponytail-side camera distance 0.78 m
-  [ok] bubble-ponytail-crown hair mask pixels 556369
+  [ok] bubble-ponytail-crown hair mask pixels 564672
   [ok] bubble-ponytail-crown camera distance 0.50 m
-  [ok] bubble-ponytail-detail hair mask pixels 235348
+  [ok] bubble-ponytail-detail hair mask pixels 235394
   [ok] bubble-ponytail-detail camera distance 0.68 m
-  [ok] bubble-ponytail-closeup hair mask pixels 308164
+  [ok] bubble-ponytail-closeup hair mask pixels 308211
   [ok] bubble-ponytail-closeup camera distance 0.72 m
   [ok] wolf-cut-back hair mask pixels 230817
   [ok] wolf-cut-back camera distance 1.10 m
-  [ok] wolf-cut-side hair mask pixels 501237
+  [ok] wolf-cut-side hair mask pixels 501260
   [ok] wolf-cut-side camera distance 0.78 m
-  [ok] wolf-cut-crown hair mask pixels 637367
+  [ok] wolf-cut-crown hair mask pixels 637375
   [ok] wolf-cut-crown camera distance 0.50 m
   [ok] wolf-cut-detail hair mask pixels 585748
   [ok] wolf-cut-detail camera distance 0.62 m
@@ -125,53 +141,53 @@ Evidence manifest / provenance / scope / size
   [ok] wolf-cut-closeup camera distance 0.72 m
   [ok] chignon-back hair mask pixels 626897
   [ok] chignon-back camera distance 0.43 m
-  [ok] chignon-side hair mask pixels 283034
+  [ok] chignon-side hair mask pixels 283065
   [ok] chignon-side camera distance 0.78 m
-  [ok] chignon-crown hair mask pixels 576500
+  [ok] chignon-crown hair mask pixels 587441
   [ok] chignon-crown camera distance 0.50 m
   [ok] chignon-detail hair mask pixels 805486
   [ok] chignon-detail camera distance 0.24 m
-  [ok] chignon-closeup hair mask pixels 313543
+  [ok] chignon-closeup hair mask pixels 313563
   [ok] chignon-closeup camera distance 0.72 m
-  [ok] bob-back hair mask pixels 305245
+  [ok] bob-back hair mask pixels 305248
   [ok] bob-back camera distance 0.87 m
-  [ok] bob-side hair mask pixels 508004
+  [ok] bob-side hair mask pixels 508024
   [ok] bob-side camera distance 0.78 m
-  [ok] bob-crown hair mask pixels 608200
+  [ok] bob-crown hair mask pixels 608244
   [ok] bob-crown camera distance 0.50 m
   [ok] bob-detail hair mask pixels 775585
   [ok] bob-detail camera distance 0.45 m
   [ok] bob-closeup hair mask pixels 559483
   [ok] bob-closeup camera distance 0.72 m
-  [ok] sleek-long-back hair mask pixels 216552
+  [ok] sleek-long-back hair mask pixels 216566
   [ok] sleek-long-back camera distance 1.61 m
-  [ok] sleek-long-side hair mask pixels 492768
+  [ok] sleek-long-side hair mask pixels 492965
   [ok] sleek-long-side camera distance 0.78 m
-  [ok] sleek-long-crown hair mask pixels 541260
+  [ok] sleek-long-crown hair mask pixels 543199
   [ok] sleek-long-crown camera distance 0.50 m
   [ok] sleek-long-detail hair mask pixels 557711
   [ok] sleek-long-detail camera distance 0.95 m
-  [ok] sleek-long-closeup hair mask pixels 515336
+  [ok] sleek-long-closeup hair mask pixels 515439
   [ok] sleek-long-closeup camera distance 0.72 m
   [ok] curly-back hair mask pixels 352761
   [ok] curly-back camera distance 0.85 m
-  [ok] curly-side hair mask pixels 553764
+  [ok] curly-side hair mask pixels 553773
   [ok] curly-side camera distance 0.78 m
-  [ok] curly-crown hair mask pixels 671285
+  [ok] curly-crown hair mask pixels 672340
   [ok] curly-crown camera distance 0.50 m
   [ok] curly-detail hair mask pixels 551480
   [ok] curly-detail camera distance 0.63 m
-  [ok] curly-closeup hair mask pixels 625113
+  [ok] curly-closeup hair mask pixels 625132
   [ok] curly-closeup camera distance 0.72 m
-  [ok] ponytail-wrap-back hair mask pixels 89450
+  [ok] ponytail-wrap-back hair mask pixels 89451
   [ok] ponytail-wrap-back camera distance 1.27 m
-  [ok] ponytail-wrap-side hair mask pixels 267557
+  [ok] ponytail-wrap-side hair mask pixels 267779
   [ok] ponytail-wrap-side camera distance 0.78 m
-  [ok] ponytail-wrap-crown hair mask pixels 461402
+  [ok] ponytail-wrap-crown hair mask pixels 464613
   [ok] ponytail-wrap-crown camera distance 0.50 m
   [ok] ponytail-wrap-detail hair mask pixels 182132
   [ok] ponytail-wrap-detail camera distance 0.84 m
-  [ok] ponytail-wrap-closeup hair mask pixels 286417
+  [ok] ponytail-wrap-closeup hair mask pixels 286441
   [ok] ponytail-wrap-closeup camera distance 0.72 m
   [ok] reference braid stats (luma 0.3267)
   [ok] reference braid mismatch note present
@@ -183,6 +199,7 @@ Evidence manifest / provenance / scope / size
   [ok] reference chignon mismatch note present
   [ok] summary total_bytes matches disk
   [ok] summary carries NOT-photorealistic status
+  [ok] summary v2/v3 counts
 Docs, honesty rubric and reference credits
   [ok] docs/hair-photorealism.md exists (>4 KB)
   [ok] lookdev README exists (>1.5 KB)
@@ -204,16 +221,20 @@ Docs, honesty rubric and reference credits
   [ok] README documents 'bloom'
   [ok] README documents 'halation'
   [ok] README documents 'generated eyes'
-  [ok] README documents 'background-only'
+  [ok] README documents 'depth'
+  [ok] README documents 'coc'
+  [ok] README documents 'v3'
   [ok] README documents 'not photorealistic'
-  [ok] rubric documents 'v2'
-  [ok] rubric documents 'portrait post'
+  [ok] rubric documents 'v3'
+  [ok] rubric documents 'depth'
+  [ok] rubric documents 'coc'
   [ok] rubric documents 'depth of field'
   [ok] rubric documents 'dof'
   [ok] rubric documents 'bloom'
   [ok] rubric documents 'halation'
   [ok] rubric documents 'background'
   [ok] rubric documents 'generated eyes'
+  [ok] rubric documents 'stubble'
   [ok] rubric references the lookdev evidence
   [ok] credits for braid: Kelvin Garba
   [ok] reference JPEG braid-kelvin-garba-31473242.jpg present
@@ -230,12 +251,12 @@ Docs, honesty rubric and reference credits
   [ok] rubric credits abubakar mamman
   [ok] rubric rejects perceptual overclaim
   [ok] no unresolved placeholder tokens
-Determinism: two separate 480x270 processes (braid,curly x back,closeup; v2+flat+v1)
+Determinism: two separate 480x270 processes (braid,curly x back,closeup; v3+flat+v2 + depth pass + 6 DOF maps)
   [ok] rerun a exits 0
-  [ok] rerun a in-process determinism true (flat/v1/v2)
+  [ok] rerun a in-process determinism true (flat/v2/v3+depth)
   [ok] rerun b exits 0
-  [ok] rerun b in-process determinism true (flat/v1/v2)
-  [ok] byte-identical across processes (12 files: 4 v2 + 4 flat + 4 v1)
+  [ok] rerun b in-process determinism true (flat/v2/v3+depth)
+  [ok] byte-identical across processes (18 files: 4 v3 + 4 flat + 4 v2 + 6 depth/CoC diagnostics)
 
-HAIR LOOKDEV TESTS: 233/233 checks passed, 0 failed
+HAIR LOOKDEV TESTS: 254/254 checks passed, 0 failed
 HAIR LOOKDEV TESTS PASS

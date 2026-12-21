@@ -9,6 +9,9 @@ pub(crate) use lod::{RibbonBounds, RibbonDetail, ribbon_bounds};
 
 const STRIPS: usize = 48;
 
+#[path = "hair_scalp.rs"]
+mod scalp;
+pub(crate) use scalp::ScalpStubble;
 #[path = "hair_ribbons/curves.rs"]
 mod curves;
 #[path = "hair_ribbons/density.rs"]
@@ -167,7 +170,12 @@ impl FemaleHair {
         let guides: Vec<_> = (0..self.system.rods().len())
             .map(|i| self.guide(i))
             .collect();
-        ribbon_indices(&guides, self.layers(), detail, resident)
+        let mut indices = ribbon_indices(&guides, self.layers(), detail, resident);
+        // Round-36: the stubble section follows the resident ribbon vertices
+        // (detail-shaped partitions map into the resident allocation).
+        let base = self.ribbon_vertex_count(resident) as u32;
+        indices.extend(self.scalp_stubble.indices(base));
+        indices
     }
 
     pub(crate) fn ribbons(&self, pose: Mat4) -> Result<SceneMesh, SceneError> {
@@ -185,6 +193,7 @@ impl FemaleHair {
             .collect();
         let rods = guides.as_slice();
         let count: usize = rods.iter().map(|r| detail.span(r) * detail.strips()).sum();
+        let stubble = self.stubble_samples(rods, pose, scalp_frame(rods));
         // Give each job disjoint output slices in guide order. Neither
         // the index order nor the seeds depend on scheduling.
         let mut vertices = vec![
@@ -208,10 +217,64 @@ impl FemaleHair {
             );
             (job.join().unwrap(), density)
         });
+        // Round-36 scalp stubble: append the short rootlet stubs as ordinary
+        // ribbon strips after the guide ribbons (same uv=-7 marker, material
+        // coordinates, paired vertex layout and MSAA shader path).
+        let base = count as u32;
+        for sample in &stubble {
+            let [radius, footprint, scatter] = sample.profile;
+            vertices.push(sample.centre);
+            vertices.push(sample.centre);
+            normals.push(sample.tangent);
+            normals.push(sample.tangent);
+            coords.push([-radius, -footprint, scatter]);
+            coords.push(sample.profile);
+        }
+        let mut indices = indices;
+        indices.extend(self.scalp_stubble.indices(base));
+        debug_assert_eq!(vertices.len(), count + self.scalp_stubble.vertex_count());
+        debug_assert_eq!(normals.len(), vertices.len());
+        debug_assert_eq!(coords.len(), vertices.len());
         let mesh = SceneMesh::new(vertices, indices)?
             .with_normals(normals)?
             .with_material_coordinates(coords)?;
         Ok((mesh, density))
+    }
+
+    /// Build the stubble samples attached to the posed scalp.
+    fn stubble_samples(
+        &self,
+        rods: &[Guide<'_>],
+        pose: Mat4,
+        scalp: Quat,
+    ) -> Vec<SceneRibbonSample> {
+        self.scalp_stubble.samples(rods, pose, scalp)
+    }
+
+    /// Number of ribbon-only vertices for `detail` (before the stubble section).
+    fn ribbon_vertex_count(&self, detail: RibbonDetail) -> usize {
+        let guides: Vec<_> = (0..self.system.rods().len())
+            .map(|i| self.guide(i))
+            .collect();
+        guides
+            .iter()
+            .map(|guide| detail.span(guide) * detail.strips())
+            .sum()
+    }
+
+    /// (stubble vertex count, stubble index count) for tests/budget checks.
+    #[allow(dead_code)]
+    pub(crate) fn stubble_counts(&self) -> (usize, usize) {
+        (
+            self.scalp_stubble.vertex_count(),
+            self.scalp_stubble.index_count(),
+        )
+    }
+
+    /// Number of sampled rootlet stubs.
+    #[allow(dead_code)]
+    pub(crate) fn stubble_len(&self) -> usize {
+        self.scalp_stubble.len()
     }
 
     pub(crate) fn ribbon_centres(
@@ -238,12 +301,17 @@ impl FemaleHair {
                 profile: [0.; 3],
             },
         );
-        self.solve_samples(
+        let density = self.solve_samples(
             &guides,
             Mat4::IDENTITY,
             detail,
             Destination::Centres(samples),
-        )
+        );
+        // Round-36: stubble samples follow the guide ribbons in the same order
+        // as the mesh, so the paired GPU transfer and LOD partitions stay valid.
+        samples.extend(self.stubble_samples(&guides, Mat4::IDENTITY, scalp_frame(&guides)));
+        let _ = &density;
+        density
     }
 
     fn solve_samples(
@@ -774,6 +842,401 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test walks the sampled scalp in one place (round-36 stubble contract)"
+    )]
+    fn scalp_stubble_sampling_is_bounded_finite_and_masked() {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let (verts, idxs) = hair.stubble_counts();
+        let n = hair.stubble_len();
+        assert!(
+            (1500..=5000).contains(&n),
+            "stub count {n} outside 1500..=5000"
+        );
+        assert!(hair.scalp_stubble.candidates >= n);
+        assert!(hair.scalp_stubble.scalp_triangles >= 100);
+        // 2–4 stations per stub => 4–8 vertices per stub; 1–3 segments.
+        assert!(
+            verts >= 4 * n && verts <= 8 * n,
+            "stubble verts {verts} for {n} stubs"
+        );
+        assert_eq!(idxs, 3 * verts - 6 * n, "stubble index/vertex relation");
+        let guides: Vec<_> = (0..hair.system.rods().len())
+            .map(|i| hair.guide(i))
+            .collect();
+        let line_x = hair.parameters.parting.line_x();
+        let mut seam = 0usize;
+        let mut crown = 0usize;
+        let mut segments = [0usize; 4];
+        for stub in hair.scalp_stubble.stubs() {
+            assert!((1..=3).contains(&stub.segments));
+            segments[stub.segments as usize] += 1;
+            let root = Vec3::from_array(guides[stub.guide as usize].bind[0].map(|v| v as f32));
+            let anchor = root + stub.offset;
+            assert!(stub.offset.is_finite() && anchor.is_finite());
+            assert!(
+                scalp::is_scalp_point(anchor, stub.normal),
+                "stub anchor outside scalp mask: {anchor:?}"
+            );
+            assert!(anchor.y > 0.735 && anchor.y < 0.86);
+            assert!(anchor.z > -0.06 && anchor.z < 0.14);
+            assert!(
+                !(anchor.x.abs() > 0.070 && anchor.y < 0.785),
+                "stub anchor in ear/sideburn band: {anchor:?}"
+            );
+            assert!(
+                !(anchor.y < 0.775 && anchor.z > 0.095 && anchor.x.abs() < 0.075),
+                "stub anchor on face: {anchor:?}"
+            );
+            assert!(anchor.y > 0.735, "stub anchor on neck: {anchor:?}");
+            assert!(
+                (0.0015..=0.005).contains(&stub.length),
+                "stub length {}",
+                stub.length
+            );
+            assert!(
+                (0.00015..=0.00045).contains(&stub.radius),
+                "stub radius {}",
+                stub.radius
+            );
+            assert!(stub.normal.is_finite() && stub.sweep.is_finite() && stub.dir.is_finite());
+            let tilt = stub
+                .dir
+                .dot(stub.normal)
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            assert!(
+                (9.5..=40.5).contains(&tilt),
+                "stub tilt {tilt} outside 10–40°"
+            );
+            assert!(stub.dir.dot(stub.normal) > 0.0, "stub points into scalp");
+            assert!(
+                (0.28..=0.62).contains(&stub.exposure),
+                "exposure {}",
+                stub.exposure
+            );
+            assert!(
+                stub.pigment
+                    .iter()
+                    .all(|c| c.is_finite() && (0.0..=1.0).contains(c))
+            );
+            let sum: f32 = stub.pigment.iter().sum();
+            assert!(sum < 1.2, "stubble pigment too bright: {sum}");
+            if line_x.is_some_and(|line| {
+                (anchor.x - line).abs() < 0.030 && anchor.z > 0.02 && anchor.y > 0.745
+            }) {
+                seam += 1;
+            }
+            if anchor.distance(Vec3::new(0.0, 0.815, 0.020)) < 0.055 {
+                crown += 1;
+            }
+        }
+        assert!(
+            segments[1] > 0 && segments[2] > 0 && segments[3] > 0,
+            "segment mix: {segments:?}"
+        );
+        // Canonical defaults have no parting (line_x None); crown/whorl still covered.
+        assert_eq!(seam, 0, "canonical default has no parting seam");
+        assert!(crown > 120, "too few crown/whorl stubs: {crown}");
+        // Deterministic from the same body/parameters/roots; no time input.
+        let roots: Vec<Vec3> = hair
+            .system
+            .rods()
+            .iter()
+            .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
+            .collect();
+        let again = scalp::ScalpStubble::sample(
+            asset.mesh.vertices(),
+            asset.mesh.indices(),
+            &roots,
+            &HairParameters::default(),
+        );
+        assert_eq!(again.len(), n);
+        assert_eq!(again.vertex_count(), verts);
+        assert_eq!(again.index_count(), idxs);
+        assert_eq!(format!("{again:?}"), format!("{:?}", hair.scalp_stubble));
+    }
+
+    #[test]
+    fn scalp_stubble_fills_parting_seam_for_center_and_side_parts() {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        for (name, expect_seam) in [
+            ("chignon", true),
+            ("soft-waves", true),
+            ("high-ponytail", false),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/characters/hair-presets")
+                .join(format!("{name}.json"));
+            let parameters = HairParameters::from_file(&path).unwrap();
+            let hair = FemaleHair::new_parameterized_with_groom_and_hair_parameters(
+                asset.mesh.vertices(),
+                asset.mesh.indices(),
+                Default::default(),
+                false,
+                parameters.clone(),
+            )
+            .unwrap();
+            let line_x = parameters.parting.line_x();
+            assert_eq!(line_x.is_some(), expect_seam, "{name}: parting expectation");
+            let guides: Vec<_> = (0..hair.system.rods().len())
+                .map(|i| hair.guide(i))
+                .collect();
+            let mut seam = 0usize;
+            let mut crown = 0usize;
+            let mut closest_part = f32::INFINITY;
+            for stub in hair.scalp_stubble.stubs() {
+                let root = Vec3::from_array(guides[stub.guide as usize].bind[0].map(|v| v as f32));
+                let anchor = root + stub.offset;
+                if let Some(line) = line_x {
+                    let d = (anchor.x - line).abs();
+                    if anchor.z > 0.02 && anchor.y > 0.745 {
+                        if d < 0.030 {
+                            seam += 1;
+                        }
+                        if d < 0.020 && anchor.z > 0.04 {
+                            closest_part = closest_part.min(d);
+                        }
+                    }
+                }
+                if anchor.distance(Vec3::new(0.0, 0.815, 0.020)) < 0.055 {
+                    crown += 1;
+                }
+            }
+            assert!((1500..=5000).contains(&hair.stubble_len()), "{name}: count");
+            assert!(crown > 120, "{name}: crown/whorl stubs {crown}");
+            if expect_seam {
+                assert!(seam > 300, "{name}: parting-seam stubs {seam}");
+                assert!(
+                    closest_part < 0.015,
+                    "{name}: no stubble within 15 mm of the part centre (closest {closest_part})"
+                );
+            } else {
+                assert_eq!(seam, 0, "{name}: no parting line => no seam boost");
+            }
+        }
+    }
+
+    #[test]
+    fn scalp_stubble_is_pose_attached_and_frame_stable() {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let rest = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let again = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let pose =
+            Mat4::from_rotation_y(0.35) * Mat4::from_translation(Vec3::new(0.04, 0.02, -0.03));
+        let moved = hair.ribbons(pose).unwrap();
+        let base = hair.ribbon_vertex_count(RibbonDetail::Full);
+        let (stub_verts, _) = hair.stubble_counts();
+        assert_eq!(rest.vertices().len(), base + stub_verts);
+        assert_eq!(moved.vertices().len(), rest.vertices().len());
+        // Deterministic static seed: rebuilding in the same pose is identical.
+        assert_eq!(rest.vertices(), again.vertices());
+        assert_eq!(rest.indices(), again.indices());
+        // Stubble moves rigidly with the posed scalp and keeps its rest pigment
+        // (the seed hashes only color.rgb): no detached/floating stubble.
+        let mut root_points = Vec::new();
+        for i in base..base + stub_verts {
+            let a = rest.vertices()[i];
+            let b = moved.vertices()[i];
+            assert!(a.position.iter().all(|x| x.is_finite()));
+            assert!(b.position.iter().all(|x| x.is_finite()));
+            assert_eq!(
+                a.color[..3],
+                b.color[..3],
+                "stubble pigment changed with pose"
+            );
+            assert_eq!(a.color[3], b.color[3], "stubble exposure changed with pose");
+            assert_eq!(a.uv[0], -7.0);
+            assert!((0.20..=1.0).contains(&a.uv[1]));
+            assert!((0.15..=1.0).contains(&a.color[3]));
+            let expected = pose.transform_point3(Vec3::from_array(a.position));
+            assert!(
+                expected.distance(Vec3::from_array(b.position)) < 2e-4,
+                "stubble vertex {i} detached from posed scalp"
+            );
+        }
+        // Stub roots sit on the actual scalp: reconstruct the rest anchor per
+        // stub from the first station of each stub's pair sequence.
+        let stubs = hair.scalp_stubble.stubs();
+        let mut at = base;
+        for stub in stubs {
+            root_points.push(Vec3::from_array(rest.vertices()[at].position));
+            at += 2 * (stub.segments as usize + 1);
+        }
+        assert_eq!(at, base + stub_verts);
+        let mut on_scalp = 0usize;
+        for (stub, root) in stubs.iter().zip(&root_points) {
+            let guide = hair.guide(stub.guide as usize);
+            let bind_root = Vec3::from_array(guide.bind[0].map(|v| v as f32));
+            if (*root - (bind_root + stub.offset)).length() < 2e-4 {
+                on_scalp += 1;
+            }
+        }
+        assert_eq!(
+            on_scalp,
+            stubs.len(),
+            "stub roots not reconstructed from anchors"
+        );
+    }
+
+    #[test]
+    fn scalp_stubble_partition_and_lod_cover_every_level() {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let (stub_verts, stub_indices) = hair.stubble_counts();
+        let resident = hair
+            .ribbon_frame(Mat4::IDENTITY, RibbonDetail::Full)
+            .unwrap()
+            .0;
+        for detail in [
+            RibbonDetail::Full,
+            RibbonDetail::Portrait,
+            RibbonDetail::Figure,
+            RibbonDetail::Distant,
+            RibbonDetail::Tiny,
+        ] {
+            let (mesh, _) = hair.ribbon_frame(Mat4::IDENTITY, detail).unwrap();
+            let base = hair.ribbon_vertex_count(detail);
+            assert_eq!(
+                mesh.vertices().len(),
+                base + stub_verts,
+                "detail {detail:?}"
+            );
+            let mut samples = Vec::new();
+            hair.ribbon_centres(detail, &mut samples);
+            assert_eq!(
+                samples.len() * 2,
+                mesh.vertices().len(),
+                "centres detail {detail:?}"
+            );
+            // Every stubble sample is the paired vertex pair at the end.
+            for (i, sample) in samples[base / 2..].iter().enumerate() {
+                let v = 2 * i + base;
+                assert_eq!(sample.centre, mesh.vertices()[v]);
+                assert_eq!(sample.centre, mesh.vertices()[v + 1]);
+                assert_eq!(
+                    sample.profile,
+                    [
+                        mesh.explicit_material_coordinates().unwrap()[v + 1][0],
+                        1.0,
+                        0.82
+                    ]
+                );
+            }
+            // Detail-shaped partition covers guide ribbons + all stubble.
+            let part = hair.ribbon_partition(detail, detail);
+            assert_eq!(
+                part.len(),
+                mesh.indices().len(),
+                "partition length detail {detail:?}"
+            );
+            assert!(part.iter().all(|&i| (i as usize) < mesh.vertices().len()));
+            let stubble_refs: Vec<u32> = part
+                .iter()
+                .copied()
+                .filter(|&i| i as usize >= base)
+                .collect();
+            assert_eq!(
+                stubble_refs.len(),
+                stub_indices,
+                "stubble index count detail {detail:?}"
+            );
+            let mut distinct = stubble_refs;
+            distinct.sort_unstable();
+            distinct.dedup();
+            assert_eq!(
+                distinct.len(),
+                stub_verts,
+                "not all stubble vertices referenced"
+            );
+            assert_eq!(distinct[0] as usize, base);
+            assert_eq!(distinct[distinct.len() - 1] as usize, base + stub_verts - 1);
+            // Subset partition maps the stubble section after the resident ribbons.
+            let resident_base = hair.ribbon_vertex_count(RibbonDetail::Full);
+            let subset = hair.ribbon_partition(detail, RibbonDetail::Full);
+            assert!(
+                subset
+                    .iter()
+                    .all(|&i| (i as usize) < resident.vertices().len())
+            );
+            let stubble_resident: Vec<u32> = subset
+                .iter()
+                .copied()
+                .filter(|&i| i as usize >= resident_base)
+                .collect();
+            assert_eq!(stubble_resident.len(), stub_indices);
+            assert!(stubble_resident.iter().all(|&i| {
+                (i as usize) < resident_base + stub_verts && i as usize >= resident_base
+            }));
+        }
+    }
+
+    #[test]
+    fn scalp_stubble_handles_empty_and_degenerate_inputs() {
+        let params = HairParameters::default();
+        let empty = scalp::ScalpStubble::sample(&[], &[], &[], &params);
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty.vertex_count(), 0);
+        assert_eq!(empty.index_count(), 0);
+        assert!(empty.indices(12).is_empty());
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let body = asset.mesh.vertices();
+        let no_roots = scalp::ScalpStubble::sample(body, asset.mesh.indices(), &[], &params);
+        assert_eq!(no_roots.len(), 0, "no guide roots must produce no stubs");
+        let no_indices = scalp::ScalpStubble::sample(body, &[], &[Vec3::ZERO], &params);
+        assert_eq!(no_indices.len(), 0, "no triangles must produce no stubs");
+        let bad_indices =
+            scalp::ScalpStubble::sample(body, &[0, 1, 999_999], &[Vec3::ZERO], &params);
+        assert_eq!(
+            bad_indices.len(),
+            0,
+            "out-of-range triangles must be ignored"
+        );
+        // A tiny valid sample still yields finite, bounded stubs.
+        let small =
+            scalp::ScalpStubble::sample(body, &asset.mesh.indices()[..300], &[Vec3::ZERO], &params);
+        assert!(
+            small.len() <= 1500,
+            "small input stub count {}",
+            small.len()
+        );
+        assert!(small.vertex_count() <= 8 * small.len());
+        assert_eq!(small.vertex_count() % 2, 0);
+        let _ = (
+            small.scalp_triangles,
+            small.candidates,
+            small.is_empty(),
+            small.stubs(),
+        );
+        let _ = no_roots.scalp_triangles;
+        let _ = no_roots.candidates;
+    }
+
+    #[test]
     fn flyaway_weights_are_disabled_at_zero_and_bounded() {
         use crate::hair_parameters::HairParameters;
         let neutral = HairParameters::default();
@@ -856,6 +1319,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test covers root feathering, tip variation, flyaways and bounds together"
+    )]
     fn ribbon_mesh_feathers_roots_varies_tips_and_bounds_flyaways() {
         use crate::hair_parameters::HairParameters;
         let asset = voxy_render::ObjAsset::parse(
@@ -868,7 +1335,21 @@ mod tests {
         let guides = hair.system.rods().len();
         let span = 82usize;
         let strips = 48usize;
-        assert_eq!(mesh.vertices().len(), guides * strips * span);
+        let (stub_verts, stub_indices) = hair.stubble_counts();
+        assert!(
+            stub_verts > 0 && stub_indices > 0,
+            "no scalp stubble geometry"
+        );
+        assert_eq!(
+            mesh.vertices().len(),
+            guides * strips * span + stub_verts,
+            "guide ribbons + stubble vertices"
+        );
+        assert_eq!(
+            mesh.indices().len(),
+            guides * strips * 40 * 6 + stub_indices,
+            "guide ribbon + stubble indices"
+        );
         let coords = mesh.explicit_material_coordinates().unwrap();
         let pos: Vec<Vec3> = mesh
             .vertices()
@@ -932,7 +1413,8 @@ mod tests {
             .collect();
         assert!(fly_pos.iter().all(|p| p.is_finite()));
         let fly_guides = fly_hair.system.rods().len();
-        assert_eq!(fly_pos.len(), fly_guides * strips * span);
+        let (fly_stub_verts, _) = fly_hair.stubble_counts();
+        assert_eq!(fly_pos.len(), fly_guides * strips * span + fly_stub_verts);
         let mut selected = 0usize;
         let mut max_fly_reach = 0.0f32;
         for guide in 0..fly_guides.min(60) {

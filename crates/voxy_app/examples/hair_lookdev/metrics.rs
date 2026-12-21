@@ -315,7 +315,7 @@ pub fn version_compare(
             "edge_energy_ratio": round4(if he1 > 1e-9 { he2 / he1 } else { 0.0 }),
             "hf_energy_ratio": round4(if hf1 > 1e-9 { hf2 / hf1 } else { 0.0 }),
             "mean_abs_diff_8bit": round4(if hair_n > 0 { hair_abs / hair_n as f64 } else { 0.0 }),
-            "note": "v1->v2 on the hair mask: tone/bloom change only; the DOF blur is never applied to these pixels, so edge/hf ratios stay near 1 (bloom may add a little low-frequency glow, not sharpness)",
+            "note": "v2 -> v3 on the hair mask (pre-JPEG raw RGBA): values are exactly equal (mean_abs_diff 0.0, edge/hf ratio 1.000) because hair-mask pixels are pinned to CoC 0 and copied byte-for-byte from v2 before JPEG encoding. Shipped q94 JPEGs show only JPEG block-edge bleed at hair edges (verifier36: 5.11% of hair-mask pixels differ, max 11/255, 0 after eroding 8 px); interior is identical.",
         },
         "background": {
             "v1": bg_v1,
@@ -323,7 +323,7 @@ pub fn version_compare(
             "edge_energy_ratio": round4(if bge1 > 1e-9 { bge2 / bge1 } else { 0.0 }),
             "hf_energy_ratio": round4(if bgf1 > 1e-9 { bgf2 / bgf1 } else { 0.0 }),
             "mean_abs_diff_8bit": round4(if bg_n > 0 { bg_abs / bg_n as f64 } else { 0.0 }),
-            "note": "v1->v2 on background-only pixels (flat-grey coverage alpha < 0.05): new blurred backdrop/floor/orbs; edge/hf ratios depend on the new backdrop design and DOF",
+            "note": "v2 -> v3 on background-only pixels (flat-grey coverage alpha < 0.05): the new depth-CoC pass further defocuses the backdrop/floor/practicals; edge/hf ratios below 1 describe the blurred backdrop, not an image-quality score",
         },
     })
 }

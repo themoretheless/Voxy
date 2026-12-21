@@ -1,74 +1,80 @@
-# Hair studio portrait look-dev v2 + honest reference board (task-199, round 35)
+# Hair studio look-dev v3 — depth-of-field, lens honesty and reference board (task-202, round 36)
 
 > **Status: stylised studio look-dev on a synthetic mannequin — NOT photorealistic.**
 > These images are an artist-directed hair-shader look-dev exercise, not a photoreal
-> human-hair result; there is no photograph-reference validation and no perceptual
-> score. Round-35 adds **image-space** portrait presentation only (background-only
-> DOF blur, hair-weighted linear bloom/halation, a new procedural backdrop, refined
-> filmic tone/vignette/grain). It does not change hair geometry, BSDF, lighting,
-> AO/self-shadow or physics and adds no hair detail. Acceptance rubric and
-> per-criterion status: [`docs/hair-photorealism.md`](../../../hair-photorealism.md).
+> human-hair result; there is no photograph-reference validation, no perceptual score,
+> and no claim of photorealism. Round-36 adds a **subject-aware depth-driven CoC DOF**
+> on top of the round-35 portrait post, using a real 1x Depth32Float pass read back
+> from the offscreen renderer; hair/focal-plane pixels are pinned sharp and are
+> **byte-identical to round-35 v2**. Everything remains image-space post: no geometry,
+> BSDF, lighting, HDRI or material change. Rubric and per-criterion status:
+> [`docs/hair-photorealism.md`](../../../hair-photorealism.md).
 
-## What is new in v2 (round 35)
+## What is new in v3 (round 36)
 
-- **Background-only portrait DOF**: the new procedural backdrop (warm key pool,
-  cool rim falloff, soft floor/horizon, out-of-focus studio practical discs) is
-  Gaussian-blurred (sigma 7 px at 1920x1080) as a *background layer only*, then
-  bilinearly upsampled. Subject/hair pixels are **never** spatially filtered —
-  the flat-grey coverage mask composites the sharp subject over the blurred
-  background. The renderer depth buffer is not read back, so there is no
-  subject-side DOF/bokeh (no fake blur of hair detail).
-  DOF proof (same backdrop layer, sharp vs blurred): HF energy ratio **0.221**
-  (sharp 0.000008 → blurred 0.000002),
-  edge ratio 0.979 (gradient-dominated); subject blur sigma = 0.0.
-- **Bloom + halation** (linear light, hair-weighted): hair-partition highlights feed a
-  soft-knee threshold at 0.14 linear (knee 0.12, sigma 5.0 px,
-  strength 0.40); non-hair subject highlights (skin/eyes) use the higher
-  0.60 threshold so the face does not wash out. A wider warm
-  halation blur (sigma 12.0 px, threshold 0.11, tint
-  1.00/0.70/0.52, strength 0.06) is added.
-  Both are additive and bounded per channel by `max_added` = 0.40 linear, then the filmic
-  shoulder/clamp. They cannot add strands or real detail.
-- **Improved studio backdrop**: warm-to-cool vertical gradient, overhead warm key pool,
-  cool lower-right rim, soft floor band + reflected floor pool, seven sharp-edged
-  studio practical discs that become bokeh after the background blur.
-- **Refined filmic tone/vignette/grain**: exposure 1.10, contrast 1.07 around
-  0.18, saturation 1.05, shoulder 0.11, warm balance
-  1.02/1.00/0.985, vignette 0.27, deterministic uniform
-  grain 2.0/255 (seed 1592594996).
-- **Before/after**: round-34 studio post (v1) is reproduced unchanged and applied to
-  the **current** flat render (with generated eyes + task-198 ribbons) for the 20
-  flat views (`v1/`), then compared in `v1-v2-sheet.jpg` and `v2_vs_v1` metrics; the
-  same untouched flat render is the baseline for both (`ab-flat/`, `ab-sheet.jpg`).
-  `v1-v2` therefore isolates the post change only. The actual round-34 evidence
-  (committed in the round-34 review) used legacy globe eyes and task-196 ribbons;
-  round-34 lookdev did NOT have generated eyes — only round-35 does.
-- **Best available face path active**: generated eyes (`FemaleEyeSurface`, generated
-  meshes + sclera/iris mip textures, directional studio reflections, OFFLINE
-  occlusion trace, legacy eye globes removed), parameter-aware complexion atlas
-  (`atlas_for_parameters`), brows/lashes from FaceFeatures (already in the ribbon
-  mesh). Round-34 lookdev used legacy globe material + static atlas; v2 wires the
-  generated eyes + parameter-aware atlas into `hair_lookdev` (see `best_face_path`).
-- **Lighting/BSDF unchanged**: no HDRI, area lights, shadows, key/fill/rim
-  rebalance or material-constant change — this task is image-space presentation
-  only; the default gallery and renderer are untouched.
+- **Depth-of-field: renderer depth investigation.** The offscreen `SceneRenderer` does
+  not retain its MSAA depth attachment, but it exposes a single-sample `encode` pass
+  with a caller-supplied `Depth32Float` target and `new_msaa4` keeps the single-sample
+  pipelines. `hair_lookdev` therefore runs **one extra 1x depth pass per view** with the
+  same renderer, geometry, camera, clear colour and draw set into a
+  `RENDER_ATTACHMENT | COPY_SRC` depth target, copies it to a MAP_READ buffer
+  (bytes_per_row padded to 256), and reconstructs linear view depth
+  (`near 0.01 m`, `far 10 m`). See `dof/depth-*.jpg` and `dof/coc-*.jpg` for four
+  representative frames (depth: near = bright; CoC: white = max blur).
+- **Subject-aware CoC DOF** (image-space, after the render):
+  `z_view = near*far/(far − d*(far−near))`; focus = camera target distance (the
+  fitted hair/head plane); `rel = |z_view − focus| / z_view`;
+  `CoC_px = max_coc * clamp((rel − deadzone)/(1 − deadzone), 0, 1)^falloff` with
+  deadzone 0.2199999988079071, max CoC 9.0 px, falloff 1.2999999523162842,
+  blur sigma 0.44999998807907104 px per CoC. Each pixel is blended from v2 toward a
+  Gaussian-blurred copy by `coc/max_coc`. **Hair-mask pixels are pinned to CoC 0**
+  and copied byte-for-byte from v2; non-hair in-focus face/eyes stay sharp inside the
+  focus deadzone; far background, far non-hair subject (shoulder/neck) and near
+  foreground are defocused by depth.
+  Proof (v2→v3 over the 20 flat views, **pre-JPEG raw RGBA**): hair mean abs diff **0.0**/255,
+  hair edge ratio **1.000**, hair HF ratio **1.000**;
+  **JPEG caveat:** those exact values hold for the raw RGBA before JPEG encoding. The shipped q94
+  JPEGs differ only by block-edge bleed at hair edges: 5.11% of hair-mask pixels differ, max 11/255,
+  and 0 after eroding the mask by 8 px — interior identical. The DOF post still never blurs hair;
+  the bleed is ordinary JPEG DCT blocking where a sharp hair edge meets a newly blurred background.
+  background edge ratio **0.186**, HF ratio
+  **0.216** (was already backdrop-blurred in v2); mean abs diff
+  0.63/255. DOF stats: hair pixels blurred = **0**;
+  pixels blurred mean 1604349/frame; far non-hair subject pixels blurred total
+  324504; focus range 0.24–1.614 m.
+- **Honest limits of the DOF**: it is a depth-driven image-space CoC blend after the
+  render — not ray-traced lens bokeh, no aperture shape/cat-eye, no fake foreground
+  occlusion, no change to the renderer's MSAA depth; the pipeline is v2 (backdrop
+  layer blur + bloom/halation + tone) followed by the depth-CoC pass. It is *not*
+  used to make hair detail soft: hair is pinned sharp.
+- **Stubble / scalp**: rebuilt on the frozen task-201 scalpt-stubble sources; see the
+  rubric for what changed in hairline/parting observations.
+- **Face path** (verified active, unchanged from round 35, no new material edits):
+  generated eyes — active: FemaleEyeSurface::new(..., directional=true) with generated meshes, generated sclera/iris mip textures and directional studio reflections; OFFLINE occlusion trace against the groom/face; legacy eye globes removed via partition_globes; complexion — active: female_complexion::atlas_for_parameters(&face_parameters) (parameter-aware atlas, same as interactive scene);
+  brows/lashes — active: FaceFeatures brow/lash geometry is part of mesh_with_hair_ribbons() (already present in round-34 gallery/lookdev; unchanged); skin — female_material.wgsl with show_complexion=true, show_skin=false, surface_diffusion_enabled default; static rest-pose mesh path (same family as hair_gallery, plus generated eyes).
+  Skin microdetail: existing parameter-aware complexion atlas already includes pores/makeup layers (FaceParameters defaults skin_pores=1.0, skin_makeup=1.0; atlas_for_parameters adds crease microheight); no new skin/eye material edits this round, no post-space pores/fake texture; generated eyes keep their lid/lining geometry and corneal highlights
+- **No fake detail / no new material change**: no sharpening, cloning, texture
+  synthesis, AI detail, post-space pores or copied photos; no HDRI, area lights, shadow
+  pass, key/fill/rim rebalance or material-constant change this round (the lighting
+  rig is the same fixed analytic key/rim/sky as rounds 34–35).
 
 ## What is here
 
-- `frames/<preset>-<view>.jpg` — 50 **v2** studio frames, 1920x1080, 4x MSAA,
-  JPEG quality 93, offscreen Metal with the frozen ribbon path and hair BSDF.
-- `contact-sheet.jpg` — 10 presets x 5 views grid (v2).
-- `ab-flat/<preset>-<view>.jpg` — 20 untouched flat-grey baseline renders.
-- `ab-sheet.jpg` — flat vs v2 studio pairs (back, closeup).
-- `v1/<preset>-<view>.jpg` — 20 round-34 studio-post frames (same flat render).
-- `v1-v2-sheet.jpg` — round-34 v1 vs round-35 v2 pairs (back, closeup).
+- `frames/<preset>-<view>.jpg` — 50 **v3** studio frames, 1920x1080, 4x MSAA,
+  JPEG quality 94, offscreen Metal with the frozen ribbon path + hair BSDF.
+- `contact-sheet.jpg` — 10 presets × 5 views grid (v3).
+- `ab-flat/<preset>-<view>.jpg` — 20 untouched flat-grey baseline renders (flat→v3 A/B).
+- `ab-sheet.jpg` — flat vs v3 studio pairs (back, closeup).
+- `v2/<preset>-<view>.jpg` — 20 round-35 v2 frames (same flat render, no depth DOF).
+- `v2-v3-sheet.jpg` — round-35 v2 vs round-36 v3 pairs (back, closeup).
+- `dof/{depth,coc}-<key>.jpg` — depth (near = bright) and CoC (bright = max blur) maps for
+  braid-back, braid-closeup, curly-closeup, chignon-crown.
 - `reference-boards/board-<style>.jpg` — four honest side-by-side reference boards
-  (v2 render left, licensed Pexels photograph right, mismatch note printed).
-- `references/` — the four Pexels JPEGs + `CREDITS.md` (authors, URLs, license,
-  EXIF note for the waves photo, per-board mismatch notes).
-- `metrics.json` — cameras, hair-mask stats, flat→v2 A/B, v1→v2 hair/background
-  comparisons, DOF proof, bloom/halation stats, whole-frame/reference stats,
-  determinism, post params, best-face-path record.
+  (v3 render left, licensed Pexels photograph right, mismatch note printed).
+- `references/` — the four Pexels JPEGs + `CREDITS.md` (authors, URLs, license, EXIF note).
+- `metrics.json` — cameras, hair-mask stats, flat→v3 A/B, v2→v3 hair/background
+  comparisons, per-frame DOF stats, depth proof, bloom/halation stats, determinism,
+  post params, face-path record, whole-frame/reference stats.
 - `summary.json`, `provenance.json`, `README.md`, `logs/`.
 
 ## Presets and views
@@ -83,52 +89,33 @@ Presets: `braid`, `soft-waves`, `high-ponytail`, `bubble-ponytail`, `wolf-cut`, 
 | `detail` | close 3/4-back on the braid/ponytail/lower hair | no (hair only) |
 | `closeup` | 3/4 front head/hair close-up | yes (head/neck + generated eyes) |
 
-`back` and `detail` are hair-only (the mannequin body/head is hidden) so the frame
-is about the hair; `side`, `crown` and `closeup` include the head (and generated
-eyes) so hairline, face, skin and eye limitations are visible honestly. No
-full-body framing is used. Cameras are fitted from rest-pose guide positions.
-
-## Image-space pipeline (exact scope)
-
-Input = untouched flat-grey render (clear 0.11/0.12/0.14 linear). Order:
-1. linear-light exposure/balance; hair-weighted highlight maps (bloom scalar/colour,
-   halation scalar) at half resolution; Gaussian blur (bloom sigma 5, halation 12);
-   additive bounded glow added to the subject's linear light;
-2. refined filmic tone/contrast/saturation/shoulder; sRGB encode;
-3. composite over the blurred procedural studio backdrop using the soft flat-grey
-   coverage mask (anti-aliased edges blend);
-4. soft lens vignette and deterministic uniform grain over the whole frame.
-
-No sharpening, cloning, texture synthesis, AI upscaling, added strands/hair detail,
-depth-buffer readback, subject-side DOF, HDRI, area lights, shadow pass, or geometry/
-shading change. The render/lighting rig is identical to round 34.
+`back` and `detail` are hair-only (mannequin body/head hidden); `side`, `crown`,
+`closeup` include the head so hairline, face, skin and eye limitations are visible
+honestly. No full-body framing. Cameras are fitted from rest-pose guide positions.
 
 ## A/B results (hair mask; descriptive, not perceptual scores)
 
-- **flat → v2** over the 20 pairs: mean hair-mask luma shift
-  **+0.14%** (range -7.16%..+6.23%), edge-energy ratio
-  **1.077**, high-frequency-energy ratio **1.074**
-  (uniform grain + subtle bloom; no sharpening or added structure).
-- **v1 → v2** over the same pairs: hair-mask mean-luma change **+1.26%**,
-  hair edge ratio **1.005**, hair HF ratio **1.004**
-  → hair detail is preserved (DOF never filters subject pixels). Background pixels
-  change (mean abs diff **4.66**/255; new blurred backdrop,
-  edge ratio 1.002, HF ratio 1.000).
-- **Bloom/halation**: 50/50 frames have highlight pixels
-  above threshold (sum 2627277); mean added 0.80/255,
-  maximum added 42.6/255 (bounded by max_added).
+- **flat → v3** over the 20 pairs: mean hair-mask luma shift **+0.14%**, edge
+  ratio **1.076**, HF ratio **1.073** (grain + bloom + tone; no
+  sharpening or added structure).
+- **v2 → v3** over the same pairs: hair mean-luma change **+0.00%**, hair edge ratio
+  **1.000**, hair HF ratio **1.000**, hair mean abs diff
+  **0.0**/255 (DOF never touches hair); background mean abs diff
+  0.63/255, background edge ratio 0.186, HF ratio
+  0.216 (further defocus), plus far/near non-hair subject blur.
+- **v2 background-layer DOF proof** (round 35): backdrop HF ratio 0.221, edge ratio 0.979.
 
-Hair-mask diagnostics over the 50 v2 frames (Rec.709, 0..1):
+Hair-mask diagnostics over the 50 v3 frames (Rec.709, 0..1):
 
 - mean luma 0.179–0.407
-- edge energy 0.0236–0.0587
-- high-frequency energy 0.0168–0.0399
-- 8x8 local contrast 0.0294–0.0619
+- edge energy 0.0239–0.0598
+- high-frequency energy 0.0170–0.0407
+- 8x8 local contrast 0.0300–0.0644
 
 Reference statistics are whole-image (face/background/model included: mean luma
-0.196–0.587, edge 0.0043–0.0084, HF 0.0018–0.0046, local contrast 0.0130–0.0184).
-They are not directly comparable to hair-mask render stats and no perceptual
-metric or user study was run.
+0.196–0.587, edge 0.0043–0.0084, HF 0.0018–0.0046, local contrast 0.0130–0.0184). They
+are not directly comparable to hair-mask render stats; no perceptual metric or user
+study was run.
 
 ## Reference board — licensed, not a calibrated match
 
@@ -139,29 +126,30 @@ metric or user study was run.
 | curly | `curly-closeup` | `references/curly-pietro-henricky-34244334.jpg` | Pietro Henricky | https://www.pexels.com/photo/stylish-portrait-of-a-woman-with-curly-hair-34244334/ | Pexels License |
 | chignon | `chignon-crown` | `references/updo-abubakar-mamman-38552575.jpg` | abubakar mamman | https://www.pexels.com/fr-fr/photo/vue-de-dessus-d-une-femme-avec-un-chignon-naturel-38552575/ | Pexels License |
 
-All four photos are from Pexels (Pexels License: free to use, attribution not
-required, credited here); `references/CREDITS.md` has the full table, per-board
-mismatch notes, the EXIF note (`www.renatocardosofotografo.com.br` inherited artist
-tag on the waves file vs Pexels author Alexander Mass — informational only) and
-license notes. Pose, lighting, lens, DOF, hair type, colour, styling and post
-differ in every pair; the boards are qualitative rubric prompts, **not** a
-calibrated match, similarity score or photorealism claim.
+All four photos are from Pexels (Pexels License: free to use, attribution not required,
+credited here); `references/CREDITS.md` has the full table, per-board mismatch notes,
+the EXIF note (`www.renatocardosofotografo.com.br` inherited artist tag on the waves
+file vs Pexels author Alexander Mass — informational only) and license notes. Pose,
+lighting, lens, DOF, hair type, colour, styling and post differ in every pair; boards
+are qualitative rubric prompts, **not** calibrated matches, similarity scores or
+photorealism claims.
 
-## Best available face path (active)
+## Best available face path (active, verified)
 
 - Generated eyes: active: FemaleEyeSurface::new(..., directional=true) with generated meshes, generated sclera/iris mip textures and directional studio reflections; OFFLINE occlusion trace against the groom/face; legacy eye globes removed via partition_globes
 - Complexion: active: female_complexion::atlas_for_parameters(&face_parameters) (parameter-aware atlas, same as interactive scene)
 - Brows/lashes: active: FaceFeatures brow/lash geometry is part of mesh_with_hair_ribbons() (already present in round-34 gallery/lookdev; unchanged)
 - Skin: female_material.wgsl with show_complexion=true, show_skin=false, surface_diffusion_enabled default; static rest-pose mesh path (same family as hair_gallery, plus generated eyes)
+- Skin microdetail: existing parameter-aware complexion atlas already includes pores/makeup layers (FaceParameters defaults skin_pores=1.0, skin_makeup=1.0; atlas_for_parameters adds crease microheight); no new skin/eye material edits this round, no post-space pores/fake texture; generated eyes keep their lid/lining geometry and corneal highlights
 
 ## Determinism
 
-First frame `braid-back` re-rendered at the end of the same process (with generated
-eyes active): flat identical = **True**, v1 identical = **True**,
-v2 studio identical = **True** (after one warm-up pass).
-Deterministic post (fixed hash grain; no RNG/time). The Python tests additionally
-re-run a small 480x270 subset twice in separate processes and compare frame bytes
-(frames, ab-flat and v1).
+First frame `braid-back` re-rendered at the end of the same process (generated eyes +
+1x depth pass active): flat identical = **True**, v2 identical =
+**True**, v3 studio identical = **True** (after one
+warm-up pass). Deterministic post (fixed hash grain; no RNG/time). The Python tests
+additionally re-run a small 480x270 subset twice in separate processes and compare
+frame bytes (v3 frames, ab-flat and v2).
 
 ## Reproduce / verify
 
@@ -175,39 +163,45 @@ python3 tools/test_hair_lookdev.py                    # evidence/provenance/docs
 
 ## Provenance and scope
 
-- `provenance.json` (`voxy.hair.lookdev.provenance.v1`) hashes 38 lookdev/ribbon/BSDF/face
-  sources, 10 preset inputs, 5 reference/credits inputs and 106 outputs;
+- `provenance.json` (`voxy.hair.lookdev.provenance.v1`) hashes 40 lookdev/ribbon/BSDF/face/stubble
+  sources, 10 preset inputs, 5 reference/credits inputs and 114 outputs;
   includes git HEAD/branch, whole-tree status/diff hashes, binary hash, adapter and post config.
 - **Filtering scope:** only anatomy/HDR WIP paths are filtered (454 entries; 0 anatomy/HDR
   remain in status). **24 non-hair external working-tree entries** remain in the
-  whole-tree `status_sha256`/`tracked_diff_sha256`; those hashes are not hair-only. Round-34/35
-  hair files — ribbon sources, lookdev, gallery tools/evidence and docs — are counted as hair.
+  whole-tree `status_sha256`/`tracked_diff_sha256`; those hashes are not hair-only. Round-34/35/36
+  hair files — ribbon sources, stubble/scalp, lookdev, gallery tools/evidence and docs — are counted as hair.
   The whole-tree snapshot is captured at finalize time and may go stale after concurrent
   edits (`--refresh-only` refreshes it); per-file `sources`/`outputs` hashes are authoritative.
-- Round-35 lookdev was built on the FROZEN task-198 ribbon sources
-  (hair_ribbons.rs 73a2d46c…, hair_ribbons.wgsl 02589574…,
-  curves d9748599…, emit e54c2217…, follower 3a58e7a1…;
-  docs/hair-ribbons.md fadc5aaa… — includes the task-195/199 studio look-dev addendum).
-  The full 46-preset gallery rebuild is task-198's own evidence; this directory is the
-  selected studio look-dev refresh.
-- Evidence size: **29.33 MiB** (30,757,505 bytes; budget 20–30 MiB).
-- Files are JPEG (frames quality 93; sheets 92; reference boards 91) because low-amplitude
-  grain makes lossless PNG much larger; the frames are rendered evidence, not lossless masters.
+- Round-36 lookdev was built on the FROZEN task-201 scalp-stubble ribbon sources
+  (hair_ribbons.rs 7bc0147d…, hair_ribbons.wgsl 02589574…,
+  curves d9748599…, emit e54c2217…, follower 3a58e7a1…,
+  hair_scalp.rs 45e2fea4…; docs/hair-ribbons.md ca96f7c6… — includes the
+  task-195/199/202 studio look-dev addendum). The full 46-preset gallery rebuild is
+  task-201's own evidence; this directory is the selected studio look-dev refresh.
+- Evidence size: **30.37 MiB** (31,846,099 bytes; budget 30–36 MiB).
+- Files are JPEG (frames quality 94; sheets 92; reference boards 91; DOF diagnostics 90)
+  because low-amplitude grain makes lossless PNG much larger; the frames are rendered
+  evidence, not lossless masters.
 
 ## Known limitations / gaps
 
 - **Not photorealistic**; `docs/hair-photorealism.md` has the criterion-by-criterion
-  status, observed defects and what would be required. Round-35 post is presentation
-  only and cannot fix geometry/BSDF/groom/head limitations.
-- DOF is background-layer only: no depth-buffer readback, no subject-side defocus/
-  bokeh, no foreground blur; hair/face pixels are not spatially filtered.
+  status, observed defects and what would be required. Round-36 presentation cannot fix
+  geometry/BSDF/groom/head limitations.
+- **DOF is an image-space depth-CoC approximation**: one extra 1x depth pass read back,
+  linear depth → CoC → blend toward a Gaussian-blurred copy; no ray-traced lens bokeh,
+  no aperture/cat-eye shape, no fake foreground occlusion; the renderer does not
+  retain its MSAA depth. Hair is pinned sharp; in-focus face/eyes sharp; far
+  background/far subject/near foreground defocused.
 - Bloom/halation are image-space approximations of light scatter, not measured lens
-  flare/veiling glare; they are hair-weighted (lower threshold on hair than skin/eyes).
+  flare/veiling glare; hair-weighted.
 - No HDRI, area lights, shadow pass, key/fill/rim rebalance or material-constant
-  change in this task; lighting rig is the same fixed analytic key/rim/sky as round 34.
-- Generated eyes/complexion path is active (see above), but the head/skin remains a
-  synthetic mannequin: waxy skin, sparse brows/lashes, no expression, uncanny face.
+  change; lighting rig is the same fixed analytic key/rim/sky as rounds 34–35.
+- Generated eyes/complexion path is active and verified, with existing pores/makeup
+  layers in the parameter-aware atlas; no new skin/eye material edits or post-space
+  pores were added. The head/skin remains a synthetic mannequin: waxy skin, sparse
+  brows/lashes, no expression, uncanny face.
 - Reference boards are qualitative, mismatched and unmatched in pose/lighting/colour;
   no perceptual similarity metric or user study was run.
-- `back`/`detail` hide the body and `side`/`crown`/`closeup` crop tight, so these are
-  hair-focused look-dev views, not full-character beauty shots.
+- `back`/`detail` hide the body and `side`/`crown`/`closeup` crop tight: hair-focused
+  look-dev views, not full-character beauty shots.

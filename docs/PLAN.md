@@ -320,8 +320,24 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 35): не достигнут — 0 из 8 критериев
-приёмки.** Рубрика `docs/hair-photorealism.md` (8 критериев: детализация волос,
+**Статус фотореализма (21 декабря 2026, раунд 36): не достигнут — 0 из 8 критериев
+приёмки.** Добавлена **геометрия скальпа/фолликулов**: `hair_scalp.rs` детерминированно
+сэмплирует 3 400 коротких rootlet-заглушек (1.5–5 мм, 0.15–0.45 мм, 1–3 сегмента) по
+реальному мешу скальпа (пробор, макушка/вихрь, линия роста/виски; лицо/уши/шея
+исключены), привязанных к ближайшим корням направляющих и встроенных в ribbon-меш
+(включая LOD-партиции); они заполняют ранее чистые розовые центры широких проборов
+(`chignon`, `bubble-ponytail`, `sleek-long`) короткой тёмной щетиной/rootlets — но
+слой разреженный (кожа видна между короткими «штрихами»), макушка/вихрь в основном
+скрыты. **Depth-CoC subject-aware DOF** в look-dev v3: дополнительный 1× Depth32Float
+проход (тот же рендерер/геометрия/камера), CoC из линейной глубины (focus=цель камеры,
+deadzone 0.22, max 9 px); hair-mask пиксели закреплены CoC 0 → **byte-identical v2→v3**,
+лицо/глаза в фокусе, фон/дальний субъект/ближний план размываются (image-space
+аппроксимация, не ray-traced bokeh; HDRI/area lights/теней нет). Рубрика по-прежнему
+**0/8 met**: hairline/parting Partial (улучшено), composition/lighting/DOF Partial
+(улучшено), strand detail Partial; head/skin/eyes Not met (манекен; generated eyes
+активны); flyaways weak; shadow/colour Partial; reference match Not met.
+
+**Ранее (21 декабря 2026, раунд 35): не достигнут — 0/8 met.** Рубрика `docs/hair-photorealism.md` (8 критериев: детализация волос,
 линия роста/пробор/скальп, flyaways/силуэт, тени/пропускание/multiple scattering,
 цвет/материал, голова/кожа/глаза, композиция/свет/DOF, совпадение с эталоном):
 **0/8 met**; strand detail переведён Not met → **Partial** после multi-filament
@@ -2165,6 +2181,63 @@ multiple scattering, калибровка по фотоэталонам (см. `
   `wgsl_fract=x−floor(x)`, точные формулы и exact-equality тесты; F4/F5 stale
   self-hash/«round-34 already used generated eyes» исправлены; evidence
   перегенерированы на финальном дереве. Остатки: см. рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 36 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  hairline/parting и DOF — Partial improved): (1) **scalp/follicle stubble
+  geometry** (новый `hair_scalp.rs`): сэмплирование 9 000 R2-кандидатов по реальному
+  rest-мешу скальпа (**~2 157 треугольников / 0.03258 м² после исключения
+  ушей/боковин**; 2 421/0.03807 м² — до исключения; hairline-предикат +
+  outward-normal>0.5 + явное исключение ушей/боковин/шеи), приоритеты: пробор +2.6 (55 мм), макушка/вихрь
+  +1.9 (45 мм), линия роста/виски +0.8; детерминированный отбор **3 400** заглушек
+  (1.5–5 мм, радиус 0.15–0.45 мм, 1–3 сегмента, 10–40° от нормали с наклоном к
+  причёске, quadratic bend, taper до 0.18×, тёмный preset-пигмент ×0.56, root
+  exposure 0.28–0.62); привязка к ближайшему корню направляющей
+  (`pose·(current_root + scalp·(anchor−bind_root))`) → движутся с головой/физикой;
+  встроены после guide-полос в `ribbon_frame`/`ribbon_centres`/все LOD-партиции/
+  bounds; uv=[-7, arc 0.20..1.0], profile=[radius·taper,1.0,0.82], тот же ribbon-
+  шейдер/MSAA/paired transfer, без новых draw/pass/texture; canonical 3 400 заглушек
+  → 20 458 вершин, 40 974 индекса (~1–2% ribbon-вершин); топология направляющих
+  48/60 и 3936 вершин/guide, физика, legacy, пресеты/схема и шейдер не менялись;
+  (2) **look-dev v3: depth-CoC subject-aware DOF** (image-space CoC после рендера):
+  один дополнительный 1× Depth32Float-проход на вид (тот же SceneRenderer/геометрия/
+  камера/clear/draws; offscreen MSAA-depth не сохраняется, но `encode` принимает
+  вызывающий depth-таргет; readback 256-padded; линейная глубина near 0.01/far 10 м);
+  focus=дистанция цели камеры, rel=|z−focus|/z, CoC=9·clamp((rel−0.22)/0.78,0,1)^1.3,
+  sigma 4.05; **hair-mask пиксели закреплены CoC 0 → byte-identical v2→v3 до
+  JPEG-кодирования** (сырой RGBA, на котором считаются метрики; mean abs diff
+  0.0/255, hair edge/HF 1.000 во всех 20 парах, 0 hair px blurred; поставляемые
+  q94 JPEG отличаются лишь block-bleed по краям hair-mask: 5.11% px, max Δ11/255,
+  после эрозии 8 px — 0), лицо/глаза
+  в фокусе, фон/дальний не-hair субъект/ближний план размыты (bg edge 0.114–0.281,
+  HF 0.126–0.331; ~1.60M px/кадр, 324 504 non-hair subject px); 8 depth/CoC карт в
+  `dof/`; ограничения: image-space CoC, не ray-traced bokeh/апертура, нет HDRI/area
+  lights/теней; (3) face-путь: generated `FemaleEyeSurface` + parameter-aware complexion
+  (existing pores/makeup) + brows/lashes активны, без новых material-правок/пост-пор;
+  (4) **рубрика**: **0/8 met**; hairline/parting Partial improved — 3 400 rootlets
+  заполняют центры широких проборов (chignon/bubble-ponytail больше не чистый
+  розовый скальп), hairline/temple stubble видна, без сплошного тёмного cap и без
+  заметного poke-through; остатки: слой разреженный (кожа между короткими
+  «штрихами»), центр читается как регулярные короткие штрихи, а не плотное
+  фолликулярное прорастание, crown/whorl stubble в основном скрыта, crown-патчи
+  (sleek-long/bubble), плотные fringe-корни (wolf-cut/bob), редкие flyaways,
+  бледные forked-кончики; composition/DOF Partial improved (depth-driven, но
+  image-space); strand detail Partial; head/skin/eyes Not met (манекен); shadow/
+  colour Partial; flyaways weak; reference match Not met; (5) **evidence**: gallery
+  перегенерирована (46 пресетов rest+relaxed, PASS, 0 флагов, determinism verified,
+  35.4 MiB, 960×540): минимумы 0.2455 (chignon/low-twist; all/variant) и 0.2674
+  (braided-crown/fishtail-crown), пороги **0.22/0.22/0.22** (margins
+  +0.0255/+0.0474/+0.0255), provenance хеширует `hair_scalp.rs`; lookdev v3 —
+  30.37 MiB (31 846 099 B): 50 v3 + 20 flat A/B + 20 v2 кадров + 3 sheets
+  (contact/ab/v2-v3) + 4 boards + 8 dof maps, 40 sources/114 outputs, selfcheck OK;
+  тесты: lookdev **254/254** (two-process determinism: 18 файлов = 4 v3+4 flat+4 v2
+  +6 depth/CoC byte-identical), Python gallery 41 + presets 14 + constructor 33 OK,
+  `ribbons::` **19/0** (`--lib ribbon` 23/0), `voxy_demos` lib **329/0/181 ignored**,
+  `ribbon_catalogue_geometry` (46 пресетов, stubble-inclusive counts) passed;
+  итоговый полный workspace suite — **8510 passed, 0 failed, 453 ignored, 121
+  binaries**; workspace clippy `-D warnings`, fmt, diff-check, boundaries, depgraph,
+  wasm — зелёные; верификатор раунда 36 — PASS (без блокеров; исправлены числа
+  скальпа, JPEG-оговорка, подписи v3_vs_v2 в metrics); внешние leftover других
+  сессий не входят. Остатки: см. рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

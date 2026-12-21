@@ -1,6 +1,6 @@
 {
- "schema": "voxy.hair.lookdev.summary.v2",
- "generated_utc": "2026-12-20T23:51:22Z",
+ "schema": "voxy.hair.lookdev.summary.v3",
+ "generated_utc": "2026-12-21T00:26:27Z",
  "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
  "resolution": [
   1920,
@@ -41,45 +41,70 @@
  ],
  "frames": 50,
  "ab_flat_pairs": 20,
- "v1_frames": 20,
- "v1_v2_pairs": 20,
+ "v2_frames": 20,
+ "v2_v3_pairs": 20,
  "reference_boards": 4,
- "total_bytes": 30757505,
- "total_mib": 29.33,
+ "total_bytes": 31846099,
+ "total_mib": 30.37,
  "size_budget_mib": [
-  20.0,
-  30.0
+  30.0,
+  36.0
  ],
  "post_versions": {
   "flat_grey": "untouched render; clear (0.11,0.12,0.14) linear; no post",
-  "v1_round34": "round-34 studio post (saved in v1/ for the 20 flat views + v1-v2-sheet.jpg only)",
-  "v2_round35": "current frames/ = portrait post: background-only DOF blur + hair-weighted linear bloom/halation + new procedural backdrop (pool/floor/bokeh discs) + refined filmic tone + vignette + grain"
+  "v2_round35": "round-35 portrait post without depth DOF (saved in v2/ for the 20 flat views + v2-v3-sheet.jpg only)",
+  "v3_round36": "current frames/ = v2 + subject-aware depth-CoC DOF: extra 1x Depth32Float pass read back, linear depth -> CoC -> v2 blended toward Gaussian-blurred copy; hair-mask pixels pinned CoC 0 (byte-identical to v2); background/far-subject and near-foreground blurred"
  },
  "aggregate": {
-  "studio_mean_luma": 0.2702,
-  "studio_edge_energy": 0.03891,
-  "studio_hf_energy": 0.02741,
-  "studio_local_contrast_8x8": 0.0442,
+  "studio_mean_luma": 0.2698,
+  "studio_edge_energy": 0.03922,
+  "studio_hf_energy": 0.02763,
+  "studio_local_contrast_8x8": 0.04468,
   "ab_mean_luma_delta_pct": 0.144,
-  "ab_edge_energy_ratio": 1.0772,
-  "ab_hf_energy_ratio": 1.0736,
-  "ab_note": "flat -> v2 portrait post on the hair mask; v2 = same render + image-space poster; no geometry/shading/detail added",
-  "v1_v2_hair_mean_luma_delta_pct": 1.2644,
-  "v1_v2_hair_edge_energy_ratio": 1.0051,
-  "v1_v2_hair_hf_energy_ratio": 1.004,
-  "v1_v2_background_mean_abs_diff_8bit": 4.658,
-  "v1_v2_background_edge_energy_ratio": 1.0016,
-  "v1_v2_background_hf_energy_ratio": 1.0,
-  "v1_mean_luma": 0.3095,
-  "v1_edge_energy": 0.03498,
-  "v1_hf_energy": 0.02463,
-  "v1_v2_note": "v1 -> v2 over the 20 flat views: hair-mask edge/hf ratios stay near 1 (DOF never filters subject pixels; only tone/bloom change), while background pixels get the new blurred backdrop/floor/bokeh discs (mean abs diff > 0)",
-  "bloom_highlight_pixels_sum": 2627277,
+  "ab_edge_energy_ratio": 1.0761,
+  "ab_hf_energy_ratio": 1.0726,
+  "ab_note": "flat -> v3 (portrait post + depth-CoC DOF) on the hair mask; presentation only, no geometry/shading/detail added",
+  "v2_v3_hair_mean_luma_delta_pct": 0.0,
+  "v2_v3_hair_edge_energy_ratio": 1.0,
+  "v2_v3_hair_hf_energy_ratio": 1.0,
+  "v2_v3_hair_mean_abs_diff_8bit_max": 0.0,
+  "v2_v3_background_mean_abs_diff_8bit": 0.627,
+  "v2_v3_background_edge_energy_ratio": 0.1857,
+  "v2_v3_background_hf_energy_ratio": 0.2163,
+  "v2_mean_luma": 0.3144,
+  "v2_edge_energy": 0.03537,
+  "v2_hf_energy": 0.02489,
+  "v2_v3_note": "v2 -> v3 over the 20 flat views: in pre-JPEG raw RGBA hair-mask mean abs diff is 0 and hair edge/HF ratio is 1.000 (hair pixels pinned CoC 0, copied byte-for-byte from v2); shipped q94 JPEGs show only block-edge bleed at hair edges (5.11% hair-mask px differ, max 11/255, 0 after eroding 8 px; interior identical). Background pixels are defocused further by depth CoC (edge/HF ratios < 1); far non-hair subject pixels (shoulders/neck) and near foreground also get CoC; in-focus face/eyes stay sharp",
+  "bloom_highlight_pixels_sum": 2608873,
   "bloom_highlight_pixels_frames_with_any": 50,
-  "bloom_added_mean_8bit_mean": 0.8039,
-  "bloom_added_max_8bit_max": 42.62
+  "bloom_added_mean_8bit_mean": 0.798,
+  "bloom_added_max_8bit_max": 42.62,
+  "dof_frames_with_depth": 50,
+  "dof_hair_pixels_blurred_total": 0,
+  "dof_pixels_blurred_mean": 1604349.3,
+  "dof_background_pixels_blurred_total": 79892962,
+  "dof_non_hair_subject_pixels_blurred_total": 324504,
+  "dof_focus_m_range": [
+   0.24,
+   1.614
+  ],
+  "dof_depth_min_m_min": 0.183
  },
- "dof_proof": {
+ "dof_proof_v3": {
+  "blur_sigma_per_coc": 0.44999998807907104,
+  "deadzone_rel": 0.2199999988079071,
+  "depth_source": "extra 1x Depth32Float pass per view via SceneRenderer::encode (same renderer/geometry/camera/clear/draws), COPY_SRC target + readback; renderer does not retain MSAA depth",
+  "falloff": 1.2999999523162842,
+  "far_m": 10.0,
+  "focus_plane": "camera target distance = fitted hair/head plane",
+  "hair_detail_proof": "v3_vs_v2: hair-mask edge_energy_ratio, hf_energy_ratio and mean_abs_diff_8bit; hair pixels pinned to CoC 0 and copied byte-for-byte from v2 before JPEG encoding. Shipped q94 JPEGs show only block-edge bleed at hair edges (5.11% of hair-mask px differ, max 11/255, 0 after eroding 8 px); interior identical",
+  "hair_pixels_pinned_coc_zero": true,
+  "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
+  "max_coc_px": 9.0,
+  "near_m": 0.009999999776482582,
+  "subject_face": "non-hair in-focus face/eyes stay sharp inside the focus deadzone; far/near non-hair pixels defocused by depth CoC"
+ },
+ "dof_proof_v2_backdrop_layer": {
   "blurred_backdrop": {
    "edge_energy": 0.000144,
    "hf_energy": 2e-06
@@ -99,111 +124,112 @@
   "brows_lashes": "active: FaceFeatures brow/lash geometry is part of mesh_with_hair_ribbons() (already present in round-34 gallery/lookdev; unchanged)",
   "complexion": "active: female_complexion::atlas_for_parameters(&face_parameters) (parameter-aware atlas, same as interactive scene)",
   "generated_eyes": "active: FemaleEyeSurface::new(..., directional=true) with generated meshes, generated sclera/iris mip textures and directional studio reflections; OFFLINE occlusion trace against the groom/face; legacy eye globes removed via partition_globes",
-  "note": "round-34 lookdev used legacy globe material + the static complexion atlas; round-35 wires generated eyes (FemaleEyeSurface) + the parameter-aware atlas into hair_lookdev. Hair-only views (back/detail) do not draw eyes by design; side/crown/closeup do. The v1/ frames are the round-34 studio post applied to the current flat render (generated eyes + task-198 ribbons), so v1-v2 isolates the post change only; the actual round-34 evidence used legacy eyes and task-196 ribbons.",
-  "skin": "female_material.wgsl with show_complexion=true, show_skin=false, surface_diffusion_enabled default; static rest-pose mesh path (same family as hair_gallery, plus generated eyes)"
+  "note": "round-34 lookdev used legacy globe material + the static complexion atlas; round-35 wires generated eyes (FemaleEyeSurface) + the parameter-aware atlas into hair_lookdev. Hair-only views (back/detail) do not draw eyes by design; side/crown/closeup do. The v2/ frames are the round-35 portrait post on the current flat render (generated eyes + task-201 ribbons); v3 = v2 + depth-CoC DOF. The actual round-34 evidence used legacy eyes and task-196 ribbons; only round-35+ has generated eyes.",
+  "skin": "female_material.wgsl with show_complexion=true, show_skin=false, surface_diffusion_enabled default; static rest-pose mesh path (same family as hair_gallery, plus generated eyes)",
+  "skin_microdetail": "existing parameter-aware complexion atlas already includes pores/makeup layers (FaceParameters defaults skin_pores=1.0, skin_makeup=1.0; atlas_for_parameters adds crease microheight); no new skin/eye material edits this round, no post-space pores/fake texture; generated eyes keep their lid/lining geometry and corneal highlights"
  },
  "per_preset": {
   "braid": {
    "frames": 5,
-   "hair_pixels_mean": 240130,
-   "studio_mean_luma": 0.2519,
-   "studio_edge_energy": 0.03307,
-   "studio_hf_energy": 0.0231,
-   "studio_local_contrast_8x8": 0.03704,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 1.572
+   "hair_pixels_mean": 241365,
+   "studio_mean_luma": 0.2517,
+   "studio_edge_energy": 0.03337,
+   "studio_hf_energy": 0.0233,
+   "studio_local_contrast_8x8": 0.03743,
+   "v3_hair_mean_luma_mean": 0.3167
   },
   "soft-waves": {
    "frames": 5,
-   "hair_pixels_mean": 448075,
-   "studio_mean_luma": 0.2858,
-   "studio_edge_energy": 0.03671,
-   "studio_hf_energy": 0.02585,
-   "studio_local_contrast_8x8": 0.04105,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 1.124
+   "hair_pixels_mean": 448107,
+   "studio_mean_luma": 0.2856,
+   "studio_edge_energy": 0.03682,
+   "studio_hf_energy": 0.02593,
+   "studio_local_contrast_8x8": 0.04116,
+   "v3_hair_mean_luma_mean": 0.332
   },
   "high-ponytail": {
    "frames": 5,
-   "hair_pixels_mean": 247957,
-   "studio_mean_luma": 0.2632,
-   "studio_edge_energy": 0.0374,
-   "studio_hf_energy": 0.02649,
-   "studio_local_contrast_8x8": 0.04024,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 1.126
+   "hair_pixels_mean": 248449,
+   "studio_mean_luma": 0.2631,
+   "studio_edge_energy": 0.03755,
+   "studio_hf_energy": 0.0266,
+   "studio_local_contrast_8x8": 0.04045,
+   "v3_hair_mean_luma_mean": 0.3141
   },
   "bubble-ponytail": {
    "frames": 5,
-   "hair_pixels_mean": 296720,
-   "studio_mean_luma": 0.2725,
-   "studio_edge_energy": 0.04212,
-   "studio_hf_energy": 0.02925,
-   "studio_local_contrast_8x8": 0.04573,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 1.255
+   "hair_pixels_mean": 298407,
+   "studio_mean_luma": 0.2721,
+   "studio_edge_energy": 0.04255,
+   "studio_hf_energy": 0.02957,
+   "studio_local_contrast_8x8": 0.04649,
+   "v3_hair_mean_luma_mean": 0.3126
   },
   "wolf-cut": {
    "frames": 5,
-   "hair_pixels_mean": 514983,
-   "studio_mean_luma": 0.3256,
-   "studio_edge_energy": 0.04509,
-   "studio_hf_energy": 0.03014,
-   "studio_local_contrast_8x8": 0.05249,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 1.361
+   "hair_pixels_mean": 514989,
+   "studio_mean_luma": 0.3254,
+   "studio_edge_energy": 0.0452,
+   "studio_hf_energy": 0.03021,
+   "studio_local_contrast_8x8": 0.0526,
+   "v3_hair_mean_luma_mean": 0.3558
   },
   "chignon": {
    "frames": 5,
-   "hair_pixels_mean": 521092,
-   "studio_mean_luma": 0.2825,
-   "studio_edge_energy": 0.03769,
-   "studio_hf_energy": 0.02539,
-   "studio_local_contrast_8x8": 0.04408,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 2.192
+   "hair_pixels_mean": 523290,
+   "studio_mean_luma": 0.2822,
+   "studio_edge_energy": 0.03833,
+   "studio_hf_energy": 0.02584,
+   "studio_local_contrast_8x8": 0.04517,
+   "v3_hair_mean_luma_mean": 0.3487
   },
   "bob": {
    "frames": 5,
-   "hair_pixels_mean": 551303,
+   "hair_pixels_mean": 551317,
    "studio_mean_luma": 0.2427,
-   "studio_edge_energy": 0.04088,
-   "studio_hf_energy": 0.03104,
-   "studio_local_contrast_8x8": 0.04946,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 1.107
+   "studio_edge_energy": 0.04091,
+   "studio_hf_energy": 0.03107,
+   "studio_local_contrast_8x8": 0.04948,
+   "v3_hair_mean_luma_mean": 0.2888
   },
   "sleek-long": {
    "frames": 5,
-   "hair_pixels_mean": 464725,
-   "studio_mean_luma": 0.2211,
-   "studio_edge_energy": 0.03172,
-   "studio_hf_energy": 0.02457,
-   "studio_local_contrast_8x8": 0.04128,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 0.907
+   "hair_pixels_mean": 465176,
+   "studio_mean_luma": 0.2197,
+   "studio_edge_energy": 0.03265,
+   "studio_hf_energy": 0.02524,
+   "studio_local_contrast_8x8": 0.04278,
+   "v3_hair_mean_luma_mean": 0.2459
   },
   "curly": {
    "frames": 5,
-   "hair_pixels_mean": 550881,
-   "studio_mean_luma": 0.2771,
-   "studio_edge_energy": 0.04339,
-   "studio_hf_energy": 0.0297,
-   "studio_local_contrast_8x8": 0.04851,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 0.868
+   "hair_pixels_mean": 551097,
+   "studio_mean_luma": 0.2768,
+   "studio_edge_energy": 0.04362,
+   "studio_hf_energy": 0.02986,
+   "studio_local_contrast_8x8": 0.04887,
+   "v3_hair_mean_luma_mean": 0.3048
   },
   "ponytail-wrap": {
    "frames": 5,
-   "hair_pixels_mean": 257392,
-   "studio_mean_luma": 0.2793,
-   "studio_edge_energy": 0.04101,
-   "studio_hf_energy": 0.02855,
-   "studio_local_contrast_8x8": 0.04212,
-   "v2_vs_v1_hair_luma_delta_pct_mean": 1.131
+   "hair_pixels_mean": 258083,
+   "studio_mean_luma": 0.2791,
+   "studio_edge_energy": 0.04118,
+   "studio_hf_energy": 0.02867,
+   "studio_local_contrast_8x8": 0.04237,
+   "v3_hair_mean_luma_mean": 0.3249
   }
  },
  "determinism": {
   "flat_bytes_identical": true,
-  "flat_sha256": "b500bb006661ce20ab6e1f9b33c9036ee15b7dda36fbe6c8181b9ff5b26baf4b",
+  "flat_sha256": "c70bbfe2a47255b54a67e0e0872d31f9ebe65d01322e67dcd366b7a93c324af9",
   "frame": "braid-back",
-  "note": "re-render of the first frame at the end of the same process (generated eyes active); expected byte-identical for flat, round-34 v1 and round-35 v2 post after the warm-up pass",
+  "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat, round-35 v2 post and round-36 v3 depth-DOF post after the warm-up pass",
   "studio_bytes_identical": true,
-  "studio_post": "studio-v2-portrait",
-  "studio_sha256": "837dbc4f6b6c8ca0737d42c35bd6bbadbf295b79d4798edeca01b06411303fcd",
-  "v1_bytes_identical": true,
-  "v1_sha256": "4310c179e486a0b6037b0892ad153780346dec74916261c92a7cff0ee9ec79df"
+  "studio_post": "studio-v3-depth-dof",
+  "studio_sha256": "4c1a673f423c10d5ab9176cb44b784f7f7a2110437baf6ff13fd0603cc2aa507",
+  "v2_bytes_identical": true,
+  "v2_sha256": "744e92de6a56ec9c0fccd49dc880332301cfb9cd5e6ce15d3ab672d6c888067a"
  },
  "references": [
   {
@@ -256,15 +282,14 @@
    "strength": 0.4000000059604645,
    "threshold": 0.14000000059604645
   },
-  "description": "flat-grey render -> linear-light highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a new procedural studio backdrop (warm key pool, cool rim falloff, soft floor/horizon, out-of-focus practical orbs) that is Gaussian-blurred as a BACKGROUND LAYER ONLY -> soft lens vignette -> deterministic uniform grain. No sharpening, cloning, texture synthesis, AI detail, subject-side DOF blur or depth-buffer readback.",
+  "description": "v2 chain [flat-grey render -> hair-weighted linear highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop (warm key pool, cool rim falloff, floor/horizon, practical discs) Gaussian-blurred as a background layer -> lens vignette -> deterministic uniform grain] PLUS v3 subject-aware depth-of-field: a separate 1x Depth32Float pass (same renderer/geometry/camera/draws) is read back, linear view depth is reconstructed, a circle of confusion is computed per pixel (focus = camera target distance, deadzone, max CoC 9 px, falloff) and v2 pixels are blended toward a Gaussian-blurred copy by coc/max_coc. Hair-mask pixels are pinned to CoC 0 (byte-identical to v2). No sharpening, cloning, texture synthesis, AI detail, fake pores, ray-traced lens or copied photographs.",
   "dof": {
-   "blur": "Gaussian sigma 7 px at 1920x1080 (full-res equivalent), performed on the half-res background layer then bilinearly upsampled",
-   "note": "the renderer depth buffer is not read back; there is no depth-based subject DOF/bokeh. Hair and face pixels are never convolved by the DOF pass; they only receive the global tone, additive bloom/halation, vignette and grain. Before/after edge+high-frequency ratios on the hair mask are recorded in v2_vs_v1.",
-   "subject_blur_sigma": 0.0,
-   "subject_pixels_spatially_filtered": false,
-   "target": "background layer only: procedural backdrop + floor + out-of-focus orbs"
+   "note": "v3 is subject-aware only in the sense of depth-driven CoC on an image-space post after the render: far background and out-of-focus near/far non-hair pixels are defocused; the hair/focal plane is pinned sharp and is byte-identical to v2 (proved in v3_vs_v2 hair mean_abs_diff / edge / HF); non-hair in-focus face/eyes stay sharp (CoC 0 inside the focus deadzone). It is NOT ray-traced lens bokeh, has no aperture shape/cat-eye, no fake foreground occlusion, no depth-buffer change to the render; the renderer still does not retain its MSAA depth.",
+   "v2_backdrop_layer": "round-35 background layer: procedural backdrop + floor + practical discs, Gaussian sigma 7 px at half-resolution then upsampled; applied to background pixels only",
+   "v3_coc": "z_view = near*far/(far - d*(far-near)); focus = camera target distance (hair plane); rel = |z_view-focus|/z_view; CoC_px = max_coc * clamp((rel-deadzone)/(1-deadzone),0,1)^falloff; hair-mask pixels pinned to CoC 0; pixels blended v2 -> Gaussian-blurred v2 by coc/max_coc",
+   "v3_depth_pass": "one extra single-sample 1x depth pass per view through the same SceneRenderer (new_msaa4 keeps 1x pipelines), same geometry/camera/clear/draw set, into a caller-created Depth32Float RENDER_ATTACHMENT|COPY_SRC target; copied to a MAP_READ buffer (bytes_per_row padded to 256) and reconstructed to linear view depth (near 0.01 m, far 10 m). The renderer does not retain its MSAA depth attachment, so this explicit 1x pass is the depth source."
   },
-  "dof_proof": {
+  "dof_proof_v2_backdrop_layer": {
    "blurred_backdrop": {
     "edge_energy": 0.000144,
     "hf_energy": 2e-06
@@ -280,6 +305,20 @@
    },
    "subject_blur_sigma_px": 0.0
   },
+  "dof_v3": {
+   "blur_sigma_per_coc": 0.44999998807907104,
+   "deadzone_rel": 0.2199999988079071,
+   "depth_source": "extra 1x Depth32Float pass per view via SceneRenderer::encode (same renderer/geometry/camera/clear/draws), COPY_SRC target + readback; renderer does not retain MSAA depth",
+   "falloff": 1.2999999523162842,
+   "far_m": 10.0,
+   "focus_plane": "camera target distance = fitted hair/head plane",
+   "hair_detail_proof": "v3_vs_v2: hair-mask edge_energy_ratio, hf_energy_ratio and mean_abs_diff_8bit; hair pixels pinned to CoC 0 and copied byte-for-byte from v2 before JPEG encoding. Shipped q94 JPEGs show only block-edge bleed at hair edges (5.11% of hair-mask px differ, max 11/255, 0 after eroding 8 px); interior identical",
+   "hair_pixels_pinned_coc_zero": true,
+   "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
+   "max_coc_px": 9.0,
+   "near_m": 0.009999999776482582,
+   "subject_face": "non-hair in-focus face/eyes stay sharp inside the focus deadzone; far/near non-hair pixels defocused by depth CoC"
+  },
   "flat_grey_baseline": "untouched render, clear (0.11,0.12,0.14) linear, no post",
   "halation": {
    "off_hair_threshold": 0.41999998688697815,
@@ -294,7 +333,7 @@
    ]
   },
   "image_space_only": true,
-  "name": "studio-v2-portrait",
+  "name": "studio-v3-depth-dof",
   "params": {
    "balance": [
     1.0199999809265137,
@@ -326,26 +365,26 @@
    "shoulder": 0.10999999940395355,
    "vignette": 0.27000001072883606
   },
-  "round": 35,
-  "v1_round34": {
-   "name": "studio-v1",
-   "note": "round-34 studio post kept unchanged for the 20 flat-view before/after pairs (v1/) and v1-v2-sheet.jpg; not the main frames",
+  "round": 36,
+  "v2_round35": {
+   "name": "studio-v2-portrait",
+   "note": "round-35 portrait post WITHOUT depth DOF, kept unchanged for the 20 flat-view before/after pairs (v2/) and v2-v3-sheet.jpg; v3 = this + depth-CoC DOF",
    "params": {
     "balance": [
      1.0199999809265137,
      1.0,
      0.9850000143051147
     ],
-    "contrast": 1.059999942779541,
+    "contrast": 1.0700000524520874,
     "exposure": 1.100000023841858,
     "grain_amplitude_8bit": 2.0,
     "grain_seed": 1592594996,
-    "saturation": 1.0399999618530273,
-    "shoulder": 0.11999999731779099,
-    "vignette": 0.2199999988079071
+    "saturation": 1.0499999523162842,
+    "shoulder": 0.10999999940395355,
+    "vignette": 0.27000001072883606
    }
   },
-  "version": 2
+  "version": 3
  },
  "scope": {
   "anatomy_hdr_filtered": 454,
@@ -353,5 +392,5 @@
   "evidence_matches_current_tree": true,
   "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only; the snapshot may go stale after concurrent edits (use --refresh-only)"
  },
- "honesty": "docs/hair-photorealism.md; studio v2 post does not change geometry/physics and is not photorealism evidence"
+ "honesty": "docs/hair-photorealism.md; studio v3 post (incl. depth-CoC DOF) does not change geometry/physics and is not photorealism evidence"
 }

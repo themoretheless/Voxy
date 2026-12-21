@@ -26,6 +26,8 @@ pub struct FemaleHair {
     // authored in the original scalp frame.
     groom_bind: Option<GaitBind>,
     groom_cache: ribbons::GroomCache,
+    /// Round-36 scalp/follicle stubble sampled from the rest body mesh.
+    scalp_stubble: ribbons::ScalpStubble,
     render_indices: Vec<u32>,
     /// Per-guide wrap/tie-band flag (empty for the canonical groom).
     wrap_guides: Vec<bool>,
@@ -419,6 +421,17 @@ impl FemaleHair {
             }
             base += strand.positions().len() as u32 * stride;
         }
+        let stubble_roots: Vec<Vec3> = system
+            .rods()
+            .iter()
+            .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
+            .collect();
+        let scalp_stubble = ribbons::ScalpStubble::sample(
+            body,
+            indices,
+            &stubble_roots,
+            &HairParameters::default(),
+        );
         Ok(Self {
             #[cfg(test)]
             skip_mesh_contacts: false,
@@ -432,6 +445,7 @@ impl FemaleHair {
             render_offsets,
             groom_bind: None,
             groom_cache: ribbons::GroomCache::default(),
+            scalp_stubble,
             wrap_guides: Vec::new(),
             parameters: HairParameters::default(),
         })
@@ -489,6 +503,15 @@ impl FemaleHair {
                     &hair.parameters,
                 )?;
             }
+            // Stubble pigment/seam weights follow the active hair parameters.
+            let stubble_roots: Vec<Vec3> = hair
+                .system
+                .rods()
+                .iter()
+                .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
+                .collect();
+            hair.scalp_stubble =
+                ribbons::ScalpStubble::sample(body, indices, &stubble_roots, &hair.parameters);
             return Ok(hair);
         }
         let morph = |p: [f64; 3]| {
@@ -611,6 +634,13 @@ impl FemaleHair {
             }
             base += strand.positions().len() as u32 * stride;
         }
+        let stubble_roots: Vec<Vec3> = system
+            .rods()
+            .iter()
+            .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
+            .collect();
+        let scalp_stubble =
+            ribbons::ScalpStubble::sample(body, indices, &stubble_roots, &hair_parameters);
         Ok(Self {
             #[cfg(test)]
             skip_mesh_contacts: false,
@@ -624,6 +654,7 @@ impl FemaleHair {
             render_offsets,
             groom_bind: None,
             groom_cache: ribbons::GroomCache::default(),
+            scalp_stubble,
             wrap_guides,
             parameters: hair_parameters,
         })

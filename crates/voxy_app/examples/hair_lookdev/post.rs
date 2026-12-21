@@ -1013,3 +1013,322 @@ pub fn self_test_v2() -> Result<(), String> {
     }
     Ok(())
 }
+
+// ===========================================================================
+// Round-36 subject-aware depth-of-field (task-202, studio v3)
+// ===========================================================================
+//
+// The offscreen SceneRenderer does not retain a depth buffer, but it exposes a
+// single-sample `encode` pass with a caller-supplied Depth32Float target, and
+// `new_msaa4` keeps the single-sample pipelines. `hair_lookdev` therefore runs
+// one extra 1x depth pass per view with the same renderer, geometry, camera,
+// clear colour and draw set, copies the depth texture to a readback buffer and
+// reconstructs linear view depth. A thin-lens-style circle of confusion (CoC)
+// is computed per pixel from that depth:
+//   z_view = near*far / (far - depth_ndc*(far-near)), focus = camera distance
+//   rel = |z_view - focus| / z_view
+//   coc_px = max_coc * clamp((rel - deadzone)/(1 - deadzone), 0, 1)^falloff
+//   hair-mask pixels are pinned to CoC 0 (hair/focal plane stays sharp).
+// The v2 studio image is then blended toward a Gaussian-blurred copy per pixel
+// by coc/max_coc. This is image-space post applied AFTER the render: it does not
+// alter geometry/BSDF/lighting; the background and out-of-focus subject pixels
+// are defocused; hair pixels are byte-identical to v2 (proved in v3_vs_v2).
+// No polygon-bokeh / cat-eye aperture shape, no ray-traced lens, no fake
+// foreground occlusion: it is a depth-driven CoC approximation.
+
+/// Depth-of-field parameters for v3.
+#[derive(Clone, Copy, Debug)]
+pub struct DofLook {
+    pub near_m: f32,
+    pub far_m: f32,
+    /// Relative defocus below which pixels stay sharp (focus tolerance).
+    pub deadzone_rel: f32,
+    /// CoC in pixels at full defocus (background).
+    pub max_coc_px: f32,
+    pub falloff: f32,
+    /// Gaussian sigma of the max-blur copy (px) = max_coc_px * blur_sigma_per_coc.
+    pub blur_sigma_per_coc: f32,
+}
+
+impl Default for DofLook {
+    fn default() -> Self {
+        Self {
+            near_m: 0.01,
+            far_m: 10.0,
+            deadzone_rel: 0.22,
+            max_coc_px: 9.0,
+            falloff: 1.3,
+            blur_sigma_per_coc: 0.45,
+        }
+    }
+}
+
+/// Converts a standard (non-reverse) wgpu Depth32Float value to linear view depth.
+#[must_use]
+pub fn linear_depth(depth_ndc: f32, near: f32, far: f32) -> f32 {
+    if depth_ndc >= 0.999_99 {
+        far
+    } else {
+        let d = depth_ndc.clamp(0.0, 1.0);
+        near * far / (far - d * (far - near))
+    }
+}
+
+/// Per-pixel circle of confusion in pixels. Hair-mask pixels are pinned to 0 so
+/// the hair/focal plane is never blurred; `focus_m` is the camera's focus
+/// distance (look-dev uses the fitted camera target distance = hair plane).
+#[must_use]
+pub fn depth_coc(
+    depth: &[f32],
+    width: u32,
+    height: u32,
+    look: &DofLook,
+    hair_mask: &[bool],
+    focus_m: f32,
+) -> Vec<f32> {
+    let n = (width * height) as usize;
+    let mut coc = vec![0.0_f32; n];
+    for i in 0..n {
+        if i < hair_mask.len() && hair_mask[i] {
+            continue;
+        }
+        let z = linear_depth(
+            depth.get(i).copied().unwrap_or(1.0),
+            look.near_m,
+            look.far_m,
+        );
+        let rel = (z - focus_m).abs() / z.max(1e-4);
+        let t = ((rel - look.deadzone_rel) / (1.0 - look.deadzone_rel)).clamp(0.0, 1.0);
+        coc[i] = look.max_coc_px * t.powf(look.falloff);
+    }
+    coc
+}
+
+/// Applies the depth-driven CoC blend to the v2 studio image. Hair-mask pixels
+/// have CoC 0 and are copied byte-for-byte from v2 (the DOF pass cannot change
+/// hair detail). Returns RGBA8 plus descriptive DOF metrics.
+pub fn apply_depth_dof(
+    v2: &[u8],
+    depth: &[f32],
+    width: u32,
+    height: u32,
+    look: &DofLook,
+    hair_mask: &[bool],
+    focus_m: f32,
+) -> (Vec<u8>, serde_json::Value) {
+    let w = width as usize;
+    let h = height as usize;
+    let n = w * h;
+    debug_assert_eq!(v2.len(), n * 4);
+    debug_assert_eq!(depth.len(), n);
+    debug_assert_eq!(hair_mask.len(), n);
+    let coc = depth_coc(depth, width, height, look, hair_mask, focus_m);
+    let sigma = (look.max_coc_px * look.blur_sigma_per_coc).max(0.3);
+    let mut planes: [Vec<f32>; 3] = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    for i in 0..n {
+        planes[0][i] = f32::from(v2[i * 4]);
+        planes[1][i] = f32::from(v2[i * 4 + 1]);
+        planes[2][i] = f32::from(v2[i * 4 + 2]);
+    }
+    let mut blurred: [Vec<f32>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for c in 0..3 {
+        blurred[c] = blur_scalar(&planes[c], w, h, sigma);
+    }
+    let mut out = vec![0u8; n * 4];
+    let mut blurred_px = 0usize;
+    let mut bg_blurred = 0usize;
+    let mut subj_blurred = 0usize;
+    let mut hair_px = 0usize;
+    let mut depth_min = f32::INFINITY;
+    let mut depth_max = f32::NEG_INFINITY;
+    for i in 0..n {
+        let z = linear_depth(depth[i], look.near_m, look.far_m);
+        depth_min = depth_min.min(z);
+        depth_max = depth_max.max(z);
+        let is_hair = hair_mask[i];
+        if is_hair {
+            hair_px += 1;
+        }
+        let wgt = (coc[i] / look.max_coc_px).clamp(0.0, 1.0);
+        if wgt <= 0.0 {
+            out[i * 4..i * 4 + 4].copy_from_slice(&v2[i * 4..i * 4 + 4]);
+            continue;
+        }
+        blurred_px += 1;
+        let is_background = z > focus_m * 1.6;
+        if is_background {
+            bg_blurred += 1;
+        } else {
+            subj_blurred += 1;
+        }
+        for c in 0..3 {
+            let v = f32::from(v2[i * 4 + c]) * (1.0 - wgt) + blurred[c][i] * wgt;
+            out[i * 4 + c] = v.round().clamp(0.0, 255.0) as u8;
+        }
+        out[i * 4 + 3] = 255;
+    }
+    let stats = serde_json::json!({
+        "focus_m": (focus_m * 1000.0).round() / 1000.0,
+        "deadzone_rel": look.deadzone_rel,
+        "max_coc_px": look.max_coc_px,
+        "coc_falloff": look.falloff,
+        "max_blur_sigma_px": (sigma * 100.0).round() / 100.0,
+        "depth_source": "one extra 1x Depth32Float pass per view via the same SceneRenderer/geometry/camera/draws (renderer does not retain its MSAA depth; 1x depth is read back through a COPY_SRC texture + MAP_READ buffer)",
+        "depth_range_m": [ (depth_min * 1000.0).round() / 1000.0, (depth_max * 1000.0).round() / 1000.0 ],
+        "hair_pixels_protected": hair_px,
+        "hair_pixels_blurred": 0,
+        "pixels_blurred": blurred_px,
+        "background_pixels_blurred": bg_blurred,
+        "non_hair_subject_pixels_blurred": subj_blurred,
+        "fraction_of_frame_blurred": ((blurred_px as f64 / n as f64) * 10000.0).round() / 10000.0,
+        "note": "CoC from linearized depth; hair-mask pixels pinned to CoC 0 (byte-identical to v2); background/far subject and near foreground blurred; Gaussian CoC blend approximation, not ray-traced lens bokeh; no fake foreground occlusion",
+    });
+    (out, stats)
+}
+
+/// Grayscale visualisation of linear depth (near = bright, far = dark).
+#[must_use]
+pub fn depth_image(depth: &[f32], width: u32, height: u32, look: &DofLook) -> Vec<u8> {
+    let n = (width * height) as usize;
+    let mut rgb = vec![0u8; n * 3];
+    for i in 0..n {
+        let z = linear_depth(depth[i], look.near_m, look.far_m);
+        let t = (1.0 - (z / look.far_m).sqrt()).clamp(0.0, 1.0);
+        let v = (t * 255.0).round() as u8;
+        rgb[i * 3] = v;
+        rgb[i * 3 + 1] = v;
+        rgb[i * 3 + 2] = v;
+    }
+    rgb
+}
+
+/// Grayscale visualisation of the CoC map (bright = more blur).
+#[must_use]
+pub fn coc_image(
+    depth: &[f32],
+    width: u32,
+    height: u32,
+    look: &DofLook,
+    hair_mask: &[bool],
+    focus_m: f32,
+) -> Vec<u8> {
+    let coc = depth_coc(depth, width, height, look, hair_mask, focus_m);
+    let n = (width * height) as usize;
+    let mut rgb = vec![0u8; n * 3];
+    for i in 0..n {
+        let t = (coc[i] / look.max_coc_px).clamp(0.0, 1.0);
+        let v = (t * 255.0).round() as u8;
+        rgb[i * 3] = v;
+        rgb[i * 3 + 1] = v;
+        rgb[i * 3 + 2] = v;
+    }
+    rgb
+}
+
+/// Pure self-test of the depth DOF: linear depth mapping, CoC=0 at focus and on
+/// hair, background blurred, hair pixels byte-identical to v2, deterministic.
+pub fn self_test_v3() -> Result<(), String> {
+    let look = DofLook::default();
+    if (linear_depth(0.0, look.near_m, look.far_m) - look.near_m).abs() > 1e-4
+        || (linear_depth(1.0, look.near_m, look.far_m) - look.far_m).abs() > 1e-4
+        || linear_depth(0.5, look.near_m, look.far_m) <= look.near_m
+    {
+        return Err("linear_depth mapping".into());
+    }
+    let (w, h) = (48u32, 24u32);
+    let n = (w * h) as usize;
+    // Left half: sharp subject at focus (hair). Right half: far background.
+    let focus = 0.8_f32;
+    let mut depth = vec![1.0_f32; n];
+    let mut hair = vec![false; n];
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            if x < 24 {
+                // subject at the focus plane: invert z = near*far/(far - d*(far-near))
+                let z = focus;
+                depth[i] = (look.far_m - look.near_m * look.far_m / z) / (look.far_m - look.near_m);
+                hair[i] = true;
+            }
+        }
+    }
+    let coc = depth_coc(&depth, w, h, &look, &hair, focus);
+    if coc[5] != 0.0 {
+        return Err(format!("hair pixel got CoC {}", coc[5]));
+    }
+    if coc[(10 * w + 40) as usize] < 4.0 {
+        return Err(format!(
+            "background CoC too small: {}",
+            coc[(10 * w + 40) as usize]
+        ));
+    }
+    // v2 image: subject with a hard edge (checker) + flat background.
+    let mut v2 = vec![0u8; n * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            let (r, g, b) = if x < 24 {
+                if (x + y) % 2 == 0 {
+                    (200u8, 60, 40)
+                } else {
+                    (40, 90, 160)
+                }
+            } else {
+                (100u8, 100, 100)
+            };
+            v2[i * 4..i * 4 + 4].copy_from_slice(&[r, g, b, 255]);
+        }
+    }
+    let (v3, stats) = apply_depth_dof(&v2, &depth, w, h, &look, &hair, focus);
+    // Hair pixels must be byte-identical to v2 (CoC pinned to 0).
+    for i in 0..n {
+        if hair[i] && v3[i * 4..i * 4 + 4] != v2[i * 4..i * 4 + 4] {
+            return Err(format!("hair pixel {i} changed by DOF"));
+        }
+    }
+    if stats["hair_pixels_blurred"] != 0 || stats["pixels_blurred"].as_u64().unwrap_or(0) == 0 {
+        return Err(format!("DOF stats wrong: {stats}"));
+    }
+    // Background must change (blurred) except at its own edges; a far pixel away
+    // from the boundary should differ from v2 only near the subject boundary,
+    // and near-boundary background should be a blend (changed).
+    let bg_edge = ((12 * w + 25) as usize) * 4;
+    if v3[bg_edge] == v2[bg_edge] && v3[bg_edge + 1] == v2[bg_edge + 1] {
+        return Err("background next to the subject was not blurred".into());
+    }
+    let bg_far = ((5 * w + 44) as usize) * 4;
+    if (0..3).any(|c| v3[bg_far + c] != v2[bg_far + c]) {
+        return Err("flat far background should stay flat after blur".into());
+    }
+    // Near foreground (in front of focus, far from deadzone) gets blur too.
+    let mut near_depth = depth.clone();
+    let near_z = 0.30_f32;
+    let near_d = (look.far_m - look.near_m * look.far_m / near_z) / (look.far_m - look.near_m);
+    for y in 0..h {
+        for x in 0..8 {
+            near_depth[(y * w + x) as usize] = near_d;
+        }
+    }
+    let mut near_mask = hair.clone();
+    for y in 0..h {
+        for x in 0..8 {
+            near_mask[(y * w + x) as usize] = false;
+        }
+    }
+    let coc_near = depth_coc(&near_depth, w, h, &look, &near_mask, focus);
+    if coc_near[(12 * w + 2) as usize] <= 0.0 {
+        return Err("near foreground got no CoC".into());
+    }
+    let (v3b, _) = apply_depth_dof(&v2, &near_depth, w, h, &look, &near_mask, focus);
+    let (v3c, _) = apply_depth_dof(&v2, &near_depth, w, h, &look, &near_mask, focus);
+    if v3b != v3c {
+        return Err("DOF not deterministic".into());
+    }
+    // Depth/CoC visualisations are finite grayscale images of the right size.
+    if depth_image(&depth, w, h, &look).len() != n * 3
+        || coc_image(&depth, w, h, &look, &hair, focus).len() != n * 3
+    {
+        return Err("depth/CoC visualisation size".into());
+    }
+    Ok(())
+}
