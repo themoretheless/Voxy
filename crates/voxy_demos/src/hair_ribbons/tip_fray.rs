@@ -1,19 +1,29 @@
-//! Round-60 deterministic tip-fray / split-end micro-fibre layer.
+//! Round-60/61 deterministic tip-fray / split-end micro-fibre layer.
 //!
-//! At the last ~8–15% of a deterministic subset of long/main guide strips we
-//! emit 2–3 short forked fine fibres that diverge in azimuth/elevation, get a
-//! small lateral root offset, taper to thin tips and extend a few cm past the
-//! guide end so tips read as frayed/split fibres rather than one clean ribbon
-//! tip. The layer is main-class (footprint 1.0, `uv.x = -7` hair marker,
-//! scatter/visibility 0.80–0.92, no wisp flag), so the class-aware wisp
-//! treatment is untouched. Full LOD only; lower LODs emit no fray layer.
-//! Physics/guides/presets/controls are unchanged; deterministic from hashes.
+//! Round 61 medium tier: at the last ~8–15% (root arc 0.86–0.94) of a
+//! hash-selected ~12% of strips on **free hanging ends only**, emit 1–2 forked
+//! fine fibres (2–3 on long guides ≥ 0.30 m; 2–3 segments each) that diverge
+//! 6.9–19.5° in azimuth/elevation, get a 0.6–2.2 mm lateral root offset, taper
+//! from 0.08–0.17 mm to a thin tip and extend 0.014–0.070 m past the root so
+//! the end reads as frayed/split fibres rather than one clean ribbon tip.
+//! **True up-do/tie exclusion**: a guide's bind tip must be farther than
+//! **3.20× the mean root radius from the scalp-root centroid** (bun/tie/crown
+//! tips: chignon 2.83 R, low-bun 2.66 R, braided-bun 2.14 R, space-buns 2.04 R
+//! are excluded; only far hanging ends like soft-waves 7.5 R, sleek-long 9.3 R,
+//! braid 6.5 R, curly 4.1 R pass) **and** behind the head plane (`tip.z ≤ -0.01`,
+//! excluding front/face-framing curls). Per-preset counts: chignon / space-buns /
+//! low-bun / braided-bun = 0; high-pony/braid/soft-waves/curly/bob/sleek-long/
+//! wolf-cut etc. > 0 at their hanging ends.
+//! The layer is main-class (footprint 1.0, `uv.x = -7` hair marker, visibility
+//! 0.68–0.82, no wisp flag), so the class-aware wisp treatment is untouched.
+//! Full LOD only; lower LODs emit no fray layer. Physics/guides/presets/controls
+//! are unchanged; deterministic from hashes.
 
 use super::*;
 use crate::hair_generator::hash_stream;
 
 /// Fraction of long-guide strips that receive a split-end tip (deterministic).
-pub(super) const FRAY_SELECT: f32 = 0.10;
+pub(super) const FRAY_SELECT: f32 = 0.124;
 /// Guides shorter than this (fringe/baby/short) get no split ends.
 const MIN_GUIDE_LEN: f32 = 0.11;
 
@@ -47,10 +57,14 @@ pub(super) fn plan(rods: &[Guide<'_>], detail: RibbonDetail) -> Vec<PlanItem> {
         return out;
     }
     let strips = detail.strips();
-    // Only free hanging ends: compare the bind tip's distance from the scalp
-    // root centroid with the mean root radius. Up-do / bun / tie tips (chignon
-    // bun, high-ponytail cuff, parting) stay on the head (<= ~1.35 R) and are
-    // excluded, so split ends are added at free hair ends, not on crown/hairline.
+    // TRUE up-do / tie exclusion: compare the bind tip's distance from the
+    // scalp root centroid with the mean root radius. Bun / tie / crown tips stay
+    // within ~3.2 R of the scalp centre (chignon 2.83 R, low-bun 2.66 R,
+    // braided-bun 2.14 R, space-buns 2.04 R; near-tie guides of ponytails too)
+    // and are excluded; only free hanging ends far outside the head (soft-waves
+    // 7.5 R, sleek-long 9.3 R, braid 6.5 R, curly 4.1 R, ...) pass. The
+    // z <= -0.01 test below additionally excludes front/face-framing hanging
+    // tips so the central face stays clean.
     let n = rods.len().max(1) as f32;
     let mut centroid = Vec3::ZERO;
     for rod in rods {
@@ -72,7 +86,7 @@ pub(super) fn plan(rods: &[Guide<'_>], detail: RibbonDetail) -> Vec<PlanItem> {
         }
         if let Some(p) = rod.bind.last() {
             let tip = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
-            if tip.distance(centroid) <= 1.20 * root_radius {
+            if tip.distance(centroid) <= 3.20 * root_radius {
                 continue;
             }
             // Free ends behind the head plane only: front/face-framing tips
@@ -86,7 +100,13 @@ pub(super) fn plan(rods: &[Guide<'_>], detail: RibbonDetail) -> Vec<PlanItem> {
             if hash_stream(gi as u32, 0x60F1, strip) >= FRAY_SELECT {
                 continue;
             }
-            let forks = 1 + u8::from(hash_stream(gi as u32, 0x60F2, strip) > 0.35);
+            // Medium tier: long guides get 2–3 forks, shorter hanging ends 1–2.
+            let long = guide_len(rod) >= 0.30;
+            let forks = if long {
+                2 + u8::from(hash_stream(gi as u32, 0x60F2, strip) > 0.57)
+            } else {
+                1 + u8::from(hash_stream(gi as u32, 0x60F2, strip) > 0.35)
+            };
             let mut segs = [0u8; 4];
             for f in 0..forks as usize {
                 segs[f] = 2 + u8::from(hash_stream(gi as u32, 0x60F3 + f as u32, strip) > 0.40);
@@ -266,11 +286,11 @@ pub(super) fn build<S: StrandSource>(rods: &[Guide<'_>], detail: RibbonDetail, s
                 dir
             };
             let root = p_root + lat * (0.0006 + 0.0016 * h_root) + t_dir * (-0.001 - 0.004 * h_arc);
-            let len_scale = (glen / 0.36).clamp(0.55, 1.10);
-            let lon = ((0.018 + 0.036 * h_len) * len_scale).clamp(0.012, 0.060);
+            let len_scale = (glen / 0.36).clamp(0.60, 1.15);
+            let lon = ((0.019 + 0.046 * h_len) * len_scale).clamp(0.013, 0.065);
             let curl = (h_curl - 0.5) * 0.55;
             let sag = (h_sag - 0.5) * 0.30;
-            let r0 = (0.00008 + 0.00008 * h_rad) * (rt / 0.00022).clamp(0.80, 1.15);
+            let r0 = (0.00008 + 0.00009 * h_rad) * (rt / 0.00022).clamp(0.85, 1.15);
             let a0 = 0.86 + 0.06 * h_arc;
             let n = it.segs[f];
             let tone = 0.92 + 0.12 * h_tone;
@@ -284,8 +304,8 @@ pub(super) fn build<S: StrandSource>(rods: &[Guide<'_>], detail: RibbonDetail, s
                 (tip_col[2] * tone * warm[2]).clamp(0.0, 1.0),
                 expo,
             ];
-            // Exposed but below main-mass peaks: visibility 0.70–0.84.
-            let vis = (0.70 + 0.14 * h_vis).clamp(0.55, 0.88);
+            // Exposed but below main-mass peaks: visibility 0.68–0.82.
+            let vis = (0.68 + 0.14 * h_vis).clamp(0.55, 0.86);
             for j in 0..=n as usize {
                 let t = j as f32 / n as f32;
                 let bend = t * t;

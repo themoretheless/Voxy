@@ -3249,6 +3249,91 @@ mod r60_tip_fray_tests {
         let guides: Vec<_> = (0..hair.system.rods().len())
             .map(|i| hair.guide(i))
             .collect();
+        // Plan-level checks: 1–3 forks (2–3 only on long >=0.30 m guides), 2–3
+        // segments, hash-selected ~13% of strips on eligible hanging guides.
+        let items = tip_fray::plan(&guides, RibbonDetail::Full);
+        assert!(!items.is_empty());
+        let mut eligible = 0usize;
+        for rod in &guides {
+            let tip = rod.bind.last().unwrap();
+            let root = rod.bind.first().unwrap();
+            let _ = root;
+            let _ = tip;
+            eligible += 0; // counted below from the same rule as plan()
+        }
+        let n = guides.len().max(1) as f32;
+        let mut centroid = Vec3::ZERO;
+        for rod in &guides {
+            if let Some(p) = rod.bind.first() {
+                centroid += Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+            }
+        }
+        centroid /= n;
+        let mut rsum = 0.0f32;
+        for rod in &guides {
+            if let Some(p) = rod.bind.first() {
+                rsum += Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32).distance(centroid);
+            }
+        }
+        let root_radius = (rsum / n).max(1e-4);
+        for rod in &guides {
+            let tip = Vec3::from_array([0.0; 3]);
+            let _ = tip;
+            if let Some(p) = rod.bind.last() {
+                let tp = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+                if tip_fray::guide_len(rod) >= 0.11
+                    && tp.distance(centroid) > 3.20 * root_radius
+                    && tp.z <= -0.01
+                {
+                    eligible += 1;
+                }
+            }
+        }
+        assert!(eligible > 0, "no eligible hanging guides");
+        let sel = items.len() as f32 / (eligible as f32 * 60.0);
+        assert!(
+            (0.09..=0.14).contains(&sel),
+            "fray selection fraction {sel} not ~FRAY_SELECT({})",
+            tip_fray::FRAY_SELECT
+        );
+        assert!((0.10..=0.13).contains(&tip_fray::FRAY_SELECT));
+        let mut n_forks = [0usize; 4];
+        for it in &items {
+            let long = tip_fray::guide_len(&guides[it.guide]) >= 0.30;
+            assert!(
+                (1..=3).contains(&it.forks),
+                "fork count {} out of 1..=3",
+                it.forks
+            );
+            if long {
+                assert!(
+                    (2..=3).contains(&it.forks),
+                    "long guide fork count {}",
+                    it.forks
+                );
+            } else {
+                assert!(
+                    (1..=2).contains(&it.forks),
+                    "short guide fork count {}",
+                    it.forks
+                );
+            }
+            for f in 0..it.forks as usize {
+                assert!(
+                    (2..=3).contains(&it.segs[f]),
+                    "segment count {} out of 2..=3",
+                    it.segs[f]
+                );
+            }
+            n_forks[it.forks as usize] += 1;
+            // Rule proof: every selected guide's tip is far outside the head and
+            // behind the head plane (up-do/tie/front tips never selected).
+            let tp = guides[it.guide].bind.last().unwrap();
+            let tpv = Vec3::new(tp[0] as f32, tp[1] as f32, tp[2] as f32);
+            assert!(tpv.distance(centroid) > 3.20 * root_radius);
+            assert!(tpv.z <= -0.01);
+        }
+        assert!(n_forks[2] + n_forks[3] > 0, "expected 2–3 fork long tips");
         let segs = tip_fray::segments(&guides, RibbonDetail::Full);
         assert_eq!(
             segs.iter().map(|&n| 2 * (n as usize + 1)).sum::<usize>(),
@@ -3264,7 +3349,7 @@ mod r60_tip_fray_tests {
         let mut at = fray_start;
         let mut fibre_len_max = 0.0f32;
         for &n in &segs {
-            assert!((2..=4).contains(&n), "fork segment count {n} out of 2..=4");
+            assert!((2..=3).contains(&n), "fork segment count {n} out of 2..=3");
             let mut prev = Vec3::from_array(mesh.vertices()[at].position);
             for k in 0..=n as usize {
                 let a = mesh.vertices()[at + 2 * k];
@@ -3275,7 +3360,7 @@ mod r60_tip_fray_tests {
                 );
                 assert_eq!(a.uv[0], -7.0, "fray must keep the hair uv=-7 marker");
                 assert!(
-                    (0.80..=1.0).contains(&a.uv[1]),
+                    (0.85..=1.0).contains(&a.uv[1]),
                     "fray arc must be at the tip"
                 );
                 assert!((coords[at + 2 * k][1].abs() - 1.0).abs() < 1e-5);
@@ -3311,6 +3396,107 @@ mod r60_tip_fray_tests {
         // class counts are unchanged by the layer (same scalars as v26).
         let sb = &hair.scalp_stubble;
         assert!(!sb.baby_stubs().is_empty() && !sb.wisp_stubs().is_empty());
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn tip_fray_updo_zero_hanging_positive_per_preset() {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/characters/hair-presets");
+        let zero = ["chignon", "space-buns", "low-bun", "braided-bun"];
+        let hanging = [
+            "soft-waves",
+            "curly",
+            "braid",
+            "bob",
+            "sleek-long",
+            "high-ponytail",
+            "wolf-cut",
+            "long-layers",
+            "half-up",
+            "twin-tails",
+            "ponytail-wrap",
+            "bubble-ponytail",
+        ];
+        for name in zero.iter().chain(hanging.iter()) {
+            let p = dir.join(format!("{name}.json"));
+            let params = HairParameters::from_file(&p).unwrap();
+            let hair = FemaleHair::new_parameterized_with_groom_and_hair_parameters(
+                asset.mesh.vertices(),
+                asset.mesh.indices(),
+                Default::default(),
+                false,
+                params,
+            )
+            .unwrap();
+            let guides: Vec<_> = (0..hair.system.rods().len())
+                .map(|i| hair.guide(i))
+                .collect();
+            let (fv, fi) = hair.fray_counts(RibbonDetail::Full);
+            let forks = tip_fray::segments(&guides, RibbonDetail::Full).len();
+            println!(
+                "R61 PRESET {name:<16} fray_verts={fv:<6} fray_idx={fi:<6} forks={forks:<5} guides={}",
+                guides.len()
+            );
+            let gv = hair.guide_vertex_count(RibbonDetail::Full);
+            assert_eq!(fv == 0, fi == 0, "{name}: fray verts/idx mismatch");
+            assert_eq!(fv == 0, forks == 0, "{name}: fray verts/forks mismatch");
+            if zero.contains(name) {
+                assert_eq!(
+                    (fv, fi, forks),
+                    (0, 0, 0),
+                    "{name}: up-do must get NO tip-fray"
+                );
+            } else {
+                assert!(
+                    fv > 0 && fi > 0 && forks > 0,
+                    "{name}: hanging ends need tip-fray"
+                );
+                // Medium tier: cap the layer at <3% of the guide vertices (the
+                // heavy long-tail presets sit ~2.2–2.6%, others ~0.7–1.5%).
+                assert!(
+                    fv * 100 < gv * 3,
+                    "{name}: fray {fv} vs guide verts {gv} too heavy"
+                );
+            }
+            // Every planned guide's bind tip must be far outside the head and
+            // behind the head plane (true up-do/tie/front exclusion).
+            let items = tip_fray::plan(&guides, RibbonDetail::Full);
+            if !items.is_empty() {
+                let n = guides.len().max(1) as f32;
+                let mut c = Vec3::ZERO;
+                for g in &guides {
+                    if let Some(p) = g.bind.first() {
+                        c += Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+                    }
+                }
+                c /= n;
+                let mut rs = 0.0f32;
+                for g in &guides {
+                    if let Some(p) = g.bind.first() {
+                        rs += Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32).distance(c);
+                    }
+                }
+                let r = (rs / n).max(1e-4);
+                for it in &items {
+                    let tp = guides[it.guide].bind.last().unwrap();
+                    let tpv = Vec3::new(tp[0] as f32, tp[1] as f32, tp[2] as f32);
+                    assert!(
+                        tpv.distance(c) > 3.20 * r,
+                        "{name}: selected tip too close to head"
+                    );
+                    assert!(
+                        tpv.z <= -0.01,
+                        "{name}: selected tip in front of head plane"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

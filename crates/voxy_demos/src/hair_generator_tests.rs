@@ -1539,6 +1539,7 @@ fn ribbon_reuse_after_zoom_matches_the_cold_groom() {
 
 #[test]
 #[ignore = "slow: builds all 46 physical grooms and their cubic ribbon meshes"]
+#[allow(clippy::too_many_lines)]
 fn ribbon_catalogue_geometry() {
     let asset = body();
     let paths = preset_files();
@@ -1581,6 +1582,45 @@ fn ribbon_catalogue_geometry() {
             fray_verts == 0,
             fray_indices == 0,
             "{}: fray vertices {fray_verts} vs indices {fray_indices}",
+            path.display()
+        );
+        // Round-61 up-do proof: pure bun/tie styles (no free hanging ends) get
+        // ZERO tip-fray; free-end styles get the medium tier (and stay <3% of
+        // guide vertices; heavy long tails ~2.2–2.6%).
+        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        let updo_zero = ["chignon", "space-buns", "low-bun", "braided-bun"];
+        let hanging = [
+            "soft-waves",
+            "curly",
+            "braid",
+            "bob",
+            "sleek-long",
+            "high-ponytail",
+            "wolf-cut",
+            "long-layers",
+            "half-up",
+            "twin-tails",
+            "ponytail-wrap",
+            "bubble-ponytail",
+        ];
+        if updo_zero.contains(&stem.as_str()) {
+            assert_eq!(
+                (fray_verts, fray_indices),
+                (0, 0),
+                "{}: pure up-do must get no tip-fray",
+                path.display()
+            );
+        }
+        if hanging.contains(&stem.as_str()) {
+            assert!(
+                fray_verts > 0 && fray_indices > 0,
+                "{}: hanging ends need tip-fray",
+                path.display()
+            );
+        }
+        assert!(
+            fray_verts * 100 < hair.system.rods().len() * 60 * 82 * 3,
+            "{}: fray {fray_verts} exceeds 3% of guide verts",
             path.display()
         );
         assert_eq!(
