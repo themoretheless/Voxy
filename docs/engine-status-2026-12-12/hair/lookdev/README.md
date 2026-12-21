@@ -1,66 +1,64 @@
-# Hair studio look-dev v9 — 60-strip strand-density evidence, coverage diagnostics, honest rubric (task-220, round 42)
+# Hair studio look-dev v10 — long-wisp geometry evidence, wisp/hairline diagnostics, honest rubric (task-223, round 43)
 
 > **Status: stylised studio look-dev on a synthetic mannequin — NOT photorealistic.**
 > These images are an artist-directed hair-shader look-dev exercise, not a photoreal
 > human-hair result; there is no photograph-reference validation, no perceptual score,
-> and no claim of photorealism. Round 42 (v9) keeps the round-36 post chain **unchanged**
+> and no claim of photorealism. Round 43 (v10) keeps the round-36 post chain **unchanged**
 > (portrait post + real-depth-CoC subject-aware DOF, hair pinned sharp) and rebuilds on
-> the frozen **task-219** sources: **60 ribbon strips per guide (was 48; all 60 followers
-> sampled), each strip thinner (0.848x width; STRAND_WIDTH 1.06; total strip width 1.06x) with footprint/alpha/exposure formulas unchanged and shadow slightly strengthened so
-> total coverage stays comparable while ~25% more distinct sub-fibres contribute**;
-> hair guide topology/stubble/baby-hair/root-shadow are unchanged from round 41 (the
-> task-216 hairline/seam/stubble fix and task-210 body-skin dark-zigzag fix are
-> retained). It **adds objective `strand_density` diagnostics** for the 19 macro frames
-> (hair-mask coverage %, hair-mask luma/edge/HF/local contrast; whole-frame composite
-> luma/edge/HF from decoded JPEGs) on top of the existing **`scalp_coverage` (12 fixed
-> ROIs) and `dark_stroke` v8→v9 non-regression**; the 8 reference boards and 6 sheets
-> are kept. Round-41 v8 evidence is kept in `v8/`; `v8-v9-sheet.jpg` is a **JPEG-domain
-> source-change before/after, not a post A/B** (same quality settings). Rubric:
+> the frozen **task-222** sources: a new **real-geometry long-wisp layer** of fine
+> 8–28 mm curved strands (radius 0.045–0.13 mm, 3–6 segments, gentle curl/bend + gravity,
+> lighter pigment/exposure, tapered tip, anchored on the hairline/temple, parting seam
+> and crown/whorl bands, attached like stubble; no face/ear/neck) added to the round-42
+> 60 strips/guide thinner ribbons and the round-41/40 task-216/213 stubble + scalp-shadow
+> layers. It **adds `wisp_diagnostics`** (6 skin/hairline wisp-band proxy ROIs on the 2
+> hairline macros + hairline/macro-part/crown coverage summary) on top of the existing
+> **`strand_density` (19 macro frames), `scalp_coverage` (12 ROIs) and `dark_stroke`
+> v9→v10 non-regression**; the 8 reference boards and 6 sheets are kept. Round-42 v9
+> evidence is kept in `v9/`; `v9-v10-sheet.jpg` is a **JPEG-domain source-change
+> before/after, not a post A/B** (same quality settings). Rubric:
 > [`docs/hair-photorealism.md`](../../../hair-photorealism.md).
 
-## What is new in v9 (round 42)
+## What is new in v10 (round 43)
 
-- **60 strips/guide, thinner ribbons (task-219, source-only)**: `STRIPS` 48→60 (all 60
-  followers/guide now sampled), strip width 0.848× (STRAND_WIDTH 1.06; total 1.06×), footprint/alpha/exposure unchanged, shadow slightly strengthened
-  retuned to keep hair mass comparable; guide topology 469×21 unchanged, no new
-  controls/schema/presets, no physics change. **Outcome (measured below): hair-mask
-  coverage/luma are essentially unchanged (+0.6%/+0.6%); our hair-mask edge/HF are flat
-  to slightly lower (ratios 0.998/0.996) and composite is ~1.000; the generator reports
-  a modest/subtle visual increase in fine longitudinal striations (their Laplacian
-  +0.4–1.4% on chignon/curly/soft-waves, braid flat). Still ribbon strips, not true
-  fibres; braid still a bundled rope; tips/braid/flyaway/hairline/parting/crown status
-  materially unchanged from round 41; still 0/8.**
-  See `docs/hair-ribbons.md` Round-42 section for the exact source change and the
+- **Long-wisp geometry layer (task-222, source-only)**: ~1,800–2,800 fine curved wisp
+  strands (8–28 mm; radius 0.045–0.13 mm; 3–6 segments; gentle curl/bend + gravity;
+  lighter pigment/exposure; tapered tip; attached to the nearest guide root/scalp pose
+  like stubble; bands: front hairline/temple, parting seam, crown/whorl; no face/ear/
+  neck; bounded budget) integrated in the stubble/ribbon mesh + LOD/partition/bounds.
+  **Outcome (measured below): hairline-macro ROI bright-pink and hair/stubble/wisp dark
+  coverage are reported; wisp-band proxy shows how many dark marks/components appear on
+  the forehead/temple/hairline-crossing bands. Long wisps are visible as individual
+  fine strands in `macro-hairline`/parting/crown close-ups, but they remain sparse
+  geometry strips — NOT a full fibre fringe; strand detail still Partial; 0/8.**
+  See `docs/hair-ribbons.md` Round-43 section for the exact source change and the
   generator's own measurements.
-- **NEW `strand_density` diagnostics** (v8→v9): 19 macro frames (5 macro-braid + 5
-  macro-end + 5 macro-part + 2 crown + 2 hairline). Per frame: **hair-mask coverage %**
-  = hair-mask pixels / (1920×1080) × 100; **hair-mask** mean luma / edge energy / HF
-  energy / 8×8 local contrast (raw-render hair-mask region stats, same domain both
-  sides); **composite** whole-frame luma / edge / HF from the decoded JPEGs for the 9
-  macro keys whose v8 before-frames are kept (5 macro-part + 2 crown + 2 hairline).
-  before = v8 snapshot (`v8/frame_stats.json`, copied from the
-  committed round-41 metrics: hair_pixels + raw hair-mask stats) + decoded `v8/` JPEG;
-  after = v9 hair-mask counts/stats + decoded `frames/` JPEG. Composite includes
-  backdrop/face; descriptive only, not a quality score.
-- **Existing diagnostics re-baselined to v8**: `scalp_coverage` (12 fixed ROIs: 2 crown
-  + 2 hairline + 5 macro-part + chignon-crown + 2 lower-part; pink_bright/skin_bright/
-  dark_hair/%/luma; before decoded v8 in `v8/`, after decoded v9 in `frames/`) and
-  `dark_stroke` (v8→v9 non-regression; v8 is the post-task-216 fixed baseline; the v5
-  pre-fix 8,085 is history; longest-continuous-dark-run band metric).
-- **v8 before-frames in `v8/` (30)**: 20 flat + 8 scalp/dark-stroke diagnostic + 2
-  hairline-macro before-frames, plus `v8/frame_stats.json` (v8 hair-mask snapshot).
-  `v8-v9-sheet.jpg` = 20 flat pairs (JPEG-domain source-change; same q91/q83).
+- **NEW `wisp_diagnostics`** (v9→v10): 6 wisp-band proxy ROIs on the 2 hairline macros —
+  skin-dominated **forehead** bands, **temple** bands (where long wisps crossing the
+  hairline show as dark marks on pale skin) and the **hairline-crossing** bands; per ROI:
+  bright-pink / broad skin_bright / dark_hair (luma<0.28) classes as `scalp_coverage`,
+  plus **wisp proxy** = luma<0.40 px, 4-connected components (≥2 px), longest horizontal
+  wisp run, mean luma — before decoded v9 in `v9/`, after decoded v10 in `frames/`.
+  A coverage/count **proxy**, NOT a wisp count (hair fringe/stubble/occlusion contribute).
+  Also `hairline_roi_cov`: bright-pink / broad-skin / dark hair-stubble-wisp coverage /
+  mean luma for the hairline macros, macro-part, chignon-crown and crown macros.
+- **Existing diagnostics re-baselined to v9**: `strand_density` (19 macro frames: hair-mask
+  coverage %, hair luma/edge/HF/local contrast; composite whole-frame luma/edge/HF from
+  decoded JPEGs for the 9 macro keys), `scalp_coverage` (12 ROIs; before decoded v9 in
+  `v9/`, after decoded v10 in `frames/`) and `dark_stroke` (v9→v10 non-regression; v9 is
+  the post-task-219 fixed baseline; v5 pre-fix 8,085 is history; longest-continuous-dark-
+  run band metric).
+- **v9 before-frames in `v9/` (30)**: 20 flat + 8 scalp/dark-stroke diagnostic + 2
+  hairline-macro before-frames, plus `v9/frame_stats.json` (v9 hair-mask snapshot).
+  `v9-v10-sheet.jpg` = 20 flat pairs (JPEG-domain source-change; same q91/q83).
 - **Counts: 69 frames** = 50 base + 15 macro + 2 crown + 2 hairline (same views).
-- **Dark stroke still gone / non-regression**: v8→v9 primary-ROI dark<0.10 px
-  1156→1075 (+7.0% vs v8; v8 is the
-  post-task-216 fixed baseline, far below the v5 pre-fix 8,085). Thinner ribbons/more
-  strips change per-strip coverage but not the body-skin dark-zigzag fix; no
-  reintroduction (longest continuous dark run
-  6→6 px).
-- **Hairline/parting/crown status carried from round 41** (no new stubble/shadow change):
-  lower-front bands + parting bright-pink materially reduced; hairline-macro ROI
-  bright-pink essentially unchanged; baby-hair wisps subtle; lower front hairline still
-  pinkish; crown reduced-not-fixed. See scalp table below.
+- **Dark stroke still gone / non-regression**: v9→v10 primary-ROI dark<0.10 px
+  1075→935 (+13.0% vs v9; v9 is the
+  post-task-219 fixed baseline, far below the v5 pre-fix 8,085). Long wisps are thin
+  light-exposed geometry; longest continuous dark run
+  6→6 px — no new black band.
+- **Hairline/parting/crown**: v9→v10 non-regression with focus on the hairline macros
+  (bright-pink/skin may drop modestly; dark hair/stubble/wisp coverage may rise);
+  macro-part/crown reported. Numbers in the scalp + wisp tables below.
 - **Depth-CoC DOF unchanged** (round-36 chain; DOF caveats kept): one extra 1x
   `Depth32Float` pass per view, read back to linear depth (near 0.01 m, far 10 m),
   focus = camera target distance, `CoC_px = 9*clamp((rel-0.22)/(1-0.22),0,1)^1.3`,
@@ -73,7 +71,7 @@
   head-included (far head rim/torso defocused); **`macro-hairline` is head-included
   front hairline/temple: real backdrop defocused, face/forehead in focus (0 px subject
   blur)**.
-- **History carried from corrected notes (rounds 37–41; unchanged)**: 6-sub-fibre braid
+- **History carried from corrected notes (rounds 37–42; unchanged)**: 6-sub-fibre braid
   **subtle** — the visual change is subtle at review scale (hair MAD 0.97/255, 4.1% px
   >8; still twisted ribbon bundle); flyaway restraint **subtle** (MAD 0.93/255, 1.49%
   px >8; long straight criss-cross strips remain essentially unchanged; displacement can
@@ -81,116 +79,158 @@
   −8.7% soft-waves-macro-end / −5.8% braid-macro-end; ends recede ~7% frame height);
   the round-38 dark-stroke mitigation attempt was **not visibly reduced** — the shipped
   v4→v5 frames do not show the claimed reduction and the dark core was **at least as dark/wide as v4**
-  (chignon-macro-part 3,572→4,367; braid-macro-part 2,289→2,778;
-  verifier38) — superseded by the round-39 body-UV/eye-branch root-cause fix. Stubble
-  baseline before task-213 (round 37): 5,600 clustered stubs in 1–3-stub clusters;
-  tangent-plane jitter **±0.55 mm/axis** primary (≈±0.78 mm radial) / **±2.25 mm/axis**
-  mates (≈±3.18 mm radial) + 0.04–0.38 mm normal lift; crown/whorl **+2.8 smooth
-  falloff 20–75 mm (≈0.84 at 55 mm)**; 2,157 scalp triangles / 0.03258 m². Task-213
-  raised crown/whorl priority, task-216 fixed the cluster bias / denser seam+front
-  stubble / baby-hair wisps / extended hairline shadow, task-219 is the 60-strip
-  thinner-ribbon change (round 42).
+  (chignon-macro-part 3,572→4,367; braid-macro-part 2,289→2,778; verifier38) — superseded
+  by the round-39 body-UV/eye-branch root-cause fix. Stubble baseline before task-213
+  (round 37): 5,600 clustered stubs in 1–3-stub clusters; tangent-plane jitter
+  **±0.55 mm/axis** primary (≈±0.78 mm radial) / **±2.25 mm/axis** mates (≈±3.18 mm
+  radial) + 0.04–0.38 mm normal lift; crown/whorl **+2.8 smooth falloff 20–75 mm
+  (≈0.84 at 55 mm)**; 2,157 scalp triangles / 0.03258 m². Task-216 cluster-bias/stubble
+  fix (round 41), task-219 60-strip thinner ribbons (round 42), task-222 long-wisp
+  geometry layer (round 43).
 - **No new post parameters, no new lights/material controls, no fake detail**: no
   sharpening, cloning, texture synthesis, AI detail, post-space pores or copied photos;
-  no HDRI/area lights/shadows; lighting rig unchanged from rounds 34–41.
+  no HDRI/area lights/shadows; lighting rig unchanged from rounds 34–42.
 
-## Strand-density / coverage diagnostics (v8 → v9; 19 macro frames)
+## Wisp / hairline diagnostics (v9 → v10; task-222 long-wisp layer)
+
+6 wisp-band proxy ROIs (1920×1080) on the 2 hairline macros — skin-dominated bands
+where long wisps crossing the hairline show as dark marks on pale skin, plus the
+hairline-crossing band: `chignon-hairline-forehead` (forehead, [520, 960, 1280, 1075]); `high-ponytail-hairline-forehead` (forehead, [500, 970, 1320, 1075]); `chignon-hairline-temple-right` (temple, [1220, 900, 1380, 1060]); `high-ponytail-hairline-temple-right` (temple, [1270, 950, 1380, 1075]); `chignon-hairline-crossing` (hairline-crossing, [600, 880, 1150, 980]); `high-ponytail-hairline-crossing` (hairline-crossing, [560, 880, 1300, 980]).
+Classes as `scalp_coverage` (bright_pink / broad skin_bright / dark_hair luma<0.28);
+**wisp proxy** = luma<0.40 px, 4-connected components (≥2 px), longest horizontal run.
+**This is a dark-mark coverage/component proxy, NOT a wisp count** (hair fringe,
+stubble and occlusion contribute). before = decoded v9 `v9/`, after = decoded v10
+`frames/` (both JPEG-decoded, same decoder).
+
+**Measured verdict (v9→v10)**: v9→v10 wisp-band proxy (6 skin/hairline bands on the 2 hairline macros): wisp<0.40 dark px 11650→13013 (1363), wisp coverage 3.4079%→3.8066% (0.3987 pp), components 485→686 (201), longest horizontal wisp run 45→57 px, dark<0.28 1.6419%→1.7572% (0.1153 pp), bright-pink 96.4961%→96.1033% (-0.3928 pp), mean luma 0.6088→0.6061 (-0.0027); hairline macros: bright-pink mean 56.6%→55.2% (-1.4 pp), dark hair/stubble/wisp 23.0%→23.1% (+0.1 pp); hairline/parting/crown scalp coverage in hairline_roi_cov. Wisp-band proxy is a dark-mark coverage/component count, not a wisp count (hair fringe, stubble and occlusion contribute).
+
+| wisp-band ROI | group | px | wisp<0.40 px v9→v10 | wisp % v9→v10 | components v9→v10 | longest run px | dark<0.28 % v9→v10 | bright-pink % v9→v10 | mean luma v9→v10 |
+|---|---|---|---|---|---|---|---|---|---|
+| chignon-hairline-forehead | forehead | 87400 | 196→196 (+0) | 0.2243→0.2243 (+0.00 pp) | 7→7 (+0) | 17→17 | 0.0195→0.0195 | 99.7746→99.7746 | 0.6461→0.6461 |
+| high-ponytail-hairline-forehead | forehead | 86100 | 578→578 (+0) | 0.6713→0.6713 (+0.00 pp) | 6→6 (+0) | 37→37 | 0.115→0.115 | 99.3264→99.3264 | 0.632→0.6319 |
+| chignon-hairline-temple-right | temple | 25600 | 145→253 (+108) | 0.5664→0.9883 (+0.42 pp) | 32→54 (+22) | 4→6 | 0.0391→0.0508 | 99.4258→99.0117 | 0.5275→0.5253 |
+| high-ponytail-hairline-temple-right | temple | 13750 | 0→14 (+14) | 0.0→0.1018 (+0.10 pp) | 0→1 (+1) | 0→1 | 0.0→0.0 | 100.0→99.8982 | 0.5097→0.5092 |
+| chignon-hairline-crossing | hairline-crossing | 55000 | 7826→8339 (+513) | 14.2291→15.1618 (+0.93 pp) | 233→303 (+70) | 45→57 | 7.1273→7.3218 | 85.48→84.5855 | 0.5738→0.568 |
+| high-ponytail-hairline-crossing | hairline-crossing | 74000 | 2905→3633 (+728) | 3.9257→4.9095 (+0.98 pp) | 207→315 (+108) | 15→16 | 2.1176→2.5014 | 95.8541→94.8662 | 0.6104→0.6032 |
+
+- **All 6 wisp-band ROIs** (6 ROIs): wisp px 11650→13013 (+1363), coverage 3.4079%→3.8066% (+0.40 pp), components 485→686 (+201), dark<0.28 1.6419%→1.7572%, bright-pink 96.4961%→96.1033%, mean luma 0.6088→0.6061.
+- **Forehead bands** (2 ROIs): wisp px 774→774 (+0), coverage 0.4461%→0.4461% (+0.00 pp), components 13→13 (+0), dark<0.28 0.0669%→0.0669%, bright-pink 99.5522%→99.5522%, mean luma 0.6391→0.6391.
+- **Temple bands** (2 ROIs): wisp px 145→267 (+122), coverage 0.3685%→0.6785% (+0.31 pp), components 32→55 (+23), dark<0.28 0.0254%→0.033%, bright-pink 99.6264%→99.3215%, mean luma 0.5213→0.5197.
+- **Hairline-crossing bands** (2 ROIs): wisp px 10731→11972 (+1241), coverage 8.3186%→9.2806% (+0.96 pp), components 440→618 (+178), dark<0.28 4.2535%→4.5566%, bright-pink 91.431%→90.4829%, mean luma 0.5948→0.5882.
+
+**Hairline / macro-part / crown coverage (`hairline_roi_cov`, from `scalp_coverage`)**:
+
+| key | group | bright-pink % v9→v10 | dark hair/stubble/wisp % v9→v10 | mean luma v9→v10 |
+|---|---|---|---|---|
+| chignon-macro-hairline | hairline | 57.68→56.76 | 22.67→22.84 | 0.4665→0.4614 |
+| high-ponytail-macro-hairline | hairline | 55.44→53.62 | 23.35→23.29 | 0.451→0.4447 |
+| chignon-macro-part | parting | 27.24→26.15 | 16.14→17.94 | 0.437→0.424 |
+| braid-macro-part | parting | 32.73→30.37 | 9.57→11.85 | 0.438→0.4259 |
+| chignon-crown | crown-parting-view | 32.02→32.4 | 11.13→11.78 | 0.4538→0.4442 |
+| sleek-long-macro-crown | crown | 1.22→0.86 | 21.5→22.01 | 0.3956→0.3896 |
+| bubble-ponytail-macro-crown | crown | 2.75→2.7 | 52.08→52.2 | 0.3164→0.3142 |
+
+**Honest read (wisp layer)**: long wisps are present as real geometry and visible as
+individual fine curved strands crossing the hairline in the hairline macros and as
+longer fine strands in the parting/crown close-ups; the hairline-macro bright-pink/
+dark coverage and wisp-band proxy above quantify the change. **But they remain sparse
+geometry strips (not a full feathered baby-hair/fibre fringe)**: the lower front hairline
+is still pinkish, the hairline silhouette is still fairly circular, stubble/fringe gaps
+remain and the crown patch stays reduced-not-fixed. **Wisp/strand detail remains
+Partial; NOT fixed; 0/8.** The wisp-band proxy counts dark marks/components, not wisps;
+a rise can also come from fringe/stubble/occlusion — it is a coverage proxy only.
+
+## Strand-density / coverage diagnostics (v9 → v10; 19 macro frames)
 
 `hair_coverage_pct` = hair-mask pixels / (1920×1080) × 100 (hair-only render vs flat
 clear colour; a coverage proxy, NOT a strand count). `hair` = raw-render hair-mask
-region stats (Rec.709 mean luma; edge energy = mean |Δluma| over right/down
-neighbours; HF energy = mean |luma − 3×3 mean|; 8×8 local contrast). Before =
-`v8/frame_stats.json` snapshot (from committed round-41 metrics); after = v9. Composite
-= whole-frame `image_stats` on decoded JPEGs (before `v8/<key>.jpg`, after
-`frames/<key>.jpg`) for the 9 keys with v8 before-frames — includes backdrop/face.
+region stats (Rec.709 mean luma; edge energy; HF energy; 8×8 local contrast). Before =
+`v9/frame_stats.json` snapshot (from committed round-42 metrics); after = v10. Composite
+= whole-frame `image_stats` on decoded JPEGs (before `v9/<key>.jpg`, after
+`frames/<key>.jpg`) for the 9 keys with v9 before-frames — includes backdrop/face.
 
-**Measured verdict (v8→v9)**: v8→v9 over 19 macro frames: hair-mask coverage mean 40.20%→40.43% (+0.6% relative, +0.23 pp); hair-mask mean luma +0.6%, edge-energy ratio 0.998, HF ratio 0.996, 8x8 local-contrast ratio 0.985; composite whole-frame (9 keys with shipped v8 JPEGs): mean luma +0.1%, edge ratio 1.000, HF ratio 0.999. Per-view coverage: macro-braid 36.23%→36.35% (+0.3%); macro-crown 20.06%→20.17% (+0.6%); macro-end 37.02%→37.39% (+1.0%); macro-hairline 36.56%→36.70% (+0.4%); macro-part 56.88%→57.15% (+0.5%). Coverage counts hair-mask pixels only (hair-only render vs flat clear colour); it is a coverage proxy, not a strand count. Higher edge/HF is not a quality score — it reflects more/denser thinner strip boundaries plus grain.
+**Measured verdict (v9→v10)**: v9→v10 over 19 macro frames: hair-mask coverage mean 40.43%→40.59% (+0.4% relative, +0.16 pp); hair-mask mean luma -0.0%, edge-energy ratio 1.006, HF ratio 1.006, 8x8 local-contrast ratio 1.004; composite whole-frame (9 keys with shipped v9 JPEGs): mean luma -0.2%, edge ratio 1.022, HF ratio 1.022. Per-view coverage: macro-braid 36.35%→36.36% (+0.0%); macro-crown 20.17%→20.41% (+1.2%); macro-end 37.39%→37.39% (+0.0%); macro-hairline 36.70%→37.19% (+1.3%); macro-part 57.15%→57.46% (+0.5%). Coverage counts hair-mask pixels only (hair-only render vs flat clear colour); it is a coverage proxy, not a strand count. Higher edge/HF is not a quality score — it reflects more/denser thinner strip boundaries plus grain.
 
-| macro key | hair-mask coverage % v8→v9 | Δpp | hair mean luma v8→v9 | hair edge ratio | hair HF ratio | composite luma Δ% | composite edge ratio | composite HF ratio |
+| macro key | hair-mask coverage % v9→v10 | Δpp | hair mean luma v9→v10 | hair edge ratio | hair HF ratio | composite luma Δ% | composite edge ratio | composite HF ratio |
 |---|---|---|---|---|---|---|---|---|
-| braid-macro-braid | 15.7937→15.8763 | +0.083 | 0.21→0.2121 | 0.991 | 0.989 | n/a | n/a | n/a |
-| soft-waves-macro-braid | 48.3262→48.3713 | +0.045 | 0.2563→0.2579 | 0.999 | 0.996 | n/a | n/a | n/a |
-| curly-macro-braid | 43.0325→43.0968 | +0.064 | 0.2241→0.2261 | 1.003 | 1.002 | n/a | n/a | n/a |
-| chignon-macro-braid | 35.5852→35.8248 | +0.240 | 0.2938→0.2949 | 1.004 | 1.005 | n/a | n/a | n/a |
-| wolf-cut-macro-braid | 38.4241→38.5837 | +0.160 | 0.298→0.2987 | 1.009 | 1.011 | n/a | n/a | n/a |
-| braid-macro-end | 8.1483→8.0828 | -0.066 | 0.2013→0.2042 | 0.985 | 0.982 | n/a | n/a | n/a |
-| soft-waves-macro-end | 32.634→33.1849 | +0.551 | 0.2368→0.2407 | 0.971 | 0.969 | n/a | n/a | n/a |
-| curly-macro-end | 50.667→51.0844 | +0.417 | 0.2069→0.2091 | 1.006 | 1.005 | n/a | n/a | n/a |
-| chignon-macro-end | 50.9441→51.4531 | +0.509 | 0.2459→0.2475 | 1.015 | 1.009 | n/a | n/a | n/a |
-| wolf-cut-macro-end | 42.7235→43.1229 | +0.400 | 0.2723→0.2734 | 1.010 | 1.012 | n/a | n/a | n/a |
-| braid-macro-part | 48.1375→48.5632 | +0.426 | 0.255→0.2582 | 0.991 | 0.987 | +0.25% | 0.995 | 0.993 |
-| soft-waves-macro-part | 53.2588→53.4618 | +0.203 | 0.277→0.2776 | 1.004 | 1.001 | +0.28% | 1.004 | 1.004 |
-| curly-macro-part | 61.4483→61.7439 | +0.296 | 0.2763→0.2765 | 0.997 | 0.993 | -0.08% | 0.995 | 0.995 |
-| chignon-macro-part | 61.6618→61.8668 | +0.205 | 0.2555→0.2565 | 0.990 | 0.986 | +0.08% | 0.993 | 0.990 |
-| wolf-cut-macro-part | 59.8691→60.1345 | +0.265 | 0.2983→0.299 | 1.008 | 1.004 | +0.37% | 1.013 | 1.010 |
-| sleek-long-macro-crown | 19.7207→19.8584 | +0.138 | 0.2443→0.2466 | 1.003 | 1.003 | +0.04% | 1.006 | 1.009 |
-| bubble-ponytail-macro-crown | 20.3919→20.4905 | +0.099 | 0.3209→0.3219 | 0.995 | 0.994 | +0.04% | 1.000 | 1.001 |
-| chignon-macro-hairline | 40.6888→40.7254 | +0.037 | 0.3316→0.3316 | 0.999 | 0.997 | +0.00% | 0.996 | 0.995 |
-| high-ponytail-macro-hairline | 32.4292→32.6737 | +0.244 | 0.3014→0.3026 | 0.989 | 0.986 | -0.04% | 0.994 | 0.993 |
+| braid-macro-braid | 15.8763→15.9041 | +0.028 | 0.2121→0.2122 | 1.000 | 1.000 | n/a | n/a | n/a |
+| soft-waves-macro-braid | 48.3713→48.3713 | +0.000 | 0.2579→0.2579 | 1.000 | 1.000 | n/a | n/a | n/a |
+| curly-macro-braid | 43.0968→43.0969 | +0.000 | 0.2261→0.2261 | 1.000 | 1.000 | n/a | n/a | n/a |
+| chignon-macro-braid | 35.8248→35.825 | +0.000 | 0.2949→0.2949 | 1.000 | 1.000 | n/a | n/a | n/a |
+| wolf-cut-macro-braid | 38.5837→38.5845 | +0.001 | 0.2987→0.2987 | 1.000 | 1.000 | n/a | n/a | n/a |
+| braid-macro-end | 8.0828→8.0828 | +0.000 | 0.2042→0.2042 | 1.000 | 1.000 | n/a | n/a | n/a |
+| soft-waves-macro-end | 33.1849→33.1849 | +0.000 | 0.2407→0.2407 | 1.000 | 1.000 | n/a | n/a | n/a |
+| curly-macro-end | 51.0844→51.0844 | +0.000 | 0.2091→0.2091 | 1.000 | 1.000 | n/a | n/a | n/a |
+| chignon-macro-end | 51.4531→51.4531 | +0.000 | 0.2475→0.2475 | 1.000 | 1.000 | n/a | n/a | n/a |
+| wolf-cut-macro-end | 43.1229→43.1229 | +0.000 | 0.2734→0.2734 | 1.000 | 1.000 | n/a | n/a | n/a |
+| braid-macro-part | 48.5632→49.2565 | +0.693 | 0.2582→0.2584 | 1.009 | 1.008 | -0.25% | 1.025 | 1.025 |
+| soft-waves-macro-part | 53.4618→53.4999 | +0.038 | 0.2776→0.2775 | 1.003 | 1.002 | -0.08% | 1.002 | 1.003 |
+| curly-macro-part | 61.7439→62.1032 | +0.359 | 0.2765→0.276 | 1.008 | 1.008 | -0.50% | 1.015 | 1.014 |
+| chignon-macro-part | 61.8668→62.2949 | +0.428 | 0.2565→0.2567 | 1.009 | 1.010 | -0.44% | 1.016 | 1.018 |
+| wolf-cut-macro-part | 60.1345→60.1432 | +0.009 | 0.299→0.2987 | 1.002 | 1.002 | -0.07% | 1.001 | 1.002 |
+| sleek-long-macro-crown | 19.8584→20.0502 | +0.192 | 0.2466→0.2483 | 1.025 | 1.024 | -0.12% | 1.032 | 1.032 |
+| bubble-ponytail-macro-crown | 20.4905→20.7718 | +0.281 | 0.3219→0.3238 | 1.001 | 1.001 | -0.11% | 1.011 | 1.010 |
+| chignon-macro-hairline | 40.7254→40.8062 | +0.081 | 0.3316→0.3285 | 1.035 | 1.036 | -0.54% | 1.039 | 1.040 |
+| high-ponytail-macro-hairline | 32.6737→33.5745 | +0.901 | 0.3026→0.3024 | 1.018 | 1.015 | +0.00% | 1.060 | 1.057 |
 
-**Macro totals (19 frames)**: hair-mask coverage **40.2045%→40.4315%** (+0.6% relative, +0.23 pp); hair-mask mean luma 0.2635→0.265 (+0.6%); hair edge-energy ratio **0.998**, HF ratio **0.996**, 8×8 local-contrast ratio 0.985. **Composite whole-frame** (9 keys with shipped v8 JPEGs): mean luma 0.2585→0.2588 (+0.10%), edge ratio 1.000, HF ratio 0.999.
+**Macro totals (19 frames)**: hair-mask coverage **40.4315%→40.59%** (+0.4% relative, +0.16 pp); hair-mask mean luma 0.265→0.265 (-0.0%); hair edge-energy ratio **1.006**, HF ratio **1.006**, 8×8 local-contrast ratio 1.004. **Composite whole-frame** (9 keys): mean luma 0.2588→0.2582 (-0.24%), edge ratio 1.022, HF ratio 1.022.
 
-**Honest read**: the 60-strip thinner-ribbon change keeps hair-mask coverage/luma in the
-same range (+0.6%/+0.6%) and **does not measurably raise our global hair-mask edge/HF**
-(ratios 0.998/0.996; 8×8 local contrast 0.985); composite changes are ~1.000 (backdrop/
-face dominate). The generator's own A/B reports a modest/subtle visual increase in fine
-longitudinal striations (their Laplacian +0.4–1.4% on chignon/curly/soft-waves, braid
-flat) and our macro frames show more, finer strip edges — but **this does NOT make the
-hair photoreal**: strips remain flat ribbons, the braid still reads as a bundled rope,
-painted highlights/gaps persist, and tip/braid/flyaway/hairline/parting/crown status is
-materially unchanged. A higher edge/HF number would not be a quality score either
-(grain + more boundaries also affect it). No strand count is claimed (coverage is a
-pixel-mask proxy only).
+**Honest read**: the long-wisp layer is small relative to the hair mass; hair-mask
+coverage/luma/edge/HF and composite changes are reported above — see the numbers, not
+assumed direction. Prior experience: global hair-mask edge/HF may stay flat even when
+the generator's local Laplacian rises; higher edge/HF is not a quality score. Strand
+detail remains Partial (flat ribbon strips + sparse wisp geometry; braid still bundled).
 
-## Crown/parting/hairline scalp-coverage diagnostics (12 fixed ROIs, v8 → v9)
+## Crown/parting/hairline scalp-coverage diagnostics (12 fixed ROIs, v9 → v10)
 
 ROIs (1920x1080): 2 crown macros — sleek-long (780,480,1040,840), bubble-ponytail
 (800,440,1020,850); 2 hairline macros — chignon (430,730,1280,1010), high-ponytail
 (450,640,1300,980); macro-part — chignon (560,880,920,1070), braid (520,860,900,1030),
 soft-waves/wolf-cut/curly (518,864,922,1058); chignon-crown (740,700,960,830);
 front-hairline/lower-part — chignon-lower (560,990,920,1070), braid-lower
-(520,960,900,1030). before = decoded v8 JPEG in `v8/`, after = decoded v9 JPEG in
-`frames/` (both JPEG-decoded; same decoder; no mixed raw/JPEG). **Task-219 context**: no new stubble/
-shadow/baby-hair change; 60 strips/guide + thinner ribbons (0.848×; total 1.06×) + shadow slightly strengthened; alpha/exposure formulas unchanged
-only (guide topology/stubble unchanged), so pink/hairline/lower/parting/crown are a
-non-regression check (ideally improves via denser coverage).
+(520,960,900,1030). before = decoded v9 JPEG in `v9/`, after = decoded v10 JPEG in
+`frames/` (both JPEG-decoded; same decoder; no mixed raw/JPEG). **Task-222 context**:
+long-wisp geometry layer only (band anchors: front hairline/temple, parting seam,
+crown/whorl; 8–28 mm, radius 0.045–0.13 mm; lighter exposure; attached like stubble);
+60-strip ribbons and stubble/baby-hair/root-shadow unchanged; so pink/hairline/lower/
+parting/crown are a non-regression check with a possible modest hairline pink drop /
+dark-coverage rise from new wisps.
 
-| key | group | ROI px | bright-pink px v8→v9 | bright-pink % v8→v9 | broad bright-skin % v8→v9 | mean luma v8→v9 | dark hair/stubble % v8→v9 | cover % v8→v9 | bright-pink red. |
+| key | group | ROI px | bright-pink px v9→v10 | bright-pink % v9→v10 | broad bright-skin % v9→v10 | mean luma v9→v10 | dark hair/stubble/wisp % v9→v10 | cover % v9→v10 | bright-pink red. |
 |---|---|---|---|---|---|---|---|---|---|
-| sleek-long-macro-crown | crown | 93600 | 1433→1138 | 1.53→1.22 | 13.77→13.01 | 0.3943→0.3956 | 22.09→21.5 | 98.47→98.78 | 20.6% |
-| bubble-ponytail-macro-crown | crown | 90200 | 2665→2482 | 2.95→2.75 | 7.55→7.11 | 0.3156→0.3164 | 52.42→52.08 | 97.05→97.25 | 6.9% |
-| chignon-macro-part | parting | 68400 | 21419→18631 | 31.31→27.24 | 29.46→26.29 | 0.439→0.437 | 16.2→16.14 | 68.69→72.76 | 13.0% |
-| braid-macro-part | parting | 64600 | 23560→21144 | 36.47→32.73 | 17.28→14.34 | 0.4381→0.438 | 10.98→9.57 | 63.53→67.27000000000001 | 10.3% |
-| chignon-crown | crown-parting-view | 28600 | 11063→9159 | 38.68→32.02 | 32.63→30.39 | 0.4571→0.4538 | 11.29→11.13 | 61.32→67.97999999999999 | 17.2% |
-| chignon-macro-hairline | hairline | 238000 | 137485→137273 | 57.77→57.68 | 45.38→44.55 | 0.4678→0.4665 | 22.66→22.67 | 42.23→42.32 | 0.2% |
-| high-ponytail-macro-hairline | hairline | 289000 | 161394→160223 | 55.85→55.44 | 41.96→40.88 | 0.4519→0.451 | 23.44→23.35 | 44.15→44.56 | 0.7% |
-| chignon-macro-part-lower | front-hairline-lower | 28800 | 10737→9328 | 37.28→32.39 | 25.27→21.43 | 0.43→0.4278 | 17.82→17.59 | 62.72→67.61 | 13.1% |
-| braid-macro-part-lower | front-hairline-lower | 26600 | 11149→10552 | 41.91→39.67 | 18.97→15.26 | 0.4459→0.4454 | 9.97→8.45 | 58.09→60.33 | 5.4% |
-| soft-waves-macro-part | parting | 78376 | 9099→8344 | 11.61→10.65 | 2.54→1.67 | 0.2998→0.2981 | 52.31→52.17 | 88.39→89.35 | 8.3% |
-| wolf-cut-macro-part | parting | 78376 | 16950→16804 | 21.63→21.44 | 3.44→3.02 | 0.339→0.3392 | 30.8→29.65 | 78.37→78.56 | 0.9% |
-| curly-macro-part | parting | 78376 | 11164→8746 | 14.24→11.16 | 11.95→10.05 | 0.3363→0.3324 | 46.83→47.08 | 85.76→88.84 | 21.7% |
+| sleek-long-macro-crown | crown | 93600 | 1138→801 | 1.22→0.86 | 13.01→10.97 | 0.3956→0.3896 | 21.5→22.01 | 98.78→99.14 | 29.6% |
+| bubble-ponytail-macro-crown | crown | 90200 | 2482→2438 | 2.75→2.7 | 7.11→5.99 | 0.3164→0.3142 | 52.08→52.2 | 97.25→97.3 | 1.8% |
+| chignon-macro-part | parting | 68400 | 18631→17885 | 27.24→26.15 | 26.29→21.68 | 0.437→0.424 | 16.14→17.94 | 72.76→73.85 | 4.0% |
+| braid-macro-part | parting | 64600 | 21144→19620 | 32.73→30.37 | 14.34→12.49 | 0.438→0.4259 | 9.57→11.85 | 67.27000000000001→69.63 | 7.2% |
+| chignon-crown | crown-parting-view | 28600 | 9159→9265 | 32.02→32.4 | 30.39→25.47 | 0.4538→0.4442 | 11.13→11.78 | 67.97999999999999→67.6 | -1.2% |
+| chignon-macro-hairline | hairline | 238000 | 137273→135096 | 57.68→56.76 | 44.55→42.76 | 0.4665→0.4614 | 22.67→22.84 | 42.32→43.24 | 1.6% |
+| high-ponytail-macro-hairline | hairline | 289000 | 160223→154951 | 55.44→53.62 | 40.88→38.06 | 0.451→0.4447 | 23.35→23.29 | 44.56→46.38 | 3.3% |
+| chignon-macro-part-lower | front-hairline-lower | 28800 | 9328→8643 | 32.39→30.01 | 21.43→16.94 | 0.4278→0.4137 | 17.59→19.68 | 67.61→69.99 | 7.3% |
+| braid-macro-part-lower | front-hairline-lower | 26600 | 10552→9728 | 39.67→36.57 | 15.26→13.08 | 0.4454→0.4315 | 8.45→10.92 | 60.33→63.43 | 7.8% |
+| soft-waves-macro-part | parting | 78376 | 8344→7705 | 10.65→9.83 | 1.67→1.32 | 0.2981→0.2952 | 52.17→53.26 | 89.35→90.17 | 7.7% |
+| wolf-cut-macro-part | parting | 78376 | 16804→16760 | 21.44→21.38 | 3.02→2.94 | 0.3392→0.3389 | 29.65→29.75 | 78.56→78.62 | 0.3% |
+| curly-macro-part | parting | 78376 | 8746→9211 | 11.16→11.75 | 10.05→7.73 | 0.3324→0.3259 | 47.08→47.97 | 88.84→88.25 | -5.3% |
 
-**Crown-macro (2 keys)**: bright-pink px 4098→3620 (+11.7% reduction); bright-pink 2.2296%→1.9695%; broad bright-skin 10.7176%→10.117% (+5.6%); mean luma 0.355→0.356 (-0.3%); dark hair/stubble 36.9782%→36.5049%; cover 97.7704%→98.0305%.
+**Crown-macro (2 keys)**: bright-pink px 3620→3239 (+10.5% reduction); bright-pink 1.9695%→1.7622%; broad bright-skin 10.117%→8.5294% (+15.7%); mean luma 0.356→0.3519 (+1.2%); dark hair/stubble/wisp 36.5049%→36.8237%; cover 98.0305%→98.2378%.
 
-**Hairline macros (2 keys)**: bright-pink px 298879→297496 (+0.5% reduction); bright-pink 56.7133%→56.4509%; broad bright-skin 43.5055%→42.5343% (+2.2%); mean luma 0.4599→0.4588 (+0.2%); dark hair/stubble 23.088%→23.0406%; cover 43.2867%→43.5491%.
+**Hairline macros (2 keys)**: bright-pink px 297496→290047 (+2.5% reduction); bright-pink 56.4509%→55.0374%; broad bright-skin 42.5343%→40.1841% (+5.5%); mean luma 0.4588→0.453 (+1.2%); dark hair/stubble/wisp 23.0406%→23.0871%; cover 43.5491%→44.9626%.
 
-**Front-hairline/lower-part bands (2 keys)**: bright-pink px 21886→19880 (+9.2% reduction); bright-pink 39.5054%→35.8845%; broad bright-skin 22.2437%→18.4675% (+17.0%); mean luma 0.438→0.4366 (+0.3%); dark hair/stubble 14.0523%→13.2004%; cover 60.4946%→64.1155%.
+**Front-hairline/lower-part bands (2 keys)**: bright-pink px 19880→18371 (+7.6% reduction); bright-pink 35.8845%→33.1606%; broad bright-skin 18.4675%→15.0884% (+18.3%); mean luma 0.4366→0.4226 (+3.2%); dark hair/stubble/wisp 13.2004%→15.4729%; cover 64.1155%→66.8394%.
 
-**Primary (9 keys)**: bright-pink px 380905→369930 (+2.9% reduction); bright-pink 41.0546%→39.8717%; broad bright-skin 32.544%→31.14% (+4.3%); mean luma 0.4266→0.4257 (+0.2%); dark hair/stubble 23.5854%→23.3062%; cover 58.9454%→60.1283%.
+**Primary (9 keys)**: bright-pink px 369930→358427 (+3.1% reduction); bright-pink 39.8717%→38.6319%; broad bright-skin 31.14%→28.6688% (+7.9%); mean luma 0.4257→0.4166 (+2.1%); dark hair/stubble/wisp 23.3062%→23.8427%; cover 60.1283%→61.3681%.
 
-**All 12 ROIs**: bright-pink px 418118→403824 (+3.4% reduction); bright-pink 35.9539%→34.7248%; broad bright-skin 27.1724%→25.8374% (+4.9%); mean luma 0.4012→0.4001 (+0.3%); dark hair/stubble 27.5739%→27.2812%; cover 64.0461%→65.2752%.
+**All 12 ROIs**: bright-pink px 403824→392103 (+2.9% reduction); bright-pink 34.7248%→33.7169%; broad bright-skin 25.8374%→23.6806% (+8.3%); mean luma 0.4001→0.3924 (+1.9%); dark hair/stubble/wisp 27.2812%→27.849%; cover 65.2752%→66.2831%.
 
-**Measured verdict (v8→v9)**: crown-macro bright-pink px 4098->3620 (11.7% lower); hairline-macro bright-pink 298879->297496 (0.5% lower; essentially unchanged — did NOT materially drop; the ROI is forehead-dominated and the extended shadow is localised/soft (does not darken the forehead); bright-pink 56.7%->56.5% of ROI, mean luma 0.4599->0.4588, dark hair/stubble 23.1%->23.0%); front-hairline/lower-part: chignon-lower 37.3%->32.4% (+13.1%), braid-lower 41.9%->39.7% (+5.4%); parting/crown-view: chignon-macro-part 31.3%->27.2% (+13.0%), braid-macro-part 36.5%->32.7% (+10.3%), chignon-crown 38.7%->32.0% (+17.2%); all 12 ROIs 418118->403824 (+3.4%)..
+**Measured verdict (v9→v10)**: crown-macro bright-pink px 3620->3239 (10.5% lower); hairline-macro bright-pink 297496->290047 (2.5% lower; essentially unchanged — did NOT materially drop; the ROI is forehead-dominated and the extended shadow is localised/soft (does not darken the forehead); bright-pink 56.5%->55.0% of ROI, mean luma 0.4588->0.4530, dark hair/stubble 23.0%->23.1%); front-hairline/lower-part: chignon-lower 32.4%->30.0% (+7.3%), braid-lower 39.7%->36.6% (+7.8%); parting/crown-view: chignon-macro-part 27.2%->26.1% (+4.0%), braid-macro-part 32.7%->30.4% (+7.2%), chignon-crown 32.0%->32.4% (-1.2%); all 12 ROIs 403824->392103 (+2.9%). chignon-crown px 9159->9265 (+1.2% — essentially unchanged; luma 0.3560->0.3519, dark 36.5%->36.8%);.
 
-These are objective pixel-class counts in fixed ROIs, not a perceptual score. The
-bright-pink class is a coverage proxy, not a skin segmentation; the broad `skin_bright`
-class also catches bright hair highlights. **Hairline macros** remain essentially
-unchanged (forehead-dominated ROI + localised/soft shadow); the material drops are in
-the lower-front bands [lower bands of the chignon/braid macro-part ROIs] and parting;
-crown reduced, not fixed; lower front hairline still pinkish; baby hair wisps (short
-fine curved hairs) are subtle.
+These are objective pixel-class counts in fixed ROIs, not a perceptual score. **PRIMARY
+`pink_bright`** is the bright-pink/skin class (R>0.48 & R−G>0.07 & G−B>0.045 & B/R<0.80 &
+luma>0.40 & G/R<0.88); `skin_bright` is the broad sensitivity class. The
+`dark_hair` class now includes long-wisp pixels (luma<0.28) as well as stubble/rootlets;
+the wisp-band proxy above separates wisp-band marks on skin. **Hairline/parting:
+reduced, not fixed**; lower front hairline still pinkish; crown reduced-not-fixed.
 
-## Dark-stroke stability diagnostics (v8 → v9; the fix is retained)
+## Dark-stroke stability diagnostics (v9 → v10; the fix is retained)
 
 Round-39 proved the thick dark zigzag at the parting was **NOT hair**: it was the skin
 shader's iris branch + atlas sampling on mixed scalp/face UV-boundary triangles (plus
@@ -200,69 +240,66 @@ clamped `skin_texel` fallback in `female_material.wgsl`; contact absorption cap 
 `hair_ribbons/density.rs` (old dense-contact loss ≤96 of 128 → old hair_visibility ≥0.25,
 new floor 1−20/128 = **0.84375**) brought the decoded-JPEG primary-ROI dark<0.10 count
 8,085→968 (−88.0%, round 39); round 40 kept it 968→1,035 (v6→v7, +6.9%, longest run
-5→7 px); round 41 kept it 1,035→1,156 (v7→v8, +11.7%, longest run 7→6 px); round 42
-re-checks v8→v9 (before = v8 post-fix baseline; after = v9).
+5→7 px); round 41 kept it 1,035→1,156 (v7→v8, +11.7%, run 7→6 px); round 42 kept it
+1,156→1,075 (v8→v9, −7.0%, run 6→6 px); round 43 re-checks v9→v10 (before = v9 post-fix
+baseline; after = v10).
 
-Primary ROI totals: <0.10 **1156→1075** (+7.0% vs v8), <0.12 2379→2177, <0.20 8760→7715, mean luma 0.4418→0.4404; longest continuous dark run 6→6 px.
+Primary ROI totals: <0.10 **1075→935** (+13.0% vs v9), <0.12 2177→1980, <0.20 7715→7965, mean luma 0.4404→0.4283; longest continuous dark run 6→6 px.
 
-| key | primary | <0.10 v8→v9 | <0.12 v8→v9 | <0.20 v8→v9 | mean luma v8→v9 | longest continuous dark run px |
+| key | primary | <0.10 v9→v10 | <0.12 v9→v10 | <0.20 v9→v10 | mean luma v9→v10 | longest continuous dark run px |
 |---|---|---|---|---|---|---|
-| chignon-macro-part | yes | 928→887 | 1725→1651 | 5066→4783 | 0.439→0.437 | 6→6 |
-| braid-macro-part | yes | 177→133 | 459→334 | 2571→1887 | 0.4381→0.438 | 2→3 |
-| chignon-crown | yes | 51→55 | 195→192 | 1123→1045 | 0.4571→0.4538 | 4→4 |
-| soft-waves-macro-part | no | 58→46 | 181→151 | 11661→11328 | 0.2998→0.2981 | 2→2 |
-| wolf-cut-macro-part | no | 18→25 | 55→59 | 1562→1429 | 0.339→0.3392 | 2→2 |
-| curly-macro-part | no | 180→152 | 561→452 | 14865→14669 | 0.3363→0.3324 | 2→3 |
+| chignon-macro-part | yes | 887→775 | 1651→1482 | 4783→4875 | 0.437→0.424 | 6→6 |
+| braid-macro-part | yes | 133→120 | 334→326 | 1887→2087 | 0.438→0.4259 | 3→2 |
+| chignon-crown | yes | 55→40 | 192→172 | 1045→1003 | 0.4538→0.4442 | 4→3 |
+| soft-waves-macro-part | no | 46→34 | 151→162 | 11328→11462 | 0.2981→0.2952 | 2→1 |
+| wolf-cut-macro-part | no | 25→23 | 59→59 | 1429→1436 | 0.3392→0.3389 | 2→2 |
+| curly-macro-part | no | 152→138 | 452→437 | 14669→14736 | 0.3324→0.3259 | 3→3 |
 
-**Measured verdict (v8→v9)**: dark-stroke remains gone/stable after the task-219 60-strips/guide thinner-ribbon change: v8->v9 primary-ROI dark<0.10 px 1156->1075 (-7.0% vs v8; v8 is already the post-task-216 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run 6->6 px (short stubble dashes, no new black band); dark<0.20 8760->7715; mean luma 0.4418->0.4404.
+**Measured verdict (v9→v10)**: dark-stroke remains gone/stable after the task-222 long-wisp geometry layer change: v9->v10 primary-ROI dark<0.10 px 1075->935 (-13.0% vs v9; v9 is already the post-task-219 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run 6->6 px (short stubble dashes, no new black band); dark<0.20 7715->7965; mean luma 0.4404->0.4283.
 
 A continuous black band/rope would produce long dark runs; short runs mean the remaining
-dark<0.10 px are stubble dashes / rootlet pixels. Thinner strips can change the dark
-pixel count; the **no new black band** check is the run length, not only the count. The
-dark zigzag remains gone; no −100% claim.
+dark<0.10 px are stubble/wisp dashes. Long wisps can add dark pixels in the parting ROI;
+the **no new black band** check is the run length, not only the count. The dark zigzag
+remains gone; no −100% claim.
 
-## Hairline macro views (`macro-hairline`, added round 41, kept in v9)
+## Hairline macro views (`macro-hairline`, added round 41, kept in v10)
 
 `chignon-macro-hairline` and `high-ponytail-macro-hairline`: head-included front
-hairline/temple close-up at 24°, camera ~0.35 m, framed on the front hairline/upper-
-forehead/temple box; `hairline-contact-sheet.jpg` shows both. They expose the front
-hairline, temples, upper forehead and hairline silhouette at close range: baby hair
-wisps (task-216) are present as fine short curved dark hairs along the hairline/temple
-but remain subtle/sparse and read as short dashes/wisps rather than a full feathered
-fringe. Hairline-macro bright-pink was essentially unchanged in round 41 (2.4% lower;
-chignon flat, high-ponytail −4.3%); the material pink drops are in the lower-front
-bands and parting. Round 42 adds no new hairline geometry; v9 hairline pink is
-re-measured above. The lower front hairline is still pinkish; hairline outline still
-fairly circular; temples/forehead remain smooth mannequin skin.
+hairline/temple close-up at 24°, camera ~0.35 m; `hairline-contact-sheet.jpg` shows both.
+They expose the front hairline, temples, upper forehead and hairline silhouette at close
+range. Round 43 adds the long-wisp geometry layer: fine curved strands crossing the
+hairline can now be seen individually in these frames (and in the parting/crown macros);
+see the wisp-band proxy and hairline coverage tables above for the measured change. The
+layer remains sparse and stylised — baby hair wisps and long wisps are not a full
+feathered fringe; the lower front hairline
+is still pinkish; hairline outline still fairly circular; temples/forehead remain smooth
+mannequin skin.
 
 ## What is here
 
-- `frames/<preset>-<view>.jpg` — **69 v9 frames** (50 base + 15 macro +
+- `frames/<preset>-<view>.jpg` — **69 v10 frames** (50 base + 15 macro +
   2 crown macro + 2 hairline macro), 1920x1080, 4x MSAA, offscreen Metal; JPEG q91
   (macro/crown/hairline q83).
 - `contact-sheet.jpg` — 10 presets x 5 base views; `macro-contact-sheet.jpg` — 5 macro
   presets x 3 macro views; `crown-contact-sheet.jpg` — 2 crown presets x `macro-crown`;
   `hairline-contact-sheet.jpg` — 2 hairline presets x `macro-hairline`.
 - `ab-flat/<preset>-<view>.jpg` — 20 untouched flat-grey baseline renders;
-  `ab-sheet.jpg` = flat vs v9 pairs (back, closeup).
-- `v8/<preset>-<view>.jpg` — 20 round-41 v8 flat frames (task-216 sources, q91) plus 8
-  v8 scalp/dark-stroke diagnostic frames (sleek-long-macro-crown,
-  bubble-ponytail-macro-crown, chignon-macro-part, braid-macro-part, chignon-crown,
-  soft-waves-macro-part, wolf-cut-macro-part, curly-macro-part) plus **2 hairline-macro
-  before-frames**; plus **`v8/frame_stats.json`** (v8 hair-mask counts/stats snapshot
-  from committed round-41 metrics, used for strand-density before values);
-  `v8-v9-sheet.jpg` = round-41 v8 vs round-42 v9 pairs (JPEG-domain source-change;
-  same q91/q83; post unchanged).
+  `ab-sheet.jpg` = flat vs v10 pairs (back, closeup).
+- `v9/<preset>-<view>.jpg` — 20 round-42 v9 flat frames (task-219 sources, q91) plus 8
+  v9 scalp/dark-stroke diagnostic frames plus **2 hairline-macro before-frames**; plus
+  **`v9/frame_stats.json`** (v9 hair-mask counts/stats snapshot from committed round-42
+  metrics); `v9-v10-sheet.jpg` = round-42 v9 vs round-43 v10 pairs (JPEG-domain
+  source-change; same q91/q83; post unchanged).
 - `dof/{depth,coc}-<key>.jpg` — 5 keys / 10 maps: chignon-macro-part, sleek-long-macro-crown, bubble-ponytail-macro-crown, chignon-macro-hairline, high-ponytail-macro-hairline.
 - `reference-boards/board-<style>.jpg` — 8 boards: 4 base style boards + 4 **macro reference**
-  close-up boards; v9 render left, licensed Pexels photo right, credit captions +
+  close-up boards; v10 render left, licensed Pexels photo right, credit captions +
   printed mismatch note. `references/` — 8 Pexels JPEGs + `CREDITS.md`.
-- `metrics.json` — per-frame cameras/DOF/hair-mask stats, flat→v9 A/B, v8→v9
-  source-change, `strand_density` (19 macro frames: coverage %, hair & composite
-  luma/edge/HF), `dark_stroke` (v8→v9 non-regression), `scalp_coverage` (12 ROIs,
-  v8→v9 hairline/crown/parting/lower-part), macro/crown/hairline aggregates, DOF proof,
-  bloom/halation, determinism, post params, face path + skin verification, reference
-  records. `summary.json`, `provenance.json`, `README.md`, `logs/`.
+- `metrics.json` — per-frame cameras/DOF/hair-mask stats, flat→v10 A/B, v9→v10
+  source-change, `wisp_diagnostics` (6 wisp-band proxy ROIs + hairline/macro-part/crown
+  coverage), `strand_density` (19 macro frames: coverage %, hair & composite luma/edge/HF),
+  `dark_stroke` (v9→v10 non-regression), `scalp_coverage` (12 ROIs), aggregates, DOF
+  proof, bloom/halation, determinism, post params, face path + skin verification,
+  reference records. `summary.json`, `provenance.json`, `README.md`, `logs/`.
 
 ## Presets and views / reference mapping
 
@@ -273,11 +310,10 @@ Base views (10 presets): `back` (hair-only), `side` (head profile), `crown`
 `closeup` (3/4 front head/hair). Macro views (braid, soft-waves, curly, chignon,
 wolf-cut): `macro-braid` (hair-only plait/strand body), `macro-end` (hair-only tip
 cluster), `macro-part` (head-included crown/parting/hairline stubble + scalp).
-Crown macro: `macro-crown` (head-included top view of crown/whorl) for `sleek-long`
-and `bubble-ponytail`. Hairline macro: `macro-hairline` (head-included front
-hairline/temple close-up) for `chignon` and `high-ponytail`. Macro/crown/hairline
-cameras 0.27–0.72 m (hairline 0.35 m) at 24 deg; macro-part/crown/hairline
-head-included, macro-braid/end hair-only.
+Crown macro: `macro-crown` for `sleek-long` and `bubble-ponytail`. Hairline macro:
+`macro-hairline` for `chignon` and `high-ponytail`. Macro/crown/hairline cameras
+0.27–0.72 m (hairline 0.35 m) at 24 deg; macro-part/crown/hairline head-included,
+macro-braid/end hair-only.
 
 Reference boards (unchanged from round 38): base = braid-detail, soft-waves-detail,
 curly-closeup, chignon-crown; macro = braid-macro-braid, curly-macro-braid,
@@ -285,35 +321,35 @@ chignon-macro-part, soft-waves-macro-end.
 
 ## A/B and before/after results (descriptive, not perceptual scores)
 
-- **flat → v9** over the 20 flat pairs: mean hair-mask luma shift **+0.51%**,
+- **flat → v10** over the 20 flat pairs: mean hair-mask luma shift **+0.45%**,
   edge ratio **1.066**, HF ratio **1.063** (grain + bloom + tone;
   no sharpening or added structure).
-- **v8 → v9** (round-41 v8 JPEG evidence on task-216 sources vs round-42 v9 on task-219
+- **v9 → v10** (round-42 v9 JPEG evidence on task-219 sources vs round-43 v10 on task-222
   sources; **JPEG-domain source-change comparison, NOT a post A/B**, same q91/q83):
-  hair mean-luma change **+0.84%**, hair edge ratio **0.966**, HF ratio
-  **0.979**, hair mean abs diff 7.41/255 (range
-  5.89–12.66); background mean abs diff
-  0.49/255, background edge ratio 1.912, HF ratio
-  1.605. Deltas include the task-219 60-strip/
-  thinner-ribbon change; they are not evidence that v9 post is better. Background
-  caveat: the v8 defocused backdrop edge energy is tiny, so the background edge ratio
-  is noisy (per-view up to ~3× on back views); absolute background edge energy stays
-  tiny vs hair and background mean abs diff is only ~0.5/255 — no backdrop change,
-  descriptive only.
-- **DOF integrity**: 69/69 frames report 0 hair pixels blurred; 1491984
-  pixels/frame blurred on average; 567049 far/near non-hair subject pixels;
-  crown non-hair subject pixels blurred total 201399; macro-part
-  non-hair subject blur range [0, 189] px; v2 backdrop-layer proof (round 35):
+  hair mean-luma change **-0.13%**, hair edge ratio **0.971**, HF ratio
+  **0.984**, hair mean abs diff 3.02/255 (range
+  2.32–3.79); background mean abs diff
+  0.48/255, background edge ratio 1.955, HF ratio
+  1.616. Deltas include the task-222 long-wisp
+  geometry layer; they are not evidence that v10 post is better. Background caveat:
+  the v9 defocused backdrop edge energy is tiny, so the background edge ratio is noisy
+  (per-view up to ~3× on back views); absolute background edge energy stays tiny vs
+  hair and background mean abs diff is only ~0.5/255 — no backdrop change, descriptive
+  only.
+- **DOF integrity**: 69/69 frames report 0 hair pixels blurred; 1490644
+  pixels/frame blurred on average; 552053 far/near non-hair subject pixels;
+  crown non-hair subject pixels blurred total 199780; macro-part
+  non-hair subject blur range [0, 188] px; v2 backdrop-layer proof (round 35):
   HF ratio 0.221, edge 0.979.
 
-Hair-mask diagnostics over the 69 v9 frames (Rec.709, 0..1):
+Hair-mask diagnostics over the 69 v10 frames (Rec.709, 0..1):
 
-- mean luma 0.183–0.441 (aggregate 0.278)
-- edge energy 0.0293–0.0743 (aggregate 0.0455)
-- high-frequency energy 0.0212–0.0510 (aggregate 0.0318)
-- 8x8 local contrast 0.0355–0.0737 (aggregate 0.0502)
-- macro+crown+hairline frames (19): hair pixels mean 838388; mean luma 0.265; edge 0.0481; HF 0.0330
-- crown macro (2): hair pixels mean 418338; mean luma 0.284; edge 0.0645
+- mean luma 0.183–0.438 (aggregate 0.278)
+- edge energy 0.0293–0.0740 (aggregate 0.0456)
+- high-frequency energy 0.0214–0.0508 (aggregate 0.0319)
+- 8x8 local contrast 0.0355–0.0736 (aggregate 0.0502)
+- macro+crown+hairline frames (19): hair pixels mean 841675; mean luma 0.265; edge 0.0485; HF 0.0332
+- crown macro (2): hair pixels mean 423242; mean luma 0.286; edge 0.0653
 
 Reference whole-image statistics (face/background/model included, NOT directly comparable
 to hair-mask render stats): mean luma 0.196–0.861; edge energy
@@ -352,7 +388,7 @@ face-included portrait; mismatch notes say so on the boards.
 ## Determinism
 
 First frame `braid-back` re-rendered at the end of the same process (generated eyes +
-1x depth pass active): flat identical = **True**, v9 studio identical =
+1x depth pass active): flat identical = **True**, v10 studio identical =
 **True** (after one warm-up pass). Deterministic post (fixed hash
 grain; no RNG/time). The Python tests additionally re-run a small 480x270 subset
 (braid+chignon; back, closeup + all 3 macro views) twice in separate processes and
@@ -381,38 +417,33 @@ python3 tools/test_hair_lookdev.py                    # manifest/docs/diagnostic
   edits (`--refresh-only` refreshes it); per-file `sources`/`outputs` hashes are authoritative.
   `non_hair_external_entries` is a finalize-time snapshot; it may differ by ±1 from the
   current tree as external non-hair files change.
-- Round-42 lookdev was built on the FROZEN task-219 sources (see provenance for hashes:
-  hair_ribbons.rs 52a17eb6…, hair_ribbons.wgsl c5c71dec…,
-  hair_scalp.rs 9d326920…, female_material.wgsl e7e3feba…,
-  hair_ribbons/density.rs 449a45f9…, hair_generator.rs 18f30811…,
-  docs/hair-ribbons.md ff580635… — includes the round-36/37/38/39/40/41/42 addenda).
-  The full 46-preset gallery rebuild is task-219's own evidence; this directory is the
-  selected studio look-dev refresh. task-219 gallery minima/floors are recorded in
+- Round-43 lookdev was built on the FROZEN task-222 sources (see provenance for hashes:
+  hair_scalp.rs 1af575d2… (long-wisp layer lives in `ScalpStubble.wisps`; no separate hair_wisps.rs),
+  hair_ribbons.rs ab6b7fbc…, hair_ribbon_lod.rs 8d68c95d…,
+  hair_ribbons/emit.rs a645e73a…, hair_ribbons/density.rs 449a45f9…,
+  female_material.wgsl e7e3feba…, hair_generator.rs 18f30811…,
+  docs/hair-ribbons.md d1a491ae… — includes the round-36…43 addenda).
+  The full 46-preset gallery rebuild is task-222's own evidence; this directory is the
+  selected studio look-dev refresh. task-222 gallery minima/floors are recorded in
   `docs/hair-ribbons.md` and lookdev provenance.
-- Evidence size: **38.51 MiB** (40,380,428 bytes; budget
-  37–40 MiB, task-220 target <= ~40 MiB, prefer 38–39.5).
+- Evidence size: **38.73 MiB** (40,615,122 bytes; budget
+  37–40 MiB, task-223 target <= ~40 MiB, prefer 38–39.5).
 - Files are JPEG (base frames q91, macro/crown/hairline frames q83, sheets q92, reference
-  boards q91, DOF diagnostics q90); round-41 `v8/` evidence is q91 base/q83 macro, so the
-  v8→v9 comparison uses the same quality settings. Frames are rendered evidence, not lossless masters.
+  boards q91, DOF diagnostics q90); round-42 `v9/` evidence is q91 base/q83 macro, so the
+  v9→v10 comparison uses the same quality settings. Frames are rendered evidence, not lossless masters.
 
 ## Known limitations / gaps
 
 - **Not photorealistic**; `docs/hair-photorealism.md` has the criterion-by-criterion
-  status, observed defects and what would be required. Round-42 60-strip/thinner
-  ribbons improve strand-edge density but cannot make the geometry, optics or head
-  photographic.
-- **Strand detail: modest/subtle improvement, still partial.** 60 strips/guide + thinner
-  ribbons keep coverage/luma in the same range (+0.6%/+0.6%) and leave our hair-mask
-  edge/HF flat-to-slightly-lower (0.998/0.996); the generator's Laplacian reports a
-  modest +0.4–1.4% on some macro views and our macro frames show more fine strip
-  edges. But strips remain flat ribbons, the braid still reads as a bundled rope,
-  painted highlights/gaps persist, and tip/braid/flyaway status is materially
-  unchanged. No strand count is claimed (coverage is a pixel-mask proxy).
-- **Hairline/parting/crown carried from round 41**: lower-front bands + parting pink
-  materially reduced vs v8; hairline-macro ROI bright-pink essentially unchanged; baby
-  hairs are short fine dashes/wisps (subtle), not a feathered fringe; lower front
-  hairline still pinkish; crown patch reduced-not-fixed; hairline silhouette still
-  fairly circular; forehead/temple remain smooth mannequin skin.
+  status, observed defects and what would be required. Round-43 long wisps are sparse
+  geometry strips and cannot make the geometry, optics or head photographic.
+- **Wisp/strand detail: modest, still partial.** Long 8–28 mm wisps are real geometry and
+  visible as individual fine strands in hairline/parting/crown macros, but remain sparse
+  and strip-like; the hairline silhouette stays fairly circular, lower front hairline
+  still pinkish, crown reduced-not-fixed; 60-strip ribbons still flat strips/rope bundle.
+- **Hairline/parting/crown**: see scalp + wisp tables; hairline pink/dark coverage +
+  wisp-band proxy quantify the change; the proxy counts dark marks, not wisps; hair fringe/
+  stubble/occlusion contribute.
 - **DOF is an image-space depth-CoC approximation**: one extra 1x depth pass read back,
   linear depth → CoC → blend toward a Gaussian-blurred copy; no ray-traced lens bokeh,
   no aperture/cat-eye shape, no fake foreground occlusion; the renderer does not
@@ -423,13 +454,13 @@ python3 tools/test_hair_lookdev.py                    # manifest/docs/diagnostic
   hairline/temple: backdrop defocused, face/forehead in focus (0 px subject blur).
 - Bloom/halation are image-space approximations of light scatter, not measured lens
   flare/veiling glare; hair-weighted. No HDRI, area lights, shadow pass or material
-  change; lighting rig is the same fixed analytic key/rim/sky as rounds 34–41.
+  change; lighting rig is the same fixed analytic key/rim/sky as rounds 34–42.
 - **Macro/crown/hairline views are honest close-ups, not a fix**: they expose the stubble
-  dashes, baby-hair wisps, strand striping, pale tips, fringe roots, the still-visible
-  pink band of scalp with dashes over it, remaining crown patches (`macro-crown`),
-  front-hairline/temple pink (`macro-hairline`), and mannequin skin. The
+  dashes, baby-hair wisps, long-wisp strips, strand striping, pale tips, fringe roots,
+  the still-visible pink band of scalp with dashes over it, remaining crown patches
+  (`macro-crown`), front-hairline/temple pink (`macro-hairline`), and mannequin skin. The
   pre-existing **dark crossing ribbon stroke** — actually a body skin UV/atlas + eye-branch
-  artifact, not hair — is fixed by task-210 (v8→v9 non-regression above); a faint tonal
+  artifact, not hair — is fixed by task-210 (v9→v10 non-regression above); a faint tonal
   step at the bald scalp/hairline boundary remains. `macro-end` on chignon frames the
   tucked bun; `macro-braid` is a
   24 deg close lens (0.271–0.721 m), not a true 1:1 macro.

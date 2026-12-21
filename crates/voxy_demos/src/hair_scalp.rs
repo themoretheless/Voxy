@@ -27,6 +27,14 @@ const MAX_CLUSTER: usize = 3;
 /// hairline/temple candidate samples.
 pub(crate) const BABY_TARGET: usize = 700;
 const BABY_CANDIDATES: usize = 3000;
+/// Round-43 long-wisp layer: finer, longer escape strands anchored on three
+/// scalp bands (front hairline/temple, parting seam, crown/whorl).
+pub(crate) const WISP_TARGET: usize = 1950;
+pub(crate) const WISP_FRONT: usize = 1050;
+pub(crate) const WISP_SEAM: usize = 500;
+pub(crate) const WISP_CROWN: usize = 400;
+const WISP_QUOTAS: [usize; 3] = [WISP_FRONT, WISP_SEAM, WISP_CROWN];
+const WISP_BAND_CANDIDATES: usize = 6000;
 
 /// One rest-space rootlet stub attached to a guide root.
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +79,9 @@ pub(crate) struct ScalpStubble {
     stubs: Vec<Stub>,
     /// Round-41 dedicated baby-hair wisps along the front hairline/temple.
     baby: Vec<Stub>,
+    /// Round-43 long-wisp layer: longer, finer escape strands on the front
+    /// hairline/temple, parting seam and crown/whorl bands.
+    wisps: Vec<Stub>,
     /// Number of scalp triangles considered (diagnostics/tests).
     #[allow(dead_code)]
     pub(crate) scalp_triangles: usize,
@@ -80,6 +91,9 @@ pub(crate) struct ScalpStubble {
     /// Number of baby-wisp candidates selected before cluster expansion.
     #[allow(dead_code)]
     pub(crate) baby_candidates: usize,
+    /// Number of long-wisp candidates selected per band (front, seam, crown).
+    #[allow(dead_code)]
+    pub(crate) wisp_candidates: [usize; 3],
 }
 
 fn smooth01(x: f32) -> f32 {
@@ -530,22 +544,225 @@ impl ScalpStubble {
                 });
             }
         }
+        // Round-43 long-wisp layer: deterministic longer, finer escape strands
+        // (8–28 mm, radius 0.045–0.13 mm, 3–6 segments, gentle bend/curl/sag,
+        // lighter pigment/exposure, tapered tip via the shared taper). Three
+        // disjoint scalp bands by max weight: front hairline/temple (quota
+        // 1,050), parting seam (500), crown/whorl (400) = 1,950 wisps. Anchors
+        // are strict scalp points (is_scalp_point): no face, ear, sideburn or
+        // neck; each wisp carries its nearest guide root offset like stubble.
+        let line = line_x.unwrap_or(0.0);
+        let mut wisp_cands: [Vec<(Vec3, Vec3, f32, usize)>; 3] =
+            [Vec::new(), Vec::new(), Vec::new()];
+        let wisp_scale = WISP_BAND_CANDIDATES as f32 / total_area;
+        let mut acc_w = 0.0f32;
+        let mut taken_w = 0usize;
+        let mut serial_w = 0usize;
+        for (a, b, c, area) in &tris {
+            acc_w += *area * wisp_scale;
+            let upto = (acc_w.floor() as usize).min(WISP_BAND_CANDIDATES);
+            while taken_w < upto {
+                let k = taken_w + serial_w + 8191;
+                let u = (0.5 + k as f32 * 0.754_877_7).fract();
+                let v = (0.5 + k as f32 * 0.569_840_3).fract();
+                let r = u.sqrt();
+                let (b0, b1, b2) = (1.0 - r, r * (1.0 - v), r * v);
+                let p = positions[*a] * b0 + positions[*b] * b1 + positions[*c] * b2;
+                let n =
+                    (normals[*a] * b0 + normals[*b] * b1 + normals[*c] * b2).normalize_or_zero();
+                if !is_scalp_point(p, n) {
+                    taken_w += 1;
+                    continue;
+                }
+                let ax = p.x.abs();
+                let dw = p.distance(whorl);
+                let crown_mask = 1.0 - smooth01((dw - 0.012) / 0.048);
+                let seam_raw = (1.0 - smooth01((p.x - line).abs() / 0.035))
+                    * smooth01((p.z - 0.015) / 0.025)
+                    * smooth01((p.y - 0.745) / 0.020);
+                let seam = seam_raw * (1.0 - crown_mask);
+                let front = smooth01((p.z - 0.055) / 0.015)
+                    * (1.0 - smooth01((p.z - 0.100) / 0.020))
+                    * smooth01((p.y - 0.760) / 0.012)
+                    * (1.0 - smooth01((p.y - 0.808) / 0.016))
+                    * (1.0 - smooth01((ax - 0.070) / 0.020));
+                let temple = smooth01((ax - 0.064) / 0.012)
+                    * (1.0 - smooth01((ax - 0.108) / 0.020))
+                    * smooth01((p.z - 0.005) / 0.018)
+                    * (1.0 - smooth01((p.z - 0.060) / 0.025))
+                    * smooth01((p.y - 0.760) / 0.012)
+                    * (1.0 - smooth01((p.y - 0.816) / 0.016));
+                let band_front = front.max(temple) * (1.0 - seam_raw) * (1.0 - crown_mask);
+                let (cat, bw) = if crown_mask >= band_front && crown_mask >= seam {
+                    (2usize, crown_mask)
+                } else if band_front >= seam {
+                    (0usize, band_front)
+                } else {
+                    (1usize, seam)
+                };
+                if bw > 0.12 {
+                    let weight = bw * (1.0 + 0.3 * h(0x5753, 7, k));
+                    let priority = h(0x5753, 8, k) / weight.max(0.05);
+                    wisp_cands[cat].push((p, n, priority, k));
+                }
+                taken_w += 1;
+                serial_w += 1;
+            }
+        }
+        let mut wisps: Vec<Stub> = Vec::with_capacity(WISP_TARGET);
+        let mut wisp_candidates = [0usize; 3];
+        for cat in 0..3 {
+            let mut cands = std::mem::take(&mut wisp_cands[cat]);
+            cands.sort_by(|x, y| {
+                x.2.partial_cmp(&y.2)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| x.3.cmp(&y.3))
+            });
+            let quota = WISP_QUOTAS[cat];
+            let start_len = wisps.len();
+            let mut selected = 0usize;
+            for (p, n, _priority, k) in &cands {
+                if wisps.len() - start_len >= quota {
+                    break;
+                }
+                selected += 1;
+                let cluster_size = 1 + (h(0x5753, 21, *k) * 1.999) as u8; // 1–2
+                let t1 = {
+                    let projected = Vec3::X - *n * n.x;
+                    if projected.length_squared() > 1e-8 {
+                        projected.normalize()
+                    } else {
+                        (Vec3::Y - *n * n.y).normalize_or_zero()
+                    }
+                };
+                let t2 = n.cross(t1).normalize_or_zero();
+                for j in 0..cluster_size {
+                    if wisps.len() - start_len >= quota {
+                        break;
+                    }
+                    let s = *k * 4 + j as usize + 200_000 + cat * 50_000;
+                    let jitter_radius = if j == 0 { 0.0018 } else { 0.0042 };
+                    let jitter = t1 * ((h(0x5753, 31, s) - 0.5) * jitter_radius)
+                        + t2 * ((h(0x5753, 32, s) - 0.5) * jitter_radius)
+                        + *n * (0.00005 + 0.00025 * h(0x5753, 33, s));
+                    let mut pj = *p + jitter;
+                    if !is_scalp_point(pj, *n) {
+                        pj = *p;
+                    }
+                    let mut guide = 0usize;
+                    let mut best = f32::INFINITY;
+                    for (g, root) in roots.iter().enumerate() {
+                        let d = root.distance_squared(pj);
+                        if d < best {
+                            best = d;
+                            guide = g;
+                        }
+                    }
+                    let offset = pj - roots[guide];
+                    let side = if pj.x >= line { 1.0 } else { -1.0 };
+                    let hb = |stream: u32| h(0x5753, stream, s);
+                    let raw_sweep = match cat {
+                        0 => {
+                            let frontness = smooth01((pj.z - 0.055) / 0.015)
+                                * (1.0 - smooth01((pj.y - 0.800) / 0.016));
+                            if frontness > 0.5 {
+                                Vec3::new(side * 0.38, -0.62, 0.44) // down/out/forward
+                            } else {
+                                Vec3::new(side * 0.80, -0.55, 0.12) // temple: out/down
+                            }
+                        }
+                        // Parting seam: swept down/outward toward its own side
+                        // of the part (varied lateral ratio).
+                        1 => Vec3::new(side * (0.55 + 0.22 * hb(25)), -0.55, 0.14),
+                        // Crown/whorl: radial outward + swirl + gravity.
+                        _ => {
+                            let rel = Vec3::new(pj.x - whorl.x, 0.0, pj.z - whorl.z);
+                            let radial = if rel.length_squared() > 1e-10 {
+                                rel.normalize()
+                            } else {
+                                Vec3::Z
+                            };
+                            let swirl = Vec3::new(-radial.z, 0.0, radial.x)
+                                * if hb(24) < 0.5 { -1.0 } else { 1.0 };
+                            radial * (0.35 + 0.30 * hb(25))
+                                + swirl * 0.55
+                                + Vec3::new(0.0, -0.55, 0.0)
+                        }
+                    };
+                    let sweep = {
+                        let projected = raw_sweep - *n * raw_sweep.dot(*n);
+                        if projected.length_squared() > 1e-8 {
+                            projected.normalize()
+                        } else {
+                            (Vec3::X - *n * n.x).normalize_or_zero()
+                        }
+                    };
+                    let side_dir = sweep.cross(*n).normalize_or_zero();
+                    let angle = 0.22 + 0.72 * hb(11); // 12–54° off normal
+                    let dir = (*n * angle.cos() + sweep * angle.sin()).normalize_or_zero();
+                    let length = match cat {
+                        0 => 0.010 + 0.018 * hb(12), // 10–28 mm hairline/temple
+                        1 => 0.008 + 0.016 * hb(12), // 8–24 mm parting seam
+                        _ => 0.008 + 0.014 * hb(12), // 8–22 mm crown/whorl
+                    };
+                    let radius = 0.000045 + 0.000085 * hb(13); // 0.045–0.13 mm
+                    let segments = 3 + (hb(14) * 3.999) as u8; // 3–6
+                    let bend = 0.22 + 0.38 * hb(16);
+                    let curl = (hb(17) - 0.5) * 1.4;
+                    let sag = 0.12 + 0.18 * hb(18);
+                    let fibre = (wisps.len() * 7 + 3) % crate::hair_parameters::FOLLOWERS_PER_GUIDE;
+                    let base =
+                        crate::hair_parameters::hair_fibre_color(parameters, guide, fibre, 0.0);
+                    let tone = 0.86 + 0.30 * hb(15);
+                    // Lighter wisp pigment (×0.82) and exposure (0.58–0.86).
+                    let pigment = [
+                        (base[0] * 0.82 * tone + 0.004).clamp(0.0, 1.0),
+                        (base[1] * 0.82 * tone + 0.003).clamp(0.0, 1.0),
+                        (base[2] * 0.82 * tone + 0.003).clamp(0.0, 1.0),
+                    ];
+                    let exposure = (0.58 + 0.28 * hb(19)).clamp(0.58, 0.86);
+                    wisps.push(Stub {
+                        guide: guide as u16,
+                        offset,
+                        normal: *n,
+                        sweep,
+                        side: side_dir,
+                        dir,
+                        length,
+                        radius,
+                        bend,
+                        curl,
+                        sag,
+                        pigment,
+                        exposure,
+                        segments: segments.clamp(3, 6),
+                        candidate: 2_000_000 + cat as u32 * 100_000 + *k as u32,
+                        cluster: j,
+                        cluster_size,
+                    });
+                }
+            }
+            wisp_candidates[cat] = selected;
+        }
+        let _ = WISP_TARGET;
         Self {
             stubs,
             baby,
+            wisps,
             scalp_triangles: tris.len(),
             candidates: selected_candidates,
             baby_candidates: baby_selected,
+            wisp_candidates,
         }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.stubs.len() + self.baby.len()
+        self.stubs.len() + self.baby.len() + self.wisps.len()
     }
 
     #[allow(dead_code)]
     pub(crate) fn is_empty(&self) -> bool {
-        self.stubs.is_empty() && self.baby.is_empty()
+        self.stubs.is_empty() && self.baby.is_empty() && self.wisps.is_empty()
     }
 
     #[allow(dead_code)]
@@ -559,11 +776,18 @@ impl ScalpStubble {
         &self.baby
     }
 
+    /// Round-43 long-wisp layer (front hairline/temple, parting seam, crown).
+    #[allow(dead_code)]
+    pub(crate) fn wisp_stubs(&self) -> &[Stub] {
+        &self.wisps
+    }
+
     /// Vertex count of the stubble section (`2` per station).
     pub(crate) fn vertex_count(&self) -> usize {
         self.stubs
             .iter()
             .chain(self.baby.iter())
+            .chain(self.wisps.iter())
             .map(|s| 2 * (s.segments as usize + 1))
             .sum()
     }
@@ -573,6 +797,7 @@ impl ScalpStubble {
         self.stubs
             .iter()
             .chain(self.baby.iter())
+            .chain(self.wisps.iter())
             .map(|s| 6 * s.segments as usize)
             .sum()
     }
@@ -581,7 +806,12 @@ impl ScalpStubble {
     pub(super) fn indices(&self, base: u32) -> Vec<u32> {
         let mut indices = Vec::with_capacity(self.index_count());
         let mut at = base;
-        for stub in self.stubs.iter().chain(self.baby.iter()) {
+        for stub in self
+            .stubs
+            .iter()
+            .chain(self.baby.iter())
+            .chain(self.wisps.iter())
+        {
             let segments = stub.segments as u32;
             for k in 0..segments {
                 let a = at + 2 * k;
@@ -607,7 +837,12 @@ impl ScalpStubble {
     ) -> Vec<SceneRibbonSample> {
         let mut samples = Vec::with_capacity(self.vertex_count() / 2);
         let down = Vec3::new(0.0, -1.0, 0.0);
-        for stub in self.stubs.iter().chain(self.baby.iter()) {
+        for stub in self
+            .stubs
+            .iter()
+            .chain(self.baby.iter())
+            .chain(self.wisps.iter())
+        {
             let Some(rod) = rods.get(stub.guide as usize) else {
                 continue;
             };
@@ -624,8 +859,9 @@ impl ScalpStubble {
                 .transform_vector3(scalp * stub.normal)
                 .normalize_or_zero();
             let n = stub.segments as usize;
-            let mut centres = [Vec3::ZERO; 5];
-            let mut tangents = [Vec3::ZERO; 5];
+            // 3–6 segment long wisps need n+1 ≤ 7 stations.
+            let mut centres = [Vec3::ZERO; 7];
+            let mut tangents = [Vec3::ZERO; 7];
             let len_t = stub.length;
             for (j, (centre, tangent)) in centres
                 .iter_mut()

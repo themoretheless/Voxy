@@ -906,6 +906,7 @@ mod tests {
         let n = hair.stubble_len();
         let main_n = hair.scalp_stubble.stubs().len();
         let baby_n = hair.scalp_stubble.baby_stubs().len();
+        let wisp_n = hair.scalp_stubble.wisp_stubs().len();
         assert!(
             (7600..=8500).contains(&main_n),
             "round-41 stubble count {main_n} outside 7600..=8500"
@@ -914,13 +915,21 @@ mod tests {
             (500..=1000).contains(&baby_n),
             "round-41 baby wisp count {baby_n} outside 500..=1000"
         );
-        assert_eq!(n, main_n + baby_n, "len = stubble + baby");
-        let candidate_anchors = hair.scalp_stubble.candidates;
-        assert!(candidate_anchors > 0 && candidate_anchors <= n);
         assert!(
-            n <= 3 * candidate_anchors,
-            "clusters exceed 3 stubs: {n}/{candidate_anchors}"
+            (1800..=2800).contains(&wisp_n),
+            "round-43 long wisp count {wisp_n} outside 1800..=2800"
         );
+        assert_eq!(n, main_n + baby_n + wisp_n, "len = stubble + baby + wisps");
+        assert!((10200..=11500).contains(&n), "total stubble+wisps {n}");
+        let candidate_anchors = hair.scalp_stubble.candidates;
+        assert!(candidate_anchors > 0 && candidate_anchors <= main_n);
+        assert!(
+            main_n <= 3 * candidate_anchors,
+            "main clusters exceed 3 stubs: {main_n}/{candidate_anchors}"
+        );
+        assert!(baby_n <= 2 * hair.scalp_stubble.baby_candidates.max(1));
+        let wisp_cands: usize = hair.scalp_stubble.wisp_candidates.iter().sum();
+        assert!(wisp_cands > 0 && wisp_n <= 2 * wisp_cands);
         assert!(hair.scalp_stubble.scalp_triangles >= 100);
         // 2–5 stations per stub => 4–10 vertices per stub; 1–4 segments.
         assert!(
@@ -1114,7 +1123,7 @@ mod tests {
                 }
             }
             assert!(
-                (8500..=9300).contains(&hair.stubble_len()),
+                (10200..=11500).contains(&hair.stubble_len()),
                 "{name}: count {}",
                 hair.stubble_len()
             );
@@ -1181,6 +1190,7 @@ mod tests {
             .stubs()
             .iter()
             .chain(hair.scalp_stubble.baby_stubs())
+            .chain(hair.scalp_stubble.wisp_stubs())
             .collect();
         let mut at = base;
         for stub in &stubs {
@@ -1359,8 +1369,8 @@ mod tests {
         let whorl = Vec3::new(0.0, 0.815, 0.020);
         let n = hair.stubble_len();
         assert!(
-            (8500..=9300).contains(&n),
-            "round-41 total stub+wisp count {n}"
+            (10200..=11500).contains(&n),
+            "round-43 total stubble+baby+wisp count {n}"
         );
         let main_n = hair.scalp_stubble.stubs().len();
         assert!(
@@ -1680,6 +1690,242 @@ mod tests {
         assert!(
             (RibbonDetail::Tiny.relative_width(RibbonDetail::Distant) - 5.0 / 3.0).abs() < 1e-6
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "round-43 long-wisp contract: counts, bands, bounds, masks, attach, determinism"
+    )]
+    fn long_wisps_are_fine_banded_masked_and_attached() {
+        use super::scalp::{WISP_CROWN, WISP_FRONT, WISP_SEAM, WISP_TARGET};
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let wisps = hair.scalp_stubble.wisp_stubs();
+        assert_eq!(WISP_TARGET, WISP_FRONT + WISP_SEAM + WISP_CROWN);
+        assert!(
+            (1800..=2800).contains(&wisps.len()),
+            "wisp count {} outside 1800..=2800",
+            wisps.len()
+        );
+        let whorl = Vec3::new(0.0, 0.815, 0.020);
+        let line = hair.parameters.parting.line_x().unwrap_or(0.0);
+        // Band classification mirrors the sampler's assignment: front (1050),
+        // seam (500), crown (400); test counts are classified from the anchor
+        // geometry with generous band tests, then checked against the quotas.
+        let mut front = 0usize;
+        let mut seam = 0usize;
+        let mut crown = 0usize;
+        let mut sizes = [0usize; 3];
+        let mut clusters: std::collections::BTreeMap<u32, Vec<Vec3>> = Default::default();
+        let mut lmin = f32::INFINITY;
+        let mut lmax = 0.0f32;
+        let mut rmin = f32::INFINITY;
+        let mut rmax = 0.0f32;
+        let mut emin = f32::INFINITY;
+        let mut emax = 0.0f32;
+        let mut min_tilt = f32::INFINITY;
+        let mut max_tilt = 0.0f32;
+        for stub in wisps {
+            assert!(
+                stub.length.is_finite() && (0.008..=0.028).contains(&stub.length),
+                "wisp length {}",
+                stub.length
+            );
+            assert!(
+                stub.radius.is_finite() && (0.000045..=0.000130).contains(&stub.radius),
+                "wisp radius {}",
+                stub.radius
+            );
+            assert!(
+                (3..=6).contains(&stub.segments),
+                "wisp segments {}",
+                stub.segments
+            );
+            assert!(
+                (0.58..=0.86).contains(&stub.exposure),
+                "wisp exposure {}",
+                stub.exposure
+            );
+            assert!(
+                (0.22..=0.60).contains(&stub.bend),
+                "wisp bend {}",
+                stub.bend
+            );
+            assert!((-0.7..=0.7).contains(&stub.curl), "wisp curl {}", stub.curl);
+            assert!((0.12..=0.30).contains(&stub.sag), "wisp sag {}", stub.sag);
+            assert!(stub.dir.dot(stub.normal) > 0.0, "wisp points into scalp");
+            // Swept down/outward: the tangent sweep never points upward and
+            // always has a real outward/forward/part-side horizontal part
+            // (at the top hairline the tangent plane is nearly horizontal, so
+            // the sweep is mostly forward/outward with the normal up-tilt
+            // giving the rise; low hairline/temple sweeps also go down).
+            assert!(
+                stub.sweep.y <= 0.25,
+                "wisp sweep strongly upward: {:?}",
+                stub.sweep
+            );
+            assert!(
+                stub.sweep.x.abs() + stub.sweep.z.abs() > 0.35,
+                "wisp sweep not outward: {:?}",
+                stub.sweep
+            );
+            let tilt = stub
+                .dir
+                .dot(stub.normal)
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            assert!((11.0..=56.0).contains(&tilt), "wisp tilt {tilt}");
+            assert!(
+                stub.pigment
+                    .iter()
+                    .all(|c| c.is_finite() && (0.0..=1.0).contains(c)),
+                "wisp pigment"
+            );
+            // Lighter than the dark stubble: pigment sum above the stubble's
+            // 0.56-scale ceiling region but still < 1.2 and finite.
+            assert!(stub.pigment.iter().sum::<f32>() < 1.2);
+            assert!(stub.pigment.iter().sum::<f32>() > 0.01);
+            assert!((1..=2).contains(&stub.cluster_size));
+            assert!(stub.cluster < stub.cluster_size);
+            assert!(
+                stub.candidate >= 2_000_000,
+                "wisp candidate id {}",
+                stub.candidate
+            );
+            sizes[stub.cluster_size as usize] += 1;
+            lmin = lmin.min(stub.length);
+            lmax = lmax.max(stub.length);
+            rmin = rmin.min(stub.radius);
+            rmax = rmax.max(stub.radius);
+            emin = emin.min(stub.exposure);
+            emax = emax.max(stub.exposure);
+            min_tilt = min_tilt.min(tilt);
+            max_tilt = max_tilt.max(tilt);
+            let root = Vec3::from_array(hair.guide(stub.guide as usize).bind[0].map(|v| v as f32));
+            let anchor = root + stub.offset;
+            assert!(stub.offset.is_finite() && anchor.is_finite());
+            assert!(
+                scalp::is_scalp_point(anchor, stub.normal),
+                "wisp anchor outside scalp mask: {anchor:?}"
+            );
+            // No face, ear/sideburn or neck.
+            assert!(anchor.y > 0.735, "wisp anchor on neck: {anchor:?}");
+            assert!(
+                !(anchor.y < 0.775 && anchor.z > 0.095 && anchor.x.abs() < 0.075),
+                "wisp anchor on face: {anchor:?}"
+            );
+            assert!(
+                !(anchor.x.abs() > 0.070 && anchor.y < 0.785),
+                "wisp anchor in ear/sideburn band: {anchor:?}"
+            );
+            clusters.entry(stub.candidate).or_default().push(anchor);
+            // Band counts mirror the sampler's weight assignment (same
+            // formulas as hair_scalp): crown/whorl mask, part-line seam mask
+            // (outside the whorl), front hairline/temple band (outside seam &
+            // whorl); the band with the largest weight wins.
+            let sm = |x: f32| {
+                let x = x.clamp(0.0, 1.0);
+                x * x * (3.0 - 2.0 * x)
+            };
+            let dw = anchor.distance(whorl);
+            let ax = anchor.x.abs();
+            let crown_mask = 1.0 - sm((dw - 0.012) / 0.048);
+            let seam_raw = (1.0 - sm((anchor.x - line).abs() / 0.035))
+                * sm((anchor.z - 0.015) / 0.025)
+                * sm((anchor.y - 0.745) / 0.020);
+            let seam_w = seam_raw * (1.0 - crown_mask);
+            let front_w = sm((anchor.z - 0.055) / 0.015)
+                * (1.0 - sm((anchor.z - 0.100) / 0.020))
+                * sm((anchor.y - 0.760) / 0.012)
+                * (1.0 - sm((anchor.y - 0.808) / 0.016))
+                * (1.0 - sm((ax - 0.070) / 0.020));
+            let temple_w = sm((ax - 0.064) / 0.012)
+                * (1.0 - sm((ax - 0.108) / 0.020))
+                * sm((anchor.z - 0.005) / 0.018)
+                * (1.0 - sm((anchor.z - 0.060) / 0.025))
+                * sm((anchor.y - 0.760) / 0.012)
+                * (1.0 - sm((anchor.y - 0.816) / 0.016));
+            let band_front = front_w.max(temple_w) * (1.0 - seam_raw) * (1.0 - crown_mask);
+            if crown_mask >= band_front && crown_mask >= seam_w {
+                crown += 1;
+            } else if band_front >= seam_w {
+                front += 1;
+            } else {
+                seam += 1;
+            }
+        }
+        assert_eq!(
+            front + seam + crown,
+            wisps.len(),
+            "some wisps outside the three bands: front {front} seam {seam} crown {crown} of {}",
+            wisps.len()
+        );
+        // Quotas are exact before the small anchor jitter (≤~2 mm); the
+        // jittered anchors can reclassify by at most a couple of wisps.
+        assert!(
+            (front as isize - WISP_FRONT as isize).abs() <= 5,
+            "front/temple wisps {front}"
+        );
+        assert!(
+            (seam as isize - WISP_SEAM as isize).abs() <= 5,
+            "parting-seam wisps {seam}"
+        );
+        assert!(
+            (crown as isize - WISP_CROWN as isize).abs() <= 5,
+            "crown/whorl wisps {crown}"
+        );
+        assert!((900..=1200).contains(&front), "front/temple wisps {front}");
+        assert!((400..=600).contains(&seam), "parting-seam wisps {seam}");
+        assert!((300..=500).contains(&crown), "crown/whorl wisps {crown}");
+        assert!(sizes[1] > 0 && sizes[2] > 0, "wisp cluster mix {sizes:?}");
+        for (id, anchors) in &clusters {
+            let size = anchors.len();
+            assert!((1..=2).contains(&size), "wisp cluster {id} size {size}");
+        }
+        // Bounds realised over the canonical sample: 8–28 mm, 0.045–0.13 mm,
+        // 3–6 segments, exposure 0.58–0.86.
+        assert!(lmin >= 0.008 && lmax <= 0.028, "wisp length {lmin}..{lmax}");
+        assert!(
+            lmax - lmin > 0.012,
+            "wisp lengths not varied: {lmin}..{lmax}"
+        );
+        assert!(
+            rmin >= 0.000045 && rmax <= 0.000130,
+            "wisp radius {rmin}..{rmax}"
+        );
+        assert!(emin >= 0.58 && emax <= 0.86, "wisp exposure {emin}..{emax}");
+        assert!(
+            min_tilt >= 11.0 && max_tilt <= 56.0,
+            "wisp tilt {min_tilt}..{max_tilt}"
+        );
+        // Deterministic static seed: sampling again from the same inputs is
+        // identical (no time/pose input), and the layer is pose-attached like
+        // the stubble (the existing pose test covers all three layers).
+        let roots: Vec<Vec3> = hair
+            .system
+            .rods()
+            .iter()
+            .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
+            .collect();
+        let again = scalp::ScalpStubble::sample(
+            asset.mesh.vertices(),
+            asset.mesh.indices(),
+            &roots,
+            &HairParameters::default(),
+        );
+        assert_eq!(again.wisp_stubs().len(), wisps.len());
+        assert_eq!(
+            format!("{:?}", again.wisp_stubs()),
+            format!("{:?}", wisps),
+            "wisp layer not deterministic"
+        );
+        assert_eq!(hair.scalp_stubble.wisp_candidates, again.wisp_candidates);
     }
 
     #[test]
