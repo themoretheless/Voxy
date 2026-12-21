@@ -353,7 +353,10 @@ fn drive_rpc_loop<H: McpHandler>(
                 // node binary / missing shared library). Give the stderr reader a
                 // moment to capture the last line so the failure is diagnosable.
                 std::thread::sleep(Duration::from_millis(20));
-                let tail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let tail = stderr_tail
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 let mut message =
                     "Code Mode sandbox terminated unexpectedly before returning a result"
                         .to_owned();
