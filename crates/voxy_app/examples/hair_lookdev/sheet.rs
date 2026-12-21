@@ -767,7 +767,7 @@ pub(super) fn compose_reference_board(
 
 /// Before/after sheet: round-35 portrait post (v2) vs round-36 depth-DOF post (v3)
 /// for the same frames (back, closeup) and presets.
-pub(super) fn compose_v29v30_sheet(
+pub(super) fn compose_v30v31_sheet(
     rows: &[ContactRow],
     columns: &[String],
     width: u32,
@@ -778,8 +778,8 @@ pub(super) fn compose_v29v30_sheet(
         columns,
         width,
         height,
-        "STUDIO LOOK-DEV V29 -> V30",
-        "ROUND 62 V29 / ROUND 63 V30 (TIP-FRAY VISIBILITY RETUNE: LONGER / MORE-DIVERGENT FORKS) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
+        "STUDIO LOOK-DEV V30 -> V31",
+        "ROUND 63 V30 / ROUND 64 V31 (SHADER-ONLY RESIDUAL-GUARD TRIM: WISP-BAND + GLINT MICRO-TRIM) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
     )
 }
 

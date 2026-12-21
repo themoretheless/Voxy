@@ -13,10 +13,10 @@ use crate::context::RequestContext;
 use crate::router::McpHandler;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{BufReader, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     mpsc::{self, RecvTimeoutError},
 };
 use std::time::Duration;
@@ -225,7 +225,7 @@ pub(crate) fn execute_js_script<H: McpHandler>(
     let tool_names: Vec<String> = handler.list_tools().into_iter().map(|t| t.name).collect();
     let mut tracker = ExecTracker::new(handler, stash, ctx.clone(), opts);
     tracker.check_alive()?;
-    let (child_guard, mut stdin, rx) = spawn_node_sandbox()?;
+    let (child_guard, mut stdin, rx, stderr_tail) = spawn_node_sandbox()?;
     send_json_line(
         &mut stdin,
         &json!({
@@ -236,7 +236,7 @@ pub(crate) fn execute_js_script<H: McpHandler>(
         }),
     )?;
 
-    let result_val = drive_rpc_loop(&mut tracker, &mut stdin, &rx)?;
+    let result_val = drive_rpc_loop(&mut tracker, &mut stdin, &rx, &stderr_tail)?;
     drop(stdin);
     drop(child_guard);
     tracker.finish("typescript", result_val)
@@ -247,6 +247,7 @@ fn spawn_node_sandbox() -> Result<
         ChildGuard,
         ChildStdin,
         mpsc::Receiver<Result<String, String>>,
+        Arc<Mutex<String>>,
     ),
     String,
 > {
@@ -279,10 +280,26 @@ fn spawn_node_sandbox() -> Result<
         .stdout
         .take()
         .ok_or_else(|| "missing sandbox stdout pipe".to_owned())?;
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
     if let Some(stderr) = child.stderr.take() {
+        let tail = Arc::clone(&stderr_tail);
         std::thread::spawn(move || {
-            let mut sink = std::io::sink();
-            let _ = std::io::copy(&mut BufReader::new(stderr), &mut sink);
+            let mut reader = BufReader::new(stderr);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let text = line.trim();
+                        if !text.is_empty() {
+                            let mut guard = tail.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.clear();
+                            guard.extend(text.chars().take(512));
+                        }
+                    }
+                }
+            }
         });
     }
     let (tx, rx) = mpsc::sync_channel(64);
@@ -315,13 +332,14 @@ fn spawn_node_sandbox() -> Result<
             }
         }
     });
-    Ok((ChildGuard(child), stdin, rx))
+    Ok((ChildGuard(child), stdin, rx, stderr_tail))
 }
 
 fn drive_rpc_loop<H: McpHandler>(
     tracker: &mut ExecTracker<H>,
     stdin: &mut ChildStdin,
     rx: &mpsc::Receiver<Result<String, String>>,
+    stderr_tail: &Arc<Mutex<String>>,
 ) -> Result<Value, String> {
     loop {
         let remaining = tracker.remaining_timeout()?;
@@ -331,10 +349,19 @@ fn drive_rpc_loop<H: McpHandler>(
             Ok(Err(err)) => return Err(err),
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => {
-                return Err(
+                // The Node bootstrap can die before emitting a frame (e.g. a broken
+                // node binary / missing shared library). Give the stderr reader a
+                // moment to capture the last line so the failure is diagnosable.
+                std::thread::sleep(Duration::from_millis(20));
+                let tail = stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let mut message =
                     "Code Mode sandbox terminated unexpectedly before returning a result"
-                        .to_owned(),
-                );
+                        .to_owned();
+                if !tail.is_empty() {
+                    message.push_str(": ");
+                    message.push_str(&tail);
+                }
+                return Err(message);
             }
         };
         if raw_line.trim().is_empty() {
