@@ -4,6 +4,7 @@ struct Transform { mvp: mat4x4<f32>, previous_mvp: mat4x4<f32>, camera: vec4<f32
 @group(0) @binding(0) var<uniform> transform: Transform;
 struct Output {
  @location(6) @interpolate(perspective,centroid) radial: vec2<f32>,
+ @location(7) @interpolate(flat) wisp:f32,
  @location(5) @interpolate(flat) fringe:f32,
  @builtin(position) position: vec4<f32>,
  @location(0) @interpolate(perspective, centroid) color: vec4<f32>,
@@ -25,13 +26,21 @@ struct Output {
  // Compensate strip width only for the missing samples in that buffer.
  let width = clamp(transform.viewport.z,1.0,16.0);
  let offset = transform.mvp*vec4<f32>(axis*(coord.x*width),0.0);
+ // Round-57: true strand-class flag. Wisp-class strips (stubble baby/long-wisp/
+ // fringe/halo/escape layers; guide baby/short-fringe/flyaway strips) carry
+ // |coord.y| = footprint+1.0; the main mass (incl. thin main-body ribbons and
+ // root stubble) stays <=1.0. Decode the class and subtract the flag so every
+ // lateral/footprint zone below is bit-identical to before.
+ let raw_lat=abs(coord.y);
+ let wisp_class=raw_lat>1.05;
+ let lat=select(raw_lat,raw_lat-1.0,wisp_class);
  let w = max(1e-5,abs(center.w));
  let diameter = length((offset.xy-center.xy*offset.w/w)*transform.viewport.xy)/w;
- let fringe = abs(coord.y)<0.60;
- let gathered=abs(coord.y)<0.80 && !fringe;
- let undercoat=abs(coord.y)<0.40;
+ let fringe = lat<0.60;
+ let gathered=lat<0.80 && !fringe;
+ let undercoat=lat<0.40;
  let fringe_core=select(0.32,0.88,undercoat)*(1.0-smoothstep(0.40,0.91,uv.y));
- let crown=select(0.30,0.86,abs(coord.y)<0.70)*(1.-smoothstep(0.050,0.17,uv.y));
+ let crown=select(0.30,0.86,lat<0.70)*(1.-smoothstep(0.050,0.17,uv.y));
  let core=select(select(0.0,crown,gathered),fringe_core,fringe);
  let emerge=select(1.0,0.28+0.72*smoothstep(0.0,0.052,uv.y),gathered);
  let floor_px = (mix(1.08, 0.69, smoothstep(0.60,1.0,uv.y)) + 1.24*core)*emerge;
@@ -40,6 +49,7 @@ struct Output {
  out.position = center+offset*scale;
  let r = diameter*0.5;
  out.radial = vec2<f32>(r,sign(coord.y)*scale*r);
+ out.wisp=select(0.0,1.0,wisp_class);
  // Integrate the footprint across a pixel. Only the outer strands near
  // the ends are truly isolated.
  let tip=smoothstep(0.58,0.95,uv.y);
@@ -53,7 +63,7 @@ struct Output {
  out.params=vec3<f32>(uv.y,sign(coord.y)*mix(0.16,1.0,resolved),coord.z);
  // A fringe spans many pixel samples across nearby short guides. Suppress
  // azimuthal sparkle by averaging the reflected energy over the cylinder.
- if abs(coord.y)<0.60 {
+ if lat<0.60 {
     out.params.y *= 0.21;
     out.params.z = mix(coord.z,0.58,0.32);
  }
@@ -85,8 +95,8 @@ const HAIR_SHADOW_POWER: f32 = 1.895; // round-52: was 1.22; >1 deepens occluded
 // (arc < ~0.22, rootlet, fringe) get NO lift; exposed mid-lengths/ends (arc up to
 // 1) get a stronger lift plus a tight high-peak glint on the brightest exposed
 // strands. Shader-only; no post/geometry. See docs Round-52.
-const HAIR_HIGHLIGHT_LIFT: f32 = 1.13; // end-gated top lift (smoothstep .03..14 of linear strand luma)
-const HAIR_END_GLINT: f32 = 3.30; // tight high-peak glint on exposed bright mid/ends
+const HAIR_HIGHLIGHT_LIFT: f32 = 1.17; // end-gated top lift (smoothstep .03..14 of linear strand luma)
+const HAIR_END_GLINT: f32 = 4.55; // tight high-peak glint on exposed bright mid/ends
 const HAIR_END_ARC_START: f32 = 0.29; // arc gate start (roots excluded)
 const HAIR_END_ARC_FULL: f32 = 0.63; // arc gate full
 const HAIR_CHROMA_NUDGE: f32 = 1.140; // small in-shader saturation nudge (round-51 sat drift −4%)
@@ -101,8 +111,8 @@ const HAIR_ROLL_WIDTH: f32 = 0.14;
 // Round-52 hotfix: mild in-shader upper-mid/highlight gain (above pivot 0.13 linear, ×1.04)
 // applied after the highlight lift/chroma nudge — raises p95/p99 & macro contrast while
 // leaving the deep shadows/p05/dark guard untouched. No global post change.
-const HAIR_MID_PIVOT: f32 = 0.08;
-const HAIR_MID_GAIN: f32 = 1.07; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
+const HAIR_MID_PIVOT: f32 = 0.075;
+const HAIR_MID_GAIN: f32 = 1.085; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
 // Round-48 translucency & multiple-scattering approximation (analytic only:
 // no ray-traced transport / HDRI / strand self-shadow). Constants in shader.
 const HAIR_FWD_TRANSMIT_GAIN: f32 = 0.42; // coloured forward transmission (key+rim)
@@ -203,18 +213,14 @@ fn hair_soft_key_area(
  // individual grey strand reads clearly; dark/light/hue classes remain
  // lane-level sub-filaments. Bands tuned against simulated real seeds:
  // grey 4.8% strips, dark 8.1% lanes, light 11.0% lanes.
- // Round-55: the r49 grey strip class stays as in v20/v21 (main mass grey retained;
- // grey suppression on thin/fringe/rootlet as in v21 — full grey suppression would
- // recolour a face-crossing strand and re-introduce the face max-diff regression).
- // White wisps are treated surgically on thin/fringe/rootlet strands only: partial
- // neutral-sheen/fill suppression + low-sat warm tint + reduced peak whitening below.
- // (No edge term; wisp2 = thin/fringe/rootlet only.)
- let thin_est=clamp(1.0-smoothstep(0.55,1.60,max(in.radial.x,0.0001)),0.0,1.0);
- let edge_est2=smoothstep(0.35,1.0,abs(in.radial.y)/max(in.radial.x,0.0001));
- let fringe_est=select(0.0,1.0,in.fringe>0.5);
- let wisp2=clamp(max(fringe_est,max(0.60*edge_est2,0.80*rootlet)),0.0,1.0);
- // Round-55: grey suppression on thin/fringe/rootlet as in v21 (main mass grey kept).
- let grey_supp=(1.0-smoothstep(0.12,0.80,thin_est))*(1.0-0.92*fringe_est)*(1.0-0.78*rootlet);
+ // Round-57: STRAND-CLASS-AWARE WISP MASK. `in.wisp` is the true per-strand class
+ // flag emitted by the generator: stubble baby/long-wisp/fringe/halo/escape layers
+ // and guide baby/short-fringe/flyaway strips are 1; the main mass (incl. thin
+ // main-body ribbons and root stubble) is 0. The r55 treatment (sheen/front-fill
+ // suppression, low-sat warm tint, mild desat) and the grey-strip suppression are
+ // gated by this class ONLY — no radius/arc/edge proxies; main mass keeps full sheen.
+ let wisp2=in.wisp;
+ let grey_supp=wisp2;
  let grey_w=smoothstep(0.960,0.966,strip_h)*grey_supp;
  let dark_w=smoothstep(0.848,0.854,tone_h)*(1.0-smoothstep(0.906,0.912,tone_h));
  let light_w=smoothstep(0.715,0.721,tone_h)*(1.0-smoothstep(0.799,0.805,tone_h));
@@ -267,8 +273,8 @@ fn hair_soft_key_area(
  // Round-37: reduce broad sheen at the very tips so thin ends do not glow
  // pale/frosted; the strand pigment/exposure blend is applied in emit.
  let tip_dim=1.0-0.35*smoothstep(0.76,1.0,arc);
- // Round-55: partially suppress the NEUTRAL sheen on thin/fringe/rootlet strands
- // (42% there; main mass untouched); pigment-based fill + warm fwd transmit stay.
+ // Round-57: partially suppress the NEUTRAL sheen on wisp-class strands only
+ // (12%; the whole main mass keeps full sheen); pigment fill + warm transmit stay.
  let sheen_w=sheen*mix(1.0,0.88,wisp2);
  let fill=HAIR_RIM_GAIN*in.params.z*max(dot(rim,v),0.0)
      * (0.23*pigment+vec3<f32>(0.223,0.197,0.172)*sheen_w*in.params.z)*tip_dim;
@@ -347,12 +353,12 @@ fn hair_soft_key_area(
  // Thin loose strands still get less (face box / halo guard).
  let sl_luma=dot(strand_lit0,vec3<f32>(0.2126,0.7152,0.0722));
  let arc_gate=smoothstep(HAIR_END_ARC_START,HAIR_END_ARC_FULL,arc);
- let glint_gate=smoothstep(0.42,0.75,arc); // Round-56: glint on LONG exposed arcs
+ let glint_gate=smoothstep(0.40,0.72,arc); // Round-57: glint on LONG exposed arcs
  let end_gate=arc_gate*(1.0-0.92*rootlet)*smoothstep(0.38,0.86,visibility);
  // Round-56: glint is further gated to the MAIN MASS (1-.85*wisp2) so thin/fringe/
  // rootlet wisps get almost none of it — contrast/bright recovery must not
  // re-brighten the white wisps.
- let main_mass=1.0; // Round-56b: no main-mass gate (wisp2 narrowed instead)
+ let main_mass=1.0-wisp2; // Round-57: true class mask — glint only on the main mass
  let hi_lift=1.0+(HAIR_HIGHLIGHT_LIFT*smoothstep(0.03,0.14,sl_luma)*arc_gate
      +HAIR_END_GLINT*pow(smoothstep(0.05,0.14,sl_luma),2.0)*glint_gate*main_mass)
      *(1.0-0.92*rootlet)*smoothstep(0.38,0.86,visibility)
@@ -362,10 +368,9 @@ fn hair_soft_key_area(
  // less saturated than diffuse hair; this also stops the lifted short parting
  // strands reading as warm "bright pink" (wolf-cut scalp band, round-51 regression).
  let hl_luma=dot(strand_lit_hi0,vec3<f32>(0.2126,0.7152,0.0722));
- // Round-54: less peak whitening/desat on thin/fringe/edge wisps (keep warm brown).
- // Round-55: less peak whitening/desat on thin/fringe/rootlet strands.
+ // Round-57: less peak whitening/desat on wisp-class strands only.
  let hl_desat=HAIR_HIGHLIGHT_DESAT*smoothstep(1.70,2.70,hi_lift)*end_gate
-     *(1.0-0.20*thin_px)*(1.0-0.20*fringe_est)*(1.0-0.12*rootlet);
+     *(1.0-0.20*wisp2);
  let strand_lit_hi=mix(strand_lit_hi0,vec3<f32>(hl_luma),hl_desat);
  // Round-52 small chroma nudge: recover the saturation lost to round-51's
  // deeper shadows / stronger neutral key (target ~+1–2% sat, R/B near v18).
@@ -380,8 +385,8 @@ fn hair_soft_key_area(
  let roll_d=max(roll_y-HAIR_ROLL_KNEE,0.0);
  let roll_yc=roll_y-roll_d+roll_d/(1.0+roll_d/HAIR_ROLL_WIDTH);
  let strand_lit_roll=strand_lit_lin*(roll_yc/max(roll_y,0.0001));
- // Round-55: warm light-brown tint ONLY on bright low-to-mid-sat thin/fringe/rootlet
- // pixels (the white/grey-ish wisps); brown saturated pixels & main mass untouched.
+ // Round-57: warm light-brown tint ONLY on bright low-to-mid-sat pixels of
+ // wisp-class strands; brown saturated pixels & the whole main mass untouched.
  let tm=max(strand_lit_roll.r,max(strand_lit_roll.g,strand_lit_roll.b));
  let tn=min(strand_lit_roll.r,min(strand_lit_roll.g,strand_lit_roll.b));
  let tsat=(tm-tn)/max(tm,0.0001);

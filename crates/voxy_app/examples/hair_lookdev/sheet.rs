@@ -767,7 +767,7 @@ pub(super) fn compose_reference_board(
 
 /// Before/after sheet: round-35 portrait post (v2) vs round-36 depth-DOF post (v3)
 /// for the same frames (back, closeup) and presets.
-pub(super) fn compose_v22v23_sheet(
+pub(super) fn compose_v23v24_sheet(
     rows: &[ContactRow],
     columns: &[String],
     width: u32,
@@ -778,8 +778,8 @@ pub(super) fn compose_v22v23_sheet(
         columns,
         width,
         height,
-        "STUDIO LOOK-DEV V5 -> V6",
-        "ROUND 38 V5 (TASK-207) / ROUND 39 V6 (TASK-210) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
+        "STUDIO LOOK-DEV V23 -> V24",
+        "ROUND 56 V23 (r56b) / ROUND 57 V24 (STRAND-CLASS-AWARE WISP MASK) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
     )
 }
 

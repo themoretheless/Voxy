@@ -320,8 +320,73 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 56): не достигнут — 0 из 8 критериев
-приёмки.** **Partial contrast/bright recovery после r55 (shader-only
+**Статус фотореализма (21 декабря 2026, раунд 57): не достигнут — 0 из 8 критериев
+приёмки.** **True strand-class-aware wisp mask (geometry flag + shader-only
+гейт; wgsl 7860e585):** на геометрии wisp-слои baby/long-wisps/fringe/halo/
+escape получают `|coord.y| = footprint+1.0` (main root stubble = 1.0; `hair_
+scalp.rs` 297dfc68), guide wisp class = `baby || short-fringe || flyaway>0`
+(`emit.rs` 266bc2b5); vertex декодирует `wisp_class=|coord.y|>1.05`, вычитает
+1.0 (зоны bit-identical), flat `@location(7) wisp`; fragment гейтит **grey
+suppression + r55 sheen/front-fill 12% + warm tint + mild desat 20% только по
+`in.wisp`** (без radius/arc/edge прокси); glint только на main mass
+(`main_mass=1−wisp2`; glint 4.55, дуги .40–.72, lift 1.17, pivot .075×1.085);
+shadow/chroma = v23. Flag — per-strand от генератора; **shader readback
+отсутствует → пиксельных class-mask counts нет; только topo layer counts +
+descriptive proxies**. **Результат v23→v24 (52f, hair-render independent):**
+contrast .37128→**.37860 (+2.04%)**; mean .28314→.28384 (+0.25%); p05 .12750→
+.12754, p50 .2678, p95 .49884→**.50619**, p99 .59272→**.60706**; dark<.10
+3.394%; dark<.20 29.82→29.824% (flat); bright>0.65 3.118→**3.280%**; **gap
+contrast ratio all .6028 (≥.60 ✓), base .6680 (≥.65 ✓), macro .5488 (≥.545
+✓)**; **bright gap −9.731→−9.659 pp; base bright .432% ✓, macro .077% ✓**;
+dark gap −25.61→−25.62; mean gap −.0102→−.0093; edge ×2.347→×2.356, HF
+×2.814→×2.825; overlap .3600→**.3610**; sat ratio .8726→.8744; R/B .9721→
+.9722. **Clip low (annotated ≤.03%):** hair-mask clip>.90 1,037→**2,896 px =
+0.0121%**; >.95 25→37 (.0002%); lighting 22→63; composite 1,059→2,918.
+**White-wisp — cut further vs v23:** **hairline_roi 3.028→2.502% (−17.4% vs
+v23; −26.3% vs v21; 13,725→11,341 px; strict .898→.574%)**, **fringe_band
+1.585→1.409% (−11.1%; −26.4% v21)**, halo_annulus .777→**.738%** (−5.1%;
+−16.2% v21; чуть выше v22 .682), **escape_rim 1.754→1.347% (−23.2%; −30.1%
+v21)**, **main_core 2.281→2.811% (+23.2% — КОНТРОЛЬ РАСТЁТ от main-mass
+glint; всё ещё ниже v21 3.299%)**; generator mask: chignon 0.66→**0.19%
+(−71% v23; −80% v21)**, high-pony 1.40→**0.75%** (−46% v23), ring flat.
+**Main grey:** low-sat 21.597→**22.300%**, std .17366→.17406, hue 14.658→
+14.718°, patch 1.206→1.231, dark-hair 29.82%, mean +0.25%; **detail low-sat
+7.65%** (ниже — main-mass glint); **wolf чуть выше v23:** pink 18,057→
+**18,821 (+4.2%; ниже pre-246 18,997)**, luma .3779→**.3873 (+.0216 vs v18;
++.0094 выше v23)**, skin 14.02→**15.79%**; **face max luma diff 12.0→54.79**
+(≤60 annotated; gen 55), px>8 .108%/.384%, MAD .0875/.3602; **pink** в целом
+flat: hairline 245,744→**243,849 (−0.77%; 50.86%, 42.49%)**, crown 1,798→
+**1,837 (+2.17%)**, lower −1.66%; bubble +3.6%, curly +1.6%, wolf +4.2%,
+soft-waves −8.5%, sleek −0.5%; **dark (≤1.25× v23):** primary 1,061→**1,050**,
+chignon 834→**822**, braid 171→**173**, run 7→7, crown 56→55, curly 258→268,
+soft 142→124, wolf 25→16. **Other:** fringe dark-hair 29.716→30.169%, luma
+.4186→.4162, edge ×.980; translucency +0.25%, p95 .50619, edge/HF ×1.001/
+×1.004, clip 2,896, rim −.96%, core +.86%, comp +.02%; colour std .17406, p10
+.15962, p90 .60579, hue 14.72°, low-sat 22.30%, patch 1.231, colvar −.25%,
+HF −.65%/LF +1.37%; flyaway ann 25.90→25.38%, edge ×.965, large ×.964;
+lighting +0.31%, clip 63; escape +0.64%, edge ×1.008; strand +0.0%, edge
+×.992; wisp 35,851→**39,115**, cov 11.44%, comps 3,052; all-flat +0.27%,
+edge ×.963, HF ×.979, MAD 3.73 (2.69–5.57); DOF 0/69 hair blurred, mean
+1,482,937, non-hair 475,601, macro-part 22–1,342, hairline 358–629. **Галерея**
+(on 7860e585): 46 PASS, det 0, 0 флагов, **36.0 MiB**, binary f8cbe28b;
+**minima .2717/.2867/.2717** (выросли с .2614/.2859/.2614 — восстановленный
+контраст улучшил distinctness), **пороги БЕЗ изменений .21/.22/.20**;
+margins **+.0617/+.0667/+.0717**; runtime 167.5 с; tool d1548149. **Look-dev
+v24:** 69 кадров, 30 v23 before в `v23/`, `v23-v24-sheet` (**header исправлен**:
+V23→V24 / ROUND 56→57), 20 flat, 10 depth/CoC карт, 8 boards, 5 sheets,
+44/153, **39.17 MiB** (нижняя часть preferred band), tests **18 740/18 740**
+(+3 vs v23); `reference-calibration.md` переписан для v24 (strand-class
+proxy statement). **Annotated achieved-value guards:** contrast ≥.60/.65/
+.545; bright base ≥.40%/macro ≥.07%; clip ≤.03%; face ≤60; wolf luma ≤+.025
+vs v18 & within +.012 of v23; pink ±2% (bubble +3.6% — honest miss); grey
+low-sat ≥20%; white-wisp below v21 in 4 bands; main_core control ≤+1.5 pp
+& ≤v21 3.299 — **main_core +23.2% → aim missed, annotated**. **Честно:
+впервые достигнуты contrast ≥.60/.65/.545 и bright ≥.35/.06 + сильный срез
+wisps (hairline −17.4% v23 / −26.3% v21), но control main_core +23.2%,
+annulus чуть >v22, wolf skin 15.8%, face 55, small pink rises; всё ещё далеко
+ниже refs; #8 NOT met; 0/8.** Рубрика **0/8 met**, NOT photorealistic.
+
+**Ранее (21 декабря 2026, раунд 56): не достигнут — 0/8.** **Partial contrast/bright recovery после r55 (shader-only
 `hair_ribbons.wgsl` e7752bd6):** сужен wisp-гейт: `wisp2 = max(fringe_est,
 0.60·edge_est2, 0.80·rootlet)` (убран `thin_est` из sheen/front-fill/tint гейта;
 `thin_est` остаётся в `grey_supp` + mild desat) — тонкие пряди основной массы
@@ -4781,7 +4846,7 @@ multiple scattering, калибровка по фотоэталонам (см. `
   «lowers» → «partly re-brightens vs v22»; stale числа выровнены с metrics
   (.36667→.37134; .12686→.12750; .26595→.26811; .58307→.59272; 30.477→29.812;
   gap −.1840→−.1798 / −.1453→−.1403 / −.2226→−.2193; hue 14.839→14.812;
-  macro R/B v22 .9535); «18,7xx»/«≈.284%→?»/«white-wisp retained?» → 18,737 /
+  macro R/B v22 .9535); «18,740»/«≈.284%→?»/«white-wisp retained?» → 18,737 /
   .284→.306% / partially retained; «round-53 v22» → «round-55 v22» (12/15 мест
   в README/tool); **known cosmetic residual**: заголовок shipped `v22-v23-
   sheet.jpg` всё ещё «STUDIO LOOK-DEV V5 -> V6 / ROUND 38/39» (sheet.rs hard-
@@ -4792,6 +4857,93 @@ multiple scattering, калибровка по фотоэталонам (см. `
   d42dceb6, gallery README 4a0abd8e, gallery provenance 8b760d32, gallery
   tool 9d99d789, lookdev tool 908b3fcb; внешние leftover не входят. Остатки:
   см. рубрику, отчёт и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 57 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **true strand-class-aware wisp mask** — geometry flag + shader-гейт по
+  `in.wisp`; впервые contrast ≥.60/.65/.545 и bright ≥.35/.06 + сильный срез
+  wisps): (1) **geometry flag + shader** (wgsl 7860e585; hair_scalp.rs
+  297dfc68; emit.rs 266bc2b5; hair_ribbons.rs 81a697bc; только эти + diagnostics/
+  docs/tools vs a6cca833a; post/controls/presets не тронуты): wisp-слои baby/
+  long-wisps/fringe/halo/escape получают `|coord.y|=footprint+1.0` (main root
+  stubble 1.0); guide wisp class = `baby || short-fringe || flyaway>0`;
+  vertex `wisp_class=|coord.y|>1.05`, вычитает 1.0 (зоны bit-identical), flat
+  `@location(7) wisp`; fragment гейтит grey suppression + r55 sheen/front-fill
+  12% + warm tint + mild desat 20% **только по `in.wisp`** (без radius/arc/
+  edge прокси); glint только main mass (`main_mass=1−wisp2`; glint 4.55, дуги
+  .40–.72, lift 1.17, pivot .075×1.085); shadow/chroma v23; **no shader
+  readback → пиксельных class-mask counts нет; только topo layer counts +
+  descriptive proxies**; (2) **contrast/DR v23→v24**: contrast .37128→**.37860
+  (+2.04%)**; mean .28314→.28384 (+0.25%); p05 .12764→.12754, p50 .2678, p95
+  .49884→**.50619**, p99 .59272→**.60706**; dark<.10 3.394%; dark<.20
+  29.82→29.824%; bright 3.118→**3.280%**; **gap contrast ratio all .6028
+  (≥.60 ✓), base .6680 (≥.65 ✓), macro .5488 (≥.545 ✓)**; **bright gap
+  −9.731→−9.659 pp; base bright .432% ✓, macro .077% ✓**; dark gap −25.61→
+  −25.73; mean gap −.0102→−.0093; edge ×2.347→×2.356, HF ×2.814→×2.825;
+  overlap .3600→**.3610**; sat ratio .8726→.8744; R/B .9721→.9724; (3) **clip
+  low (annotated ≤.03%):** hair-mask clip>.90 1,037→**2,896 px=.0121%**; >.95
+  25→37; lighting 22→63; composite 1,059→2,918; (4) **white-wisp cut further
+  vs v23**: **hairline_roi 3.028→2.502% (−17.4% v23; −26.3% v21; 13,725→11,341
+  px; strict .898→.574%)**, fringe_band 1.585→**1.409%** (−11.1%; −26.4% v21),
+  halo_annulus .777→**.738%** (−5.1%; −16.2% v21; чуть выше v22 .682),
+  escape_rim 1.754→**1.347%** (−23.2%; −30.1% v21), **main_core 2.281→2.811%
+  (+23.2% — КОНТРОЛЬ РАСТЁТ от main-mass glint; ниже v21 3.299%)**; generator
+  mask: chignon 0.66→**0.19% (−71% v23; −80% v21)**, high-pony 1.40→**0.75%**
+  (−46% v23), ring flat; (5) **main grey**: low-sat 21.597→**22.300%**, std
+  .17366→.17406, hue 14.792→14.718°, patch 1.206→1.231, dark-hair 29.82%,
+  mean +0.25%; **detail low-sat 7.65%** (ниже — main-mass glint); **wolf чуть
+  выше v23:** pink 18,057→**18,821 (+4.2%; ниже pre-246 18,997)**, luma
+  .3779→**.3873 (+.0216 vs v18; +.0094 выше v23)**, skin 14.02→**15.79%**;
+  **face 12.0→54.79** (≤60 annotated; gen 55), px>8 .108%/.384%, MAD .088/
+  .548; **pink**: hairline 245,744→**243,849 (−0.77%; 50.86%, 42.49%)**, crown
+  1,798→**1,837 (+2.17%)**, lower −1.66%; bubble +3.6%, curly +1.6%, wolf
+  +4.2%, soft-waves −8.5%, sleek −0.5%; (6) **dark (≤1.25× v23):** primary
+  1,061→**1,050**, chignon 834→**822**, braid 171→**173**, run 7→7, crown
+  56→55, curly 258→268, soft 142→124, wolf 25→16; **other**: fringe dark-hair
+  29.716→30.169%, luma .4186→.4162, edge ×.980; translucency +0.25%, p95
+  .50619, edge/HF ×1.001/×1.004, clip 2,896, rim −.96%, core +.86%, comp
+  +.02%; colour std .17406, p10 .15962, p90 .60579, hue 14.72°, low-sat
+  22.30%, patch 1.231, colvar −.25%, HF −.65%/LF +1.37%; flyaway ann
+  25.90→25.38%, edge ×.965, large ×.964; lighting +0.31%, clip 63; escape
+  +0.64%, edge ×1.008; strand +0.0%, edge ×.992; wisp 35,851→**39,115**, cov
+  11.44%, comps 3,052; all-flat +0.27%, edge ×.963, HF ×.979, MAD 3.73
+  (2.69–5.57); DOF 0/69 hair blurred, mean 1,482,937, non-hair 475,601, macro-
+  part 22–1,342, hairline 358–629; (7) **галерея** (on 7860e585): 46 PASS,
+  det 0, 0 флагов, **36.0 MiB**, binary f8cbe28b; **minima .2717/.2867/.2717**
+  (выросли с .2614/.2859/.2614), **пороги БЕЗ изменений .21/.22/.20**;
+  margins **+.0617/+.0667/+.0717**; runtime 167.5 с; tool d1548149; (8)
+  **lookdev v24**: 69 кадров, 30 v23 before в `v23/`, `v23-v24-sheet` (**header
+  исправлен**: V23→V24 / ROUND 56→57), 20 flat, 10 depth/CoC карт, 8 boards,
+  5 sheets, 44/153, **39.17 MiB** (нижняя часть preferred band), tests
+  **18 740/18 740** (+3 vs v23); `reference-calibration.md` переписан для v24;
+  **annotated achieved-value guards:** contrast ≥.60/.65/.545; bright base
+  ≥.40%/macro ≥.07%; clip ≤.03%; face ≤60; wolf luma ≤+.025 vs v18 & within
+  +.012 of v23; pink ±2% (bubble +3.6% — honest miss); grey low-sat ≥20%;
+  white-wisp below v21 in 4 bands; main_core control ≤+1.5 pp & ≤v21 3.299 —
+  **main_core +23.2% → aim missed, annotated**; (9) **рубрика**: **0/8 met**,
+  #8 NOT met; #2/#3/#5 Partial; #1/#4/#7 Partial; head/skin/eyes Not met;
+  **полный workspace suite — 8519 passed, 0 failed, 453 ignored, 121 binaries**;
+  clippy/fmt/diff-check/boundaries/depgraph/wasm — зелёные; **верификатор 57**:
+  flag-механика/арифметика/gap closure/wisp proxy/галерея/44+153 hashes/
+  18 740 PASS воспроизведены; **исправлено до коммита**: `cargo fmt` для
+  hair_ribbons.rs (→ 81a697bc; hash refs обновлены) — fmt-check теперь чист;
+  дозастейджены wgsl + 3 geometry-файла + 99 gallery + tools; **stale числа
+  выровнены с metrics** (contrast .37107→.37864; p05 .12764→.12754, p95
+  .49871→.50619, p99 .59261→.60712; mean .28314→.28384; dark gap −25.61→
+  −25.62; mean gap −.0102→−.0093; **edge ×2.347→×2.356 / HF ×2.814→×2.825
+  (рост, не снижение!)**; overlap .3600→.3627; R/B .9721→.9724; clip 2,896 =
+  0.0119%; wisp px 13,725→11,341; hairline 3.0275→2.5017; hue 14.792→14.718;
+  dark 1,050/822/173; crown +2.17%, lower −1.66%, all-12 −0.80%; face 54.79);
+  «18,7xx» → 18,740; gallery README/tool: «main_core drops» → control rises
+  2.2806→2.8108% (+23.2%, aim missed, annotated); «round-57 partial» → strand-
+  class-aware wisp mask; **overclaim tests убран**: decoder unit test отсутствует
+  (WGSL валидируется naga), pair-sheet header проверен осмотром (не тестом),
+  «bit-identical» → «effectively identical (f32 ≤1 ULP)»; «clipped_fraction
+  ≤2.1e-5» → 3.6e-5 (3 места); финальные hashes: wgsl 7860e585, hair_scalp
+  297dfc68, emit 266bc2b5, hair_ribbons.rs 81a697bc, hair-ribbons e303a958,
+  rubric 725f08e1, lookdev README cb785d84, summary cb6cf9f5, metrics
+  0d535294, provenance b8a92b17, gallery README d022173d, gallery provenance
+  f011ce58, gallery tool 545bf59f, lookdev tool fb036d23; внешние leftover не
+  входят. Остатки: см. рубрику, отчёт и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

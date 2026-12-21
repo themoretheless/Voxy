@@ -1292,20 +1292,60 @@ mod tests {
                 mesh.vertices().len(),
                 "centres detail {detail:?}"
             );
+            // The stubble section is always appended in full at the end (its
+            // length is detail-independent), so slice it from the tail rather than
+            // assuming base/2 equals the detail's guide-sample count.
+            let stubble_samples = &samples[samples.len() - stub_verts / 2..];
+            assert_eq!(stubble_samples.len() * 2, stub_verts);
             // Every stubble sample is the paired vertex pair at the end.
-            for (i, sample) in samples[base / 2..].iter().enumerate() {
+            // Round-57: footprint 1.0 = main root stubble (class 0); footprint 2.0
+            // = wisp class (baby / long wisp / fringe / halo / escape layers; class 1).
+            let stubble_coords = mesh.explicit_material_coordinates().unwrap();
+            for (i, sample) in stubble_samples.iter().enumerate() {
                 let v = 2 * i + base;
                 assert_eq!(sample.centre, mesh.vertices()[v]);
                 assert_eq!(sample.centre, mesh.vertices()[v + 1]);
+                assert_eq!(sample.profile, stubble_coords[v + 1]);
                 assert_eq!(
-                    sample.profile,
-                    [
-                        mesh.explicit_material_coordinates().unwrap()[v + 1][0],
-                        1.0,
-                        0.82
-                    ]
+                    stubble_coords[v],
+                    [-sample.profile[0], -sample.profile[1], sample.profile[2]]
+                );
+                assert_eq!(sample.profile[0], stubble_coords[v + 1][0]);
+                assert_eq!(sample.profile[2], 0.82);
+                assert!(
+                    sample.profile[1] == 1.0 || sample.profile[1] == 2.0,
+                    "stubble footprint is 1.0 (main) or 2.0 (wisp class)"
                 );
             }
+            let sb = &hair.scalp_stubble;
+            // Each stub contributes `segments + 1` samples (4–8 stations), so the
+            // expected sample count is the sum of stations of its layer's stubs.
+            let wisp_expected: usize = sb
+                .baby_stubs()
+                .iter()
+                .chain(sb.wisp_stubs())
+                .chain(sb.fringe_stubs())
+                .chain(sb.halo_stubs())
+                .chain(sb.escape_stubs())
+                .map(|s| s.segments as usize + 1)
+                .sum();
+            let wisp_actual = stubble_samples
+                .iter()
+                .filter(|s| s.profile[1] == 2.0)
+                .count();
+            assert_eq!(
+                wisp_actual, wisp_expected,
+                "round-57 wisp-class flag covers baby/long-wisp/fringe/halo/escape layers"
+            );
+            let main_expected: usize = sb.stubs().iter().map(|s| s.segments as usize + 1).sum();
+            assert_eq!(
+                stubble_samples
+                    .iter()
+                    .filter(|s| s.profile[1] == 1.0)
+                    .count(),
+                main_expected,
+                "main root stubble stays outside the wisp class"
+            );
             // Detail-shaped partition covers guide ribbons + all stubble.
             let part = hair.ribbon_partition(detail, detail);
             assert_eq!(

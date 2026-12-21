@@ -551,7 +551,11 @@ impl MovingGuide<'_> {
                 * tip_width_variation(self.style.i, f.id, t)
                 * (1. - 0.58 * flyaway - 0.12 * fly_long)
                 * (1. - 0.55 * seam_fade);
-            let footprint = self.footprint(f);
+            // Round-57: true wisp-class flag — front baby/short fringe guides and
+            // flyaway strips get footprint + 1.0 (decoded as wisp=1 in the shader;
+            // the shader subtracts it again, so all existing lateral zones stay).
+            let wisp_class = baby || short || flyaway > 0.0;
+            let footprint = self.footprint(f) + if wisp_class { 1.0 } else { 0.0 };
             out.destination.put(
                 out.next,
                 SceneRibbonSample {

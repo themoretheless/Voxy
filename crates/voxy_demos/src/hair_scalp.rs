@@ -1382,14 +1382,20 @@ impl ScalpStubble {
     ) -> Vec<SceneRibbonSample> {
         let mut samples = Vec::with_capacity(self.vertex_count() / 2);
         let down = Vec3::new(0.0, -1.0, 0.0);
-        for stub in self
+        // Round-57: true wisp-class flag. The wisp layers (baby / long wisps /
+        // fringe / halo / escape) carry footprint + 1.0 (i.e. 2.0) in their
+        // material `coord.y`, which the vertex shader decodes as `wisp=1` and
+        // subtracts again so the existing lateral/footprint zones are unchanged.
+        // The main root stubble keeps footprint 1.0 and class 0.
+        for (stub, wisp_flag) in self
             .stubs
             .iter()
-            .chain(self.baby.iter())
-            .chain(self.wisps.iter())
-            .chain(self.fringe.iter())
-            .chain(self.halo.iter())
-            .chain(self.escape.iter())
+            .map(|s| (s, 0.0f32))
+            .chain(self.baby.iter().map(|s| (s, 1.0)))
+            .chain(self.wisps.iter().map(|s| (s, 1.0)))
+            .chain(self.fringe.iter().map(|s| (s, 1.0)))
+            .chain(self.halo.iter().map(|s| (s, 1.0)))
+            .chain(self.escape.iter().map(|s| (s, 1.0)))
         {
             let Some(rod) = rods.get(stub.guide as usize) else {
                 continue;
@@ -1462,7 +1468,7 @@ impl ScalpStubble {
                         ],
                     },
                     tangent: tangents[j].to_array(),
-                    profile: [stub.radius * taper, 1.0, 0.82],
+                    profile: [stub.radius * taper, 1.0 + wisp_flag, 0.82],
                 });
             }
         }
