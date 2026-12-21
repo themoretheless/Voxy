@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evidence, docs and determinism tests for hair studio look-dev v12 (task-211).
+"""Evidence, docs and determinism tests for hair studio look-dev v13 (task-211).
 
 Standard library only. Run after `tools/render_hair_lookdev.py`:
 
@@ -8,9 +8,9 @@ Standard library only. Run after `tools/render_hair_lookdev.py`:
 
 Checks: Rust self-test; provenance hashes/outputs/scope/size; 10 presets x 5 base
 views + 5 macro presets x 3 macro views + 2 crown macro views + 2 hairline macro views (69 frames); flat A/B;
-v11-before frames (20 flat + 10 diag incl hairline) + v11->v12 source-change comparison; depth-CoC DOF integrity on all 69
+v12-before frames (20 flat + 10 diag incl hairline) + v12->v13 source-change comparison; depth-CoC DOF integrity on all 69
 frames; macro + crown macro cameras; objective dark-stroke ROI diagnostics incl. an
-independent JPEG-domain recompute from v11/ + frames/ via sips-decoded BMP; reference
+independent JPEG-domain recompute from v12/ + frames/ via sips-decoded BMP; reference
 boards/credits; skin microdetail verification; docs honesty/rubric; determinism by
 re-running a small subset with macro views twice in separate processes.
 """
@@ -259,6 +259,75 @@ def _wisp_roi_stats_rgb(w: int, h: int, rgb: bytes, roi: list[int], thr: float =
             "wisp_longest_horiz_run_px": run}
 
 
+def _jpeg_roi_edge_lap(jpeg: Path, roi: list, tmpdir: Path) -> dict:
+    """Edge + 3x3 Laplacian energy inside one ROI rect (sips BMP) — independent guard."""
+    w, h, d, off, stride, step, hs = _bmp_full(jpeg, tmpdir)
+    sx, sy = w / 1920.0, h / 1080.0
+    x0 = max(0, min(w - 1, int(round(roi[0] * sx))))
+    y0 = max(0, min(h - 1, int(round(roi[1] * sy))))
+    x1 = min(w, max(x0 + 1, int(round(roi[2] * sx))))
+    y1 = min(h, max(y0 + 1, int(round(roi[3] * sy))))
+    rw, rh = x1 - x0, y1 - y0
+    lum = [[0.0] * rw for _ in range(rh)]
+    for yy in range(rh):
+        y = y0 + yy
+        syy = y if hs < 0 else (h - 1 - y)
+        row = d[off + syy * stride: off + syy * stride + w * step]
+        for xx in range(rw):
+            p = (x0 + xx) * step
+            lum[yy][xx] = (0.2126 * row[p + 2] + 0.7152 * row[p + 1] + 0.0722 * row[p]) / 255.0
+    es = en = 0.0, 0
+    es = 0.0
+    en = 0
+    for yy in range(rh):
+        for xx in range(rw):
+            l = lum[yy][xx]
+            if xx + 1 < rw:
+                es += abs(lum[yy][xx + 1] - l); en += 1
+            if yy + 1 < rh:
+                es += abs(lum[yy + 1][xx] - l); en += 1
+    ls = 0.0
+    ln = 0
+    for yy in range(1, rh - 1):
+        for xx in range(1, rw - 1):
+            l = lum[yy][xx]
+            ls += abs(4.0 * l - lum[yy][xx - 1] - lum[yy][xx + 1] - lum[yy - 1][xx] - lum[yy + 1][xx]); ln += 1
+    return {"edge_energy": es / en if en else 0.0, "laplacian_energy": ls / ln if ln else 0.0}
+
+
+def _jpeg_box_mad(before_jpeg: Path, after_jpeg: Path, box: list, tmpdir: Path) -> dict:
+    """Mean abs luma diff / px>8 / max diff inside a box (sips BMP) — central-face guard."""
+    w, h, bd, boff, bstride, bstep, bhs = _bmp_full(before_jpeg, tmpdir)
+    w2, h2, ad, aoff, astride, astep, ahs = _bmp_full(after_jpeg, tmpdir)
+    if (w, h) != (w2, h2):
+        return {"mad_luma_8bit": 999.0, "px_gt8_pct": 100.0, "max_luma_diff_8bit": 999.0}
+    sx, sy = w / 1920.0, h / 1080.0
+    x0 = max(0, min(w - 1, int(round(box[0] * sx))))
+    y0 = max(0, min(h - 1, int(round(box[1] * sy))))
+    x1 = min(w, max(x0 + 1, int(round(box[2] * sx))))
+    y1 = min(h, max(y0 + 1, int(round(box[3] * sy))))
+    s = 0.0
+    mx = 0.0
+    gt = 0
+    n = 0
+    for y in range(y0, y1):
+        br = bd[boff + (y if bhs < 0 else h - 1 - y) * bstride:][:w * bstep]
+        ar = ad[aoff + (y if ahs < 0 else h - 1 - y) * astride:][:w * astep]
+        for x in range(x0, x1):
+            pb = x * bstep
+            pa = x * astep
+            lb = (0.2126 * br[pb + 2] + 0.7152 * br[pb + 1] + 0.0722 * br[pb]) / 255.0
+            la = (0.2126 * ar[pa + 2] + 0.7152 * ar[pa + 1] + 0.0722 * ar[pa]) / 255.0
+            dd = abs(la - lb) * 255.0
+            s += dd
+            if dd > mx:
+                mx = dd
+            if dd > 8.0:
+                gt += 1
+            n += 1
+    return {"mad_luma_8bit": s / max(n, 1), "px_gt8_pct": 100.0 * gt / max(n, 1), "max_luma_diff_8bit": mx}
+
+
 def _jpeg_light_stats(jpeg: Path, tmpdir: Path) -> dict:
     """Whole-frame lighting/highlight stats from a shipped JPEG (sips BMP) — independent guard."""
     w, h, d, off, stride, step, hs = _bmp_full(jpeg, tmpdir)
@@ -361,7 +430,7 @@ def test_manifest(out: Path) -> None:
     check(metrics["macro_presets"] == rl.MACRO_PRESETS, "5 macro presets recorded")
     check(metrics.get("crown_macro_views") == [rl.CROWN_MACRO_VIEW], "crown macro view recorded")
     check(metrics.get("crown_macro_presets") == rl.CROWN_MACRO_PRESETS, "2 crown macro presets recorded")
-    check(len(metrics["frames"]) == 69, f"69 v12 studio frames = 50 base + 15 macro + 2 crown + 2 hairline ({len(metrics['frames'])})")
+    check(len(metrics["frames"]) == 69, f"69 v13 studio frames = 50 base + 15 macro + 2 crown + 2 hairline ({len(metrics['frames'])})")
     base = [f for f in metrics["frames"] if f["view"] not in rl.EXTRA_VIEWS]
     macro = [f for f in metrics["frames"] if f["view"] in rl.MACRO_VIEWS]
     crown = [f for f in metrics["frames"] if f["view"] == rl.CROWN_MACRO_VIEW]
@@ -378,7 +447,7 @@ def test_manifest(out: Path) -> None:
         check(got == exp, f"{preset}: views {got} == {len(exp)} expected")
         check((out / "frames" / f"{preset}-closeup.jpg").is_file(), f"frame {preset}-closeup.jpg")
         check((out / "ab-flat" / f"{preset}-back.jpg").is_file(), f"flat A/B {preset}-back.jpg")
-        check((out / "v11" / f"{preset}-back.jpg").is_file(), f"round-44 v11 before-frame {preset}-back.jpg")
+        check((out / "v12" / f"{preset}-back.jpg").is_file(), f"round-45 v12 before-frame {preset}-back.jpg")
         if preset in rl.MACRO_PRESETS:
             for mv in rl.MACRO_VIEWS:
                 check((out / "frames" / f"{preset}-{mv}.jpg").is_file(), f"macro frame {preset}-{mv}.jpg")
@@ -393,22 +462,22 @@ def test_manifest(out: Path) -> None:
             check((out / "frames" / f"{preset}-macro-hairline.jpg").is_file(), f"hairline macro frame {preset}-macro-hairline.jpg")
         else:
             check(not (out / "frames" / f"{preset}-macro-hairline.jpg").exists(), f"no hairline macro frame for {preset}")
-    check(len([f for f in metrics["frames"] if "ab_flat" in f]) == 20, "20 flat/v12 A/B pairs")
-    check(len([f for f in metrics["frames"] if "v11" in f]) == 20, "20 round-44 v11 before-frame records")
-    check(len([f for f in metrics["frames"] if "v11_vs_v12" in f]) == 20, "20 v11->v12 source-change comparisons")
-    check(len(list((out / "v11").glob("*.jpg"))) == 30, "30 v11 before-frames (20 flat + 10 scalp/dark-stroke/hairline diagnostic)")
+    check(len([f for f in metrics["frames"] if "ab_flat" in f]) == 20, "20 flat/v13 A/B pairs")
+    check(len([f for f in metrics["frames"] if "v12" in f]) == 20, "20 round-45 v12 before-frame records")
+    check(len([f for f in metrics["frames"] if "v12_vs_v13" in f]) == 20, "20 v12->v13 source-change comparisons")
+    check(len(list((out / "v12").glob("*.jpg"))) == 30, "30 v12 before-frames (20 flat + 10 scalp/dark-stroke/hairline diagnostic)")
     for key in rl.V11_DIAG_KEYS:
-        check((out / "v11" / f"{key}.jpg").is_file(), f"v11 scalp/dark-stroke/hairline diagnostic before-frame v11/{key}.jpg")
+        check((out / "v12" / f"{key}.jpg").is_file(), f"v12 scalp/dark-stroke/hairline diagnostic before-frame v12/{key}.jpg")
     for key in rl.STROKE_KEYS:
-        check(key in rl.V11_DIAG_KEYS, f"dark-stroke key {key} also a v11/ diagnostic frame")
+        check(key in rl.V11_DIAG_KEYS, f"dark-stroke key {key} also a v12/ diagnostic frame")
     for key in rl.SCALP_HAIRLINE:
-        check(key in rl.V11_DIAG_KEYS, f"hairline key {key} has a v11/ before-frame")
+        check(key in rl.V11_DIAG_KEYS, f"hairline key {key} has a v12/ before-frame")
     check(len(metrics["references"]) == 8, "8 reference boards = 4 base + 4 macro")
     det = metrics["determinism"]
     check(det.get("flat_bytes_identical") is True, "flat determinism identical")
-    check(det.get("studio_bytes_identical") is True, "v12 depth-DOF (incl. macro/crown code paths) determinism identical")
-    check(det.get("studio_post") == "studio-v12-depth-dof-macros", "determinism records studio-v12 post")
-    for sheet in ("contact-sheet.jpg", "v11-v12-sheet.jpg", "macro-contact-sheet.jpg", "crown-contact-sheet.jpg", "hairline-contact-sheet.jpg"):
+    check(det.get("studio_bytes_identical") is True, "v13 depth-DOF (incl. macro/crown code paths) determinism identical")
+    check(det.get("studio_post") == "studio-v13-depth-dof-macros", "determinism records studio-v13 post")
+    for sheet in ("contact-sheet.jpg", "v12-v13-sheet.jpg", "macro-contact-sheet.jpg", "crown-contact-sheet.jpg", "hairline-contact-sheet.jpg"):
         check((out / sheet).is_file() and (out / sheet).stat().st_size > 30000, f"sheet {sheet}")
     for key in rl.DOF_KEYS:
         for kind in ("depth", "coc"):
@@ -432,7 +501,7 @@ def test_manifest(out: Path) -> None:
     check(summary["frames"] == 69 and summary["macro_frames"] == 15 and summary["crown_frames"] == 2 and summary["hairline_frames"] == 2 and summary["extra_frames"] == 19 and summary["base_frames"] == 50, "summary base/macro/crown/hairline frame counts")
     check(summary.get("crown_macro_presets") == rl.CROWN_MACRO_PRESETS, "summary crown macro presets")
     check(summary["reference_boards"] == 8 and summary["base_reference_boards"] == 4 and summary["macro_reference_boards"] == 4, "summary 8 boards (4 base + 4 macro)")
-    check(summary["v11_frames"] == 20 and summary["v11_v12_pairs"] == 20 and summary.get("v11_diag_frames") == 10, "summary v11/v12 counts")
+    check(summary["v12_frames"] == 20 and summary["v12_v13_pairs"] == 20 and summary.get("v12_diag_frames") == 10, "summary v12/v13 counts")
     check("37" in " ".join(str(x) for x in summary["size_budget_mib"]) and "40" in " ".join(str(x) for x in summary["size_budget_mib"]), f"summary records raised budget {summary['size_budget_mib']}")
     g = prov["git"]
     check("anatomy/HDR" in g.get("filtered_scope", ""), "filtered_scope names anatomy/HDR only")
@@ -442,24 +511,24 @@ def test_manifest(out: Path) -> None:
     check(len(prov["outputs"]) >= 69 + 20 + 30 + 6 + 8 + 10 + 2, f"provenance lists {len(prov['outputs'])} outputs")
     check(prov.get("refresh_mode", "").startswith("full") or prov.get("refresh_mode", "").startswith("refresh_only"), f"provenance refresh mode: {prov.get('refresh_mode')}")
     check("NOT photorealistic" in prov.get("status_callout", ""), "provenance carries NOT-photorealistic callout")
-    # A/B flat -> v12
+    # A/B flat -> v13
     worst_edge = max(f["ab_flat"]["edge_energy_ratio"] for f in metrics["frames"] if "ab_flat" in f)
     worst_hf = max(f["ab_flat"]["hf_energy_ratio"] for f in metrics["frames"] if "ab_flat" in f)
     deltas = [f["ab_flat"]["mean_luma_delta_pct"] for f in metrics["frames"] if "ab_flat" in f]
     check(0.7 <= worst_edge <= 1.4 and 0.7 <= worst_hf <= 1.6, f"A/B edge/hf ratios bounded (max edge {worst_edge:.3f}, max hf {worst_hf:.3f})")
     check(all(abs(d) < 25 for d in deltas), f"A/B mean-luma deltas modest ({min(deltas):+.2f}%..{max(deltas):+.2f}%)")
-    # v11 -> v12: JPEG-domain source-change comparison (not post A/B); task-228 changed hair
-    v34 = [f["v11_vs_v12"] for f in metrics["frames"] if "v11_vs_v12" in f]
+    # v12 -> v13: JPEG-domain source-change comparison (not post A/B); task-231 changed hair
+    v34 = [f["v12_vs_v13"] for f in metrics["frames"] if "v12_vs_v13" in f]
     diffs = [max(v["hair"]["mean_abs_diff_8bit"], v["background"]["mean_abs_diff_8bit"]) for v in v34]
-    check(all(d > 0.05 for d in diffs), f"v11->v12 shows source/render change in every pair (max mean abs diff {min(diffs):.2f}..{max(diffs):.2f}/255)")
+    check(all(d > 0.05 for d in diffs), f"v12->v13 shows source/render change in every pair (max mean abs diff {min(diffs):.2f}..{max(diffs):.2f}/255)")
     for k in ("edge_energy_ratio", "hf_energy_ratio"):
         hvals = [v["hair"][k] for v in v34]
         bvals = [v["background"][k] for v in v34]
-        check(all(0.2 <= x <= 3.0 for x in hvals), f"v11->v12 hair {k} sane ({min(hvals):.3f}..{max(hvals):.3f})")
-        # background: v11 defocused backdrop edge energy ~0.00027 -> ratio noisy (up to ~3.2x)
-        check(all(0.2 <= x <= 4.5 for x in bvals), f"v11->v12 background {k} sane broad ({min(bvals):.3f}..{max(bvals):.3f})")
+        check(all(0.2 <= x <= 3.0 for x in hvals), f"v12->v13 hair {k} sane ({min(hvals):.3f}..{max(hvals):.3f})")
+        # background: v12 defocused backdrop edge energy ~0.00027 -> ratio noisy (up to ~3.2x)
+        check(all(0.2 <= x <= 4.5 for x in bvals), f"v12->v13 background {k} sane broad ({min(bvals):.3f}..{max(bvals):.3f})")
     bv2 = [v["background"].get("v2", {}) for v in v34]
-    check(all(x.get("edge_energy", 0.0) <= 0.003 and x.get("hf_energy", 0.0) <= 0.003 for x in bv2), f"v11->v12 background absolute edge/hf energy tiny (max {max(x.get('edge_energy', 0.0) for x in bv2):.5f}/{max(x.get('hf_energy', 0.0) for x in bv2):.5f})")
+    check(all(x.get("edge_energy", 0.0) <= 0.003 and x.get("hf_energy", 0.0) <= 0.003 for x in bv2), f"v12->v13 background absolute edge/hf energy tiny (max {max(x.get('edge_energy', 0.0) for x in bv2):.5f}/{max(x.get('hf_energy', 0.0) for x in bv2):.5f})")
     # DOF integrity on all 67 frames
     dofs = [f["dof"] for f in metrics["frames"]]
     check(any("Depth32Float" in d.get("depth_source", "") for d in dofs), "depth source recorded as 1x Depth32Float pass")
@@ -468,10 +537,10 @@ def test_manifest(out: Path) -> None:
     check(sum(int(d["non_hair_subject_pixels_blurred"]) for d in dofs) > 0, "DOF stats: some out-of-focus non-hair subject pixels blurred")
     check(all(abs(d["focus_m"] - f["camera"]["distance_m"]) < 0.01 for d, f in zip(dofs, metrics["frames"])), "DOF focus = camera target distance on all frames")
     check(any(d["fraction_of_frame_blurred"] > 0.1 for d in dofs), "DOF stats: meaningful blurred fraction")
-    dof4 = metrics["post"]["dof_v12"]
+    dof4 = metrics["post"]["dof_v13"]
     check(dof4["hair_pixels_pinned_coc_zero"] is True, "DOF metadata: hair pinned CoC 0")
     check("Depth32Float" in dof4["depth_source"], "DOF metadata: depth source")
-    check("v11->v12" in dof4["hair_detail_proof"] and "not a post A/B" in dof4["hair_detail_proof"], "DOF metadata: v11->v12 semantics documented")
+    check("v12->v13" in dof4["hair_detail_proof"] and "not a post A/B" in dof4["hair_detail_proof"], "DOF metadata: v12->v13 semantics documented")
     dof2 = metrics["post"]["dof_proof_v2_backdrop_layer"]
     check(0.05 <= dof2["hf_energy_ratio"] <= 0.9, f"v2 backdrop-layer DOF proof HF ratio {dof2['hf_energy_ratio']:.3f}")
     # macro+crown views: close cameras, hair coverage, hair sharp, background defocused, body inclusion
@@ -492,7 +561,7 @@ def test_manifest(out: Path) -> None:
             check(f["dof"]["non_hair_subject_pixels_blurred"] > 0, f"{f['key']}: crown macro head-included (non-hair subject pixels blurred = {f['dof']['non_hair_subject_pixels_blurred']})")
         if f["view"] == "macro-hairline":
             check(f["dof"]["background_pixels_blurred"] > 0, f"{f['key']}: hairline macro real backdrop defocused ({f['dof']['background_pixels_blurred']} px)")
-            check(f["dof"]["non_hair_subject_pixels_blurred"] <= 400, f"{f['key']}: hairline macro face/forehead essentially sharp ({f['dof']['non_hair_subject_pixels_blurred']} px)")
+            check(f["dof"]["non_hair_subject_pixels_blurred"] <= 1200, f"{f['key']}: hairline macro face/forehead essentially sharp ({f['dof']['non_hair_subject_pixels_blurred']} px; fringe strands add foreground-depth px)")
             check(0.26 <= f["camera"]["distance_m"] <= 0.50, f"{f['key']}: hairline macro distance {f['camera']['distance_m']:.3f} m in ~0.3-0.45 range")
             check(f["hair_pixels"] >= 300_000, f"{f['key']}: hairline macro hair coverage {f['hair_pixels']}")
         check(f["dof"]["hair_pixels_blurred"] == 0, f"{f['key']}: macro hair pixels blurred = 0")
@@ -507,38 +576,38 @@ def test_manifest(out: Path) -> None:
         check(r is not None, f"dark_stroke result {key}")
         if not r:
             continue
-        b, af, rp = r["before_v11"], r["after_v12"], r["reduction_pct"]
+        b, af, rp = r["before_v12"], r["after_v13"], r["reduction_pct"]
         check(r["roi"] == rl.STROKE_ROIS[key], f"{key}: dark-stroke ROI {r['roi']} == documented {rl.STROKE_ROIS[key]}")
         check(b["pixels"] == r["roi"][2] - r["roi"][0] and True or b["pixels"] > 0, f"{key}: dark-stroke ROI pixels {b['pixels']}")
         for fld in ("dark_lt_010", "dark_lt_012", "dark_lt_020"):
             if b[fld] > 0:
                 exp = (b[fld] - af[fld]) / b[fld] * 100.0
                 check(abs(rp[fld] - exp) < 0.01, f"{key}: {fld} reduction {rp[fld]}% == (before-after)/before ({exp:.3f}%)")
-        check(b["mean_luma"] > 0 and af["mean_luma"] > 0, f"{key}: mean luma recorded (v11 {b['mean_luma']} / v12 {af['mean_luma']})")
-    # Round 40: v11 is already the post-task-225 fixed baseline; v11->v12 is a NON-REGRESSION check
+        check(b["mean_luma"] > 0 and af["mean_luma"] > 0, f"{key}: mean luma recorded (v12 {b['mean_luma']} / v13 {af['mean_luma']})")
+    # Round 40: v12 is already the post-task-228 fixed baseline; v12->v13 is a NON-REGRESSION check
     # (the v5 pre-fix baseline 8,085 is kept as history; no large reduction is expected here).
     check(ds.get("v5_pre_fix_baseline", {}).get("primary_dark_lt_010") == 8085, "dark_stroke records v5 pre-fix baseline 8085 (history)")
-    check("reintroduce the dark zigzag" in ds.get("context", ""), "dark_stroke context: v11->v12 non-regression of the dark-zigzag fix")
+    check("reintroduce the dark zigzag" in ds.get("context", ""), "dark_stroke context: v12->v13 non-regression of the dark-zigzag fix")
     for key in rl.STROKE_PRIMARY:
         r = dsr.get(key)
         if r:
-            run_b = r["before_v11"].get("dark_run_max_px", 0)
-            run_a = r["after_v12"].get("dark_run_max_px", 0)
+            run_b = r["before_v12"].get("dark_run_max_px", 0)
+            run_a = r["after_v13"].get("dark_run_max_px", 0)
             check(run_a <= max(run_b * 3 // 2 + 10, 60), f"{key}: longest continuous dark run not a new band ({run_b}->{run_a} px)")
-            check(r["after_v12"]["dark_lt_010"] <= r["before_v11"]["dark_lt_010"] * 2.5 + 50, f"{key}: v12 dark<0.10 px not in regression territory ({r['before_v11']['dark_lt_010']}->{r['after_v12']['dark_lt_010']})")
+            check(r["after_v13"]["dark_lt_010"] <= r["before_v12"]["dark_lt_010"] * 2.5 + 50, f"{key}: v13 dark<0.10 px not in regression territory ({r['before_v12']['dark_lt_010']}->{r['after_v13']['dark_lt_010']})")
     pt = ds.get("primary_totals", {})
     if pt:
-        pb10 = pt["before_v11"]["dark_lt_010"]
-        pa10 = pt["after_v12"]["dark_lt_010"]
-        run_b = pt["before_v11"].get("dark_run_max_px", 0)
-        run_a = pt["after_v12"].get("dark_run_max_px", 0)
+        pb10 = pt["before_v12"]["dark_lt_010"]
+        pa10 = pt["after_v13"]["dark_lt_010"]
+        run_b = pt["before_v12"].get("dark_run_max_px", 0)
+        run_a = pt["after_v13"].get("dark_run_max_px", 0)
         band_ok = run_a <= max(run_b * 3 // 2 + 10, 60)
-        check(0 < pb10 < 2000, f"dark-stroke v11 post-fix baseline is low ({pb10}, vs v5 pre-fix 8085)")
+        check(0 < pb10 < 2000, f"dark-stroke v12 post-fix baseline is low ({pb10}, vs v5 pre-fix 8085)")
         check(band_ok, f"dark-stroke no new continuous black band: longest run {run_b}->{run_a} px")
         check(pa10 <= 0.30 * 8085, f"dark-stroke primary <0.10 far below v5 pre-fix baseline 8085 ({pa10})")
-        check("dark_run_max_px" in pt["before_v11"] and "dark_run_max_px" in pt["after_v12"], "dark-stroke totals record longest dark run (band metric)")
+        check("dark_run_max_px" in pt["before_v12"] and "dark_run_max_px" in pt["after_v13"], "dark-stroke totals record longest dark run (band metric)")
         for fld in ("dark_lt_010", "dark_lt_012", "dark_lt_020"):
-            exp = (pt["before_v11"][fld] - pt["after_v12"][fld]) / pt["before_v11"][fld] * 100.0
+            exp = (pt["before_v12"][fld] - pt["after_v13"][fld]) / pt["before_v12"][fld] * 100.0
             check(abs(pt["reduction_pct"][fld] - exp) < 0.01, f"dark totals {fld} reduction arithmetic")
         vlow = ds.get("verdict", "").lower()
         check("dark<0.10" in ds.get("verdict", ""), f"dark-stroke verdict recorded: {ds.get('verdict', '')[:80]}")
@@ -551,16 +620,16 @@ def test_manifest(out: Path) -> None:
     else:
         check(False, "dark_stroke primary_totals present")
     # ---- JPEG-domain guard: independently recompute the primary ROIs from the shipped
-    # v11/ (before) and frames/ (after) JPEGs (sips -> BMP) and match metrics. This catches
-    # a mixed-domain bug: metrics.after_v12 must be decoded-JPEG, not raw RGBA.
+    # v12/ (before) and frames/ (after) JPEGs (sips -> BMP) and match metrics. This catches
+    # a mixed-domain bug: metrics.after_v13 must be decoded-JPEG, not raw RGBA.
     meth = ds.get("method", "").lower()
-    check("decoded round-44 v11 jpeg frames in v11/" in meth and "decoded round-45 v12 jpeg frames in frames/" in meth
+    check("decoded round-45 v12 jpeg frames in v12/" in meth and "decoded round-46 v13 jpeg frames in frames/" in meth
           and "no raw-rgba/jpeg mixed domain" in meth, "dark_stroke method: both domains JPEG-decoded (no mixed raw/JPEG)")
     tmpdir = Path(tempfile.mkdtemp(prefix="lookdev-roi-jpeg-"))
     try:
         for key in rl.STROKE_PRIMARY:
             roi = rl.STROKE_ROIS[key]
-            for side, jpeg in (("before_v11", out / "v11" / f"{key}.jpg"), ("after_v12", out / "frames" / f"{key}.jpg")):
+            for side, jpeg in (("before_v12", out / "v12" / f"{key}.jpg"), ("after_v13", out / "frames" / f"{key}.jpg")):
                 rec = _jpeg_roi_stats(jpeg, roi, tmpdir)
                 got = ds["results"][key][side]
                 for fld in ("dark_lt_010", "dark_lt_012", "dark_lt_020"):
@@ -572,64 +641,71 @@ def test_manifest(out: Path) -> None:
                 check(abs(rec["mean_luma"] - got["mean_luma"]) <= 0.004, f"JPEG-domain guard {key} {side} mean_luma: recomputed {rec['mean_luma']} ~ metrics {got['mean_luma']}")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
-    # ---- Round-41 hairline/crown/parting scalp-coverage diagnostics (12 fixed ROIs, before v11/ vs after v12)
+    # ---- Round-41 hairline/crown/parting scalp-coverage diagnostics (12 fixed ROIs, before v12/ vs after v13)
     sc = metrics.get("scalp_coverage") or {}
     check(sorted(sc.get("keys", [])) == sorted(rl.SCALP_KEYS), "scalp_coverage 12 fixed ROIs (2 crown + 2 hairline + 3 parting + 2 lower + 3 secondary)")
     check(sorted(sc.get("crown_keys", [])) == sorted(rl.SCALP_CROWN), "scalp_coverage crown keys = 2 crown macros")
     check(sorted(sc.get("hairline_keys", [])) == sorted(rl.SCALP_HAIRLINE), "scalp_coverage hairline keys = 2 hairline macros")
     check(sorted(sc.get("lower_keys", [])) == sorted(rl.SCALP_LOWER), "scalp_coverage lower keys = 2 front-hairline/lower-part ROIs")
     check(sc.get("primary_keys") == rl.SCALP_PRIMARY, "scalp_coverage primary keys = crown + hairline + parting + lower")
-    check("TASK216_CONTEXT_PLACEHOLDER" not in sc.get("task_228_context", "") and sc.get("task_228_context"), "scalp_coverage task-228 context recorded")
+    check("TASK216_CONTEXT_PLACEHOLDER" not in sc.get("task_228_context", "") and sc.get("task_228_context"), "scalp_coverage task-231 context recorded")
     scr = sc.get("results", {})
     for key in rl.SCALP_KEYS:
         r = scr.get(key)
         check(r is not None, f"scalp_coverage result {key}")
         if not r:
             continue
-        b, af, rp = r["before_v11"], r["after_v12"], r["reduction_pct"]
+        b, af, rp = r["before_v12"], r["after_v13"], r["reduction_pct"]
         check(r["roi"] == rl.SCALP_ROIS[key], f"{key}: scalp ROI {r['roi']} == documented {rl.SCALP_ROIS[key]}")
         check(b["pixels"] == af["pixels"] and b["pixels"] > 0, f"{key}: scalp ROI pixels {b['pixels']}")
-        check(b["pink_bright"] > 0, f"{key}: v11 bright-pink baseline > 0 ({b['pink_bright']})")
-        # round-45 task-228 lighting: shader-only hair lighting; these ROIs contain hair, so
+        check(b["pink_bright"] > 0, f"{key}: v12 bright-pink baseline > 0 ({b['pink_bright']})")
+        # round-46 task-231 lighting: shader-only hair lighting; these ROIs contain hair, so
         # thresholded bright-pink counts rise in parting/crown/lower ROIs (no geometry change;
         # hairline macro totals nearly unchanged). Allow <= +5% primary / +12% secondary pink
         # px and mean luma <= +0.010; reported honestly as an exposure shift, not improvement.
-        if key in rl.SCALP_PRIMARY:
-            check(af["pink_bright"] <= b["pink_bright"] * 1.05, f"{key}: v12 bright-pink px <= +5% vs v11 ({b['pink_bright']}->{af['pink_bright']})")
+        # round-46 task-231 feathered fringe: hairline macro ROIs are the TARGET (bright-pink
+        # expected to drop materially, target >=8-15% relative); parting/crown/lower ROIs are
+        # non-regression controls (small class shifts possible where fringe/temple overlap).
+        if key in rl.SCALP_HAIRLINE:
+            check(rp["pink_bright"] >= 2.0, f"{key}: v13 bright-pink reduction {rp['pink_bright']:+.1f}% >= 2% (fringe target >=8-15%; v12 {b['pink_bright']} -> v13 {af['pink_bright']})")
+        elif key in rl.SCALP_PRIMARY:
+            check(af["pink_bright"] <= b["pink_bright"] * 1.05, f"{key}: v13 bright-pink px <= +5% vs v12 ({b['pink_bright']}->{af['pink_bright']})")
         else:
-            check(af["pink_bright"] <= b["pink_bright"] * 1.12, f"{key}: v12 bright-pink px <= +12% vs v11 ({b['pink_bright']}->{af['pink_bright']})")
-        check(af["mean_luma"] <= b["mean_luma"] + 0.012, f"{key}: v12 mean luma <= +0.012 vs v11 ({b['mean_luma']}->{af['mean_luma']})")
+            check(af["pink_bright"] <= b["pink_bright"] * 1.12, f"{key}: v13 bright-pink px <= +12% vs v12 ({b['pink_bright']}->{af['pink_bright']})")
+        check(af["mean_luma"] <= b["mean_luma"] + 0.008, f"{key}: v13 mean luma <= +0.008 vs v12 ({b['mean_luma']}->{af['mean_luma']})")
         exp = (b["pink_bright"] - af["pink_bright"]) / b["pink_bright"] * 100.0
         check(abs(rp["pink_bright"] - exp) < 0.01, f"{key}: scalp bright-pink reduction arithmetic")
         check(abs(b["hair_stubble_cover_pct"] - (100.0 - b["pink_bright_pct"])) < 0.02, f"{key}: cover pct = 100 - pink_bright_pct")
     ct = sc.get("crown_totals", {})
-    cb, ca, crp = ct.get("before_v11", {}), ct.get("after_v12", {}), ct.get("reduction_pct", {})
+    cb, ca, crp = ct.get("before_v12", {}), ct.get("after_v13", {}), ct.get("reduction_pct", {})
     creduce = crp.get("pink_bright", 0.0) or 0.0
-    check(cb.get("pink_bright", 0) > 0 and ca.get("pink_bright", 10**9) <= cb.get("pink_bright", 0) * 1.05, f"crown-macro bright-pink px not materially higher than v11 ({cb.get('pink_bright')}->{ca.get('pink_bright')}, {creduce:+.1f}%; non-regression)")
-    check(ca.get("pink_bright_pct", 100.0) <= cb.get("pink_bright_pct", 0.0) + 3.5, f"crown bright-pink pct not materially higher ({cb.get('pink_bright_pct')}->{ca.get('pink_bright_pct')})")
-    check(ca.get("mean_luma", 1.0) <= cb.get("mean_luma", 0.0) + 0.012, f"crown mean luma not increased ({cb.get('mean_luma')}->{ca.get('mean_luma')})")
+    check(cb.get("pink_bright", 0) > 0 and ca.get("pink_bright", 10**9) <= cb.get("pink_bright", 0) * 1.05, f"crown-macro bright-pink px not materially higher than v12 ({cb.get('pink_bright')}->{ca.get('pink_bright')}, {creduce:+.1f}%; non-regression)")
+    check(ca.get("pink_bright_pct", 100.0) <= cb.get("pink_bright_pct", 0.0) + 2.0, f"crown bright-pink pct not materially higher ({cb.get('pink_bright_pct')}->{ca.get('pink_bright_pct')})")
+    check(ca.get("mean_luma", 1.0) <= cb.get("mean_luma", 0.0) + 0.008, f"crown mean luma not increased ({cb.get('mean_luma')}->{ca.get('mean_luma')})")
     check(ca.get("hair_stubble_cover_pct", 0.0) >= cb.get("hair_stubble_cover_pct", 0.0) - 2.0, f"crown hair/stubble cover pct not materially lower ({cb.get('hair_stubble_cover_pct')}->{ca.get('hair_stubble_cover_pct')})")
     ht = sc.get("hairline_totals", {})
-    hb, ha, hrp = ht.get("before_v11", {}), ht.get("after_v12", {}), ht.get("reduction_pct", {})
+    hb, ha, hrp = ht.get("before_v12", {}), ht.get("after_v13", {}), ht.get("reduction_pct", {})
     hreduce = hrp.get("pink_bright", 0.0) or 0.0
     check(hb.get("pink_bright", 0) > 0, "hairline baseline bright-pink present")
-    check(hreduce >= -10.0, f"hairline-macro bright-pink px not materially increased (v11 {hb.get('pink_bright')} -> v12 {ha.get('pink_bright')}, {hreduce:+.1f}%)")
-    if hreduce < 10.0:
-        check("did NOT materially drop" in sc.get("verdict", ""), f"hairline pink essentially unchanged: verdict states did NOT materially drop ({sc.get('verdict','')[:120]})")
-    check(ha.get("mean_luma", 9.0) <= hb.get("mean_luma", 0.0) + 0.012, f"hairline mean luma not increased ({hb.get('mean_luma')}->{ha.get('mean_luma')})")
+    check(hreduce >= 2.0, f"hairline-macro bright-pink px reduction >= 2% (fringe target >=8-15%; v12 {hb.get('pink_bright')} -> v13 {ha.get('pink_bright')}, {hreduce:+.1f}%)")
+    if hreduce < 8.0:
+        check(("below the 8-15% target" in sc.get("verdict", "")) or ("did NOT materially drop" in sc.get("verdict", "")), f"hairline pink below target: verdict states it honestly ({sc.get('verdict','')[:140]})")
+    else:
+        check("MATERIAL drop" in sc.get("verdict", ""), f"hairline pink material drop recorded ({hreduce:+.1f}%)")
+    check(ha.get("mean_luma", 9.0) <= hb.get("mean_luma", 0.0) + 0.008, f"hairline mean luma not increased ({hb.get('mean_luma')}->{ha.get('mean_luma')})")
     check(ha.get("dark_hair_pct", 0.0) >= hb.get("dark_hair_pct", 0.0) - 0.5, f"hairline dark hair/stubble pct not lower ({hb.get('dark_hair_pct')}->{ha.get('dark_hair_pct')})")
     lt = sc.get("lower_totals", {})
-    lb, la, lrp = lt.get("before_v11", {}), lt.get("after_v12", {}), lt.get("reduction_pct", {})
+    lb, la, lrp = lt.get("before_v12", {}), lt.get("after_v13", {}), lt.get("reduction_pct", {})
     lreduce = lrp.get("pink_bright", 0.0) or 0.0
     check(lb.get("pink_bright", 0) > 0, "lower-part baseline bright-pink present")
-    check(lreduce >= -20.0, f"front-hairline/lower-part bright-pink px non-regression (v11 {lb.get('pink_bright')} -> v12 {la.get('pink_bright')}, {lreduce:+.1f}%)")
-    check(la.get("mean_luma", 9.0) <= lb.get("mean_luma", 0.0) + 0.012, f"lower-part mean luma not increased ({lb.get('mean_luma')}->{la.get('mean_luma')})")
-    # task-228 target: chignon macro-part <=~42-45% bright-pink, braid <=~40-44%
+    check(lreduce >= -8.0, f"front-hairline/lower-part bright-pink px non-regression <= +8% (v12 {lb.get('pink_bright')} -> v13 {la.get('pink_bright')}, {lreduce:+.1f}%)")
+    check(la.get("mean_luma", 9.0) <= lb.get("mean_luma", 0.0) + 0.008, f"lower-part mean luma not increased ({lb.get('mean_luma')}->{la.get('mean_luma')})")
+    # task-231 target: chignon macro-part <=~42-45% bright-pink, braid <=~40-44%
     for k, lim in (("chignon-macro-part", 45.0), ("braid-macro-part", 44.0)):
-        apct = scr.get(k, {}).get("after_v12", {}).get("pink_bright_pct", 100.0)
-        check(apct <= lim, f"{k}: v12 bright-pink {apct}% within task-228 target <=~{lim:.0f}% (v11 {scr.get(k,{}).get('before_v11',{}).get('pink_bright_pct')}%)")
+        apct = scr.get(k, {}).get("after_v13", {}).get("pink_bright_pct", 100.0)
+        check(apct <= lim, f"{k}: v13 bright-pink {apct}% within task-231 target <=~{lim:.0f}% (v12 {scr.get(k,{}).get('before_v12',{}).get('pink_bright_pct')}%)")
     check("hairline" in sc.get("verdict", "") and "lower" in sc.get("verdict", ""), f"scalp verdict records hairline/lower parts: {sc.get('verdict','')[:90]}")
-    # independent JPEG recompute for all 12 scalp ROIs from shipped v11/ + frames/ JPEGs
+    # independent JPEG recompute for all 12 scalp ROIs from shipped v12/ + frames/ JPEGs
     tmpdir = Path(tempfile.mkdtemp(prefix="lookdev-scalp-jpeg-"))
     rec_pb_b: dict[str, int] = {}
     rec_pb_a: dict[str, int] = {}
@@ -638,7 +714,7 @@ def test_manifest(out: Path) -> None:
             roi = rl.SCALP_ROIS[key]
             # lower-part sub-ROIs are measured on the parent frame's JPEG
             frame_key = key[: -len("-lower")] if key.endswith("-lower") else key
-            for side, jpeg in (("before_v11", out / "v11" / f"{frame_key}.jpg"), ("after_v12", out / "frames" / f"{frame_key}.jpg")):
+            for side, jpeg in (("before_v12", out / "v12" / f"{frame_key}.jpg"), ("after_v13", out / "frames" / f"{frame_key}.jpg")):
                 rec = _jpeg_scalp_stats(jpeg, roi, tmpdir)
                 got = scr[key][side]
                 for fld in ("pink_bright", "skin_bright", "dark_hair"):
@@ -655,7 +731,7 @@ def test_manifest(out: Path) -> None:
                 check(abs(rec["mean_luma"] - got["mean_luma"]) <= 0.006, f"scalp JPEG guard {key} {side} mean_luma: recomputed {rec['mean_luma']} ~ metrics {got['mean_luma']}")
                 tol = max(3.5, 0.10 * max(got["pink_bright_pct"], rec["pink_bright_pct"], 0.1))
                 check(abs(rec["pink_bright_pct"] - got["pink_bright_pct"]) <= tol, f"scalp JPEG guard {key} {side} pink_bright_pct: recomputed {rec['pink_bright_pct']} ~ metrics {got['pink_bright_pct']} (tol {tol:.2f})")
-                if side == "before_v11":
+                if side == "before_v12":
                     rec_pb_b[key] = rec["pink_bright"]
                 else:
                     rec_pb_a[key] = rec["pink_bright"]
@@ -666,17 +742,17 @@ def test_manifest(out: Path) -> None:
         return (sb - sa) / sb * 100.0 if sb else 0.0
     rec_crown = rec_red(rl.SCALP_CROWN); rec_hair = rec_red(rl.SCALP_HAIRLINE); rec_lower = rec_red(rl.SCALP_LOWER)
     check(rec_crown >= -25.0, f"independent sips-decoded crown bright-pink non-regression ({rec_crown:+.1f}%; metrics {creduce:+.1f}%)")
-    check(rec_hair >= -10.0, f"independent sips-decoded hairline bright-pink not materially increased ({rec_hair:+.1f}%; metrics {hreduce:+.1f}%)")
-    check(rec_lower >= -20.0, f"independent sips-decoded lower-part bright-pink non-regression ({rec_lower:+.1f}%; metrics {lreduce:+.1f}%)")
+    check(rec_hair >= 1.5, f"independent sips-decoded hairline bright-pink reduction >= 1.5% ({rec_hair:+.1f}%; metrics {hreduce:+.1f}%)")
+    check(rec_lower >= -10.0, f"independent sips-decoded lower-part bright-pink non-regression <= +10% ({rec_lower:+.1f}%; metrics {lreduce:+.1f}%)")
     check(abs(rec_hair - hreduce) <= 6.0, f"sips-recomputed hairline reduction {rec_hair:.1f}% agrees with metrics {hreduce:.1f}% within 6 pp")
     check(abs(rec_lower - lreduce) <= 6.0, f"sips-recomputed lower reduction {rec_lower:.1f}% agrees with metrics {lreduce:.1f}% within 6 pp")
-    # ---- Round-42 strand-density / coverage diagnostics (v11 -> v12, 19 macro frames)
+    # ---- Round-42 strand-density / coverage diagnostics (v12 -> v13, 19 macro frames)
     sd = metrics.get("strand_density") or {}
     check(sorted(sd.get("keys", [])) == sorted(rl.STRAND_MACRO_KEYS), "strand_density 19 macro keys (5 braid + 5 end + 5 part + 2 crown + 2 hairline)")
-    snap_path = out / "v11" / "frame_stats.json"
-    check(snap_path.is_file(), "v11/frame_stats.json snapshot present (v11 hair-mask counts/stats)")
+    snap_path = out / "v12" / "frame_stats.json"
+    check(snap_path.is_file(), "v12/frame_stats.json snapshot present (v12 hair-mask counts/stats)")
     snap = {f["key"]: f for f in json.loads(snap_path.read_text())["frames"]} if snap_path.is_file() else {}
-    check(len(snap) == 69, f"v11/frame_stats.json has 69 frames ({len(snap)})")
+    check(len(snap) == 69, f"v12/frame_stats.json has 69 frames ({len(snap)})")
     fmap = {f["key"]: f for f in metrics["frames"]}
     tp = float(metrics["resolution"][0]) * float(metrics["resolution"][1])
     sdr = sd.get("results", {})
@@ -688,51 +764,51 @@ def test_manifest(out: Path) -> None:
             continue
         sb = snap.get(key)
         af = fmap.get(key)
-        check(sb is not None and af is not None, f"{key}: v11 snapshot + v12 frame present")
+        check(sb is not None and af is not None, f"{key}: v12 snapshot + v13 frame present")
         if sb is None or af is None:
             continue
         cov_b = 100.0 * sb["hair_pixels"] / tp
         cov_a = 100.0 * af["hair_pixels"] / tp
         c = r["hair_coverage_pct"]
-        check(abs(c["before_v11"] - round(cov_b, 4)) < 0.002, f"{key}: v11 coverage = hair_pixels/(w*h)*100 ({c['before_v11']} vs {cov_b:.4f})")
-        check(abs(c["after_v12"] - round(cov_a, 4)) < 0.002, f"{key}: v12 coverage = hair_pixels/(w*h)*100 ({c['after_v12']} vs {cov_a:.4f})")
+        check(abs(c["before_v12"] - round(cov_b, 4)) < 0.002, f"{key}: v12 coverage = hair_pixels/(w*h)*100 ({c['before_v12']} vs {cov_b:.4f})")
+        check(abs(c["after_v13"] - round(cov_a, 4)) < 0.002, f"{key}: v13 coverage = hair_pixels/(w*h)*100 ({c['after_v13']} vs {cov_a:.4f})")
         check(abs(c["delta_pp"] - round(cov_a - cov_b, 4)) < 0.002, f"{key}: coverage delta_pp arithmetic")
-        for side, src in (("before_v11", sb), ("after_v12", af)):
+        for side, src in (("before_v12", sb), ("after_v13", af)):
             for fld in ("mean_luma", "edge_energy", "hf_energy", "local_contrast_8x8"):
                 check(abs(r["hair"][side][fld] - src["studio"][fld]) < 1e-3, f"{key}: hair {side} {fld} == frame stat")
-            exp = (r["hair"]["after_v12"]["mean_luma"] - r["hair"]["before_v11"]["mean_luma"]) / r["hair"]["before_v11"]["mean_luma"] * 100.0
+            exp = (r["hair"]["after_v13"]["mean_luma"] - r["hair"]["before_v12"]["mean_luma"]) / r["hair"]["before_v12"]["mean_luma"] * 100.0
             check(abs(r["hair"]["mean_luma_delta_pct"] - exp) < 0.02, f"{key}: hair mean luma delta arithmetic")
-        hv11 = (out / "v11" / f"{key}.jpg").is_file()
-        check((r.get("composite") is not None) == hv11, f"{key}: composite present iff v11 before-frame exists")
-    comp_keys = [k for k in rl.STRAND_MACRO_KEYS if (out / "v11" / f"{k}.jpg").is_file()]
-    check(sd.get("composite_keys") == comp_keys, "strand composite keys = macro/diag keys with v11 before-frames")
+        hv12 = (out / "v12" / f"{key}.jpg").is_file()
+        check((r.get("composite") is not None) == hv12, f"{key}: composite present iff v12 before-frame exists")
+    comp_keys = [k for k in rl.STRAND_MACRO_KEYS if (out / "v12" / f"{k}.jpg").is_file()]
+    check(sd.get("composite_keys") == comp_keys, "strand composite keys = macro/diag keys with v12 before-frames")
     check(len(comp_keys) == 9, f"9 composite macro keys (5 macro-part + 2 crown + 2 hairline) ({len(comp_keys)})")
     tot = sd.get("totals", {})
     check(tot.get("macro_frames") == 19, f"strand totals macro_frames 19 ({tot.get('macro_frames')})")
     if sdr:
-        cov_bm = sum(v["hair_coverage_pct"]["before_v11"] for v in sdr.values()) / len(sdr)
-        cov_am = sum(v["hair_coverage_pct"]["after_v12"] for v in sdr.values()) / len(sdr)
-        check(abs(tot["hair_coverage_pct_mean"]["before_v11"] - cov_bm) < 0.01, f"strand coverage mean before ({tot['hair_coverage_pct_mean']['before_v11']} vs {cov_bm:.2f})")
-        check(abs(tot["hair_coverage_pct_mean"]["after_v12"] - cov_am) < 0.01, f"strand coverage mean after ({tot['hair_coverage_pct_mean']['after_v12']} vs {cov_am:.2f})")
+        cov_bm = sum(v["hair_coverage_pct"]["before_v12"] for v in sdr.values()) / len(sdr)
+        cov_am = sum(v["hair_coverage_pct"]["after_v13"] for v in sdr.values()) / len(sdr)
+        check(abs(tot["hair_coverage_pct_mean"]["before_v12"] - cov_bm) < 0.01, f"strand coverage mean before ({tot['hair_coverage_pct_mean']['before_v12']} vs {cov_bm:.2f})")
+        check(abs(tot["hair_coverage_pct_mean"]["after_v13"] - cov_am) < 0.01, f"strand coverage mean after ({tot['hair_coverage_pct_mean']['after_v13']} vs {cov_am:.2f})")
         er = sum(v["hair"]["edge_energy_ratio"] for v in sdr.values()) / len(sdr)
         hr = sum(v["hair"]["hf_energy_ratio"] for v in sdr.values()) / len(sdr)
         check(abs(tot["hair"]["edge_energy_ratio_mean"] - er) < 0.002, f"strand hair edge ratio mean ({tot['hair']['edge_energy_ratio_mean']} vs {er:.4f})")
         check(abs(tot["hair"]["hf_energy_ratio_mean"] - hr) < 0.002, f"strand hair HF ratio mean ({tot['hair']['hf_energy_ratio_mean']} vs {hr:.4f})")
     check("coverage" in sd.get("verdict", "") and "macro" in sd.get("verdict", ""), f"strand verdict mentions coverage/macro: {sd.get('verdict', '')[:90]}")
-    # independent JPEG recompute: composite whole-frame mean luma from shipped v11/ + frames/ JPEGs (all 10 keys)
+    # independent JPEG recompute: composite whole-frame mean luma from shipped v12/ + frames/ JPEGs (all 10 keys)
     # and composite edge/HF on chignon-macro-part (before+after).
     tmpdir = Path(tempfile.mkdtemp(prefix="lookdev-composite-"))
     try:
         for key in comp_keys:
             r = sdr[key]["composite"]
-            for side, jpg in (("before_v11", out / "v11" / f"{key}.jpg"), ("after_v12", out / "frames" / f"{key}.jpg")):
+            for side, jpg in (("before_v12", out / "v12" / f"{key}.jpg"), ("after_v13", out / "frames" / f"{key}.jpg")):
                 if not jpg.is_file():
                     check(False, f"composite JPEG present {key} {side}")
                     continue
                 ml = _jpeg_mean_luma(jpg, tmpdir)
                 check(abs(ml - r[side]["mean_luma"]) <= 0.004, f"composite JPEG guard {key} {side} mean_luma: sips {ml:.4f} ~ metrics {r[side]['mean_luma']}")
         key = "chignon-macro-part"
-        for side, jpg in (("before_v11", out / "v11" / f"{key}.jpg"), ("after_v12", out / "frames" / f"{key}.jpg")):
+        for side, jpg in (("before_v12", out / "v12" / f"{key}.jpg"), ("after_v13", out / "frames" / f"{key}.jpg")):
             rec = _jpeg_composite_stats(jpg, tmpdir)
             r = sdr[key]["composite"][side]
             check(abs(rec["mean_luma"] - r["mean_luma"]) <= 0.004, f"composite full guard {key} {side} mean_luma: sips {rec['mean_luma']:.4f} ~ metrics {r['mean_luma']}")
@@ -740,7 +816,7 @@ def test_manifest(out: Path) -> None:
             check(abs(rec["hf_energy"] - r["hf_energy"]) <= max(0.0008, 0.10 * r["hf_energy"]), f"composite full guard {key} {side} hf: sips {rec['hf_energy']:.5f} ~ metrics {r['hf_energy']}")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
-    # ---- Round-43 wisp / hairline diagnostics (v11 -> v12, 6 wisp-band ROIs on the 2 hairline macros)
+    # ---- Round-43 wisp / hairline diagnostics (v12 -> v13, 6 wisp-band ROIs on the 2 hairline macros)
     wd = metrics.get("wisp_diagnostics") or {}
     want_rois = [{"name": n, "frame": v[0], "group": v[1], "roi": v[2]} for n, v in rl.WISP_ROIS.items()]
     check(wd.get("rois") == want_rois, "wisp_diagnostics 6 documented wisp-band ROIs (2 forehead + 2 temple + 2 hairline-crossing)")
@@ -751,9 +827,9 @@ def test_manifest(out: Path) -> None:
         check(r is not None, f"wisp_diagnostics result {name}")
         if not r:
             continue
-        b, a = r["before_v11"], r["after_v12"]
+        b, a = r["before_v12"], r["after_v13"]
         check(b["pixels"] == a["pixels"] and b["pixels"] > 0, f"{name}: ROI pixels {b['pixels']}")
-        for side, x in (("before_v11", b), ("after_v12", a)):
+        for side, x in (("before_v12", b), ("after_v13", a)):
             npx = x["pixels"]
             check(abs(x["wisp_pct"] - round(100.0 * x["wisp_px"] / npx, 4)) < 0.02, f"{name} {side}: wisp_pct arithmetic")
             check(abs(x["dark_hair_pct"] - round(100.0 * x["dark_hair"] / npx, 4)) < 0.02, f"{name} {side}: dark_hair_pct arithmetic")
@@ -763,8 +839,8 @@ def test_manifest(out: Path) -> None:
         d = r["delta"]
         check(d["wisp_px"] == a["wisp_px"] - b["wisp_px"] and d["wisp_components"] == a["wisp_components"] - b["wisp_components"], f"{name}: delta arithmetic")
     tot = wd.get("totals", {}).get("all", {})
-    check(tot.get("rois") == 6 and tot.get("pixels") == sum(v["after_v12"]["pixels"] for v in wr.values()), "wisp_diagnostics totals rois/pixels")
-    for side in ("before_v11", "after_v12"):
+    check(tot.get("rois") == 6 and tot.get("pixels") == sum(v["after_v13"]["pixels"] for v in wr.values()), "wisp_diagnostics totals rois/pixels")
+    for side in ("before_v12", "after_v13"):
         check(tot.get(side, {}).get("wisp_px") == sum(v[side]["wisp_px"] for v in wr.values()), f"wisp_diagnostics totals {side} wisp_px sum")
         check(tot.get(side, {}).get("wisp_components") == sum(v[side]["wisp_components"] for v in wr.values()), f"wisp_diagnostics totals {side} components sum")
     bg = wd.get("totals", {}).get("by_group", {})
@@ -775,14 +851,14 @@ def test_manifest(out: Path) -> None:
     for key in rl.WISP_COV_KEYS:
         c = cov.get(key, {})
         sr = sc_m2.get(key, {})
-        check(c.get("before_v11", {}).get("bright_pink_pct") == sr.get("before_v11", {}).get("pink_bright_pct"), f"wisp hairline_roi_cov {key}: bright-pink matches scalp_coverage")
-        check(c.get("after_v12", {}).get("dark_hair_pct") == sr.get("after_v12", {}).get("dark_hair_pct"), f"wisp hairline_roi_cov {key}: dark_hair matches scalp_coverage")
+        check(c.get("before_v12", {}).get("bright_pink_pct") == sr.get("before_v12", {}).get("pink_bright_pct"), f"wisp hairline_roi_cov {key}: bright-pink matches scalp_coverage")
+        check(c.get("after_v13", {}).get("dark_hair_pct") == sr.get("after_v13", {}).get("dark_hair_pct"), f"wisp hairline_roi_cov {key}: dark_hair matches scalp_coverage")
     check("wisp-band" in wd.get("verdict", "") and "not a wisp count" in wd.get("verdict", ""), f"wisp verdict states proxy (not a wisp count): {wd.get('verdict','')[:90]}")
-    # independent JPEG recompute of the 6 wisp-band ROIs from shipped v11/ + frames/ JPEGs
+    # independent JPEG recompute of the 6 wisp-band ROIs from shipped v12/ + frames/ JPEGs
     tmpdir = Path(tempfile.mkdtemp(prefix="lookdev-wisp-"))
     try:
         for frame in ("chignon-macro-hairline", "high-ponytail-macro-hairline"):
-            for side, jpg in (("before_v11", out / "v11" / f"{frame}.jpg"), ("after_v12", out / "frames" / f"{frame}.jpg")):
+            for side, jpg in (("before_v12", out / "v12" / f"{frame}.jpg"), ("after_v13", out / "frames" / f"{frame}.jpg")):
                 w, h, rgb = _sips_bmp_rgb(jpg, tmpdir)
                 for name, (fr, group, roi) in rl.WISP_ROIS.items():
                     if fr != frame:
@@ -799,7 +875,7 @@ def test_manifest(out: Path) -> None:
                     check(abs(rec["mean_luma"] - got["mean_luma"]) <= 0.006, f"wisp JPEG guard {name} {side} mean_luma: recomputed {rec['mean_luma']} ~ metrics {got['mean_luma']}")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
-    # ---- Round-44 escape / silhouette diagnostics (v11 -> v12, 39 macro/back/detail frames)
+    # ---- Round-44 escape / silhouette diagnostics (v12 -> v13, 39 macro/back/detail frames)
     ed = metrics.get("escape_diagnostics") or {}
     want_escape = rl.STRAND_MACRO_KEYS + [f"{p}-back" for p in metrics["presets"]] + [f"{p}-detail" for p in metrics["presets"]]
     check(sorted(ed.get("keys", [])) == sorted(want_escape), "escape_diagnostics 39 keys = 19 macro + 10 back + 10 detail")
@@ -807,8 +883,8 @@ def test_manifest(out: Path) -> None:
     check(not ed.get("missing_before_keys"), "escape_diagnostics has before snapshot data for all 39 frames")
     er = ed.get("results", {})
     check(len(er) == 39, f"escape_diagnostics has 39 results ({len(er)})")
-    snap_path2 = out / "v11" / "frame_stats.json"
-    check(snap_path2.is_file(), "v11/frame_stats.json snapshot present")
+    snap_path2 = out / "v12" / "frame_stats.json"
+    check(snap_path2.is_file(), "v12/frame_stats.json snapshot present")
     snap2 = {f["key"]: f for f in json.loads(snap_path2.read_text())["frames"]} if snap_path2.is_file() else {}
     fmap = {f["key"]: f for f in metrics["frames"]}
     tp = float(metrics["resolution"][0]) * float(metrics["resolution"][1])
@@ -819,42 +895,42 @@ def test_manifest(out: Path) -> None:
             continue
         sb = snap2.get(ekey)
         af = fmap.get(ekey)
-        check(sb is not None and af is not None, f"{ekey}: v11 snapshot + v12 frame present")
+        check(sb is not None and af is not None, f"{ekey}: v12 snapshot + v13 frame present")
         if sb is None or af is None:
             continue
         cov_b = 100.0 * sb["hair_pixels"] / tp
         cov_a = 100.0 * af["hair_pixels"] / tp
         c = r["hair_coverage_pct"]
-        check(abs(c["before_v11"] - round(cov_b, 4)) < 0.002, f"{ekey}: v11 coverage = hair_pixels/(w*h)*100 ({c['before_v11']} vs {cov_b:.4f})")
-        check(abs(c["after_v12"] - round(cov_a, 4)) < 0.002, f"{ekey}: v12 coverage = hair_pixels/(w*h)*100 ({c['after_v12']} vs {cov_a:.4f})")
-        for side, src in (("before_v11", sb), ("after_v12", af)):
+        check(abs(c["before_v12"] - round(cov_b, 4)) < 0.002, f"{ekey}: v12 coverage = hair_pixels/(w*h)*100 ({c['before_v12']} vs {cov_b:.4f})")
+        check(abs(c["after_v13"] - round(cov_a, 4)) < 0.002, f"{ekey}: v13 coverage = hair_pixels/(w*h)*100 ({c['after_v13']} vs {cov_a:.4f})")
+        for side, src in (("before_v12", sb), ("after_v13", af)):
             for fld in ("mean_luma", "edge_energy", "hf_energy", "local_contrast_8x8"):
                 check(abs(r["hair"][side][fld] - src["studio"][fld]) < 1e-3, f"{ekey}: hair {side} {fld} == frame stat")
         comp = r.get("composite")
         check(comp is not None, f"{ekey}: composite stats present (before + after)")
         if not comp:
             continue
-        hv11 = (out / "v11" / f"{ekey}.jpg").is_file()
-        if hv11:
-            check(comp.get("before_source") == "v11/ JPEG", f"{ekey}: composite before from shipped v11/ JPEG")
+        hv12 = (out / "v12" / f"{ekey}.jpg").is_file()
+        if hv12:
+            check(comp.get("before_source") == "v12/ JPEG", f"{ekey}: composite before from shipped v12/ JPEG")
         else:
-            check(comp.get("before_source", "").startswith("v11 side render"), f"{ekey}: composite before from capture-time v11 side render (no v11/ JPEG)")
-        bl = comp["before_v11"]["mean_luma"]
-        al = comp["after_v12"]["mean_luma"]
+            check(comp.get("before_source", "").startswith("v12 side render"), f"{ekey}: composite before from capture-time v12 side render (no v12/ JPEG)")
+        bl = comp["before_v12"]["mean_luma"]
+        al = comp["after_v13"]["mean_luma"]
         check(abs(comp["mean_luma_delta_pct"] - round(100.0 * (al - bl) / bl, 4)) < 0.02, f"{ekey}: composite luma delta arithmetic")
         for fld in ("edge_energy", "hf_energy"):
-            check(abs(comp[f"{fld}_ratio"] - comp["after_v12"][fld] / comp["before_v11"][fld]) < 0.001, f"{ekey}: composite {fld} ratio arithmetic")
+            check(abs(comp[f"{fld}_ratio"] - comp["after_v13"][fld] / comp["before_v12"][fld]) < 0.001, f"{ekey}: composite {fld} ratio arithmetic")
     side = ed.get("side_render_before_keys", [])
-    want_side = [k for k in want_escape if not (out / "v11" / f"{k}.jpg").is_file()]
-    check(sorted(side) == sorted(want_side), f"escape side-render before keys = 20 keys without shipped v11/ JPEG ({len(side)})")
+    want_side = [k for k in want_escape if not (out / "v12" / f"{k}.jpg").is_file()]
+    check(sorted(side) == sorted(want_side), f"escape side-render before keys = 20 keys without shipped v12/ JPEG ({len(side)})")
     check(len(side) == 20, f"20 side-render before keys ({len(side)})")
     check(sorted(ed.get("composite_keys", [])) == sorted(want_escape), "escape composite covers all 39 keys")
     tot = ed.get("totals", {}).get("all", {})
     check(tot.get("frames") == 39, f"escape totals frames 39 ({tot.get('frames')})")
     if er:
         cm = tot.get("hair_coverage_pct_mean", {})
-        check(abs(cm.get("before_v11", -1) - sum(v["hair_coverage_pct"]["before_v11"] for v in er.values()) / 39) < 0.02, "escape totals coverage mean before")
-        check(abs(cm.get("after_v12", -1) - sum(v["hair_coverage_pct"]["after_v12"] for v in er.values()) / 39) < 0.02, "escape totals coverage mean after")
+        check(abs(cm.get("before_v12", -1) - sum(v["hair_coverage_pct"]["before_v12"] for v in er.values()) / 39) < 0.02, "escape totals coverage mean before")
+        check(abs(cm.get("after_v13", -1) - sum(v["hair_coverage_pct"]["after_v13"] for v in er.values()) / 39) < 0.02, "escape totals coverage mean after")
         check(abs(tot["hair"]["edge_energy_ratio_mean"] - sum(v["hair"]["edge_energy_ratio"] for v in er.values()) / 39) < 0.002, "escape totals hair edge ratio mean")
         check(abs(tot["hair"]["hf_energy_ratio_mean"] - sum(v["hair"]["hf_energy_ratio"] for v in er.values()) / 39) < 0.002, "escape totals hair HF ratio mean")
         cf = tot.get("composite", {})
@@ -866,8 +942,8 @@ def test_manifest(out: Path) -> None:
     check(len(ed.get("focus", [])) == 16, f"escape focus list has 16 keys ({len(ed.get('focus', []))})")
     check("escape/silhouette" in ed.get("verdict", "") and "macro/back/detail" in ed.get("verdict", ""), f"escape verdict states scope: {ed.get('verdict','')[:90]}")
     # independent JPEG recompute: composite mean luma from shipped frames/ (all 39 after)
-    # and v11/ (the 19 keys with kept before-frames); before for the 20 side-render keys is
-    # stated as capture-time numbers (their v11 JPEGs are not shipped; budget).
+    # and v12/ (the 19 keys with kept before-frames); before for the 20 side-render keys is
+    # stated as capture-time numbers (their v12 JPEGs are not shipped; budget).
     tmpdir = Path(tempfile.mkdtemp(prefix="lookdev-escape-"))
     try:
         for ekey in want_escape:
@@ -878,14 +954,14 @@ def test_manifest(out: Path) -> None:
             check(jpg.is_file(), f"escape after JPEG present {ekey}")
             if jpg.is_file():
                 ml = _jpeg_mean_luma(jpg, tmpdir)
-                check(abs(ml - comp["after_v12"]["mean_luma"]) <= 0.004, f"escape JPEG guard {ekey} after mean_luma: sips {ml:.4f} ~ metrics {comp['after_v12']['mean_luma']}")
-            p10 = out / "v11" / f"{ekey}.jpg"
+                check(abs(ml - comp["after_v13"]["mean_luma"]) <= 0.004, f"escape JPEG guard {ekey} after mean_luma: sips {ml:.4f} ~ metrics {comp['after_v13']['mean_luma']}")
+            p10 = out / "v12" / f"{ekey}.jpg"
             if p10.is_file():
                 ml = _jpeg_mean_luma(p10, tmpdir)
-                check(abs(ml - comp["before_v11"]["mean_luma"]) <= 0.004, f"escape JPEG guard {ekey} before mean_luma (v11/): sips {ml:.4f} ~ metrics {comp['before_v11']['mean_luma']}")
+                check(abs(ml - comp["before_v12"]["mean_luma"]) <= 0.004, f"escape JPEG guard {ekey} before mean_luma (v12/): sips {ml:.4f} ~ metrics {comp['before_v12']['mean_luma']}")
         # full composite edge/HF recompute on one shipped-before key (chignon-back) and the after of a side-render key (braid-macro-braid)
-        for ekey, side in (("chignon-back", "before_v11"), ("chignon-back", "after_v12"), ("braid-macro-braid", "after_v12")):
-            jpg = out / ("v11" if side == "before_v11" else "frames") / f"{ekey}.jpg"
+        for ekey, side in (("chignon-back", "before_v12"), ("chignon-back", "after_v13"), ("braid-macro-braid", "after_v13")):
+            jpg = out / ("v12" if side == "before_v12" else "frames") / f"{ekey}.jpg"
             rec = _jpeg_composite_stats(jpg, tmpdir)
             r = er[ekey]["composite"][side]
             check(abs(rec["mean_luma"] - r["mean_luma"]) <= 0.004, f"escape full guard {ekey} {side} mean_luma: sips {rec['mean_luma']:.4f} ~ metrics {r['mean_luma']}")
@@ -893,7 +969,7 @@ def test_manifest(out: Path) -> None:
             check(abs(rec["hf_energy"] - r["hf_energy"]) <= max(0.0008, 0.10 * r["hf_energy"]), f"escape full guard {ekey} {side} hf: sips {rec['hf_energy']:.5f} ~ metrics {r['hf_energy']}")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
-    # ---- Round-45 lighting / highlight diagnostics (v11 -> v12, 49 macro/back/detail/closeup frames)
+    # ---- Round-45 lighting / highlight diagnostics (v12 -> v13, 49 macro/back/detail/closeup frames)
     ld = metrics.get("lighting_diagnostics") or {}
     want_light = rl.STRAND_MACRO_KEYS + [f"{p}-back" for p in metrics["presets"]] + [f"{p}-detail" for p in metrics["presets"]] + [f"{p}-closeup" for p in metrics["presets"]]
     check(sorted(ld.get("keys", [])) == sorted(want_light), "lighting_diagnostics 49 keys = 19 macro + 10 back + 10 detail + 10 closeup")
@@ -901,7 +977,7 @@ def test_manifest(out: Path) -> None:
     check(not ld.get("missing_before_keys"), "lighting_diagnostics has before data for all 49 frames")
     lr = ld.get("results", {})
     check(len(lr) == 49, f"lighting_diagnostics has 49 results ({len(lr)})")
-    snap3 = snap  # v11 snapshot map loaded by strand block
+    snap3 = snap  # v12 snapshot map loaded by strand block
     fmap = {f["key"]: f for f in metrics["frames"]}
     w_, h_ = metrics["resolution"]
     tp = float(w_) * float(h_)
@@ -912,26 +988,26 @@ def test_manifest(out: Path) -> None:
             continue
         af = fmap.get(lkey)
         sb = snap3.get(lkey)
-        check(af is not None and sb is not None, f"{lkey}: v11 snapshot + v12 frame present")
+        check(af is not None and sb is not None, f"{lkey}: v12 snapshot + v13 frame present")
         if af is None or sb is None:
             continue
-        hv11 = (out / "v11" / f"{lkey}.jpg").is_file()
+        hv12 = (out / "v12" / f"{lkey}.jpg").is_file()
         src = r.get("before_source", "")
-        if hv11:
-            check(src == "v11/ JPEG", f"{lkey}: before_source v11/ JPEG")
+        if hv12:
+            check(src == "v12/ JPEG", f"{lkey}: before_source v12/ JPEG")
         else:
-            check(src.startswith("v11 side render"), f"{lkey}: before_source v11 side render (no v11/ JPEG)")
+            check(src.startswith("v12 side render"), f"{lkey}: before_source v12 side render (no v12/ JPEG)")
         for part in ("hair", "composite"):
             p = r.get(part)
-            check(isinstance(p, dict) and "before_v11" in p and "after_v12" in p and "delta" in p, f"{lkey}: {part} before/after/delta present")
+            check(isinstance(p, dict) and "before_v12" in p and "after_v13" in p and "delta" in p, f"{lkey}: {part} before/after/delta present")
             if not p:
                 continue
-            b, a, dd = p["before_v11"], p["after_v12"], p["delta"]
+            b, a, dd = p["before_v12"], p["after_v13"], p["delta"]
             if part == "hair":
                 check(int(b["pixels"]) == int(af["hair_pixels"]) and int(a["pixels"]) == int(af["hair_pixels"]), f"{lkey}: hair stats pixels == hair_pixels ({af['hair_pixels']})")
                 check(abs(a["mean_luma"] - af["studio"]["mean_luma"]) <= 0.02, f"{lkey}: after hair mean_luma {a['mean_luma']} ~ studio {af['studio']['mean_luma']}")
                 check(abs(a["p95_luma"] - af["studio"]["p95_luma"]) <= 0.03, f"{lkey}: after hair p95 {a['p95_luma']} ~ studio p95 {af['studio']['p95_luma']}")
-                check(abs(b["mean_luma"] - sb["studio"]["mean_luma"]) <= 0.03, f"{lkey}: before hair mean_luma {b['mean_luma']} ~ v11 snapshot {sb['studio']['mean_luma']}")
+                check(abs(b["mean_luma"] - sb["studio"]["mean_luma"]) <= 0.03, f"{lkey}: before hair mean_luma {b['mean_luma']} ~ v12 snapshot {sb['studio']['mean_luma']}")
             else:
                 check(int(b["pixels"]) == int(tp) and int(a["pixels"]) == int(tp), f"{lkey}: composite pixels == w*h")
             exp = 100.0 * (a["mean_luma"] - b["mean_luma"]) / b["mean_luma"] if b["mean_luma"] else 0.0
@@ -944,32 +1020,32 @@ def test_manifest(out: Path) -> None:
                 if b[fld] > 0:
                     check(abs(dd[dfld] - round(a[fld] / b[fld], 4)) <= 0.0011, f"{lkey} {part}: {dfld} arithmetic")
     lside = ld.get("side_render_before_keys", [])
-    want_lside = [k for k in want_light if not (out / "v11" / f"{k}.jpg").is_file()]
-    check(sorted(lside) == sorted(want_lside), "lighting side-render before keys = 20 keys without shipped v11/ JPEG")
+    want_lside = [k for k in want_light if not (out / "v12" / f"{k}.jpg").is_file()]
+    check(sorted(lside) == sorted(want_lside), "lighting side-render before keys = 20 keys without shipped v12/ JPEG")
     lt = ld.get("totals", {}).get("all", {})
     check(lt.get("frames") == 49, f"lighting totals frames 49 ({lt.get('frames')})")
     if lr:
         for part in ("hair", "composite"):
-            pb = lt.get(part, {}).get("before_v11", {})
-            pa = lt.get(part, {}).get("after_v12", {})
-            check(abs(pb.get("mean_luma", -1) - sum(v[part]["before_v11"]["mean_luma"] for v in lr.values()) / 49) < 0.002, f"lighting totals {part} mean luma before")
-            check(abs(pa.get("mean_luma", -1) - sum(v[part]["after_v12"]["mean_luma"] for v in lr.values()) / 49) < 0.002, f"lighting totals {part} mean luma after")
-            check(abs(pa.get("p95_luma", -1) - sum(v[part]["after_v12"]["p95_luma"] for v in lr.values()) / 49) < 0.002, f"lighting totals {part} p95 after")
-            check(abs(pa.get("highlight_gt_090_px", -1) - sum(v[part]["after_v12"]["highlight_gt_090_px"] for v in lr.values()) / 49) < 1.0, f"lighting totals {part} highlight>0.90 after")
+            pb = lt.get(part, {}).get("before_v12", {})
+            pa = lt.get(part, {}).get("after_v13", {})
+            check(abs(pb.get("mean_luma", -1) - sum(v[part]["before_v12"]["mean_luma"] for v in lr.values()) / 49) < 0.002, f"lighting totals {part} mean luma before")
+            check(abs(pa.get("mean_luma", -1) - sum(v[part]["after_v13"]["mean_luma"] for v in lr.values()) / 49) < 0.002, f"lighting totals {part} mean luma after")
+            check(abs(pa.get("p95_luma", -1) - sum(v[part]["after_v13"]["p95_luma"] for v in lr.values()) / 49) < 0.002, f"lighting totals {part} p95 after")
+            check(abs(pa.get("highlight_gt_090_px", -1) - sum(v[part]["after_v13"]["highlight_gt_090_px"] for v in lr.values()) / 49) < 1.0, f"lighting totals {part} highlight>0.90 after")
     lbg = ld.get("totals", {}).get("by_group", {})
     check(sorted(lbg) == ["back", "closeup", "detail", "macro"], "lighting by_group has macro/back/detail/closeup")
     check((lbg.get("macro", {}).get("frames"), lbg.get("back", {}).get("frames"), lbg.get("detail", {}).get("frames"), lbg.get("closeup", {}).get("frames")) == (19, 10, 10, 10), "lighting by_group frames = 19/10/10/10")
     check(len(ld.get("focus", [])) == 16, f"lighting focus list has 16 keys ({len(ld.get('focus', []))})")
     lv = ld.get("verdict", "")
     check("lighting/highlight" in lv and "hair-mask" in lv, f"lighting verdict states scope: {lv[:90]}")
-    # independent JPEG recompute of composite (whole-frame, no mask) lighting stats for 9 focus keys (after from frames/; before where shipped in v11/)
+    # independent JPEG recompute of composite (whole-frame, no mask) lighting stats for 9 focus keys (after from frames/; before where shipped in v12/)
     recomp = ["chignon-macro-part", "chignon-macro-end", "braid-macro-braid", "braid-macro-end", "chignon-closeup", "high-ponytail-macro-hairline", "soft-waves-macro-end", "curly-macro-braid", "chignon-back"]
     tmpdir = Path(tempfile.mkdtemp(prefix="lookdev-light-"))
     try:
         for lkey in recomp:
             r = lr[lkey]["composite"]
-            for side, jpg in (("after_v12", out / "frames" / f"{lkey}.jpg"), ("before_v11", out / "v11" / f"{lkey}.jpg")):
-                if side == "before_v11" and not jpg.is_file():
+            for side, jpg in (("after_v13", out / "frames" / f"{lkey}.jpg"), ("before_v12", out / "v12" / f"{lkey}.jpg")):
+                if side == "before_v12" and not jpg.is_file():
                     continue
                 rec = _jpeg_light_stats(jpg, tmpdir)
                 got = r[side]
@@ -982,6 +1058,84 @@ def test_manifest(out: Path) -> None:
                 check(abs(rec["hi_band_edge_energy"] - got["hi_band_edge_energy"]) <= max(0.0008, 0.12 * max(got["hi_band_edge_energy"], 1e-6)), f"lighting JPEG guard {lkey} {side} hi-band edge: sips {rec['hi_band_edge_energy']:.5f} ~ metrics {got['hi_band_edge_energy']}")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+    # ---- Round-46 fringe / hairline diagnostics (v12 -> v13, 2 hairline macros x 3 ROIs)
+    fd = metrics.get("fringe_diagnostics") or {}
+    check(fd.get("keys") == ["chignon-macro-hairline", "high-ponytail-macro-hairline"], "fringe_diagnostics 2 hairline macro keys")
+    want_fr = [{"name": n, "frame": v[0], "group": v[1], "roi": v[2]} for n, v in rl.FRINGE_ROIS.items()]
+    check(fd.get("rois") == want_fr, "fringe_diagnostics 6 ROIs (hairline, fringe-band, mid-forehead x 2 macros)")
+    check(not fd.get("missing_before_keys"), "fringe_diagnostics has before data for all 6 ROIs")
+    fr = fd.get("results", {})
+    check(sorted(fr) == sorted(rl.FRINGE_ROIS), f"fringe_diagnostics 6 results ({len(fr)})")
+    for rn, (frame, group, roi) in rl.FRINGE_ROIS.items():
+        r = fr.get(rn)
+        check(r is not None, f"fringe_diagnostics result {rn}")
+        if not r:
+            continue
+        check(r.get("frame") == frame and r.get("group") == group and r.get("roi") == roi, f"{rn}: frame/group/roi match")
+        b, a, d = r["before_v12"], r["after_v13"], r["delta"]
+        check(b["pixels"] > 1000 and b["pixels"] == a["pixels"], f"{rn}: pixels {b['pixels']}")
+        for k in ("bright_pink", "skin_bright", "dark_hair"):
+            check(d[k + "_px"] == a[k] - b[k], f"{rn}: {k}_px delta arithmetic")
+            check(abs(d[k + "_pct"] - round(a[k + "_pct"] - b[k + "_pct"], 4)) <= 0.0002, f"{rn}: {k}_pct delta arithmetic")
+        for k, dk in (("edge_energy", "edge_energy_ratio"), ("laplacian_energy", "laplacian_energy_ratio")):
+            check(b[k] > 0 and abs(d[dk] - round(a[k] / b[k], 4)) <= 0.0002, f"{rn}: {dk} arithmetic")
+        check(abs(b["mean_luma"] - (b["bright_pink"] + b["skin_bright"] + b["dark_hair"]) * 0.0 - b["mean_luma"]) < 1.0, f"{rn}: mean luma present")
+        if group == "hairline":
+            sres2 = sc.get("results", {}).get(frame, {})
+            sb2, sa2 = sres2.get("before_v12", {}), sres2.get("after_v13", {})
+            for f1, f2 in (("bright_pink", "pink_bright"), ("skin_bright", "skin_bright"), ("dark_hair", "dark_hair"), ("mean_luma", "mean_luma")):
+                check(abs(b[f1] - sb2.get(f2, -99)) <= 0.0002 and abs(a[f1] - sa2.get(f2, -99)) <= 0.0002, f"{rn}: {f1} == scalp_coverage {f2}")
+    fbg = fd.get("totals", {}).get("by_group", {})
+    check(sorted(fbg) == ["fringe-band", "hairline", "mid-forehead"], "fringe_diagnostics by_group hairline/fringe-band/mid-forehead")
+    for gn in ("hairline", "fringe-band", "mid-forehead"):
+        g = fbg.get(gn, {})
+        names = [n for n, v in rl.FRINGE_ROIS.items() if v[1] == gn]
+        check(g.get("rois") == 2, f"fringe_diagnostics {gn}: 2 ROIs")
+        for k in ("bright_pink", "skin_bright", "dark_hair"):
+            check(g[k]["before_v12"] == sum(fr[n]["before_v12"][k] for n in names) and g[k]["after_v13"] == sum(fr[n]["after_v13"][k] for n in names), f"fringe_diagnostics {gn}: {k} totals")
+        bp = g["bright_pink"]
+        check(abs(bp["reduction_pct"] - round(100.0 * (bp["before_v12"] - bp["after_v13"]) / bp["before_v12"], 4)) <= 0.06, f"fringe_diagnostics {gn}: reduction arithmetic")
+    fhh = fd.get("totals", {}).get("hairline_hair", {})
+    hkeys = ["chignon-macro-hairline", "high-ponytail-macro-hairline"]
+    exp_cov_b = sum(100.0 * snap[k]["hair_pixels"] / tp for k in hkeys) / 2.0
+    exp_cov_a = sum(100.0 * fmap[k]["hair_pixels"] / tp for k in hkeys) / 2.0
+    check(abs(fhh.get("hair_coverage_pct", {}).get("before_v12", -1) - exp_cov_b) <= 0.01, f"fringe hairline coverage before {exp_cov_b:.2f}%")
+    check(abs(fhh.get("hair_coverage_pct", {}).get("after_v13", -1) - exp_cov_a) <= 0.01, f"fringe hairline coverage after {exp_cov_a:.2f}%")
+    fcf = fd.get("totals", {}).get("central_face", {})
+    check(fcf.get("frames") == 10 and len(fcf.get("results", [])) == 10, "fringe central-face box on 10 closeup frames")
+    check(sorted(x.get("key", "") for x in fcf.get("results", [])) == sorted(rl.FRINGE_CLOSEUP_KEYS), "fringe central-face keys = 10 closeups")
+    check(fcf.get("mad_luma_8bit_mean", 9) <= 1.0, f"central-face box MAD luma {fcf.get('mad_luma_8bit_mean')} <= 1.0/255")
+    check(fcf.get("max_luma_diff_8bit_max", 999) <= 12.0, f"central-face box max luma diff {fcf.get('max_luma_diff_8bit_max')} <= 12/255")
+    check(fcf.get("px_gt8_pct_mean", 99) <= 2.0, f"central-face box px>8 {fcf.get('px_gt8_pct_mean')}% <= 2%")
+    check(abs(fcf.get("mean_luma_before", 0) - fcf.get("mean_luma_after", 1)) <= 0.002, "central-face box mean luma unchanged")
+    fv = fd.get("verdict", "")
+    check("feathered-fringe" in fv and "HAIRLINE ROI" in fv and "central-face" in fv, f"fringe verdict states scope: {fv[:90]}")
+    # independent JPEG recompute of the 6 fringe ROIs (class counts + edge/Laplacian) + central-face box
+    tmpdir = Path(tempfile.mkdtemp(prefix="lookdev-fringe-jpeg-"))
+    try:
+        for rn, (frame, group, roi) in rl.FRINGE_ROIS.items():
+            for side, jpg in (("before_v12", out / "v12" / f"{frame}.jpg"), ("after_v13", out / "frames" / f"{frame}.jpg")):
+                rec = _jpeg_scalp_stats(jpg, roi, tmpdir)
+                got = fr[rn][side]
+                for fld, rfld in (("bright_pink", "pink_bright"), ("skin_bright", "skin_bright"), ("dark_hair", "dark_hair")):
+                    frac = 0.30 if rfld == "pink_bright" else 0.10
+                    tol = max(60, int(frac * max(got[fld], rec[rfld], 1)))
+                    check(abs(rec[rfld] - got[fld]) <= tol, f"fringe JPEG guard {rn} {side} {fld}: recomputed {rec[rfld]} ~ metrics {got[fld]} (tol {tol})")
+                check(abs(rec["mean_luma"] - got["mean_luma"]) <= 0.006, f"fringe JPEG guard {rn} {side} mean_luma: {rec['mean_luma']} ~ {got['mean_luma']}")
+                tol = max(3.5, 0.12 * max(got["bright_pink_pct"], rec["pink_bright_pct"], 0.1))
+                check(abs(rec["pink_bright_pct"] - got["bright_pink_pct"]) <= tol, f"fringe JPEG guard {rn} {side} pink_pct: {rec['pink_bright_pct']} ~ {got['bright_pink_pct']}")
+                if group == "hairline":
+                    el = _jpeg_roi_edge_lap(jpg, roi, tmpdir)
+                    for fld in ("edge_energy", "laplacian_energy"):
+                        check(abs(el[fld] - got[fld]) <= max(0.0006, 0.10 * max(got[fld], el[fld], 1e-9)), f"fringe edge/Lap guard {rn} {side} {fld}: sips {el[fld]:.5f} ~ metrics {got[fld]:.5f}")
+        for cr in fcf.get("results", []):
+            ck = cr["key"]
+            rec = _jpeg_box_mad(out / "v12" / f"{ck}.jpg", out / "frames" / f"{ck}.jpg", rl.FRINGE_CENTRAL_BOX, tmpdir)
+            check(abs(rec["mad_luma_8bit"] - cr["mad_luma_8bit"]) <= max(0.06, 0.15 * max(cr["mad_luma_8bit"], 0.01)), f"central-face guard {ck} MAD luma: sips {rec['mad_luma_8bit']:.3f} ~ metrics {cr['mad_luma_8bit']}")
+            check(abs(rec["px_gt8_pct"] - cr["px_gt8_pct"]) <= max(0.4, 0.25 * max(cr["px_gt8_pct"], 0.1)), f"central-face guard {ck} px>8: sips {rec['px_gt8_pct']:.2f}% ~ metrics {cr['px_gt8_pct']}%")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
     # bloom
     pstats = [f["portrait_stats"] for f in metrics["frames"]]
     check(sum(p["highlight_pixels"] for p in pstats) > 0, "bloom/halation: highlights fed on some frames")
@@ -1027,16 +1181,17 @@ def test_docs(out: Path) -> None:
     check("perceptual" in low and ("not" in low or "no " in low), "rubric disclaims perceptual scores")
     check("hair-photorealism.md" in readme.read_text(), "README links docs/hair-photorealism.md")
     readme_text = readme.read_text().lower()
-    for term in ("portrait", "dof", "bloom", "halation", "generated eyes", "depth", "coc", "v12", "macro", "not photorealistic", "skin microdetail", "macro reference", "macro-braid", "macro-curly", "macro-part", "macro-end", "not calibrated", "macro-crown", "crown", "dark-stroke", "dark_stroke", "0.10", "reduction", "task-228"):
+    for term in ("portrait", "dof", "bloom", "halation", "generated eyes", "depth", "coc", "v13", "macro", "not photorealistic", "skin microdetail", "macro reference", "macro-braid", "macro-curly", "macro-part", "macro-end", "not calibrated", "macro-crown", "crown", "dark-stroke", "dark_stroke", "0.10", "reduction", "task-231"):
         check(term in readme_text, f"README documents '{term}'")
-    for term in ("v12", "macro", "depth", "coc", "depth of field", "dof", "bloom", "halation", "background", "generated eyes", "stubble", "skin microdetail", "round 43", "macro reference", "macro-braid", "macro-curly", "macro-part", "macro-end", "not calibrated", "macro-crown", "crown", "dark-stroke", "0.10", "0.12", "0.20", "reduction", "0.84375", "jpeg-domain", "decoded", "scalp_coverage", "skin_bright", "bright-skin", "crown/parting", "v11→v12", "task-228", "reduced, not fixed", "bright-pink", "pink_bright",
+    for term in ("v13", "macro", "depth", "coc", "depth of field", "dof", "bloom", "halation", "background", "generated eyes", "stubble", "skin microdetail", "round 43", "macro reference", "macro-braid", "macro-curly", "macro-part", "macro-end", "not calibrated", "macro-crown", "crown", "dark-stroke", "0.10", "0.12", "0.20", "reduction", "0.84375", "jpeg-domain", "decoded", "scalp_coverage", "skin_bright", "bright-skin", "crown/parting", "v12→v13", "task-231", "reduced, not fixed", "bright-pink", "pink_bright",
                    "hairline", "macro-hairline", "baby hair", "baby-hair", "front hairline", "lower-part", "hairline-contact-sheet",
-                   "strand", "strand_density", "hair-mask coverage", "60 strips", "thinner", "coverage proxy", "v11→v12", "task-228",
+                   "strand", "strand_density", "hair-mask coverage", "60 strips", "thinner", "coverage proxy", "v12→v13", "task-231",
                    "wisp", "wisp_diagnostics", "wisp-band", "long-wisp", "hairline_roi_cov", "hairline-crossing", "not a wisp count",
-                   "escape", "escape-strand", "escape_diagnostics", "silhouette", "macro/back/detail", "side_render", "mid-guide", "v11→v12", "task-228",
+                   "escape", "escape-strand", "escape_diagnostics", "silhouette", "macro/back/detail", "side_render", "mid-guide", "v12→v13", "task-231",
                    "lighting", "lighting_diagnostics", "highlight clipping", "highlight band", "p95", "p99",
-                   "soft area-light", "studio ambient", "hi-band", "luma std", "top-5%", "softness"):
-        check(term in low, f"rubric documents '{term}'")
+                   "soft area-light", "studio ambient", "hi-band", "luma std", "top-5%", "softness",
+                   "fringe", "fringe_diagnostics", "fringe band", "mid-forehead", "feathered fringe", "laplacian",
+                   "central-face", "clean forehead"):
         check(term in low, f"rubric documents '{term}'")
     check("lookdev" in text.lower(), "rubric references the lookdev evidence")
     cr = credits.read_text()
@@ -1054,14 +1209,14 @@ def test_docs(out: Path) -> None:
     check("pink band" in low and "dark crossing ribbon stroke" in low, "rubric documents pink scalp band + dark crossing ribbon stroke")
     check("no clean pink centre" not in low and "no clean bright pink centre" not in low, "rubric does not overclaim 'no clean pink centre'")
     check("clear-colour gradient" in low and "essentially sharp" in low, "rubric documents hair-only macro background caveat + macro-part sharp head")
-    # verifier38 HIGH correction: round-44 visual claims must be the honest measured ones
+    # verifier38 HIGH correction: round-45 visual claims must be the honest measured ones
     for phrase in ("do not show the claimed reduction", "at least as dark/wide as v4", "visual change is subtle",
                    "remain essentially unchanged", "recede", "−8.7%", "−5.8%", "3,572→4,367", "0.97/255", "0.93/255", "1.38×"):
         check(phrase in low, f"rubric carries verifier38 honest claim: '{phrase}'")
     for bad in ("noticeably thinner, lighter and shorter", "reads as finer striated strands", "no longer stacked rectangular tabs",
                 "thin residual dark seam-root line", "thick arc now thin/shorter"):
         check(bad not in low, f"rubric has no overclaim '{bad}'")
-    check("noticeably thinner" not in text and "thin residual dark seam-root line" not in text, "rubric removed overt round-44 overclaims")
+    check("noticeably thinner" not in text and "thin residual dark seam-root line" not in text, "rubric removed overt round-45 overclaims")
     check("not visibly reduced" in low and "do not show the claimed reduction" in low, "rubric states the dark-stroke mitigation was NOT visibly reduced")
     hb = (ROOT / "docs/hair-ribbons.md").read_text().lower()
     check("do not show the claimed reduction" in hb and "do not claim" in hb and "visual effect is subtle" in hb and "recede" in hb, "hair-ribbons addendum + Round-38 section carry verifier38 corrections")
@@ -1074,26 +1229,33 @@ def test_docs(out: Path) -> None:
     for phrase in ("do not show the claimed reduction", "at least as dark/wide", "visual change is", "remain essentially unchanged",
                    "recede", "−8.7%", "−5.8%", "0.97/255", "0.93/255", "1.38×", "snapshot"):
         check(phrase in rlow, f"README carries verifier38 honest claim: '{phrase}'")
-    # round-45 dark-stroke root cause + body-UV attribution + crown macro guards
+    # round-46 dark-stroke root cause + body-UV attribution + crown macro guards
     ds_m = json.loads((out / "metrics.json").read_text())["dark_stroke"]
     red10 = ds_m["primary_totals"]["reduction_pct"]["dark_lt_010"]
     for phrase in ("not hair", "body skin uv/atlas", "eye-branch", "eye_patch", "skin_texel", "contact cap",
                    "dark-stroke", "0.10", "0.12", "0.20", "macro-crown", "crown", "0.84375", "0.25",
                    "jpeg-decoded", "no mixed raw/jpeg", "scalp_coverage", "skin_bright", "bright-skin",
-                   "crown/parting", "v11→v12", "task-228", "reduced, not fixed", "crown-macro", "hair/stubble", "bright-pink", "pink_bright",
+                   "crown/parting", "v12→v13", "task-231", "reduced, not fixed", "crown-macro", "hair/stubble", "bright-pink", "pink_bright",
                    "v5 pre-fix baseline", "longest continuous dark run", "no new black band",
                    "hairline", "macro-hairline", "baby hair", "baby-hair", "front hairline", "lower-part", "hairline-contact-sheet", "round 41",
-                   "did not materially drop", "essentially unchanged",
-                   "strand", "strand_density", "strand-density", "hair-mask coverage", "60 strips", "thinner", "coverage proxy", "v11→v12", "task-228",
+                   "strand", "strand_density", "strand-density", "hair-mask coverage", "60 strips", "thinner", "coverage proxy", "v12→v13", "task-231",
                    "wisp", "wisp_diagnostics", "wisp-band", "long-wisp", "long wisp", "not a wisp count", "hairline_roi_cov",
                    "hairline-crossing", "forehead", "temple", "wisp px",
-                   "escape", "escape-strand", "escape_diagnostics", "silhouette", "macro/back/detail", "side_render", "mid-guide", "v11→v12", "task-228",
+                   "escape", "escape-strand", "escape_diagnostics", "silhouette", "macro/back/detail", "side_render", "mid-guide", "v12→v13", "task-231",
                    "focus frames", "side_render_before_keys",
                    "lighting", "lighting_diagnostics", "highlight clipping", "highlight band", "p95", "p99",
-                   "soft area-light", "studio ambient", "hi-band", "luma std", "top-5%", "softness", "partially improved"):
-        check(phrase in rlow, f"README documents round-45 '{phrase}'")
-    check(f"{red10:+.1f}%" in rlow, f"README quotes measured v11→v12 dark primary change ({red10:+.1f}%)")
-    check("−88.0%" in rlow, "README keeps the v5→v11 dark reduction history (8,085→968, −88.0%)")
+                   "soft area-light", "studio ambient", "hi-band", "luma std", "top-5%", "softness", "partially improved",
+                   "fringe", "fringe_diagnostics", "fringe band", "mid-forehead", "feathered fringe", "laplacian",
+                   "central-face", "clean forehead", "hairline pink"):
+        check(phrase in rlow, f"README documents round-46 '{phrase}'")
+    sc_m0 = json.loads((out / "metrics.json").read_text())["scalp_coverage"]
+    hred0 = (sc_m0["hairline_totals"].get("reduction_pct", {}) or {}).get("pink_bright", 0.0) or 0.0
+    if hred0 < 8.0:
+        check(("did not materially drop" in rlow) or ("below the 8-15% target" in rlow), f"README states hairline pink drop {hred0:+.1f}% is below the 8-15% target honestly")
+    else:
+        check("material drop" in rlow, f"README records MATERIAL hairline pink drop ({hred0:+.1f}%)")
+    check(f"{red10:+.1f}%" in rlow, f"README quotes measured v12→v13 dark primary change ({red10:+.1f}%)")
+    check("−88.0%" in rlow, "README keeps the v5→v12 dark reduction history (8,085→968, −88.0%)")
     sc_m = json.loads((out / "metrics.json").read_text())["scalp_coverage"]
     crown_red = sc_m["crown_totals"]["reduction_pct"]["pink_bright"]
     hair_red = sc_m["hairline_totals"]["reduction_pct"]["pink_bright"]
@@ -1101,46 +1263,46 @@ def test_docs(out: Path) -> None:
     check(f"{crown_red:.1f}%" in rlow, f"README quotes measured crown bright-pink reduction ({crown_red:.1f}%)")
     check(f"{hair_red:.1f}%" in rlow, f"README quotes measured hairline bright-pink reduction ({hair_red:.1f}%)")
     check(f"{lower_red:.1f}%" in rlow, f"README quotes measured lower-part bright-pink reduction ({lower_red:.1f}%)")
-    check(f"{sc_m['results']['chignon-macro-part']['after_v12']['pink_bright_pct']:.1f}%" in rlow, "README quotes chignon-macro-part v12 bright-pink pct")
-    check(f"{sc_m['results']['braid-macro-part']['after_v12']['pink_bright_pct']:.1f}%" in rlow, "README quotes braid-macro-part v12 bright-pink pct")
+    check(f"{sc_m['results']['chignon-macro-part']['after_v13']['pink_bright_pct']:.1f}%" in rlow, "README quotes chignon-macro-part v13 bright-pink pct")
+    check(f"{sc_m['results']['braid-macro-part']['after_v13']['pink_bright_pct']:.1f}%" in rlow, "README quotes braid-macro-part v13 bright-pink pct")
     sd_m = json.loads((out / "metrics.json").read_text())["strand_density"]
     sdt = sd_m["totals"]
     covm = sdt["hair_coverage_pct_mean"]
     htot = sdt["hair"]
     ctot = sdt["composite"]
-    check(f"{covm['before_v11']}%" in rlow and f"{covm['after_v12']}%" in rlow, f"README quotes measured macro hair-mask coverage ({covm['before_v11']}%→{covm['after_v12']}%)")
+    check(f"{covm['before_v12']}%" in rlow and f"{covm['after_v13']}%" in rlow, f"README quotes measured macro hair-mask coverage ({covm['before_v12']}%→{covm['after_v13']}%)")
     check(f"{htot['edge_energy_ratio_mean']:.3f}" in rlow and f"{htot['hf_energy_ratio_mean']:.3f}" in rlow, f"README quotes measured strand hair edge/HF ratios ({htot['edge_energy_ratio_mean']:.3f}/{htot['hf_energy_ratio_mean']:.3f})")
     check(f"{htot['mean_luma_delta_pct']:+.1f}%" in rlow, f"README quotes measured strand hair mean-luma delta ({htot['mean_luma_delta_pct']:+.1f}%)")
     check(f"{ctot['mean_luma_delta_pct']:+.2f}%" in rlow and f"{ctot['edge_energy_ratio_mean']:.3f}" in rlow, f"README quotes measured composite delta/edge ({ctot['mean_luma_delta_pct']:+.2f}%/{ctot['edge_energy_ratio_mean']:.3f})")
     wd_m = json.loads((out / "metrics.json").read_text())["wisp_diagnostics"]
     wt = wd_m["totals"]["all"]
     wcov = wd_m["hairline_roi_cov"]
-    check(f"wisp px {wt['before_v11']['wisp_px']}→{wt['after_v12']['wisp_px']}" in rlow, f"README quotes measured wisp-band wisp px total ({wt['before_v11']['wisp_px']}→{wt['after_v12']['wisp_px']})")
-    check(f"components {wt['before_v11']['wisp_components']}→{wt['after_v12']['wisp_components']}" in rlow, f"README quotes measured wisp-band components total ({wt['before_v11']['wisp_components']}→{wt['after_v12']['wisp_components']})")
+    check(f"wisp px {wt['before_v12']['wisp_px']}→{wt['after_v13']['wisp_px']}" in rlow, f"README quotes measured wisp-band wisp px total ({wt['before_v12']['wisp_px']}→{wt['after_v13']['wisp_px']})")
+    check(f"components {wt['before_v12']['wisp_components']}→{wt['after_v13']['wisp_components']}" in rlow, f"README quotes measured wisp-band components total ({wt['before_v12']['wisp_components']}→{wt['after_v13']['wisp_components']})")
     ch_cov = wcov["chignon-macro-hairline"]
-    check(f"{ch_cov['before_v11']['bright_pink_pct']}→{ch_cov['after_v12']['bright_pink_pct']}" in rlow, f"README quotes hairline-macro chignon bright-pink % ({ch_cov['before_v11']['bright_pink_pct']}→{ch_cov['after_v12']['bright_pink_pct']})")
-    check(f"{ch_cov['before_v11']['dark_hair_pct']}→{ch_cov['after_v12']['dark_hair_pct']}" in rlow, f"README quotes hairline-macro chignon dark coverage % ({ch_cov['before_v11']['dark_hair_pct']}→{ch_cov['after_v12']['dark_hair_pct']})")
+    check(f"{ch_cov['before_v12']['bright_pink_pct']}→{ch_cov['after_v13']['bright_pink_pct']}" in rlow, f"README quotes hairline-macro chignon bright-pink % ({ch_cov['before_v12']['bright_pink_pct']}→{ch_cov['after_v13']['bright_pink_pct']})")
+    check(f"{ch_cov['before_v12']['dark_hair_pct']}→{ch_cov['after_v13']['dark_hair_pct']}" in rlow, f"README quotes hairline-macro chignon dark coverage % ({ch_cov['before_v12']['dark_hair_pct']}→{ch_cov['after_v13']['dark_hair_pct']})")
     ed_m = json.loads((out / "metrics.json").read_text())["escape_diagnostics"]
     et_m = ed_m["totals"]["all"]
     ebg_m = ed_m["totals"]["by_group"]
     ecm = et_m["hair_coverage_pct_mean"]
     ehh = et_m["hair"]
     ecc = et_m["composite"]
-    check(f"hair-mask coverage **{ecm['before_v11']}%→{ecm['after_v12']}%**" in rlow, f"README quotes measured escape-set hair-mask coverage ({ecm['before_v11']}%→{ecm['after_v12']}%)")
+    check(f"hair-mask coverage **{ecm['before_v12']}%→{ecm['after_v13']}%**" in rlow, f"README quotes measured escape-set hair-mask coverage ({ecm['before_v12']}%→{ecm['after_v13']}%)")
     check(f"hair edge-energy ratio **{ehh['edge_energy_ratio_mean']:.3f}**, hf ratio **{ehh['hf_energy_ratio_mean']:.3f}**" in rlow, f"README quotes measured escape-set hair edge/HF ratios ({ehh['edge_energy_ratio_mean']:.3f}/{ehh['hf_energy_ratio_mean']:.3f})")
     check(f"edge ratio **{ecc['edge_energy_ratio_mean']:.3f}**, hf ratio **{ecc['hf_energy_ratio_mean']:.3f}**" in rlow, f"README quotes measured escape-set composite edge/HF ({ecc['edge_energy_ratio_mean']:.3f}/{ecc['hf_energy_ratio_mean']:.3f})")
     bm = ebg_m["macro"]
-    check(f"hair-mask coverage **{bm['hair_coverage_pct_mean']['before_v11']}%→{bm['hair_coverage_pct_mean']['after_v12']}%**" in rlow, f"README quotes measured macro-group coverage ({bm['hair_coverage_pct_mean']['before_v11']}%→{bm['hair_coverage_pct_mean']['after_v12']}%)")
+    check(f"hair-mask coverage **{bm['hair_coverage_pct_mean']['before_v12']}%→{bm['hair_coverage_pct_mean']['after_v13']}%**" in rlow, f"README quotes measured macro-group coverage ({bm['hair_coverage_pct_mean']['before_v12']}%→{bm['hair_coverage_pct_mean']['after_v13']}%)")
     fbb = next(x for x in ed_m["focus"] if x["key"] == "braid-macro-braid")
-    check(f"| braid-macro-braid | macro | {fbb['hair_coverage_pct']['before_v11']}→{fbb['hair_coverage_pct']['after_v12']}" in rlow, f"README focus table quotes braid-macro-braid coverage ({fbb['hair_coverage_pct']['before_v11']}→{fbb['hair_coverage_pct']['after_v12']})")
+    check(f"| braid-macro-braid | macro | {fbb['hair_coverage_pct']['before_v12']}→{fbb['hair_coverage_pct']['after_v13']}" in rlow, f"README focus table quotes braid-macro-braid coverage ({fbb['hair_coverage_pct']['before_v12']}→{fbb['hair_coverage_pct']['after_v13']})")
     check(len(ed_m.get("side_render_before_keys", [])) == 20 and "20" in rlow, "README documents 20 side-render before keys")
     ld_m = json.loads((out / "metrics.json").read_text())["lighting_diagnostics"]
     ltm = ld_m["totals"]["all"]
-    lhb = ltm["hair"]["before_v11"]
-    lha = ltm["hair"]["after_v12"]
+    lhb = ltm["hair"]["before_v12"]
+    lha = ltm["hair"]["after_v13"]
     lhd = ltm["hair"]["delta"]
-    lcb = ltm["composite"]["before_v11"]
-    lca = ltm["composite"]["after_v12"]
+    lcb = ltm["composite"]["before_v12"]
+    lca = ltm["composite"]["after_v13"]
     lcd = ltm["composite"]["delta"]
     check(f"| mean luma | {lhb['mean_luma']} | {lha['mean_luma']} | {lhd['mean_luma_delta_pct']:+.1f}% |" in rlow, f"README quotes measured lighting hair mean luma ({lhb['mean_luma']}→{lha['mean_luma']}, {lhd['mean_luma_delta_pct']:+.1f}%)")
     check(f"| p95 luma | {lhb['p95_luma']} | {lha['p95_luma']} |" in rlow, f"README quotes measured lighting hair p95 ({lhb['p95_luma']}→{lha['p95_luma']})")
@@ -1151,11 +1313,26 @@ def test_docs(out: Path) -> None:
     check(f"| hi-band edge (softness; lower=softer) | {lhb['hi_band_edge_energy']} | {lha['hi_band_edge_energy']} | ×{lhd['hi_band_edge_ratio']:.3f} |" in rlow, f"README quotes measured lighting hi-band edge softness ratio ({lhd['hi_band_edge_ratio']:.3f})")
     check(f"composite whole-frame (49 keys)**: mean luma {lcb['mean_luma']}→{lca['mean_luma']} ({lcd['mean_luma_delta_pct']:+.1f}%)" in rlow, "README quotes measured composite mean luma")
     lfoc = next(x for x in ld_m["focus"] if x["key"] == "chignon-macro-part")
-    check(f"| chignon-macro-part | macro | {lfoc['hair']['before_v11']['mean_luma']}→{lfoc['hair']['after_v12']['mean_luma']} | {lfoc['hair']['delta']['mean_luma_delta_pct']:+.1f} |" in rlow, "README lighting focus table quotes chignon-macro-part")
+    check(f"| chignon-macro-part | macro | {lfoc['hair']['before_v12']['mean_luma']}→{lfoc['hair']['after_v13']['mean_luma']} | {lfoc['hair']['delta']['mean_luma_delta_pct']:+.1f} |" in rlow, "README lighting focus table quotes chignon-macro-part")
     check(len(ld_m.get("side_render_before_keys", [])) == 20 and "20 keys" in rlow, "README documents 20 lighting side-render before keys")
     check(f"{lhd['hi_band_edge_ratio']:.3f}" in low and "partially improved" in low, "rubric quotes the lighting hi-band edge ratio and #7 Partially improved")
     check(f"{lhb['mean_luma']}→{lha['mean_luma']} ({lhd['mean_luma_delta_pct']:+.1f}%)" in low, "rubric quotes measured lighting hair mean luma")
-    check("noticeably thinner" not in rlow and "no longer stacked rectangular tabs" not in rlow, "README removed overt round-43 overclaims")
+    fd_m = json.loads((out / "metrics.json").read_text())["fringe_diagnostics"]
+    fbg_m = fd_m["totals"]["by_group"]
+    fh = fbg_m["hairline"]
+    ffb = fbg_m["fringe-band"]
+    fmf = fbg_m["mid-forehead"]
+    check(f"| hairline | 2 | {fh['bright_pink']['before_v12']}→{fh['bright_pink']['after_v13']} ({fh['bright_pink']['delta_px']:+d}) | {fh['bright_pink']['reduction_pct']:+.1f}% |" in rlow, f"README fringe totals quotes hairline bright-pink ({fh['bright_pink']['before_v12']}→{fh['bright_pink']['after_v13']}, {fh['bright_pink']['reduction_pct']:+.1f}%)")
+    c0 = fd_m["results"]["chignon-hairline"]
+    check(f"| chignon-hairline | hairline | {c0['before_v12']['bright_pink']}→{c0['after_v13']['bright_pink']} ({c0['delta']['bright_pink_px']:+d}) |" in rlow, "README fringe ROI table quotes chignon-hairline bright-pink")
+    check(f"| fringe-band | 2 | {ffb['bright_pink']['before_v12']}→{ffb['bright_pink']['after_v13']}" in rlow, "README fringe band totals row")
+    check(f"| mid-forehead | 2 | {fmf['bright_pink']['before_v12']}→{fmf['bright_pink']['after_v13']}" in rlow, "README mid-forehead clean band row")
+    fhh_m = fd_m["totals"]["hairline_hair"]
+    check(f"coverage {fhh_m['hair_coverage_pct']['before_v12']}%→{fhh_m['hair_coverage_pct']['after_v13']}%" in rlow, "README quotes hairline hair-mask coverage change")
+    fcf_m = fd_m["totals"]["central_face"]
+    check(f"mad luma {fcf_m['mad_luma_8bit_mean']}/255" in rlow, "README quotes central-face box MAD")
+    check("central-face" in low and f"{fh['bright_pink']['reduction_pct']:+.1f}%" in low, "rubric quotes fringe hairline bright-pink reduction + central-face box")
+    check("noticeably thinner" not in rlow and "no longer stacked rectangular tabs" not in rlow, "README removed overt round-44 overclaims")
     check("not visibly reduced" in rlow and "not visibly reduced" in rlow, "README states the dark-stroke mitigation was NOT visibly reduced")
     check("@@" not in text and "@@" not in readme.read_text(), "no unresolved placeholder tokens")
 
@@ -1180,8 +1357,8 @@ def test_determinism_rerun(binary: Path) -> None:
         metrics = json.loads((tmp / "metrics.json").read_text())
         check(metrics["determinism"].get("flat_bytes_identical") is True
               and metrics["determinism"].get("studio_bytes_identical") is True
-              and metrics["determinism"].get("studio_post") == "studio-v12-depth-dof-macros",
-              f"rerun {attempt} in-process determinism true (flat/v11 + depth incl. macro camera path)")
+              and metrics["determinism"].get("studio_post") == "studio-v13-depth-dof-macros",
+              f"rerun {attempt} in-process determinism true (flat/v12 + depth incl. macro camera path)")
         check(len(metrics["frames"]) == 10, f"rerun {attempt}: 2 presets x 5 explicit views = 10 frames ({len(metrics['frames'])})")
         check(any(f["view"].startswith("macro-") for f in metrics["frames"]), f"rerun {attempt}: includes macro views")
     check(len(digests[0]) == 16 and digests[0] == digests[1],
@@ -1199,7 +1376,7 @@ def main() -> int:
     args = ap.parse_args()
     out = args.out_dir.resolve()
     binary = ROOT / "target/release/examples/hair_lookdev"
-    print(f"hair lookdev v12 tests: out={out}")
+    print(f"hair lookdev v13 tests: out={out}")
     test_self_test(binary)
     test_manifest(out)
     test_docs(out)

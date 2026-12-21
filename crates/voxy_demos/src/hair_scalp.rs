@@ -38,6 +38,10 @@ const WISP_BAND_CANDIDATES: usize = 6000;
 /// Round-44 escape-strand layer: loose strands anchored along the guide
 /// lengths (mid-guide/ends), following the current solved guide point.
 pub(crate) const ESCAPE_TARGET: usize = 1500;
+/// Round-46 feathered fringe: long fine root-anchored strands on the front
+/// hairline / temple band, draping forward/down + part-side over the forehead.
+pub(crate) const FRINGE_TARGET: usize = 1000;
+const FRINGE_CANDIDATES: usize = 6000;
 
 /// One rest-space rootlet stub attached to a guide root.
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +97,10 @@ pub(crate) struct ScalpStubble {
     /// Round-44 escape-strand layer: loose strands anchored along guide
     /// lengths/ends at `attach_t` in 0.25–0.98.
     escape: Vec<Stub>,
+    /// Round-46 feathered fringe: long fine root-anchored strands on the
+    /// front hairline / temple band (root attach, attach_t = 0), ordered
+    /// before `escape` so the existing stubble/escape offsets stay valid.
+    fringe: Vec<Stub>,
     /// Number of scalp triangles considered (diagnostics/tests).
     #[allow(dead_code)]
     pub(crate) scalp_triangles: usize,
@@ -105,6 +113,9 @@ pub(crate) struct ScalpStubble {
     /// Number of long-wisp candidates selected per band (front, seam, crown).
     #[allow(dead_code)]
     pub(crate) wisp_candidates: [usize; 3],
+    /// Number of feathered-fringe candidates selected before cluster expansion.
+    #[allow(dead_code)]
+    pub(crate) fringe_candidates: usize,
 }
 
 fn smooth01(x: f32) -> f32 {
@@ -920,20 +931,222 @@ impl ScalpStubble {
                 });
             }
         }
+        // Round-46 feathered fringe: 1,000 long fine strands anchored on the
+        // front hairline / temple scalp band (root attach like the round-43
+        // wisps), layered 25–60 mm, swept forward/down + outward/part-side so
+        // they drape over the forehead edge / temples. Strictly forehead/temple
+        // only: centre strands are shorter and sweep sideways above the brow;
+        // temple strands drape down beside the face. Anchors are scalp points
+        // (no face/ear/neck); tests check ALL station points against eye /
+        // nostril / mouth / ear / neck boxes.
+        let mut fringe_cands: Vec<(Vec3, Vec3, f32, usize)> = Vec::new();
+        let f_scale = FRINGE_CANDIDATES as f32 / total_area;
+        let mut acc_f = 0.0f32;
+        let mut taken_f = 0usize;
+        for (a, b, c, area) in &tris {
+            acc_f += *area * f_scale;
+            let upto = (acc_f.floor() as usize).min(FRINGE_CANDIDATES);
+            while taken_f < upto {
+                let k = taken_f + 12000;
+                let u = (0.5 + k as f32 * 0.754_877_7).fract();
+                let v = (0.5 + k as f32 * 0.569_840_3).fract();
+                let r = u.sqrt();
+                let (b0, b1, b2) = (1.0 - r, r * (1.0 - v), r * v);
+                let p = positions[*a] * b0 + positions[*b] * b1 + positions[*c] * b2;
+                let n =
+                    (normals[*a] * b0 + normals[*b] * b1 + normals[*c] * b2).normalize_or_zero();
+                let ax = p.x.abs();
+                let front = smooth01((p.z - 0.080) / 0.008)
+                    * (1.0 - smooth01((p.z - 0.104) / 0.010))
+                    * smooth01((p.y - 0.768) / 0.004)
+                    * (1.0 - smooth01((p.y - 0.794) / 0.008))
+                    * (1.0 - smooth01((ax - 0.068) / 0.012));
+                let temple = smooth01((ax - 0.056) / 0.010)
+                    * (1.0 - smooth01((ax - 0.090) / 0.012))
+                    * smooth01((p.z - 0.030) / 0.010)
+                    * (1.0 - smooth01((p.z - 0.086) / 0.012))
+                    * smooth01((p.y - 0.772) / 0.008)
+                    * (1.0 - smooth01((p.y - 0.814) / 0.010));
+                let band = front.max(temple);
+                if band > 0.12 && is_scalp_point(p, n) {
+                    // Bias toward the front rim over the temples (front covers
+                    // the central forehead pink; temples still get a layer).
+                    let bias = if front >= temple { 1.50 } else { 0.65 };
+                    // The rim candidate pool is naturally sparse at the centre
+                    // (fewer scalp triangles near the widow-peak apex); boost
+                    // the centre weight so the curtain covers the central
+                    // forehead instead of only the temples/sides.
+                    let centre_boost = 1.0 + 1.6 * (1.0 - smooth01((ax - 0.020) / 0.030));
+                    let weight = band * bias * centre_boost * (1.0 + 0.25 * h(0x4652, 7, k));
+                    let priority = h(0x4652, 8, k) / weight.max(0.05);
+                    fringe_cands.push((p, n, priority, k));
+                }
+                taken_f += 1;
+            }
+        }
+        fringe_cands.sort_by(|x, y| {
+            x.2.partial_cmp(&y.2)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| x.3.cmp(&y.3))
+        });
+        let mut fringe: Vec<Stub> = Vec::with_capacity(FRINGE_TARGET);
+        let mut fringe_selected = 0usize;
+        for (p, n, _priority, k) in &fringe_cands {
+            if fringe.len() >= FRINGE_TARGET {
+                break;
+            }
+            // Layered locks: 2–3 overlapping fine strands per fringe root so the
+            // soft curtain reads with real coverage (not single sparse sticks).
+            // Stop at the target without splitting a cluster (998–1,000 total).
+            let cluster_size = 2 + (h(0x4652, 21, *k) * 1.999) as u8; // 2–3
+            if fringe.len() + cluster_size as usize > FRINGE_TARGET {
+                break;
+            }
+            fringe_selected += 1;
+            let t1 = {
+                let projected = Vec3::X - *n * n.x;
+                if projected.length_squared() > 1e-8 {
+                    projected.normalize()
+                } else {
+                    (Vec3::Y - *n * n.y).normalize_or_zero()
+                }
+            };
+            let t2 = n.cross(t1).normalize_or_zero();
+            for j in 0..cluster_size {
+                if fringe.len() >= FRINGE_TARGET {
+                    break;
+                }
+                let s = *k * 4 + j as usize + 300_000;
+                let jitter_radius = if j == 0 { 0.0012 } else { 0.0024 };
+                let jitter = t1 * ((h(0x4652, 31, s) - 0.5) * jitter_radius)
+                    + t2 * ((h(0x4652, 32, s) - 0.5) * jitter_radius)
+                    + *n * (0.0002 + 0.0007 * h(0x4652, 33, s));
+                let mut pj = *p + jitter;
+                if !is_scalp_point(pj, *n) {
+                    pj = *p;
+                }
+                let mut guide = 0usize;
+                let mut best = f32::INFINITY;
+                for (g, root) in roots.iter().enumerate() {
+                    let d = root.distance_squared(pj);
+                    if d < best {
+                        best = d;
+                        guide = g;
+                    }
+                }
+                let offset = pj - roots[guide];
+                let ax = pj.x.abs();
+                let hb = |stream: u32| h(0x4652, stream, s);
+                // Part-side / outward: centre strands fan to their own side;
+                // near-centre roots pick a side deterministically by hash.
+                let sg = if ax > 0.012 {
+                    pj.x.signum()
+                } else if hb(51) < 0.5 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let side_mix = smooth01((ax - 0.044) / 0.020); // 0 centre, 1 temple
+                // Front/centre: down + forward + slight part-side sweep so the
+                // strands drape over the forehead edge above the brow (not out
+                // into the air). Temple: down along the side of the face,
+                // slightly forward/outward (in front of the ear, outside eyes).
+                let raw = if side_mix < 0.5 {
+                    Vec3::new(
+                        sg * (0.03 + 0.08 * hb(22) + 0.22 * side_mix),
+                        -(0.86 + 0.14 * hb(23)),
+                        0.30 + 0.18 * hb(24),
+                    )
+                } else {
+                    Vec3::new(
+                        sg * (0.30 + 0.28 * hb(22)),
+                        -(0.72 + 0.16 * hb(23)),
+                        0.36 + 0.20 * hb(24),
+                    )
+                };
+                let sweep = {
+                    let projected = raw - *n * raw.dot(*n);
+                    if projected.length_squared() > 1e-8 {
+                        projected.normalize()
+                    } else {
+                        (Vec3::Y - *n * n.y).normalize_or_zero()
+                    }
+                };
+                let side_dir = sweep.cross(*n).normalize_or_zero();
+                let angle = 1.05 + 0.42 * hb(25); // 60–84° off normal: drape along the scalp/sides
+                let dir = (*n * angle.cos() + sweep * angle.sin()).normalize_or_zero();
+                let bend = 0.26 + 0.44 * hb(16); // 0.26–0.70
+                let curl = (hb(17) - 0.5) * 2.0; // ±1.0
+                let sag = if side_mix < 0.5 {
+                    0.08 + 0.14 * hb(18)
+                } else {
+                    0.16 + 0.22 * hb(18)
+                };
+                // Layered lengths: 25–60 mm. Centre strands are clamped so the
+                // tip stays above the eyes (y >= 0.731); temple strands may
+                // drape lower beside the face (y >= 0.700, |x| > 0.06).
+                let len_base = if side_mix < 0.5 {
+                    0.025 + 0.035 * hb(12).powf(1.15)
+                } else {
+                    0.028 + 0.032 * hb(12).powf(1.20)
+                };
+                let rate = -(dir.y + 0.5 * (sweep.y * bend + 0.10 * n.y) - sag);
+                let y_floor = if side_mix < 0.5 { 0.727 } else { 0.700 };
+                let len_cap = ((pj.y - y_floor) / rate.max(0.25)).clamp(0.025, 0.060);
+                let length = len_base.min(len_cap).max(0.025);
+                let radius = 0.000105 + 0.000005 * hb(13); // 0.105–0.11 mm (spec 0.045–0.11)
+                let segments = 4 + (hb(14) * 3.999) as u8; // 4–7
+                let fibre = (fringe.len() * 7 + 11) % crate::hair_parameters::FOLLOWERS_PER_GUIDE;
+                let base = crate::hair_parameters::hair_fibre_color(parameters, guide, fibre, 0.06);
+                let tone = 0.85 + 0.13 * hb(19); // pigment ×0.85–0.98
+                let pigment = [
+                    (base[0] * tone + 0.004).clamp(0.0, 1.0),
+                    (base[1] * tone + 0.003).clamp(0.0, 1.0),
+                    (base[2] * tone + 0.003).clamp(0.0, 1.0),
+                ];
+                let exposure = (0.62 + 0.14 * hb(20)).clamp(0.62, 0.90);
+                fringe.push(Stub {
+                    guide: guide as u16,
+                    offset,
+                    attach_t: 0.0,
+                    normal: *n,
+                    sweep,
+                    side: side_dir,
+                    dir,
+                    length,
+                    radius,
+                    bend,
+                    curl,
+                    sag,
+                    pigment,
+                    exposure,
+                    segments: segments.clamp(4, 7),
+                    candidate: 4_000_000 + *k as u32,
+                    cluster: j,
+                    cluster_size,
+                });
+            }
+        }
         Self {
             stubs,
             baby,
             wisps,
             escape,
+            fringe,
             scalp_triangles: tris.len(),
             candidates: selected_candidates,
             baby_candidates: baby_selected,
             wisp_candidates,
+            fringe_candidates: fringe_selected,
         }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.stubs.len() + self.baby.len() + self.wisps.len() + self.escape.len()
+        self.stubs.len()
+            + self.baby.len()
+            + self.wisps.len()
+            + self.escape.len()
+            + self.fringe.len()
     }
 
     #[allow(dead_code)]
@@ -942,6 +1155,7 @@ impl ScalpStubble {
             && self.baby.is_empty()
             && self.wisps.is_empty()
             && self.escape.is_empty()
+            && self.fringe.is_empty()
     }
 
     #[allow(dead_code)]
@@ -967,12 +1181,19 @@ impl ScalpStubble {
         &self.escape
     }
 
+    /// Round-46 feathered fringe (front hairline/temple, root attach).
+    #[allow(dead_code)]
+    pub(crate) fn fringe_stubs(&self) -> &[Stub] {
+        &self.fringe
+    }
+
     /// Vertex count of the stubble section (`2` per station).
     pub(crate) fn vertex_count(&self) -> usize {
         self.stubs
             .iter()
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
+            .chain(self.fringe.iter())
             .chain(self.escape.iter())
             .map(|s| 2 * (s.segments as usize + 1))
             .sum()
@@ -984,6 +1205,7 @@ impl ScalpStubble {
             .iter()
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
+            .chain(self.fringe.iter())
             .chain(self.escape.iter())
             .map(|s| 6 * s.segments as usize)
             .sum()
@@ -998,6 +1220,7 @@ impl ScalpStubble {
             .iter()
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
+            .chain(self.fringe.iter())
             .chain(self.escape.iter())
         {
             let segments = stub.segments as u32;
@@ -1030,6 +1253,7 @@ impl ScalpStubble {
             .iter()
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
+            .chain(self.fringe.iter())
             .chain(self.escape.iter())
         {
             let Some(rod) = rods.get(stub.guide as usize) else {
@@ -1055,9 +1279,10 @@ impl ScalpStubble {
                 .transform_vector3(scalp * stub.normal)
                 .normalize_or_zero();
             let n = stub.segments as usize;
-            // 3–6 segment long wisps need n+1 ≤ 7 stations.
-            let mut centres = [Vec3::ZERO; 7];
-            let mut tangents = [Vec3::ZERO; 7];
+            // 3–6 segment wisps/escape (n+1 ≤ 7) and 4–7 segment fringe
+            // strands (n+1 ≤ 8) need up to 8 stations.
+            let mut centres = [Vec3::ZERO; 8];
+            let mut tangents = [Vec3::ZERO; 8];
             let len_t = stub.length;
             for (j, (centre, tangent)) in centres
                 .iter_mut()

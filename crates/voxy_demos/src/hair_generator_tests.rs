@@ -1492,11 +1492,11 @@ fn ribbon_catalogue_geometry() {
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         let (stub_verts, stub_indices) = hair.stubble_counts();
         assert!(
-            // 10,650 = 8,000 stubble + 700 baby + 1,950 wisps (short styles
-            // without guides >=0.16 m, e.g. curly-pixie, get no escape layer);
-            // long-guide presets add the 1,500 escape strands = 12,150.
-            (10600..=13100).contains(&hair.stubble_len()),
-            "{}: scalp stubble+baby+wisp+escape count {} outside 10600..=13100",
+            // 11,650 = 8,000 stubble + 700 baby + 1,950 wisps + 1,000 fringe
+            // (short styles without guides >=0.16 m, e.g. curly-pixie, get no
+            // escape layer); long-guide presets add 1,500 escape = 13,150.
+            (11500..=13300).contains(&hair.stubble_len()),
+            "{}: scalp stubble+baby+wisp+fringe+escape count {} outside 11500..=13300",
             path.display(),
             hair.stubble_len()
         );

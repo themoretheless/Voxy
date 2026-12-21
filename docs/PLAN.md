@@ -320,8 +320,67 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 45): не достигнут — 0 из 8 критериев
-приёмки.** **Свет/тон: аналитический soft area-light key + studio ambient** (только
+**Статус фотореализма (21 декабря 2026, раунд 46): не достигнут — 0 из 8 критериев
+приёмки.** **Feathered fringe — пятый геометрический слой (наиболее заметный сдвиг
+по hairline)**: **1 000 root-anchored fringe-прядей** (399 кандидатов → 197×2 +
+202×3; 131 temple / 869 centre) на front hairline/temple band (front z≈.080–.104,
+y≈.768–.794, |x|<.068; temples |x|≈.056–.090; centre-boosted widow-peak);
+nearest-guide-root attach (attach_t=0); длина **25–60 мм** слоями (263/250/258/229
+в 4 бинах; per-strand clamp y≥.727 выше eye-mesh top .7244; temples до y≈.70),
+радиус **.105–.11 мм**, 4–7 сегментов, tilt 60–84°, bend .26–.70, curl ±1.0, sag
+.08–.22/.16–.38, свип вперёд/вниз + слегка наружу/к пробору; pigment ×.85–.98,
+exposure .62–.76; tapered; static seed; **все станции проверены против
+eye/nostril/mouth/ear/neck boxes → 0 hits**, anchors на scalp; no z-fight/poke.
+Бюджет: fringe 13 008 вершин; stubble 99 708→**112 716**; total **2 385 756
+(+0.55% vs 2 372 748)**; indices **6 912 048 (+0.53%)**; fringe 0.545% вершин;
+runtime 49-frame 57.9 с; 60 strips/4 prior layers untouched; no controls/schema/
+physics. **Результат (q93 A/B vs v12):** **hairline chignon bright-pink 56.52→
+51.83% (rel −8.31%)**, **high-pony 53.51→43.95% (rel −17.87%; выше верхней
+заметки 15%, честно)**, **hairline totals 289 174→250 362 (−13.42%)**; edge/
+Laplacian chignon **+21.3%/+20.7%**, high-pony +17.3%/+16.6%; hairline luma
+−4.1%/−7.3% (лоб прикрыт; hair mass macro-braid/end/back идентична v12 → no
+global over-dark). **Parting/crown/lower unchanged** (chignon-part 26.67→26.63%,
+braid 30.39→30.39%, crowns 0.10/4.58 идентичны, lower +0.17%); **dark guard
+identical** chignon `<0.10` 697 run 8, braid 111 run 2; closeup face-box MAD/255
+.022–.026 (px>8 .013–.036%) → eyes/nose/mouth untouched. **Честно:** clean/mid-
+forehead band получает пряди (dark 202→966, +378%, edge ×6.33); fringe band dark
+23 007→33 361 (+45%), edge ×1.292; hairline hair-mask coverage 37.23→39.35%
+(+2.12 pp), edge ×1.097, HF ×1.103; fringe — реальная геометрия, но всё ещё
+тонкие ribbon-полосы/разрозненные wisps, не полноценная feathered fringe/volume;
+lower front hairline ещё розоват (51.8%/44.0%); **#2 hairline improved but
+Partial; #7 Partially improved (task-228); #4 unchanged Partial; 0/8 met**.
+**Look-dev v13**: 69 кадров, 30 v12 before в `v12/` + snapshot, `v12-v13-sheet`,
+10 depth/CoC карт (5 ключей), 8 boards, 5 sheets (ab-sheet stays retired),
+44 sources/152 outputs, **39.79 MiB (41 717 875 B)**; новые `fringe_diagnostics`
+(2 hairline macro × 3 fixed decoded-JPEG ROI: hairline ROI, fringe band,
+mid-forehead clean band; hairline hair-mask coverage/edge/HF; central-face box на
+10 closeup): hairline ROI bright-pink 289 174→250 362 (−13.42%), 54.87→47.51%,
+skin 40.09→31.19%, dark 23.11→25.70%, luma .4526→.4270 (−5.7%), edge ×1.190,
+Lap ×1.183; chignon 56.52→51.83%, high-pony 53.51→43.95%; fringe band pink
+153 718→129 276 (−15.9%), dark +45.0%, luma −8.1%, edge ×1.292; mid-forehead
+clean band pink 157 050→151 916 (−3.3%), dark 202→966 (+378%), edge ×6.33;
+hairline hair-mask coverage 37.23→39.35% (+2.12 pp), luma −2.77%, edge ×1.097,
+HF ×1.103; **central-face box (640–1060×640–900) MAD 0.0/255, 0 px>8 на всех 10
+closeup** (шире box: .022–.026). Controls: chignon-macro-part 26.67→26.63%,
+braid +.01%, chignon-crown +.09%, crown totals 3 232→3 232, lower +.17%; all-12
+−9.89%, primary-9 −10.85%. **Dark unchanged**: primary <.10 844→844, <.12 1 827,
+<.20 7 780→7 782; chignon 696, braid 110, crown 38, run 6→6. Wisp proxy
+12 949→43 337, comps 661→2 953; forehead 773→6 447, hairline-crossing 11 917→
+22 536, temple 259→14 354 (honest clean-forehead rise). Escape cov 28.444→
+28.628%, edge/HF 1.006; strand 41.03→41.38%, edge/HF 1.013; lighting re-baseline
+mean −0.14%, std ×.985, hi-band edge ×1.051, edge/HF ×1.017 (fringe hair detail,
+не harder lighting). DOF: 0/69 hair blurred; 472 917 non-hair subject px;
+macro-part 25–1 605; **hairline 346–667 (было 37–222; guard ослаблен до ≤1 200
+честно)**; crown 193 817; closeup bg MAD .46–.50, hair-mask 2.68–4.63. v12→v13
+all-flat hair MAD 3.47, luma −.21%, edge .988, HF 1.001. **Галерея**: 46
+пресетов rest+relaxed, PASS, det verified, 0 флагов, 35.8 MiB, binary 690506c4;
+**minima 0.2264/0.2567/0.2264**; **пороги БЕЗ изменений 0.21/0.22/0.20 — не
+снижались**; margins **+0.0164/+0.0367/+0.0264** (all pass); tool eafa628d.
+**Stale summary strings исправлены** в `hair_lookdev.rs` description/notes +
+summary honesty (r46=task-231 fringe, r45=task-228 lighting, r44=task-225
+escape). Рубрика **0/8 met**, NOT photorealistic.
+
+**Ранее (21 декабря 2026, раунд 45): не достигнут — 0/8.** **Свет/тон: аналитический soft area-light key + studio ambient** (только
 `hair_ribbons.wgsl` 3618911c; `hair_bsdf` 14c575dd, геометрия/физика/skin-shader не
 менялись): key интегрируется по **9 детерминированным направлениям** (центр + 8
 кольцо @45°, конус ~10.8°, tan .19) вокруг старой оси 0.83·key+0.17·edge,
@@ -3193,6 +3252,103 @@ multiple scattering, калибровка по фотоэталонам (см. `
   bright-pink up в 6/12, max wolf-cut +9.5%) вместо «darkens hair»; +9.7%→
   −9.7%; убрано «a little more depth»; внешние leftover других сессий не
   входят. Остатки: см. рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 46 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  feathered fringe — самый заметный сдвиг по hairline): (1) **fringe layer**
+  (`hair_scalp.rs` d121e069; 5-й геометрический слой): **1 000 root-anchored
+  fringe-прядей** (399 кандидатов → 197×2 + 202×3; 131 temple / 869 centre) на
+  front hairline/temple band (front z≈.080–.104, y≈.768–.794, |x|<.068; temples
+  |x|≈.056–.090; centre-boosted widow-peak); nearest-guide-root attach
+  (attach_t=0); длина **25–60 мм** слоями (263/250/258/229 в 4 бинах; per-strand
+  centre clamp y≥.727 выше eye-mesh top .7244; temples до y≈.70), радиус
+  **.105–.11 мм** (spec .045–.11), 4–7 сегментов, tilt 60–84°, bend .26–.70,
+  curl ±1.0, sag .08–.22/.16–.38, свип вперёд/вниз + слегка наружу/к пробору;
+  pigment ×.85–.98, exposure .62–.76; tapered; static seed 0x4652; **все
+  станции проверены против eye/nostril/mouth/ear/neck boxes → 0 hits**, anchors
+  на scalp; no z-fight/poke; (2) **budget/runtime**: fringe verts 13 008;
+  stubble 99 708→**112 716**; total **2 385 756 (+0.55% vs 2 372 748)**;
+  indices **6 912 048 (+0.53%)**; fringe 0.545% total verts; runtime 49-frame
+  **57.9 с** (r45 58.0 с, без изменений); 60 strips/4 prior layers untouched;
+  `hair_ribbons.rs` f726168a (тесты), `hair_generator_tests` c2f4770b (диапазон
+  каталога); `hair_ribbons.wgsl` 555edd9b, `hair_bsdf` 14c575dd, `female_hair`
+  870297ec, `lod` 8d68c95d, `emit` a645e73a, `density` 449a45f9,
+  `female_material` e7e3feba, `hair_generator` 18f30811, `curves` e1934616,
+  `follower` 3a58e7a1 не менялись; no controls/schema/physics; (3) **A/B q93
+  vs v12**: **hairline chignon bright-pink 56.52→51.83% (rel −8.31%)**,
+  **high-pony 53.51→43.95% (rel −17.87%; выше верхней заметки 15%, честно)**,
+  **hairline totals 289 174→250 362 (−13.42%)**; edge/Laplacian chignon
+  **+21.3%/+20.7%**, high-pony +17.3%/+16.6%; hairline luma −4.1%/−7.3% (лоб
+  прикрыт; hair mass macro-braid/end/back идентична v12 → no global over-dark);
+  **parting/crown/lower unchanged** (chignon-part 26.67→26.63%, braid
+  30.39→30.39%, crowns 0.10/4.58 идентичны, lower 30.48→30.37 / 36.89→36.88,
+  lower +0.17%); **dark guard identical** chignon `<0.10` **697** run 8, braid
+  **111** run 2; closeup face-box MAD/255 .022–.026 (px>8 .013–.036%) →
+  eyes/nose/mouth untouched; (4) **lookdev v13**: 69 кадров, 20 flat A/B,
+  **30 v12 before в `v12/`** + snapshot, `v12-v13-sheet` (same q91/q83;
+  JPEG-domain source-change; post unchanged), 10 depth/CoC карт (5 ключей),
+  8 boards, 5 sheets (ab-sheet stays retired), 44 sources/152 outputs,
+  **39.79 MiB (41 717 875 B)**, `v11/` removed; **fringe_diagnostics** (2
+  hairline macro × 3 fixed decoded-JPEG ROI: hairline ROI, fringe band,
+  mid-forehead clean band; hairline hair-mask coverage/edge/HF; central-face
+  box на 10 closeup): hairline ROI bright-pink 289 174→250 362 (−13.42%),
+  54.87→47.51%, skin 40.09→31.19%, dark 23.11→25.70%, luma .4526→.4270
+  (−5.7%), edge ×1.190, Lap ×1.183; chignon 56.52→51.83%, high-pony 53.51→
+  43.95%; fringe band pink 153 718→129 276 (−15.9%), dark 23 007→33 361
+  (+45.0%), luma −8.1%, edge ×1.292, Lap ×1.289; mid-forehead clean band pink
+  157 050→151 916 (−3.3%), **dark 202→966 (+378%), edge ×6.33**; hairline
+  hair-mask coverage 37.23→39.35% (+2.12 pp), luma −2.77%, edge ×1.097,
+  HF ×1.103; **central-face box (640–1060×640–900) MAD 0.0/255, 0 px>8 на всех
+  10 closeup** (шире box .022–.026); (5) **non-regression/re-baselines**:
+  controls как выше; all-12 −9.89%, primary-9 −10.85%; **dark unchanged**
+  primary <.10 844→844, <.12 1 827, <.20 7 780→7 782; chignon 696, braid 110,
+  crown 38, run 6→6; wisp proxy 12 949→43 337, comps 661→2 953; forehead
+  773→6 447, hairline-crossing 11 917→22 536, temple 259→14 354 (honest clean-
+  forehead rise); escape cov 28.444→28.628%, edge/HF 1.006; strand 41.03→
+  41.38%, edge/HF 1.013; lighting re-baseline mean −0.14%, std ×.985, hi-band
+  edge ×1.051, edge/HF ×1.017 (fringe hair detail, не harder lighting); DOF
+  0/69 hair blurred; 472 917 non-hair subject px; macro-part 25–1 605;
+  **hairline 346–667 (было 37–222; guard ослаблен до ≤1 200 честно)**; crown
+  193 817; closeup bg MAD .46–.50, hair-mask 2.68–4.63; v12→v13 all-flat hair
+  MAD 3.47, luma −.21%, edge .988, HF 1.001; (6) **stale summary strings**:
+  `hair_lookdev.rs` description/notes + summary honesty исправлены: r46=
+  task-231 fringe, r45=task-228 lighting, r44=task-225 escape; диагностики
+  перечислены корректно; summary.json перегенерирован; (7) **галерея**: 46
+  пресетов rest+relaxed, PASS, det verified, 0 флагов, **35.8 MiB**, binary
+  690506c4; **minima 0.2264/0.2567/0.2264**; **пороги БЕЗ изменений
+  0.21/0.22/0.20 — не снижались**; margins **+0.0164/+0.0367/+0.0264** (all
+  pass); tool eafa628d; (8) **рубрика**: **0/8 met**; **#2 hairline improved
+  but Partial** (fringe материально снижает pink и повышает edge/Laplacian/
+  coverage; но thin ribbon strips/sparse wisps, lower front hairline ещё
+  розоват 51.8%/44.0%); **#7 lighting Partially improved (task-228, still
+  Partial)**; **#4 shadow unchanged Partial**; strand detail Partial (fringe +
+  escape; не full fibres); head/skin/eyes Not met; flyaways weak; reference
+  match Not met; (9) **evidence**: lookdev v13 — 39.79 MiB (41 717 875 B):
+  69 кадров + 20 flat A/B + 30 v12 + 10 depth/CoC + 8 boards + 5 sheets, 44
+  sources/152 outputs, selfcheck OK; тесты: lookdev **4226/4226** (fringe
+  6-ROI class/edge/Lap + 10-closeup central-face JPEG recompute; 9-key lighting
+  composite; 39-frame escape; wisp/scalp/dark; determinism rerun), Python
+  gallery 41 + presets 14 + constructor 33 OK, `ribbons::` **26/0**, density
+  2/2, `voxy_demos` lib **337/0/181 ignored**, `ribbon_catalogue_geometry`
+  (46 пресетов; short 11 650 / long 13 150; range 11 500–13 300) passed;
+  итоговый полный workspace suite — **8518 passed, 0 failed, 453 ignored,
+  121 binaries**; clippy/fmt/diff-check/boundaries/depgraph/wasm — зелёные;
+  **верификатор раунда 46 — PASS (без блокеров)**: fringe-контракт, счётчики/
+  маски/0 hits, бюджеты, A/B hairline pink/edge/Laplacian/totals, fringe ROI,
+  central-face 0.0, controls/dark/wisp, 69/30 v12/10 maps/8 boards/5 sheets,
+  provenance, gallery minima/floors, 4226 тестов; full-res re-render 4/4
+  byte-identical. **Исправлено до коммита**: оставшиеся stale-строки
+  (rubric: task-225/228/231 mapping, «round 44 after task-231»; lookdev
+  README «Round-44 lookdev… escape-strand layer… round-36…44»; metrics.rs
+  «round-44 v12 / round-45 v12» → r45/r46; hair_lookdev.rs «Round-44 changes
+  are the task-231 escape-strand layer» → Round-46 feathered-fringe +
+  retained; hair_scalp comment 840→1,000); DOF guard disclosure в README/tool
+  (≤400→≤1,200, measured 346–667); gallery quick-A/B помечен как generator
+  q93 quick run (отличен от authoritative fringe_diagnostics; totals 289 174→
+  250 362 −13.42%; lookdev crown ROI 32.88→32.86); README ≤0.01→≤0.04%;
+  hair-ribbons 39.77→39.79 MiB, 4,3xx→4,226/4,226; fringe-test clippy lints
+  (inline format args, HairRod::rest_positions) → workspace clippy clean;
+  дозастейджены gallery/tool; внешние leftover не входят. Остатки: см.
+  рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

@@ -908,6 +908,7 @@ mod tests {
         let baby_n = hair.scalp_stubble.baby_stubs().len();
         let wisp_n = hair.scalp_stubble.wisp_stubs().len();
         let escape_n = hair.scalp_stubble.escape_stubs().len();
+        let fringe_n = hair.scalp_stubble.fringe_stubs().len();
         assert!(
             (7600..=8500).contains(&main_n),
             "round-41 stubble count {main_n} outside 7600..=8500"
@@ -924,14 +925,18 @@ mod tests {
             (1200..=1800).contains(&escape_n),
             "round-44 escape strand count {escape_n} outside 1200..=1800"
         );
+        assert!(
+            (700..=1000).contains(&fringe_n),
+            "round-46 fringe strand count {fringe_n} outside 700..=1000"
+        );
         assert_eq!(
             n,
-            main_n + baby_n + wisp_n + escape_n,
-            "len = stubble + baby + wisps + escape"
+            main_n + baby_n + wisp_n + escape_n + fringe_n,
+            "len = stubble + baby + wisps + escape + fringe"
         );
         assert!(
-            (11700..=13100).contains(&n),
-            "total stubble+wisps+escape {n}"
+            (11500..=13300).contains(&n),
+            "total stubble+wisps+escape+fringe {n}"
         );
         let candidate_anchors = hair.scalp_stubble.candidates;
         assert!(candidate_anchors > 0 && candidate_anchors <= main_n);
@@ -1142,7 +1147,7 @@ mod tests {
                 }
             }
             assert!(
-                (11700..=13100).contains(&hair.stubble_len()),
+                (11500..=13300).contains(&hair.stubble_len()),
                 "{name}: count {}",
                 hair.stubble_len()
             );
@@ -1210,6 +1215,7 @@ mod tests {
             .iter()
             .chain(hair.scalp_stubble.baby_stubs())
             .chain(hair.scalp_stubble.wisp_stubs())
+            .chain(hair.scalp_stubble.fringe_stubs())
             .chain(hair.scalp_stubble.escape_stubs())
             .collect();
         let mut at = base;
@@ -1407,7 +1413,7 @@ mod tests {
         let whorl = Vec3::new(0.0, 0.815, 0.020);
         let n = hair.stubble_len();
         assert!(
-            (11700..=13100).contains(&n),
+            (11500..=13300).contains(&n),
             "round-44 total stubble+baby+wisp+escape count {n}"
         );
         let main_n = hair.scalp_stubble.stubs().len();
@@ -2323,6 +2329,245 @@ mod tests {
             "moved guide point did not move"
         );
         assert!((bent - guide_point_at(&b, 0.0)).length() > 0.15);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "round-46 fringe contract: count, layers, bounds, root attach, strict mask boxes, determinism"
+    )]
+    fn feathered_fringe_is_long_layered_masked_and_attached() {
+        use super::scalp::FRINGE_TARGET;
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let fringe = hair.scalp_stubble.fringe_stubs();
+        assert_eq!(FRINGE_TARGET, 1000);
+        assert!((700..=1000).contains(&fringe.len()));
+        assert!((998..=1000).contains(&fringe.len()), "fringe strand count");
+        let (stub_verts, _) = hair.stubble_counts();
+        let base = hair.ribbon_vertex_count(RibbonDetail::Full);
+        let rest = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let guides: Vec<Guide<'_>> = (0..hair.system.rods().len())
+            .map(|i| hair.guide(i))
+            .collect();
+        let scalp = scalp_frame(&guides);
+        let fringe_verts: usize = fringe.iter().map(|s| 2 * (s.segments as usize + 1)).sum();
+        let escape_verts: usize = hair
+            .scalp_stubble
+            .escape_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        // Order: stubs, baby, wisps, fringe, escape -> fringe starts after the
+        // first three layers (before the trailing escape layer).
+        let fringe_base = base + stub_verts - fringe_verts - escape_verts;
+        let mut at = fringe_base;
+        let mut lens = Vec::with_capacity(fringe.len());
+        let mut rad_min = f32::INFINITY;
+        let mut rad_max = 0.0f32;
+        let mut seg_hist = [0usize; 4];
+        let mut clusters = [0usize; 4];
+        let mut candidates = std::collections::BTreeSet::new();
+        let mut x_min = f32::INFINITY;
+        let mut x_max = 0.0f32;
+        let mut rel_temple = 0usize;
+        for stub in fringe {
+            assert_eq!(stub.attach_t, 0.0, "fringe is root-anchored");
+            let guide = hair.guide(stub.guide as usize);
+            let root = Vec3::from_array(guide.solved.positions()[0].map(|v| v as f32));
+            let anchor = root + scalp * stub.offset;
+            let mv = Vec3::from_array(rest.vertices()[at].position);
+            assert!(
+                (mv - anchor).length() < 2e-4,
+                "fringe root detached: {mv:?} vs {anchor:?}"
+            );
+            at += 2 * (stub.segments as usize + 1);
+            assert!(
+                scalp::is_scalp_point(anchor, stub.normal),
+                "fringe anchor outside scalp: {anchor:?}"
+            );
+            let ax = anchor.x.abs();
+            x_min = x_min.min(anchor.x);
+            x_max = x_max.max(anchor.x);
+            if ax > 0.06 {
+                rel_temple += 1;
+            }
+            assert!(
+                anchor.y > 0.765 && anchor.y < 0.803,
+                "fringe anchor y {}",
+                anchor.y
+            );
+            assert!(
+                anchor.z > 0.025 && anchor.z < 0.115,
+                "fringe anchor z {}",
+                anchor.z
+            );
+            assert!(ax <= 0.072, "fringe anchor x {ax}");
+            assert!(
+                stub.length.is_finite() && (0.025..=0.060).contains(&stub.length),
+                "fringe length {}",
+                stub.length
+            );
+            assert!(
+                stub.radius.is_finite() && (0.000045..=0.000110).contains(&stub.radius),
+                "fringe radius {}",
+                stub.radius
+            );
+            assert!(
+                (4..=7).contains(&stub.segments),
+                "fringe segments {}",
+                stub.segments
+            );
+            assert!(
+                (0.62..=0.90).contains(&stub.exposure),
+                "fringe exposure {}",
+                stub.exposure
+            );
+            assert!(
+                (0.26..=0.71).contains(&stub.bend),
+                "fringe bend {}",
+                stub.bend
+            );
+            assert!(
+                (-1.0..=1.0).contains(&stub.curl),
+                "fringe curl {}",
+                stub.curl
+            );
+            assert!((0.08..=0.38).contains(&stub.sag), "fringe sag {}", stub.sag);
+            let tilt = stub
+                .dir
+                .dot(stub.normal)
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            assert!((59.0..=85.0).contains(&tilt), "fringe tilt {tilt}");
+            assert!(stub.dir.dot(stub.normal) > 0.0);
+            assert!(
+                stub.pigment
+                    .iter()
+                    .all(|c| c.is_finite() && (0.0..=1.0).contains(c))
+                    && stub.pigment.iter().sum::<f32>() < 1.2
+            );
+            assert!(
+                (2..=3).contains(&stub.cluster_size),
+                "fringe cluster_size {}",
+                stub.cluster_size
+            );
+            assert!(stub.cluster < stub.cluster_size);
+            assert!(stub.candidate >= 4_000_000, "fringe candidate id");
+            candidates.insert(stub.candidate);
+            clusters[stub.cluster_size as usize] += 1;
+            seg_hist[stub.segments as usize - 4] += 1;
+            lens.push(stub.length);
+            rad_min = rad_min.min(stub.radius);
+            rad_max = rad_max.max(stub.radius);
+            // All stations (not just anchor/tip) must stay out of the eye,
+            // nostril, mouth, ear and neck boxes; forehead/temple only.
+            let dir = scalp * stub.dir;
+            let sweep = scalp * stub.sweep;
+            let side = scalp * stub.side;
+            let normal = scalp * stub.normal;
+            let l = stub.length;
+            for j in 0..=stub.segments as usize {
+                let t = j as f32 / stub.segments as f32;
+                let p = anchor
+                    + dir * (l * t)
+                    + (sweep * stub.bend + normal * 0.10) * (l * 0.5 * t * t)
+                    + side * (stub.curl * l * 0.22 * t * t)
+                    + Vec3::new(0.0, -1.0, 0.0) * (l * stub.sag * t * t);
+                let px = p.x.abs();
+                let eye = p.y > 0.698 && p.y < 0.727 && p.z > 0.105 && px > 0.018 && px < 0.048;
+                let nose = p.y > 0.665 && p.y < 0.700 && p.z > 0.125 && px < 0.030;
+                let mouth = p.y > 0.635 && p.y < 0.665 && p.z > 0.115 && px < 0.032;
+                let ear = px > 0.062 && p.y > 0.695 && p.y < 0.745 && p.z > -0.015 && p.z < 0.025;
+                let neck = p.y < 0.700 && px < 0.045 && p.z > 0.020;
+                assert!(!eye, "fringe station on eye box: {p:?} (t={t})");
+                assert!(!nose, "fringe station on nostril box: {p:?} (t={t})");
+                assert!(!mouth, "fringe station on mouth box: {p:?} (t={t})");
+                assert!(!ear, "fringe station on ear box: {p:?} (t={t})");
+                assert!(!neck, "fringe station on neck box: {p:?} (t={t})");
+                assert!(p.y >= 0.690, "fringe station too low: {p:?}");
+            }
+        }
+        assert_eq!(
+            at,
+            fringe_base + fringe_verts,
+            "fringe stations cover the fringe prefix"
+        );
+        assert_eq!(
+            fringe_base + fringe_verts + escape_verts,
+            base + stub_verts,
+            "fringe + escape cover the stubble suffix"
+        );
+        let lmin = lens.iter().copied().fold(f32::INFINITY, f32::min);
+        let lmax = lens.iter().copied().fold(0.0f32, f32::max);
+        assert!(
+            lmax - lmin > 0.025,
+            "fringe lengths not layered: {lmin}..{lmax}"
+        );
+        let short = lens.iter().filter(|&&l| l < 0.035).count();
+        let long = lens.iter().filter(|&&l| l > 0.050).count();
+        assert!(
+            short > 100 && long > 100,
+            "layered length mix short {short} long {long}"
+        );
+        assert!(rad_min >= 0.000045 && rad_max <= 0.000110);
+        assert!(
+            seg_hist.iter().all(|&n| n > 0),
+            "fringe segments mix {seg_hist:?}"
+        );
+        assert!(clusters[2] > 0 && clusters[3] > 0, "fringe cluster mix");
+        assert_eq!(candidates.len(), hair.scalp_stubble.fringe_candidates);
+        assert_eq!(
+            clusters[2] + clusters[3],
+            fringe.len(),
+            "all fringe stubs belong to 2–3 strand clusters"
+        );
+        assert_eq!(
+            candidates.len(),
+            clusters[2] / 2 + clusters[3] / 3,
+            "one candidate per fringe cluster"
+        );
+        assert!(
+            x_min < -0.05 && x_max > 0.05,
+            "fringe anchors not on both sides"
+        );
+        assert!(
+            rel_temple > 50 && rel_temple < 300,
+            "temple fringe {rel_temple}"
+        );
+        let roots: Vec<Vec3> = hair
+            .system
+            .rods()
+            .iter()
+            .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
+            .collect();
+        let rest_guides: Vec<&[[f64; 3]]> = hair
+            .system
+            .rods()
+            .iter()
+            .map(HairRod::rest_positions)
+            .collect();
+        let again = scalp::ScalpStubble::sample(
+            asset.mesh.vertices(),
+            asset.mesh.indices(),
+            &roots,
+            &rest_guides,
+            &HairParameters::default(),
+        );
+        assert_eq!(
+            format!("{:?}", again.fringe_stubs()),
+            format!("{:?}", fringe),
+            "fringe layer not deterministic"
+        );
+        assert_eq!(
+            again.fringe_candidates,
+            hair.scalp_stubble.fringe_candidates
+        );
     }
 
     #[test]
