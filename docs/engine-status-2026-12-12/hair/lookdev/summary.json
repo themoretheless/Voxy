@@ -1,6 +1,6 @@
 {
  "schema": "voxy.hair.lookdev.summary.v3",
- "generated_utc": "2026-12-21T00:26:27Z",
+ "generated_utc": "2026-12-21T00:26:58Z",
  "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
  "resolution": [
   1920,
@@ -44,8 +44,8 @@
  "v2_frames": 20,
  "v2_v3_pairs": 20,
  "reference_boards": 4,
- "total_bytes": 31846099,
- "total_mib": 30.37,
+ "total_bytes": 31829730,
+ "total_mib": 30.36,
  "size_budget_mib": [
   30.0,
   36.0
@@ -388,7 +388,7 @@
  },
  "scope": {
   "anatomy_hdr_filtered": 454,
-  "non_hair_external_entries": 24,
+  "non_hair_external_entries": 23,
   "evidence_matches_current_tree": true,
   "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only; the snapshot may go stale after concurrent edits (use --refresh-only)"
  },

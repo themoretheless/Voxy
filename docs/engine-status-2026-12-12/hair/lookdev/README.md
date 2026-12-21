@@ -167,7 +167,7 @@ python3 tools/test_hair_lookdev.py                    # evidence/provenance/docs
   sources, 10 preset inputs, 5 reference/credits inputs and 114 outputs;
   includes git HEAD/branch, whole-tree status/diff hashes, binary hash, adapter and post config.
 - **Filtering scope:** only anatomy/HDR WIP paths are filtered (454 entries; 0 anatomy/HDR
-  remain in status). **24 non-hair external working-tree entries** remain in the
+  remain in status). **23 non-hair external working-tree entries** remain in the
   whole-tree `status_sha256`/`tracked_diff_sha256`; those hashes are not hair-only. Round-34/35/36
   hair files — ribbon sources, stubble/scalp, lookdev, gallery tools/evidence and docs — are counted as hair.
   The whole-tree snapshot is captured at finalize time and may go stale after concurrent
@@ -178,7 +178,7 @@ python3 tools/test_hair_lookdev.py                    # evidence/provenance/docs
   hair_scalp.rs 45e2fea4…; docs/hair-ribbons.md ca96f7c6… — includes the
   task-195/199/202 studio look-dev addendum). The full 46-preset gallery rebuild is
   task-201's own evidence; this directory is the selected studio look-dev refresh.
-- Evidence size: **30.37 MiB** (31,846,099 bytes; budget 30–36 MiB).
+- Evidence size: **30.36 MiB** (31,829,730 bytes; budget 30–36 MiB).
 - Files are JPEG (frames quality 94; sheets 92; reference boards 91; DOF diagnostics 90)
   because low-amplitude grain makes lossless PNG much larger; the frames are rendered
   evidence, not lossless masters.

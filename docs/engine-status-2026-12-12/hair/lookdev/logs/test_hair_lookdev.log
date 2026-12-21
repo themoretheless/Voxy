@@ -64,7 +64,7 @@ Evidence manifest / provenance / depth-DOF / scope / size
   [ok] non_hair_external_entries recorded (24)
   [ok] no anatomy/HDR entry in kept status
   [ok] provenance lists 114 outputs
-  [ok] provenance refresh mode: full render
+  [ok] provenance refresh mode: refresh_only (docs/formatting edits after render; pixels/inputs unchanged; rebuilt binary would be byte-different but semantically identical)
   [ok] provenance carries NOT-photorealistic callout
   [ok] A/B edge/hf ratios bounded (max edge 1.147, max hf 1.154)
   [ok] A/B mean-luma deltas modest (-7.16%..+6.24%)
