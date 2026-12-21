@@ -1,6 +1,6 @@
 # Hair mechanics
 
-> **Photorealism rubric (round 48):** [`hair-photorealism.md`](hair-photorealism.md) —
+> **Photorealism rubric (round 49):** [`hair-photorealism.md`](hair-photorealism.md) —
 > 8-criterion acceptance rubric (currently **0/8 met**, explicitly **not photorealistic**;
 > strand detail is Partial after the round-35 multi-filament shading; round-36 adds
 > scalp/follicle stubble geometry (5,600 clustered rootlets) filling bare parting
@@ -26,7 +26,9 @@
 > texture not raised; #3 improved but Partial; round-48 adds coloured forward
 > transmission + multiple-scattering wrap in the shader — deep shadows lifted
 > slightly (dark −18.4%), mild warm backlit, still analytic only; #4 slightly
-> improved but Partial),
+> improved but Partial; round-49 adds per-filament melanin/tone variation
+> (4.8% grey strips, 8.1% dark / 11.0% light lanes, subtle ombre) — sat std
+> +4.60%, low-sat +0.32 pp, colour var +5.36%; grey measurable but sparse/pale; #5 improved but Partial),
 > reference board
 > with licensed Pexels photographs and credits, and descriptive diagnostics without a
 > perceptual score. Round-35 studio v2 added background-only DOF, hair-weighted

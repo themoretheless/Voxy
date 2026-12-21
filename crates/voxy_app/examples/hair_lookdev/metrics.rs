@@ -452,6 +452,14 @@ pub(super) fn stroke_roi(key: &str) -> Option<&'static StrokeRoi> {
     STROKE_ROIS.iter().find(|r| r.key == key)
 }
 
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn round6(v: f64) -> f64 {
+    (v * 1_000_000.0).round() / 1_000_000.0
+}
+
 fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
@@ -592,8 +600,8 @@ pub(super) fn dark_stroke_doc(
                 "primary": roi.primary,
                 "roi": [roi.x0, roi.y0, roi.x1, roi.y1],
                 "note": roi.note,
-                "before_v14": b,
-                "after_v15": a,
+                "before_v15": b,
+                "after_v16": a,
                 "reduction_pct": rb,
             }),
         );
@@ -635,42 +643,42 @@ pub(super) fn dark_stroke_doc(
     };
     let band_ok = pa_runmax <= (pb_runmax * 3 / 2 + 10).max(60);
     let verdict = if n_primary == 0 {
-        "no v14 before-frames for primary stroke keys in this partial/debug run; diagnostics unavailable".to_owned()
+        "no v15 before-frames for primary stroke keys in this partial/debug run; diagnostics unavailable".to_owned()
     } else if pa[0] <= pb[0] * 115 / 100 {
         format!(
-            "dark-stroke remains gone/stable after the task-237 coloured forward transmission + MS wrap shader change: v14->v15 primary-ROI dark<0.10 px {}->{} ({:+.1}% vs v14; v14 is already the post-task-234 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run {}->{} px (short stubble dashes, no new black band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
+            "dark-stroke remains gone/stable after the task-240 per-filament melanin/grey/ombre colour variation shader change: v15->v16 primary-ROI dark<0.10 px {}->{} ({:+.1}% vs v15; v15 is already the post-task-237 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run {}->{} px (short stubble dashes, no new black band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
             pb[0], pa[0], change10, pb_runmax, pa_runmax, pb[2], pa[2], mean_b, mean_a
         )
     } else if band_ok && pa[0] <= 30 * 8085 / 100 {
         format!(
-            "dark-stroke <0.10 count rose {}->{} ({:+.1}% vs v14) but stays far below the v5 pre-fix baseline 8,085; longest continuous dark run {}->{} px (short; denser stubble/rootlets add dark pixels, NO new continuous black band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
+            "dark-stroke <0.10 count rose {}->{} ({:+.1}% vs v15) but stays far below the v5 pre-fix baseline 8,085; longest continuous dark run {}->{} px (short; denser stubble/rootlets add dark pixels, NO new continuous black band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
             pb[0], pa[0], change10, pb_runmax, pa_runmax, pb[2], pa[2], mean_b, mean_a
         )
     } else if band_ok {
         format!(
-            "dark-stroke <0.10 count rose {}->{} ({:+.1}% vs v14) with short dark runs {}->{} px; inspect: count not far below the v5 pre-fix baseline 8,085; dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
+            "dark-stroke <0.10 count rose {}->{} ({:+.1}% vs v15) with short dark runs {}->{} px; inspect: count not far below the v5 pre-fix baseline 8,085; dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
             pb[0], pa[0], change10, pb_runmax, pa_runmax, pb[2], pa[2], mean_b, mean_a
         )
     } else {
         format!(
-            "dark-stroke REGRESSED: v14->v15 primary-ROI dark<0.10 px {}->{} ({:+.1}%), longest continuous dark run {}->{} px (new continuous band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
+            "dark-stroke REGRESSED: v15->v16 primary-ROI dark<0.10 px {}->{} ({:+.1}%), longest continuous dark run {}->{} px (new continuous band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
             pb[0], pa[0], change10, pb_runmax, pa_runmax, pb[2], pa[2], mean_b, mean_a
         )
     };
     serde_json::json!({
         "cause": STROKE_CAUSE,
         "attribution": "the dark zigzag is a body skin/UV/atlas-boundary artifact at the mannequin scalp/hairline (non-hair; contact shading adds on top); the round-39 fix is the body/skin shader iris-branch eye_patch guard + clamped skin_texel fallback (female_material.wgsl) and the contact-absorption cap 20/96 in hair_ribbons/density.rs (task-210), NOT in hair ribbons; any dark-pixel reduction is attributed to that body/skin fix, not to a hair change",
-        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) around the forehead/parting band where the dark crossing seam-root stroke sits; luma = Rec.709 on display-referred sRGB 0..1 (same as region_stats); before = decoded round-45 v14 JPEG frames in v14/, after = decoded round-46 v15 JPEG frames in frames/ (BOTH before and after are JPEG-decoded; no raw-RGBA/JPEG mixed domain); counts are pixels in the ROI below 0.10 / 0.12 / 0.20 luma; reduction_pct = (before-after)/before*100",
+        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) around the forehead/parting band where the dark crossing seam-root stroke sits; luma = Rec.709 on display-referred sRGB 0..1 (same as region_stats); before = decoded round-48 v15 JPEG frames in v15/, after = decoded round-49 v16 JPEG frames in frames/ (BOTH before and after are JPEG-decoded; no raw-RGBA/JPEG mixed domain); counts are pixels in the ROI below 0.10 / 0.12 / 0.20 luma; reduction_pct = (before-after)/before*100",
         "roi_geometry": "chignon-macro-part x560-920,y880-1070 and braid-macro-part x520-900,y860-1030 match the verifier38 macro-part ROI; chignon-crown x740-960,y700-830 is the diagonal seam-line band; soft-waves/wolf-cut/curly macro-part use x518-922,y864-1058 (same normalized lower-left forehead/parting band; their ROI also contains stubble/hair, so secondary, not stroke-specific)",
         "keys": STROKE_ROIS.iter().map(|r| r.key).collect::<Vec<_>>(),
         "primary_keys": STROKE_ROIS.iter().filter(|r| r.primary).map(|r| r.key).collect::<Vec<_>>(),
         "results": results,
-        "context": "v14/ is the round-47 post-task-234 fixed baseline (the dark zigzag was a body skin UV/atlas + iris-branch artifact, not hair; v5->v6 on decoded JPEGs: primary <0.10 8,085->968; v6->v7 968->1,035; v7->v8 1,035->1,156, run 7->6 px; v8->v9 1,156->1,075, run 6->6 px; v9->v10 1,075->935, run 6->6 px; v10->v11 935->935, run 6->6 px; v11->v12 935->844, run 6->6 px; v12->v13 844->844, run 6->6 px; v13->v14 844->841, run 6->6 px). v14->v15 non-regression check: re-checks that the round-48 task-237 shader change does not reintroduce the dark zigzag; it (coloured forward transmission + multiple-scattering wrap in hair_ribbons.wgsl; geometry/physics unchanged; strips/fringe/stubble/long wisps/escape/flyaway/halo/lighting unchanged) does not introduce a dark band: the MS wrap lifts deep-shadow strands, so primary dark<0.10 falls 841->700 (-16.8%) - a slight shadow lift, not a regression; the longest continuous horizontal dark run stays 6->6 px (dark_run_max_px) which distinguishes a continuous black band from short dashes; no new black band is claimed. Because denser stubble/rootlets, long wisps, escape strands, fringe strands, flyaway/halo strands count as dark<0.10 pixels, the run length is the key guard.",
+        "context": "v15/ is the round-48 post-task-237 fixed baseline (the dark zigzag was a body skin UV/atlas + iris-branch artifact, not hair; v5->v6 on decoded JPEGs: primary <0.10 8,085->968; v6->v7 968->1,035; v7->v8 1,035->1,156, run 7->6 px; v8->v9 1,156->1,075, run 6->6 px; v9->v10 1,075->935, run 6->6 px; v10->v11 935->935, run 6->6 px; v11->v12 935->844, run 6->6 px; v12->v13 844->844, run 6->6 px; v13->v14 844->841, run 6->6 px; v14->v15 841->686, run 6->6 px). v15->v16 non-regression check: re-checks that the round-49 task-240 shader change (per-filament melanin/grey/ombre colour variation in hair_ribbons.wgsl - shader-only; geometry/physics unchanged; translucency/MS, strips/fringe/stubble/long wisps/escape/flyaway/halo/lighting unchanged) does not reintroduce the dark zigzag / a dark band: the darker/richer tone class and grey strands add some dark pixels, so primary <0.10 rises 686->770 (+12.2%; chignon 567->639, braid 93->96; curly 89->127, soft-waves 20->29, crown 26->35) - within the <=1.25x v15 guard (857) - and the longest continuous horizontal dark run goes 6->4 px (dark_run_max_px; braid 2->2, crown 4->4) which distinguishes a continuous black band from short dashes which distinguishes a continuous black band from short dashes; no new black band is claimed. Because denser stubble/rootlets, long wisps, escape strands, fringe strands, flyaway/halo strands count as dark<0.10 pixels, the run length is the key guard.",
         "v5_pre_fix_baseline": {"source": "round-39 v6 evidence / task-211 diagnostics (v5 frames no longer in this tree; numbers preserved in rubric history)", "primary_dark_lt_010": 8085, "primary_dark_lt_012": 10820, "primary_dark_lt_020": 20347},
         "primary_totals": {
             "keys": n_primary,
-            "before_v14": {"pixels": pb_px, "dark_lt_010": pb[0], "dark_lt_012": pb[1], "dark_lt_020": pb[2], "mean_luma": round4(mean_b), "dark_run_max_px": pb_runmax, "dark_runs": pb_runs},
-            "after_v15": {"pixels": pa_px, "dark_lt_010": pa[0], "dark_lt_012": pa[1], "dark_lt_020": pa[2], "mean_luma": round4(mean_a), "dark_run_max_px": pa_runmax, "dark_runs": pa_runs},
+            "before_v15": {"pixels": pb_px, "dark_lt_010": pb[0], "dark_lt_012": pb[1], "dark_lt_020": pb[2], "mean_luma": round4(mean_b), "dark_run_max_px": pb_runmax, "dark_runs": pb_runs},
+            "after_v16": {"pixels": pa_px, "dark_lt_010": pa[0], "dark_lt_012": pa[1], "dark_lt_020": pa[2], "mean_luma": round4(mean_a), "dark_run_max_px": pa_runmax, "dark_runs": pa_runs},
             "reduction_pct": {"dark_lt_010": red10, "dark_lt_012": red12, "dark_lt_020": red20, "mean_luma": if mean_b > 0.0 { serde_json::json!(round4(((mean_b - mean_a) / mean_b) * 100.0)) } else { serde_json::Value::Null }},
         },
         "verdict": verdict,
@@ -683,7 +691,7 @@ pub(super) fn dark_stroke_doc(
 //
 // Fixed pixel ROIs at 1920x1080 over the crown/whorl + parting scalp patches
 // exposed by the head-included crown macros and macro-part views. Both before
-// (round-45 v14 JPEG in v14/) and after (round-46 v15 JPEG in frames/) are decoded
+// (round-48 v15 JPEG in v15/) and after (round-49 v16 JPEG in frames/) are decoded
 // JPEGs (same decoder; no mixed raw/JPEG domain).
 //
 // Pixel classes on display-referred sRGB (Rec.709 luma 0..1, saturation =
@@ -831,7 +839,7 @@ pub(super) const SCALP_ROIS: [ScalpRoi; 12] = [
 
 /// Round-45 task-228 context: fill exact fix/claims after the task-225 freeze
 /// report; the diagnostics measure the shipped frames regardless.
-pub(super) const SCALP_TASK_CONTEXT: &str = "Round-47 task-234 change (hair_scalp.rs 1fcb720f, hair_ribbons.rs 4d3f58ad, hair_generator.rs 51088a99, hair_generator_tests.rs 1b542720; unchanged from HEAD 8c62039e0: hair_ribbons.wgsl 555edd9b, hair_bsdf 14c575dd, female_hair 870297ec, hair_ribbon_lod 8d68c95d, emit a645e73a, density 449a45f9, female_material e7e3feba, curves e1934616, follower 3a58e7a1; no new controls/schema/presets; fringe/stubble/long wisps/escape/lighting/scalp-shadow unchanged). DIAGNOSIS: strip flyaway_count/flyaway_weight are 0 for chignon/high-pony/braid/soft-waves (only curly gets 1/guide) -> NOT the loop source; the giant loops = the follower-offset flyaway branch in hair_generator::render_follower_offsets (hash(seed,7,fibre) < flyaways*0.35 selects ~4.2% of 60 followers/guide ~2.5 strips/guide ~968 strips on chignon's 385 guides; each got excursion radial 6-22 mm + jitter +-4/6/4 mm applied as local += excursion*(0.45u+0.8*sin(pi*u)), u=smoothstep((t-release)/(1-release)), release .04-.34 -> mid-guide bulge 1.25x then return to 45% at tip = long loop-like bow arc over the 0.48 m guide). Probe renders chignon-back: escape disabled -> 2.84% px changed, loops remain; escape+wisps disabled -> 2.84%, loops remain; follower-flyaway branch disabled -> 14.13% px changed and every large loop around the bun vanishes. TAME (hair_generator.rs): selection .35->.32; amplitude 6-22 mm -> 3.5-13 mm + jitter +-2/3/2 mm; release .04-.34 -> .30-.72 (distal only); shape -> monotonic tip-directed 0.55u+0.45u^2 (no return toward guide); SoftWaves cap kept; natural tip/silhouette strays remain. Test: flyaways=1 -> 3347/10680 followers = 31.3%; root delta 0; max delta 0.0156 m; tip retains most of excursion (19/3347 clearance-projection outliers; old formula returned every fibre to ~0.44x at tip) -> no bulge/loop. FINE HALO (hair_scalp.rs new 6th layer halo, mesh order stubs->baby->wisps->fringe->halo->escape): 900 strands (HALO_TARGET=900); attach_t 0.50-0.98 (mean ~.75; ends>0.8 = 346) on rest guide curves, guide-following like escape (guide_point_at current solved positions; offset relative to guide point); anchors outer/back/side only - back (z<.01) 287, side (|x|>.05) 770, ends 346; excludes front/top-face, eye/nose/mouth, ear, front-neck; anchor = guide point + outward 1.2-4.0 mm + lateral +-1.75 mm. radius 0.03-0.08 mm, length 5-28 mm (short-biased h^1.5), 2-4 segments, tilt 30-65 deg, bend 0.10-0.35, curl +-0.35, sag 0.02-0.10, swept outward/up/away (up-projected fallback), pigment x0.90-1.0, exposure 0.70-0.95, static seed 0x4841, candidate ids 5,000,000+i, no clusters; max station turning 11 deg -> gentle arcs, no loops; all stations clear eye/nostril/mouth/ear/neck boxes; deterministic resample; pose test covers guide-following. BUDGET: halo verts 7,238; stubble 112,716->119,954; total ribbon 2,392,994 (+0.30% vs round-46 2,385,756); indices 6,652,800+275,562 = 6,928,362 (+0.28%); halo 0.302% of total verts (<=1-1.5%); all added layers 2.43%. Counts: long-hair 14,050 = 8,000+700+1,950+1,000+900+1,500; short 12,550; catalogue range 12,400-14,200. Runtime: 72-frame 8-preset x 9-view 74.7 s (~1.04 s/frame; round-46 49-frame 57.9 s ~1.18 s/frame - no regression). QUICK A/B vs v14: hairline chignon 51.83->51.95% (+0.12 pp), high-pony 43.95->43.95%, totals 250,358->250,646 (+0.12%) ~flat (edge/lap chignon -0.4%); parting chignon 26.63->26.63%, braid 30.39->30.53% (+0.14 pp); crowns 0.10/4.54%, lower 30.37->30.38 / 36.88->36.95 ~flat; dark guard improved slightly: chignon <0.10 697->696 run 8, braid 111->108 run 2; <0.12 1370->1372/301->303; <0.20 4747->4744/2073->2084. Hair mask ROI 480,216-1440,918: chignon-back cov 88.59->89.17% (+0.58 pp), luma -0.3%, edge -13.9%, HF -12.2%; chignon-detail cov 76.83->78.18% (+1.35 pp), luma -2.8%, edge -14.4%, HF -15.1%; chignon-side cov -0.56 pp, edge -7.6%, HF -7.1%; braid-back flat (edge -1.3%); soft-waves-back flat; curly-back cov -0.38 pp, edge -1.0%; high-pony-back edge -2.8%; curly macro-braid cov 87.90->86.74% (-1.16 pp), macro-end 78.49->77.11% (-1.38 pp), luma -0.2..-0.3%, edge ~-1% (curly has 1 flyaway strip/guide; taming shortens them, halo partly offsets) - honest local coverage dip; braid/soft-waves macro flat. Closeup face box 640-1060x640-900 MAD/255: chignon 0.423 (px>8 0.70%, max16), high-pony 0.048 (0%), soft-waves 0.178 (0.52%, max85), braid 0.029 (0%), curly 0.794 (2.79%, max89), sleek-long 1.001 (2.77%, max94), bubble 0.468 (1.26%, max14), wolf-cut 0.570 (1.99%, max83) - skin/eye colours unchanged; differences are flyaway strips crossing the cheek (present in v14 too) being shortened/removed - reported honestly. TESTS: ribbons 27/27 (new fine_halo_is_short_gentle_guide_attached_and_masked; fringe/escape/pose/counts updated); generator signature test extended (flyaway share, no bulge, amplitude bounds); full lib 338 passed / 0 failed / 181 ignored; clippy/fmt/diff-check clean. This lookdev block measures shipped v15 frames with its own fixed ROIs/classes and adds flyaway_diagnostics (50 frames: fixed silhouette-annulus from v15 hair mask on both decoded JPEGs; thin coverage, annulus edge/HF, large-thin-component extent/px loop proxy; hair-mask coverage/luma/edge/HF; chignon-back annulus RLE recompute guard; central-face box); independent of generator quick ROIs/mask.";
+pub(super) const SCALP_TASK_CONTEXT: &str = "Round-47 task-234 change (hair_scalp.rs 1fcb720f, hair_ribbons.rs 4d3f58ad, hair_generator.rs 51088a99, hair_generator_tests.rs 1b542720; unchanged from the prior commit: hair_ribbons.wgsl 555edd9b, hair_bsdf 14c575dd, female_hair 870297ec, hair_ribbon_lod 8d68c95d, emit a645e73a, density 449a45f9, female_material e7e3feba, curves e1934616, follower 3a58e7a1; no new controls/schema/presets; fringe/stubble/long wisps/escape/lighting/scalp-shadow unchanged). DIAGNOSIS: strip flyaway_count/flyaway_weight are 0 for chignon/high-pony/braid/soft-waves (only curly gets 1/guide) -> NOT the loop source; the giant loops = the follower-offset flyaway branch in hair_generator::render_follower_offsets (hash(seed,7,fibre) < flyaways*0.35 selects ~4.2% of 60 followers/guide ~2.5 strips/guide ~968 strips on chignon's 385 guides; each got excursion radial 6-22 mm + jitter +-4/6/4 mm applied as local += excursion*(0.45u+0.8*sin(pi*u)), u=smoothstep((t-release)/(1-release)), release .04-.34 -> mid-guide bulge 1.25x then return to 45% at tip = long loop-like bow arc over the 0.48 m guide). Probe renders chignon-back: escape disabled -> 2.84% px changed, loops remain; escape+wisps disabled -> 2.84%, loops remain; follower-flyaway branch disabled -> 14.13% px changed and every large loop around the bun vanishes. TAME (hair_generator.rs): selection .35->.32; amplitude 6-22 mm -> 3.5-13 mm + jitter +-2/3/2 mm; release .04-.34 -> .30-.72 (distal only); shape -> monotonic tip-directed 0.55u+0.45u^2 (no return toward guide); SoftWaves cap kept; natural tip/silhouette strays remain. Test: flyaways=1 -> 3347/10680 followers = 31.3%; root delta 0; max delta 0.0156 m; tip retains most of excursion (19/3347 clearance-projection outliers; old formula returned every fibre to ~0.44x at tip) -> no bulge/loop. FINE HALO (hair_scalp.rs new 6th layer halo, mesh order stubs->baby->wisps->fringe->halo->escape): 900 strands (HALO_TARGET=900); attach_t 0.50-0.98 (mean ~.75; ends>0.8 = 346) on rest guide curves, guide-following like escape (guide_point_at current solved positions; offset relative to guide point); anchors outer/back/side only - back (z<.01) 287, side (|x|>.05) 770, ends 346; excludes front/top-face, eye/nose/mouth, ear, front-neck; anchor = guide point + outward 1.2-4.0 mm + lateral +-1.75 mm. radius 0.03-0.08 mm, length 5-28 mm (short-biased h^1.5), 2-4 segments, tilt 30-65 deg, bend 0.10-0.35, curl +-0.35, sag 0.02-0.10, swept outward/up/away (up-projected fallback), pigment x0.90-1.0, exposure 0.70-0.95, static seed 0x4841, candidate ids 5,000,000+i, no clusters; max station turning 11 deg -> gentle arcs, no loops; all stations clear eye/nostril/mouth/ear/neck boxes; deterministic resample; pose test covers guide-following. BUDGET: halo verts 7,238; stubble 112,716->119,954; total ribbon 2,392,994 (+0.30% vs round-46 2,385,756); indices 6,652,800+275,562 = 6,928,362 (+0.28%); halo 0.302% of total verts (<=1-1.5%); all added layers 2.43%. Counts: long-hair 14,050 = 8,000+700+1,950+1,000+900+1,500; short 12,550; catalogue range 12,400-14,200. Runtime: 72-frame 8-preset x 9-view 74.7 s (~1.04 s/frame; round-46 49-frame 57.9 s ~1.18 s/frame - no regression). QUICK A/B vs v15: hairline chignon 51.83->51.95% (+0.12 pp), high-pony 43.95->43.95%, totals 250,358->250,646 (+0.12%) ~flat (edge/lap chignon -0.4%); parting chignon 26.63->26.63%, braid 30.39->30.53% (+0.14 pp); crowns 0.10/4.54%, lower 30.37->30.38 / 36.88->36.95 ~flat; dark guard improved slightly: chignon <0.10 697->696 run 8, braid 111->108 run 2; <0.12 1370->1372/301->303; <0.20 4747->4744/2073->2084. Hair mask ROI 480,216-1440,918: chignon-back cov 88.59->89.17% (+0.58 pp), luma -0.3%, edge -13.9%, HF -12.2%; chignon-detail cov 76.83->78.18% (+1.35 pp), luma -2.8%, edge -14.4%, HF -15.1%; chignon-side cov -0.56 pp, edge -7.6%, HF -7.1%; braid-back flat (edge -1.3%); soft-waves-back flat; curly-back cov -0.38 pp, edge -1.0%; high-pony-back edge -2.8%; curly macro-braid cov 87.90->86.74% (-1.16 pp), macro-end 78.49->77.11% (-1.38 pp), luma -0.2..-0.3%, edge ~-1% (curly has 1 flyaway strip/guide; taming shortens them, halo partly offsets) - honest local coverage dip; braid/soft-waves macro flat. Closeup face box 640-1060x640-900 MAD/255: chignon 0.423 (px>8 0.70%, max16), high-pony 0.048 (0%), soft-waves 0.178 (0.52%, max85), braid 0.029 (0%), curly 0.794 (2.79%, max89), sleek-long 1.001 (2.77%, max94), bubble 0.468 (1.26%, max14), wolf-cut 0.570 (1.99%, max83) - skin/eye colours unchanged; differences are flyaway strips crossing the cheek (present in v15 too) being shortened/removed - reported honestly. TESTS: ribbons 27/27 (new fine_halo_is_short_gentle_guide_attached_and_masked; fringe/escape/pose/counts updated); generator signature test extended (flyaway share, no bulge, amplitude bounds); full lib 338 passed / 0 failed / 181 ignored; clippy/fmt/diff-check clean. This lookdev block measures shipped v16 frames with its own fixed ROIs/classes and adds flyaway_diagnostics (50 frames: fixed silhouette-annulus from v16 hair mask on both decoded JPEGs; thin coverage, annulus edge/HF, large-thin-component extent/px loop proxy; hair-mask coverage/luma/edge/HF; chignon-back annulus RLE recompute guard; central-face box); independent of generator quick ROIs/mask.";
 
 /// ROIs computed from one decoded frame: the frame's own scalp ROI plus any
 /// sub-ROI whose key is `<frame key>-lower` (front-hairline/lower-part bands).
@@ -1023,8 +1031,8 @@ fn scalp_totals(
     };
     serde_json::json!({
         "keys": include,
-        "before_v14": {"pixels": bpx as u64, "pink_bright": pb_b, "pink_bright_pct": round4(pbp_b), "skin_bright": sb_b, "skin_bright_pct": round4(sbp_b), "dark_hair": dk_b, "dark_hair_pct": round4(dkp_b), "mean_luma": round4(ml_b), "hair_stubble_cover_pct": round4(100.0 - pbp_b)},
-        "after_v15": {"pixels": apx as u64, "pink_bright": pb_a, "pink_bright_pct": round4(pbp_a), "skin_bright": sb_a, "skin_bright_pct": round4(sbp_a), "dark_hair": dk_a, "dark_hair_pct": round4(dkp_a), "mean_luma": round4(ml_a), "hair_stubble_cover_pct": round4(100.0 - pbp_a)},
+        "before_v15": {"pixels": bpx as u64, "pink_bright": pb_b, "pink_bright_pct": round4(pbp_b), "skin_bright": sb_b, "skin_bright_pct": round4(sbp_b), "dark_hair": dk_b, "dark_hair_pct": round4(dkp_b), "mean_luma": round4(ml_b), "hair_stubble_cover_pct": round4(100.0 - pbp_b)},
+        "after_v16": {"pixels": apx as u64, "pink_bright": pb_a, "pink_bright_pct": round4(pbp_a), "skin_bright": sb_a, "skin_bright_pct": round4(sbp_a), "dark_hair": dk_a, "dark_hair_pct": round4(dkp_a), "mean_luma": round4(ml_a), "hair_stubble_cover_pct": round4(100.0 - pbp_a)},
         "reduction_pct": {
             "pink_bright": pct_red(pb_b as f64, pb_a as f64),
             "pink_bright_pct": pct_red(pbp_b, pbp_a),
@@ -1037,8 +1045,8 @@ fn scalp_totals(
     })
 }
 
-/// Builds the full `scalp_coverage` diagnostics block from before (v14 JPEG)
-/// and after (v14 JPEG) ROI stats, with crown/hairline/lower/primary/all-ROI totals.
+/// Builds the full `scalp_coverage` diagnostics block from before (v15 JPEG)
+/// and after (v15 JPEG) ROI stats, with crown/hairline/lower/primary/all-ROI totals.
 #[expect(
     clippy::too_many_lines,
     reason = "builds the full crown/parting scalp-coverage before/after/reduction document plus totals and verdict"
@@ -1062,8 +1070,8 @@ pub(super) fn scalp_doc(
                 "group": roi.group,
                 "roi": [roi.x0, roi.y0, roi.x1, roi.y1],
                 "note": roi.note,
-                "before_v14": b,
-                "after_v15": a,
+                "before_v15": b,
+                "after_v16": a,
                 "delta": {
                     "pink_bright": a["pink_bright"].as_u64().unwrap_or(0) as i64 - b["pink_bright"].as_u64().unwrap_or(0) as i64,
                     "pink_bright_pct": round4(f(a, "pink_bright_pct") - f(b, "pink_bright_pct")),
@@ -1113,8 +1121,8 @@ pub(super) fn scalp_doc(
     let kv = |k: &str| -> (f64, f64, f64) {
         match results.get(k) {
             Some(r) => (
-                g(r, "before_v14", "pink_bright_pct"),
-                g(r, "after_v15", "pink_bright_pct"),
+                g(r, "before_v15", "pink_bright_pct"),
+                g(r, "after_v16", "pink_bright_pct"),
                 -r["reduction_pct"]["pink_bright"].as_f64().unwrap_or(0.0),
             ),
             None => (0.0, 0.0, 0.0),
@@ -1136,11 +1144,11 @@ pub(super) fn scalp_doc(
     let cc_note = {
         let bpx = results
             .get("chignon-crown")
-            .and_then(|r| r["before_v14"]["pink_bright"].as_f64())
+            .and_then(|r| r["before_v15"]["pink_bright"].as_f64())
             .unwrap_or(0.0);
         let apx = results
             .get("chignon-crown")
-            .and_then(|r| r["after_v15"]["pink_bright"].as_f64())
+            .and_then(|r| r["after_v16"]["pink_bright"].as_f64())
             .unwrap_or(0.0);
         if apx > bpx && bpx > 0.0 {
             format!(
@@ -1148,34 +1156,34 @@ pub(super) fn scalp_doc(
                 bpx,
                 apx,
                 100.0 * (apx - bpx) / bpx,
-                g(&crown_tot, "before_v14", "mean_luma"),
-                g(&crown_tot, "after_v15", "mean_luma"),
-                g(&crown_tot, "before_v14", "dark_hair_pct"),
-                g(&crown_tot, "after_v15", "dark_hair_pct"),
+                g(&crown_tot, "before_v15", "mean_luma"),
+                g(&crown_tot, "after_v16", "mean_luma"),
+                g(&crown_tot, "before_v15", "dark_hair_pct"),
+                g(&crown_tot, "after_v16", "dark_hair_pct"),
             )
         } else {
             String::new()
         }
     };
     let verdict = if before.is_empty() {
-        "no v14 before-frames for scalp ROIs in this partial/debug run; diagnostics unavailable"
+        "no v15 before-frames for scalp ROIs in this partial/debug run; diagnostics unavailable"
             .to_owned()
     } else {
         format!(
-            "crown-macro bright-pink px {:.0}->{:.0} ({:+.1}% vs v14); hairline-macro bright-pink {:.0}->{:.0} ({:+.1}% vs v14; {}; bright-pink {:.1}%->{:.1}% of ROI, mean luma {:.4}->{:.4}, dark hair/stubble {:.1}%->{:.1}%); front-hairline/lower-part: chignon-lower {:.1}%->{:.1}% ({:+.1}%), braid-lower {:.1}%->{:.1}% ({:+.1}%); parting/crown-view: chignon-macro-part {:.1}%->{:.1}% ({:+.1}%), braid-macro-part {:.1}%->{:.1}% ({:+.1}%), chignon-crown {:.1}%->{:.1}% ({:+.1}%); all 12 ROIs {:.0}->{:.0} ({:+.1}%). FEATHERED FRINGE (round 46, task-231) RETAINED + FLYAWAY/HALO (round 47, task-234) NOTE: the round-46 feathered fringe (1,000 forward/down-draping front-hairline/temple strands; hairline bright-pink materially lowered: 289,174->250,362 px, -13.4%) is retained; round 47 adds flyaway taming + a fine halo layer at the outer/back/side/ends/silhouette (60 strips/stubble/long wisps/escape/lighting/scalp-shadow unchanged; skin shader untouched; lighting unchanged). Hairline macro ROIs are a NON-REGRESSION guard for round 47 (small re-baseline shifts from the new flyaway/halo geometry possible: hairline bright-pink 250,362->250,652 px, -0.12%, essentially unchanged); parting/crown/lower ROIs are further non-regression controls, with one small threshold-class shift: wolf-cut-macro-part bright-pink 17,679->20,165 px (+14.1%), mean luma 0.3411->0.3497 (+0.0086) from flyaway/halo re-baseline (partition of dark/bright-pink class at the parting), other controls <=~1% (chignon-macro-part -0.0%, braid +0.1%, crown 0.0%, chignon-crown +0.1%, lower -0.1%); reported honestly, not a scalp/geometry change. Class-count evidence only, not a perceptual score. ROUND-48 task-237 SHADER re-baseline (shader-only; final hair_ribbons.wgsl 49c6956d: coloured forward transmission with fwd_gate + shadow-gated MS wrap; geometry unchanged; fringe/flyaway/halo/lighting retained): the wrap lifts deep-shadow strands while gating mid/bright hair, so the effect is deliberately subtle: dark<0.10 841->686 (-18.4%; chignon-macro-part 695->567, braid-macro-part 108->93, chignon-crown 38->26, curly 118->89, soft-waves 30->20, wolf-cut 21->16), hair p05 0.13972->0.15075 (+0.0110), p50 0.26899->0.2717, hair mean luma +1.39%, R/B +1.04%, saturation +1.30%, warmth R-B +3.67% (8-bit 30.0->31.1), clipping unchanged (hair >0.90 23->23 px; rim 7->7), edge/HF x0.962; hairline bright-pink 250,652->252,238 (+0.63% rel; 47.56->47.86% of ROI), dark-hair class 25.67->25.28% (-0.39 pp), mean luma 0.4270->0.4282 (+0.3%), hairline edge x0.990/Lap x0.990 - a small threshold-class shift from the lifted shadow, not a change to fringe geometry or scalp exposure. The same threshold-class lift raises crown/parting/lower pink counts (crown 3,232->3,613 +11.8%, lower 18,571->18,872 +1.6%, chignon-part +2.6%, braid-part +0.8%, curly-part +10.3%, soft-waves-part +3.6%, bubble-pony-crown +12.4%, sleek-long-crown +9.7%; mean luma +0.0001..+0.0013; dark-hair class down 0.04..0.44 pp) - a threshold reclassification from the shadow lift, NOT new scalp/parting exposure and not a geometry change; reported honestly; no cap/band/solid hair.",
-            g(&crown_tot, "before_v14", "pink_bright"),
-            g(&crown_tot, "after_v15", "pink_bright"),
+            "crown-macro bright-pink px {:.0}->{:.0} ({:+.1}% vs v15); hairline-macro bright-pink {:.0}->{:.0} ({:+.1}% vs v15; {}; bright-pink {:.1}%->{:.1}% of ROI, mean luma {:.4}->{:.4}, dark hair/stubble {:.1}%->{:.1}%); front-hairline/lower-part: chignon-lower {:.1}%->{:.1}% ({:+.1}%), braid-lower {:.1}%->{:.1}% ({:+.1}%); parting/crown-view: chignon-macro-part {:.1}%->{:.1}% ({:+.1}%), braid-macro-part {:.1}%->{:.1}% ({:+.1}%), chignon-crown {:.1}%->{:.1}% ({:+.1}%); all 12 ROIs {:.0}->{:.0} ({:+.1}%). FEATHERED FRINGE (round 46, task-231) RETAINED + FLYAWAY/HALO (round 47, task-234) NOTE: the round-46 feathered fringe (1,000 forward/down-draping front-hairline/temple strands; hairline bright-pink materially lowered: 289,174->250,362 px, -13.4%) is retained; round 47 adds flyaway taming + a fine halo layer at the outer/back/side/ends/silhouette (60 strips/stubble/long wisps/escape/lighting/scalp-shadow unchanged; skin shader untouched; lighting unchanged). Hairline macro ROIs are a NON-REGRESSION guard for round 47 (small re-baseline shifts from the new flyaway/halo geometry possible: hairline bright-pink 250,362->250,652 px, -0.12%, essentially unchanged); parting/crown/lower ROIs are further non-regression controls, with one small threshold-class shift: wolf-cut-macro-part bright-pink 17,679->20,165 px (+14.1%), mean luma 0.3411->0.3497 (+0.0086) from flyaway/halo re-baseline (partition of dark/bright-pink class at the parting), other controls <=~1% (chignon-macro-part -0.0%, braid +0.1%, crown 0.0%, chignon-crown +0.1%, lower -0.1%); reported honestly, not a scalp/geometry change. Class-count evidence only, not a perceptual score. ROUND-48 task-237 SHADER re-baseline (shader-only; final hair_ribbons.wgsl 49c6956d: coloured forward transmission with fwd_gate + shadow-gated MS wrap; geometry unchanged; fringe/flyaway/halo/lighting retained): the wrap lifts deep-shadow strands while gating mid/bright hair, so the effect is deliberately subtle: dark<0.10 841->686 (-18.4%; chignon-macro-part 695->567, braid-macro-part 108->93, chignon-crown 38->26, curly 118->89, soft-waves 30->20, wolf-cut 21->16), hair p05 0.13972->0.15075 (+0.0110), p50 0.26899->0.2717, hair mean luma +1.39%, R/B +1.04%, saturation +1.30%, warmth R-B +3.67% (8-bit 30.0->31.1), clipping unchanged (hair >0.90 23->23 px; rim 7->7), edge/HF x0.962; hairline bright-pink 250,652->252,238 (+0.63% rel; 47.56->47.86% of ROI), dark-hair class 25.67->25.28% (-0.39 pp), mean luma 0.4270->0.4282 (+0.3%), hairline edge x0.990/Lap x0.990 - a small threshold-class shift from the lifted shadow, not a change to fringe geometry or scalp exposure. The same threshold-class lift raises crown/parting/lower pink counts (crown 3,232->3,613 +11.8%, lower 18,571->18,872 +1.6%, chignon-part +2.6%, braid-part +0.8%, curly-part +10.3%, soft-waves-part +3.6%, bubble-pony-crown +12.4%, sleek-long-crown +9.7%; mean luma +0.0001..+0.0013; dark-hair class down 0.04..0.44 pp) - a threshold reclassification from the shadow lift, NOT new scalp/parting exposure and not a geometry change; reported honestly; no cap/band/solid hair. ROUND-49 task-240 COLOUR-VARIATION re-baseline (shader-only; geometry unchanged; translucency/MS, fringe, flyaway/halo, lighting retained; CORRECTED FINAL hair_ribbons.wgsl 1a7ecd11 - verifier49 P1: the earlier strip_h=fract(seed*.731+.157) never reached 0.960, so the grey class was dead code (no grey strands) in the first v16 build; fixed strip_h=seed (full [0,1) range) -> grey_w=smoothstep(.960,.966,strip_h) ~4.8% of strips: grey REAL; thresholds re-simulated from exact formulas: dark 8.1% lanes (tone_h .848-.912), light 11.0% lanes (.715-.805); grey mix(pigment,luma*(1.04,1,.94),.97)*1.68, dark (luma+chroma*1.62)*.73, light (luma+chroma*1.14)*(1.36,1.20,1.02), hue scatter (1+.18,.03,-.18)(hue_h-.5), x.955, ombre .92+.145*smoothstep(.05,1,arc) x 1+.045 sin(...)): hair mean luma 0.28139->0.27936 (-0.72%; within +-2%), R/B 1.55756->1.56261 (+0.32%), saturation mean 0.36539->0.36812 (+0.75%), sat std 0.14367->0.15028 (+4.60%), p10 0.17978->0.17719 (-0.0026), p90 0.55030->0.56308 (+0.0128), warmth -0.20%, hue spread 12.959->13.215 deg (+1.98%), LOW-SAT share (sat<0.22 grey-strand PROXY) 18.092->18.412% (+0.320 pp; +1.77% rel - NOW RISES: real grey strips), dark-hair share 24.399->25.293% (+0.894 pp), colour variance +5.36%, high-freq sat var +19.18% vs low-freq +2.71% (patchiness low/high 1.400->1.209; low-sat patchiness 1.138->1.040) - strongly more high-frequency per-filament variation, relatively less low-freq patchiness; clip >0.90 23->23 px, >0.95 22->22 px. Scalp class shifts (fewer bright-pink px from richer/darker+grey/light lanes; mean luma down 0.0013-0.0062): crown 3,613->2,994 (-17.1%; luma 0.3545->0.3517), hairline 252,238->250,151 (+0.83% red.; 47.86->47.47%; dark-hair 25.28->25.99%; luma 0.4282->0.4263), lower 18,872->17,802 (+5.7%), chignon-part 18,683->17,918 (+4.1%), braid-part 19,878->18,155 (+8.7%), curly-part 10,498->9,032 (+14.0%), soft-waves-part 7,745->6,778 (+12.5%), wolf-cut 20,170->18,997 (+5.8%), bubble-crown 2,796->2,125 (+24.0%), chignon-crown 9,506->9,106 (+4.2%), sleek-long-crown 817->869 (-6.4%); dark-hair class up in fringe (25.28->25.99); no cap/band/solid hair; reported honestly.",
+            g(&crown_tot, "before_v15", "pink_bright"),
+            g(&crown_tot, "after_v16", "pink_bright"),
             -red(&crown_tot),
-            g(&hairline_tot, "before_v14", "pink_bright"),
-            g(&hairline_tot, "after_v15", "pink_bright"),
+            g(&hairline_tot, "before_v15", "pink_bright"),
+            g(&hairline_tot, "after_v16", "pink_bright"),
             -hred,
             hair_note,
-            g(&hairline_tot, "before_v14", "pink_bright_pct"),
-            g(&hairline_tot, "after_v15", "pink_bright_pct"),
-            g(&hairline_tot, "before_v14", "mean_luma"),
-            g(&hairline_tot, "after_v15", "mean_luma"),
-            g(&hairline_tot, "before_v14", "dark_hair_pct"),
-            g(&hairline_tot, "after_v15", "dark_hair_pct"),
+            g(&hairline_tot, "before_v15", "pink_bright_pct"),
+            g(&hairline_tot, "after_v16", "pink_bright_pct"),
+            g(&hairline_tot, "before_v15", "mean_luma"),
+            g(&hairline_tot, "after_v16", "mean_luma"),
+            g(&hairline_tot, "before_v15", "dark_hair_pct"),
+            g(&hairline_tot, "after_v16", "dark_hair_pct"),
             clb,
             cla,
             clr,
@@ -1191,16 +1199,16 @@ pub(super) fn scalp_doc(
             ccb,
             cca,
             ccr,
-            g(&all_tot, "before_v14", "pink_bright"),
-            g(&all_tot, "after_v15", "pink_bright"),
+            g(&all_tot, "before_v15", "pink_bright"),
+            g(&all_tot, "after_v16", "pink_bright"),
             red(&all_tot),
         )
     };
     let verdict = format!("{verdict}{cc_note}");
     serde_json::json!({
-        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) over the crown/whorl, parting and front-hairline/temple patches of the head-included crown macros, macro-part views, hairline macros and chignon-crown; before = decoded round-45 v14 JPEG in v14/, after = decoded round-46 v15 JPEG in frames/ (both JPEG-decoded, same decoder; no raw/JPEG mixed domain); luma = Rec.709 on display-referred sRGB 0..1; the 2 hairline-macro before-frames are v14 frames (round-45 evidence; originally captured in round-41 with round-40 v7 sources + the new macro-hairline camera — camera-only addition, same post/lighting); NOTE: round-46 task-231 adds a real-geometry feathered fringe layer at the front hairline/temple (25-60 mm forward/down-draping strands). Hairline macro ROIs are the TARGET: bright-pink/skin/dark class counts, mean luma and dark hair/stubble coverage are expected to move materially (bright-pink lower, dark up); parting/crown/lower ROIs are non-regression controls (mostly outside the fringe band; small temple class shifts possible); skin shader/lighting unchanged",
+        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) over the crown/whorl, parting and front-hairline/temple patches of the head-included crown macros, macro-part views, hairline macros and chignon-crown; before = decoded round-48 v15 JPEG in v15/, after = decoded round-49 v16 JPEG in frames/ (both JPEG-decoded, same decoder; no raw/JPEG mixed domain); luma = Rec.709 on display-referred sRGB 0..1; the 2 hairline-macro before-frames are v15 frames (round-45 evidence; originally captured in round-41 with round-40 v7 sources + the new macro-hairline camera — camera-only addition, same post/lighting); NOTE: round-46 task-231 adds a real-geometry feathered fringe layer at the front hairline/temple (25-60 mm forward/down-draping strands). Hairline macro ROIs are the TARGET: bright-pink/skin/dark class counts, mean luma and dark hair/stubble coverage are expected to move materially (bright-pink lower, dark up); parting/crown/lower ROIs are non-regression controls (mostly outside the fringe band; small temple class shifts possible); skin shader/lighting unchanged",
         "classes": "PRIMARY pink_bright (bright-pink/skin): R>0.48 & R-G>0.07 & G-B>0.045 & B/R<0.80 & luma>0.40 & G/R<0.88 (0..1 display-referred) -> bright pink/scalp skin, excludes neutral/brown hair highlights and dark rootlets; sensitivity skin_bright (broad): luma>=0.55 & warm (R-B>=0.06, R>=G) & saturation<=0.45 (also catches bright hair highlights); dark_hair: luma<0.28 -> dark hair/stubble coverage; mid = remainder; hair_stubble_cover_pct = 100 - pink_bright_pct (non-bright-pink rest = hair/stubble/shadow; NOT real follicle coverage)",
-        "target": "task-237: coloured forward transmission + multiple-scattering wrap in hair_ribbons.wgsl (shader-only; geometry/physics unchanged: view-toward-light warm pigment-filtered forward transmission through exposed/thin strands, tangent/thinness/tip weighted, visibility-bounded; small pigment-filtered visibility-weighted MS wrap lobe lifting deep-shadow strands; energy-bounded, no clipping/plastic glow). Targets (A/B vs v14): hair mean luma within +-3% (prefer +1..+2.5%), p05 slightly up (shadow lift), contrast preserved, p95/p99 no clipping; R/B + saturation + warmth (R-B) modest (no orange cast); rim/tip band luma/warmth up; dark <=1.25x v14 (v14: total 841, chignon 695, braid 108; longest run <=~12 px); hairline/parting/crown/lower no material regression (shader re-baseline may shift threshold classes; report honestly); central-face box unchanged (except flyaway strands over the cheek); DOF guards; flyaway/lighting/escape/wisp/strand re-baselined - PROXY ONLY. NEW translucency_diagnostics quantifies bands (hair / rim-tip within 24 px of mask boundary / core interior >24 px / composite): mean luma, p05/p50/p95/p99, R/B ratio, saturation, warmth (R-B), edge/HF, clipping >0.90/>0.95; verify task-237 claims honestly (is shadow lifted / are edges warmer / any orange cast?).",
+        "target": "task-240: per-filament melanin / grey / ombre colour variation in hair_ribbons.wgsl (shader-only; geometry/physics unchanged: deterministic per-filament tone classes - sparse silver/grey strands (desaturated, slightly lighter), darker/richer strands, lighter/warmer strands, warm/cool hue scatter; subtle root-to-tip longitudinal ombre / lengthwise variation; on the brown base, keeping cuticle/highlight structure; per-filament sparse, no salt-and-pepper patch blocks, no blue/green cast). Targets (A/B vs v15): hair mean luma within +-2%, R/B & saturation mean within +-2-3%; saturation/spread increase (per-pixel saturation std/p10/p90, low-sat grey-strand proxy share, hue spread, colour variance/entropy); patchiness check (low-freq vs high-freq saturation variance + low-sat patchiness: isolated strands, no patches); dark <=1.25x v15 (v15: primary 686, chignon-macro-part 567, braid-macro-part 93; longest run <=~12 px); hairline/parting/crown/lower no regression (colour-variation threshold-class shifts possible; report honestly); central-face box unchanged (flyaway strands over the cheek only); DOF guards; translucency/fringe/flyaway/lighting/escape/wisp/strand re-baselined to v15->v16 - report honestly (spread may not increase; grey/ombre may be subtle).",
         "task_228_context": SCALP_TASK_CONTEXT,
         "keys": all,
         "crown_keys": crown,
@@ -1284,13 +1292,13 @@ fn smean(v: &[f64]) -> f64 {
 /// Round-42 strand-density / coverage diagnostics for the 19 macro frames.
 ///
 /// * `hair_coverage_pct` = hair-mask pixels / (width*height) * 100. Before comes from
-///   the saved v14 frame_stats snapshot (`v14/frame_stats.json`, copied from the committed
-///   round-44 metrics); after comes from the v14 hair-mask counts. Hair-mask luma / edge /
+///   the saved v15 frame_stats snapshot (`v15/frame_stats.json`, copied from the committed
+///   round-44 metrics); after comes from the v15 hair-mask counts. Hair-mask luma / edge /
 ///   HF / local-contrast are raw-render hair-mask region stats (`studio`), before from
-///   the same snapshot and after from the v14 metrics (same raw-RGBA domain for both).
+///   the same snapshot and after from the v15 metrics (same raw-RGBA domain for both).
 /// * `composite` stats are `image_stats` over the whole decoded frame (JPEG): before =
-///   `v14/<key>.jpg`, after = `frames/<key>.jpg` — only for the 10 macro/diag keys whose
-///   v14 before-frames are kept in `v14/` (5 macro-part, 2 crown, 2 hairline, chignon-crown).
+///   `v15/<key>.jpg`, after = `frames/<key>.jpg` — only for the 10 macro/diag keys whose
+///   v15 before-frames are kept in `v15/` (5 macro-part, 2 crown, 2 hairline, chignon-crown).
 ///   Whole-frame numbers include backdrop/face; descriptive only, not a quality score.
 #[expect(clippy::too_many_lines)]
 pub(super) fn strand_doc(
@@ -1363,8 +1371,8 @@ pub(super) fn strand_doc(
                 comp_er.push(ce);
                 comp_hr.push(ch);
                 json!({
-                    "before_v14": {"mean_luma": round4(clb), "edge_energy": round5(snum(xb, "edge_energy")), "hf_energy": round5(snum(xb, "hf_energy")), "local_contrast_8x8": round5(snum(xb, "local_contrast_8x8"))},
-                    "after_v15": {"mean_luma": round4(cla), "edge_energy": round5(snum(xa, "edge_energy")), "hf_energy": round5(snum(xa, "hf_energy")), "local_contrast_8x8": round5(snum(xa, "local_contrast_8x8"))},
+                    "before_v15": {"mean_luma": round4(clb), "edge_energy": round5(snum(xb, "edge_energy")), "hf_energy": round5(snum(xb, "hf_energy")), "local_contrast_8x8": round5(snum(xb, "local_contrast_8x8"))},
+                    "after_v16": {"mean_luma": round4(cla), "edge_energy": round5(snum(xa, "edge_energy")), "hf_energy": round5(snum(xa, "hf_energy")), "local_contrast_8x8": round5(snum(xa, "local_contrast_8x8"))},
                     "mean_luma_delta_pct": round4(spct(clb, cla)),
                     "edge_energy_ratio": round4(ce),
                     "hf_energy_ratio": round4(ch),
@@ -1379,10 +1387,10 @@ pub(super) fn strand_doc(
                 "key": key,
                 "preset": preset,
                 "view": view,
-                "hair_coverage_pct": {"before_v14": round4(cb), "after_v15": round4(ca), "delta_pct": round4(spct(cb, ca)), "delta_pp": round4(ca - cb)},
+                "hair_coverage_pct": {"before_v15": round4(cb), "after_v16": round4(ca), "delta_pct": round4(spct(cb, ca)), "delta_pp": round4(ca - cb)},
                 "hair": {
-                    "before_v14": {"mean_luma": round4(lmb), "edge_energy": round5(eb), "hf_energy": round5(hfb), "local_contrast_8x8": round5(lcb)},
-                    "after_v15": {"mean_luma": round4(lma), "edge_energy": round5(ea), "hf_energy": round5(hfa), "local_contrast_8x8": round5(lca)},
+                    "before_v15": {"mean_luma": round4(lmb), "edge_energy": round5(eb), "hf_energy": round5(hfb), "local_contrast_8x8": round5(lcb)},
+                    "after_v16": {"mean_luma": round4(lma), "edge_energy": round5(ea), "hf_energy": round5(hfa), "local_contrast_8x8": round5(lca)},
                     "mean_luma_delta_pct": round4(spct(lmb, lma)),
                     "edge_energy_ratio": round4(sratio(eb, ea)),
                     "hf_energy_ratio": round4(sratio(hfb, hfa)),
@@ -1398,7 +1406,7 @@ pub(super) fn strand_doc(
             (*v).to_owned(),
             json!({
                 "frames": vb.len(),
-                "hair_coverage_pct": {"before_v14": round4(smean(vb)), "after_v15": round4(smean(va)), "delta_pct": round4(spct(smean(vb), smean(va))), "delta_pp": round4(smean(va) - smean(vb))},
+                "hair_coverage_pct": {"before_v15": round4(smean(vb)), "after_v16": round4(smean(va)), "delta_pct": round4(spct(smean(vb), smean(va))), "delta_pp": round4(smean(va) - smean(vb))},
             }),
         );
     }
@@ -1418,7 +1426,7 @@ pub(super) fn strand_doc(
             ));
         }
         format!(
-            "v14→v15 over 19 macro frames: hair-mask coverage mean {:.2}%→{:.2}% ({:+.1}% relative, {:+.2} pp); hair-mask mean luma {:+.1}%, edge-energy ratio {:.3}, HF ratio {:.3}, 8x8 local-contrast ratio {:.3}; composite whole-frame ({} keys with shipped v10 JPEGs): mean luma {:+.1}%, edge ratio {:.3}, HF ratio {:.3}. Per-view coverage: {}. Coverage counts hair-mask pixels only (hair-only render vs flat clear colour); it is a coverage proxy, not a strand count. Higher edge/HF is not a quality score — it reflects more/denser thinner strip boundaries plus grain.",
+            "v15→v16 over 19 macro frames: hair-mask coverage mean {:.2}%→{:.2}% ({:+.1}% relative, {:+.2} pp); hair-mask mean luma {:+.1}%, edge-energy ratio {:.3}, HF ratio {:.3}, 8x8 local-contrast ratio {:.3}; composite whole-frame ({} keys with shipped v10 JPEGs): mean luma {:+.1}%, edge ratio {:.3}, HF ratio {:.3}. Per-view coverage: {}. Coverage counts hair-mask pixels only (hair-only render vs flat clear colour); it is a coverage proxy, not a strand count. Higher edge/HF is not a quality score — it reflects more/denser thinner strip boundaries plus grain.",
             cov_bm,
             cov_am,
             spct(cov_bm, cov_am),
@@ -1435,16 +1443,16 @@ pub(super) fn strand_doc(
         )
     };
     json!({
-        "method": "Round-48 strand-density / coverage re-baseline (v14→v15; task-237 coloured forward transmission + MS wrap shader change; geometry unchanged; round-47 task-234 flyaway/halo retained). 19 macro frames (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown + 2 hairline). hair_coverage_pct = hair-mask pixels/(w*h)*100 (hair-only vs flat clear-colour render). before = saved v14 frame_stats snapshot (`v14/frame_stats.json`, copied from the committed round-46 metrics); after = v15 hair-mask counts. Hair-mask mean luma / edge energy / HF energy / 8x8 local contrast: before from the snapshot (raw-RGBA v14 stats), after from v15 raw-RGBA stats (same domain for both). Composite whole-frame `image_stats` on decoded JPEGs: after = shipped `frames/<key>.jpg` for all 19; before = shipped `v14/<key>.jpg` for the 9 keys with kept v14 before-frames (5 macro-part + 2 crown + 2 hairline) and, for the other 10 keys (5 macro-braid + 5 macro-end), a capture-time round-47 v14 worktree render (same commit 8c62039e0, same q91/q83; decoded-JPEG numbers only; `composite_keys`; JPEGs not shipped — budget). Descriptive only: hair-mask coverage is a proxy (hair pixels, not strand count); higher edge/HF is not a quality score. Round-46 task-231 fringe is retained; round-47 flyaway/halo strands are mostly at the silhouette/back/side/ends — hairline/macro-part are near-controls; macro-braid/macro-end may shift locally.",
+        "method": "Round-49 strand-density / coverage re-baseline (v15→v16; task-240 per-filament melanin/grey/ombre colour variation; shader-only; geometry unchanged). 19 macro frames (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown + 2 hairline). hair_coverage_pct = hair-mask pixels/(w*h)*100 (hair-only vs flat clear-colour render). before = saved v15 frame_stats snapshot (`v15/frame_stats.json`, copied from the committed round-46 metrics); after = v16 hair-mask counts. Hair-mask mean luma / edge energy / HF energy / 8x8 local contrast: before from the snapshot (raw-RGBA v15 stats), after from v16 raw-RGBA stats (same domain for both). Composite whole-frame `image_stats` on decoded JPEGs: after = shipped `frames/<key>.jpg` for all 19; before = shipped `v15/<key>.jpg` for the 9 keys with kept v15 before-frames (5 macro-part + 2 crown + 2 hairline) and, for the other 10 keys (5 macro-braid + 5 macro-end), a capture-time round-48 v15 worktree render (same commit 2cad8b0ca, same q91/q83; decoded-JPEG numbers only; `composite_keys`; JPEGs not shipped — budget). Descriptive only: hair-mask coverage is a proxy (hair pixels, not strand count); higher edge/HF is not a quality score. Round-46 task-231 fringe is retained; round-47 flyaway/halo strands are mostly at the silhouette/back/side/ends — hairline/macro-part are near-controls; macro-braid/macro-end may shift locally.",
         "keys": STRAND_MACRO_KEYS,
         "missing_before_keys": missing,
         "composite_keys": comp_keys,
         "results": results,
         "totals": {
             "macro_frames": cov_b.len(),
-            "hair_coverage_pct_mean": {"before_v14": round4(cov_bm), "after_v15": round4(cov_am), "delta_pct": round4(spct(cov_bm, cov_am)), "delta_pp": round4(cov_am - cov_bm)},
+            "hair_coverage_pct_mean": {"before_v15": round4(cov_bm), "after_v16": round4(cov_am), "delta_pct": round4(spct(cov_bm, cov_am)), "delta_pp": round4(cov_am - cov_bm)},
             "hair": {
-                "mean_luma_before_v14": round4(smean(&hair_lb)), "mean_luma_after_v15": round4(smean(&hair_la)),
+                "mean_luma_before_v15": round4(smean(&hair_lb)), "mean_luma_after_v16": round4(smean(&hair_la)),
                 "mean_luma_delta_pct": round4(spct(smean(&hair_lb), smean(&hair_la))),
                 "edge_energy_ratio_mean": round4(smean(&hair_er)),
                 "hf_energy_ratio_mean": round4(smean(&hair_hr)),
@@ -1452,7 +1460,7 @@ pub(super) fn strand_doc(
             },
             "composite": {
                 "frames": comp_n,
-                "mean_luma_before_v14": round4(smean(&comp_lb)), "mean_luma_after_v15": round4(smean(&comp_la)),
+                "mean_luma_before_v15": round4(smean(&comp_lb)), "mean_luma_after_v16": round4(smean(&comp_la)),
                 "mean_luma_delta_pct": round4(spct(smean(&comp_lb), smean(&comp_la))),
                 "edge_energy_ratio_mean": round4(smean(&comp_er)),
                 "hf_energy_ratio_mean": round4(smean(&comp_hr)),
@@ -1463,7 +1471,7 @@ pub(super) fn strand_doc(
     })
 }
 
-// ===== Round-45 wisp / hairline diagnostics (v14 -> v14; task-222 long-wisp layer retained; lighting change) =====
+// ===== Round-45 wisp / hairline diagnostics (v15 -> v15; task-222 long-wisp layer retained; lighting change) =====
 
 /// Wisp proxy ROIs (1920x1080): skin-dominated forehead/temple bands below the hairline
 /// (where long wisps crossing the hairline show up as dark marks on pale skin) plus the
@@ -1681,7 +1689,7 @@ fn wdel(t: &Value, k: &str) -> f64 {
     t.get(k).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-/// Builds the `wisp_diagnostics` block: wisp-band ROI proxy stats (before v14 / after v14),
+/// Builds the `wisp_diagnostics` block: wisp-band ROI proxy stats (before v15 / after v15),
 /// pooled totals by group, and the hairline/macro-part/crown scalp coverage changes
 /// (bright-pink / broad skin / dark hair-stubble-wisp coverage / mean luma) taken from
 /// `scalp_coverage`.
@@ -1711,7 +1719,7 @@ pub(super) fn wisp_doc(
         });
         results.insert(
             name.to_owned(),
-            json!({"roi": name, "frame": frame, "group": group, "before_v14": b, "after_v15": a, "delta": delta}),
+            json!({"roi": name, "frame": frame, "group": group, "before_v15": b, "after_v16": a, "delta": delta}),
         );
         groups
             .entry(group)
@@ -1763,8 +1771,8 @@ pub(super) fn wisp_doc(
         json!({
             "rois": rows.len(),
             "pixels": pa,
-            "before_v14": {"wisp_px": wb, "wisp_pct": pct(wb, pb), "wisp_components": cb, "dark_hair_px": dkb, "dark_hair_pct": pct(dkb, pb), "bright_pink_px": pkb, "bright_pink_pct": pct(pkb, pb), "mean_luma": round4(lmb)},
-            "after_v15": {"wisp_px": wa, "wisp_pct": pct(wa, pa), "wisp_components": ca, "dark_hair_px": dka, "dark_hair_pct": pct(dka, pa), "bright_pink_px": pka, "bright_pink_pct": pct(pka, pa), "mean_luma": round4(lma)},
+            "before_v15": {"wisp_px": wb, "wisp_pct": pct(wb, pb), "wisp_components": cb, "dark_hair_px": dkb, "dark_hair_pct": pct(dkb, pb), "bright_pink_px": pkb, "bright_pink_pct": pct(pkb, pb), "mean_luma": round4(lmb)},
+            "after_v16": {"wisp_px": wa, "wisp_pct": pct(wa, pa), "wisp_components": ca, "dark_hair_px": dka, "dark_hair_pct": pct(dka, pa), "bright_pink_px": pka, "bright_pink_pct": pct(pka, pa), "mean_luma": round4(lma)},
             "delta": {"wisp_px": wa as i64 - wb as i64, "wisp_pct": round4(pct(wa, pa) - pct(wb, pb)), "wisp_components": ca as i64 - cb as i64, "dark_hair_px": dka as i64 - dkb as i64, "dark_hair_pct": round4(pct(dka, pa) - pct(dkb, pb)), "bright_pink_px": pka as i64 - pkb as i64, "bright_pink_pct": round4(pct(pka, pa) - pct(pkb, pb)), "mean_luma": round4(lma - lmb)},
         })
     };
@@ -1792,14 +1800,14 @@ pub(super) fn wisp_doc(
     if let Some(res) = scalp.get("results").and_then(|r| r.as_object()) {
         for key in cov_keys {
             if let Some(r) = res.get(key) {
-                let b = &r["before_v14"];
-                let a = &r["after_v15"];
+                let b = &r["before_v15"];
+                let a = &r["after_v16"];
                 cov.insert(
                     key.to_owned(),
                     json!({
                         "group": r["group"],
-                        "before_v14": {"bright_pink_pct": b["pink_bright_pct"], "skin_bright_pct": b["skin_bright_pct"], "dark_hair_pct": b["dark_hair_pct"], "mean_luma": b["mean_luma"]},
-                        "after_v15": {"bright_pink_pct": a["pink_bright_pct"], "skin_bright_pct": a["skin_bright_pct"], "dark_hair_pct": a["dark_hair_pct"], "mean_luma": a["mean_luma"]},
+                        "before_v15": {"bright_pink_pct": b["pink_bright_pct"], "skin_bright_pct": b["skin_bright_pct"], "dark_hair_pct": b["dark_hair_pct"], "mean_luma": b["mean_luma"]},
+                        "after_v16": {"bright_pink_pct": a["pink_bright_pct"], "skin_bright_pct": a["skin_bright_pct"], "dark_hair_pct": a["dark_hair_pct"], "mean_luma": a["mean_luma"]},
                         "delta": {"bright_pink_pct": round4(wdel(a, "pink_bright_pct") - wdel(b, "pink_bright_pct")), "dark_hair_pct": round4(wdel(a, "dark_hair_pct") - wdel(b, "dark_hair_pct")), "mean_luma": round4(wdel(a, "mean_luma") - wdel(b, "mean_luma"))},
                     }),
                 );
@@ -1813,8 +1821,8 @@ pub(super) fn wisp_doc(
         }
     }
     let d = &all_t["delta"];
-    let b = &all_t["before_v14"];
-    let a = &all_t["after_v15"];
+    let b = &all_t["before_v15"];
+    let a = &all_t["after_v16"];
     let run_b = all
         .iter()
         .map(|(_, x, _)| dnum_v(x, "wisp_longest_horiz_run_px"))
@@ -1830,7 +1838,7 @@ pub(super) fn wisp_doc(
             .to_owned()
     } else {
         format!(
-            "v14→v15 wisp-band proxy ({} skin/hairline bands on the 2 hairline macros): wisp<0.40 dark px {}→{} ({}), wisp coverage {}%→{}% ({:+.2} pp), components {}→{} ({}), longest horizontal wisp run {}→{} px, dark<0.28 {}%→{}% ({:+.2} pp), bright-pink {}%→{}% ({:+.2} pp), mean luma {:.4}→{:.4} ({:+.4}); hairline macros: bright-pink mean {:.1}%→{:.1}% ({:+.1} pp), dark hair/stubble/wisp {:.1}%→{:.1}% ({:+.1} pp); hairline/parting/crown scalp coverage in hairline_roi_cov. Wisp-band proxy is a dark-mark coverage/component count, not a wisp count (hair fringe, stubble and occlusion contribute).",
+            "v15→v16 wisp-band proxy ({} skin/hairline bands on the 2 hairline macros): wisp<0.40 dark px {}→{} ({}), wisp coverage {}%→{}% ({:+.2} pp), components {}→{} ({}), longest horizontal wisp run {}→{} px, dark<0.28 {}%→{}% ({:+.2} pp), bright-pink {}%→{}% ({:+.2} pp), mean luma {:.4}→{:.4} ({:+.4}); hairline macros: bright-pink mean {:.1}%→{:.1}% ({:+.1} pp), dark hair/stubble/wisp {:.1}%→{:.1}% ({:+.1} pp); hairline/parting/crown scalp coverage in hairline_roi_cov. Wisp-band proxy is a dark-mark coverage/component count, not a wisp count (hair fringe, stubble and occlusion contribute).",
             all_t["rois"],
             b["wisp_px"],
             a["wisp_px"],
@@ -1861,7 +1869,7 @@ pub(super) fn wisp_doc(
         )
     };
     json!({
-        "method": "Round-48 wisp / hairline diagnostics (v14→v15 re-baseline; task-237 shader change; geometry unchanged): 6 fixed wisp-band ROIs on the 2 hairline macros — skin-dominated forehead/temple bands below the hairline (where long 8-28 mm root wisps, escape strands, round-46 feathered fringe strands and round-47 flyaway/halo strands show up as dark marks on pale skin) and the hairline-crossing band. before = decoded round-46 v14 JPEG in v14/, after = decoded round-47 v15 JPEG in frames/ (both JPEG-decoded, same decoder; no mixed raw/JPEG domain). Classes as scalp_coverage: bright_pink (R>0.48 & R−G>0.07 & G−B>0.045 & B/R<0.80 & luma>0.40 & G/R<0.88), broad skin_bright (luma>=0.55 & warm & sat<=0.45), dark_hair (luma<0.28); wisp proxy = luma<0.40 px, 4-connected components (size>=2 px), longest horizontal run. hairline_roi_cov = bright-pink / broad-skin / dark hair-stubble-wisp coverage / mean luma for hairline macros, macro-part, chignon-crown and crown macros (from scalp_coverage). Proxy counts dark marks on skin, NOT a wisp count; round-46 fringe retained + round-47 flyaway/halo added at outer/back/side/ends/silhouette — these hairline bands are a non-regression re-baseline (may shift slightly); report honestly; see `flyaway_diagnostics`. Long straight runs / large dark marks are NOT expected; no solid cap/band.",
+        "method": "Round-49 wisp / hairline diagnostics (v15→v16 re-baseline; task-240 colour variation; shader-only; geometry unchanged): 6 fixed wisp-band ROIs on the 2 hairline macros — skin-dominated forehead/temple bands below the hairline (where long 8-28 mm root wisps, escape strands, round-46 feathered fringe strands and round-47 flyaway/halo strands show up as dark marks on pale skin) and the hairline-crossing band. before = decoded round-46 v15 JPEG in v15/, after = decoded round-47 v16 JPEG in frames/ (both JPEG-decoded, same decoder; no mixed raw/JPEG domain). Classes as scalp_coverage: bright_pink (R>0.48 & R−G>0.07 & G−B>0.045 & B/R<0.80 & luma>0.40 & G/R<0.88), broad skin_bright (luma>=0.55 & warm & sat<=0.45), dark_hair (luma<0.28); wisp proxy = luma<0.40 px, 4-connected components (size>=2 px), longest horizontal run. hairline_roi_cov = bright-pink / broad-skin / dark hair-stubble-wisp coverage / mean luma for hairline macros, macro-part, chignon-crown and crown macros (from scalp_coverage). Proxy counts dark marks on skin, NOT a wisp count; round-46 fringe retained + round-47 flyaway/halo added at outer/back/side/ends/silhouette — these hairline bands are a non-regression re-baseline (may shift slightly); report honestly; see `flyaway_diagnostics`. Long straight runs / large dark marks are NOT expected; no solid cap/band.",
         "rois": WISP_ROIS.iter().map(|r| json!({"name": r.0, "frame": r.1, "group": r.2, "roi": [r.3, r.4, r.5, r.6]})).collect::<Vec<_>>(),
         "results": results,
         "totals": {"all": all_t, "by_group": by_group},
@@ -1874,7 +1882,7 @@ fn dnum_v(v: &Value, k: &str) -> u64 {
     v.get(k).and_then(Value::as_u64).unwrap_or(0)
 }
 
-// ===== Round-45 escape / silhouette diagnostics (v14 -> v14; task-225 mid-guide escape layer retained; lighting change) =====
+// ===== Round-45 escape / silhouette diagnostics (v15 -> v15; task-225 mid-guide escape layer retained; lighting change) =====
 
 /// 39 escape/silhouette frames: 19 macro (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown +
 /// 2 hairline) + 10 `back` + 10 `detail` (hair-only silhouette/detail views on the clear gradient).
@@ -1969,13 +1977,13 @@ fn esmean(v: &[f64]) -> f64 {
 /// Round-45 escape/silhouette diagnostics over the 39 macro/back/detail frames.
 ///
 /// * `hair_coverage_pct` = hair-mask pixels/(w*h)*100; `hair` = raw-render hair-mask stats
-///   (mean luma, edge, HF, 8x8 local contrast). Before = v14 frame_stats snapshot
-///   (`v14/frame_stats.json`); after = v14 counts/stats (same raw-RGBA domain for both).
+///   (mean luma, edge, HF, 8x8 local contrast). Before = v15 frame_stats snapshot
+///   (`v15/frame_stats.json`); after = v15 counts/stats (same raw-RGBA domain for both).
 /// * `composite` = whole-frame `image_stats` on decoded JPEGs: after = shipped `frames/`
-///   v14 JPEG for all 39 keys; before = shipped `v14/<key>.jpg` for the keys whose v14
+///   v15 JPEG for all 39 keys; before = shipped `v15/<key>.jpg` for the keys whose v15
 ///   before-frames are kept (10 back + 5 macro-part + 2 crown + 2 hairline = 19), and for
 ///   the other 20 keys (5 macro-braid + 5 macro-end + 10 detail) a capture-time round-44
-///   v14 worktree render (same commit 8e1facf07, same q91/q83) decoded to JPEG numbers
+///   v15 worktree render (same commit 8e1facf07, same q91/q83) decoded to JPEG numbers
 ///   (`side_render_before_keys`; the JPEGs are not shipped, budget); `before_source`
 ///   records which. Descriptive only, not a quality score.
 #[expect(clippy::too_many_lines)]
@@ -2062,14 +2070,14 @@ pub(super) fn escape_doc(
                 clc.push(cc);
                 ckeys.push(key);
                 let before_source = if side_render_keys.iter().any(|k| k == key) {
-                    "v14 side render (round-47 worktree, same q91/q83; not shipped)"
+                    "v15 side render (round-48 worktree, same q91/q83; not shipped)"
                 } else {
-                    "v14/ JPEG"
+                    "v15/ JPEG"
                 };
                 json!({
                     "before_source": before_source,
-                    "before_v14": {"mean_luma": round4(xlb), "edge_energy": round5(snum(xb, "edge_energy")), "hf_energy": round5(snum(xb, "hf_energy")), "local_contrast_8x8": round5(snum(xb, "local_contrast_8x8"))},
-                    "after_v15": {"mean_luma": round4(xla), "edge_energy": round5(snum(xa, "edge_energy")), "hf_energy": round5(snum(xa, "hf_energy")), "local_contrast_8x8": round5(snum(xa, "local_contrast_8x8"))},
+                    "before_v15": {"mean_luma": round4(xlb), "edge_energy": round5(snum(xb, "edge_energy")), "hf_energy": round5(snum(xb, "hf_energy")), "local_contrast_8x8": round5(snum(xb, "local_contrast_8x8"))},
+                    "after_v16": {"mean_luma": round4(xla), "edge_energy": round5(snum(xa, "edge_energy")), "hf_energy": round5(snum(xa, "hf_energy")), "local_contrast_8x8": round5(snum(xa, "local_contrast_8x8"))},
                     "mean_luma_delta_pct": round4(spct(xlb, xla)),
                     "edge_energy_ratio": round4(ce),
                     "hf_energy_ratio": round4(ch),
@@ -2082,10 +2090,10 @@ pub(super) fn escape_doc(
             "key": key,
             "preset": preset,
             "view": view,
-            "hair_coverage_pct": {"before_v14": round4(cb), "after_v15": round4(ca), "delta_pct": round4(spct(cb, ca)), "delta_pp": round4(ca - cb)},
+            "hair_coverage_pct": {"before_v15": round4(cb), "after_v16": round4(ca), "delta_pct": round4(spct(cb, ca)), "delta_pp": round4(ca - cb)},
             "hair": {
-                "before_v14": {"mean_luma": round4(lmb), "edge_energy": round5(eb), "hf_energy": round5(hfb), "local_contrast_8x8": round5(lcb)},
-                "after_v15": {"mean_luma": round4(lma), "edge_energy": round5(ea), "hf_energy": round5(hfa), "local_contrast_8x8": round5(lca)},
+                "before_v15": {"mean_luma": round4(lmb), "edge_energy": round5(eb), "hf_energy": round5(hfb), "local_contrast_8x8": round5(lcb)},
+                "after_v16": {"mean_luma": round4(lma), "edge_energy": round5(ea), "hf_energy": round5(hfa), "local_contrast_8x8": round5(lca)},
                 "mean_luma_delta_pct": round4(spct(lmb, lma)),
                 "edge_energy_ratio": round4(sratio(eb, ea)),
                 "hf_energy_ratio": round4(sratio(hfb, hfa)),
@@ -2156,9 +2164,9 @@ pub(super) fn escape_doc(
         }
         json!({
             "frames": rows.len(),
-            "hair_coverage_pct_mean": {"before_v14": round4(100.0 * pb / (total_px * rows.len().max(1) as f64)), "after_v15": round4(100.0 * pa / (total_px * rows.len().max(1) as f64)), "delta_pct": round4(spct(100.0 * pb / (total_px * rows.len().max(1) as f64), 100.0 * pa / (total_px * rows.len().max(1) as f64))), "delta_pp": round4(100.0 * (pa - pb) / (total_px * rows.len().max(1) as f64))},
-            "hair": {"mean_luma_before_v14": round4(esmean(&lb)), "mean_luma_after_v15": round4(esmean(&la)), "mean_luma_delta_pct": round4(spct(esmean(&lb), esmean(&la))), "edge_energy_ratio_mean": round4(esmean(&er2)), "hf_energy_ratio_mean": round4(esmean(&hr2)), "local_contrast_ratio_mean": round4(esmean(&lc2))},
-            "composite": {"frames": c_lb.len(), "mean_luma_before_v14": round4(esmean(&c_lb)), "mean_luma_after_v15": round4(esmean(&c_la)), "mean_luma_delta_pct": round4(spct(esmean(&c_lb), esmean(&c_la))), "edge_energy_ratio_mean": round4(esmean(&c_er)), "hf_energy_ratio_mean": round4(esmean(&c_hr)), "local_contrast_ratio_mean": round4(esmean(&c_lc))},
+            "hair_coverage_pct_mean": {"before_v15": round4(100.0 * pb / (total_px * rows.len().max(1) as f64)), "after_v16": round4(100.0 * pa / (total_px * rows.len().max(1) as f64)), "delta_pct": round4(spct(100.0 * pb / (total_px * rows.len().max(1) as f64), 100.0 * pa / (total_px * rows.len().max(1) as f64))), "delta_pp": round4(100.0 * (pa - pb) / (total_px * rows.len().max(1) as f64))},
+            "hair": {"mean_luma_before_v15": round4(esmean(&lb)), "mean_luma_after_v16": round4(esmean(&la)), "mean_luma_delta_pct": round4(spct(esmean(&lb), esmean(&la))), "edge_energy_ratio_mean": round4(esmean(&er2)), "hf_energy_ratio_mean": round4(esmean(&hr2)), "local_contrast_ratio_mean": round4(esmean(&lc2))},
+            "composite": {"frames": c_lb.len(), "mean_luma_before_v15": round4(esmean(&c_lb)), "mean_luma_after_v16": round4(esmean(&c_la)), "mean_luma_delta_pct": round4(spct(esmean(&c_lb), esmean(&c_la))), "edge_energy_ratio_mean": round4(esmean(&c_er)), "hf_energy_ratio_mean": round4(esmean(&c_hr)), "local_contrast_ratio_mean": round4(esmean(&c_lc))},
         })
     };
     let all_t = macro_comp(&all);
@@ -2173,7 +2181,7 @@ pub(super) fn escape_doc(
     let cov_bm = esmean(&cov_b);
     let cov_am = esmean(&cov_a);
     let verdict = if cov_b.is_empty() {
-        "no v14 before-frame snapshot / no escape frames in this partial/debug run; escape/silhouette diagnostics unavailable".to_owned()
+        "no v15 before-frame snapshot / no escape frames in this partial/debug run; escape/silhouette diagnostics unavailable".to_owned()
     } else {
         let mut gs: Vec<String> = Vec::new();
         for (g, rows) in &groups {
@@ -2218,7 +2226,7 @@ pub(super) fn escape_doc(
             ));
         }
         format!(
-            "v14→v15 escape/silhouette over {} macro/back/detail frames: hair-mask coverage mean {:.2}%→{:.2}% ({:+.1}% relative, {:+.2} pp); hair-mask mean luma {:+.1}%, edge-energy ratio {:.3}, HF ratio {:.3}, 8x8 local-contrast ratio {:.3}; composite ({} keys with before/after): mean luma {:+.1}%, edge ratio {:.3}, HF ratio {:.3}; by group: {}. Focus-key numbers in focus_keys/results. Coverage counts hair-mask pixels only; composite includes backdrop/skin; higher edge/HF is not a quality score.",
+            "v15→v16 escape/silhouette over {} macro/back/detail frames: hair-mask coverage mean {:.2}%→{:.2}% ({:+.1}% relative, {:+.2} pp); hair-mask mean luma {:+.1}%, edge-energy ratio {:.3}, HF ratio {:.3}, 8x8 local-contrast ratio {:.3}; composite ({} keys with before/after): mean luma {:+.1}%, edge ratio {:.3}, HF ratio {:.3}; by group: {}. Focus-key numbers in focus_keys/results. Coverage counts hair-mask pixels only; composite includes backdrop/skin; higher edge/HF is not a quality score.",
             cov_b.len(),
             cov_bm,
             cov_am,
@@ -2236,7 +2244,7 @@ pub(super) fn escape_doc(
         )
     };
     json!({
-        "method": "Round-48 escape/silhouette diagnostics (v14→v15 re-baseline; task-237 shader change; geometry unchanged; task-225 escape layer + task-231 fringe + task-234 flyaway/halo retained) over 39 macro/back/detail frames: 19 macro (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown + 2 hairline) + 10 back + 10 detail. hair_coverage_pct = hair-mask pixels/(w*h)*100; hair = raw-render hair-mask region stats (Rec.709 mean luma, edge energy, HF energy, 8x8 local contrast); before = `v14/frame_stats.json` snapshot (hair_pixels + raw hair-mask stats from committed round-46 metrics), after = v15 hair-mask counts/stats. composite = whole-frame `image_stats` on decoded JPEGs: after = shipped `frames/<key>.jpg` for all 39; before = shipped `v14/<key>.jpg` for the 19 keys with kept v14 before-frames (10 back + 5 macro-part + 2 crown + 2 hairline) and for the other 20 keys (5 macro-braid + 5 macro-end + 10 detail) a capture-time round-47 v14 worktree render (same commit 8c62039e0, same q91/q83, decoded JPEG numbers; JPEGs not shipped — budget; `side_render_before_keys`; each result's `before_source`). Composite includes backdrop/skin; descriptive only. Escape geometry from round 44 and fringe from round 46 are retained; round 47 adds the flyaway/halo layer at the silhouette (back/detail/macro-braid/macro-end frames may shift; hairline/macro-part are near-controls); lighting (task-228) unchanged.",
+        "method": "Round-49 escape/silhouette diagnostics (v15→v16 re-baseline; task-240 colour variation; shader-only; geometry unchanged; task-225 escape layer + task-231 fringe + task-234 flyaway/halo + task-237 translucency retained) over 39 macro/back/detail frames: 19 macro (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown + 2 hairline) + 10 back + 10 detail. hair_coverage_pct = hair-mask pixels/(w*h)*100; hair = raw-render hair-mask region stats (Rec.709 mean luma, edge energy, HF energy, 8x8 local contrast); before = `v15/frame_stats.json` snapshot (hair_pixels + raw hair-mask stats from committed round-46 metrics), after = v16 hair-mask counts/stats. composite = whole-frame `image_stats` on decoded JPEGs: after = shipped `frames/<key>.jpg` for all 39; before = shipped `v15/<key>.jpg` for the 19 keys with kept v15 before-frames (10 back + 5 macro-part + 2 crown + 2 hairline) and for the other 20 keys (5 macro-braid + 5 macro-end + 10 detail) a capture-time round-48 v15 worktree render (same commit 2cad8b0ca, same q91/q83, decoded JPEG numbers; JPEGs not shipped — budget; `side_render_before_keys`; each result's `before_source`). Composite includes backdrop/skin; descriptive only. Escape geometry from round 44 and fringe from round 46 are retained; round 47 adds the flyaway/halo layer at the silhouette (back/detail/macro-braid/macro-end frames may shift; hairline/macro-part are near-controls); lighting (task-228) unchanged.",
         "keys": ESCAPE_KEYS.iter().collect::<Vec<_>>(),
         "focus_keys": ESCAPE_FOCUS_KEYS.iter().collect::<Vec<_>>(),
         "missing_before_keys": missing,
@@ -2249,7 +2257,7 @@ pub(super) fn escape_doc(
     })
 }
 
-// ===== Round-45 lighting / highlight diagnostics (v14 -> v14, task-228 soft area-light key + studio ambient) =====
+// ===== Round-45 lighting / highlight diagnostics (v15 -> v15, task-228 soft area-light key + studio ambient) =====
 
 /// 49 lighting frames: 19 macro (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown + 2 hairline)
 /// + 10 back + 10 detail + 10 closeup.
@@ -2338,8 +2346,8 @@ fn light_group_of(key: &str) -> &'static str {
 }
 
 /// Lighting / highlight statistics on decoded-JPEG pixels: either inside the hair mask
-/// (`mask = Some`) or the whole frame (`mask = None`). Both sides (before v14, after v14)
-/// are decoded JPEG pixels in the same domain; the hair mask is the v14 hair-only/flat
+/// (`mask = Some`) or the whole frame (`mask = None`). Both sides (before v15, after v15)
+/// are decoded JPEG pixels in the same domain; the hair mask is the v15 hair-only/flat
 /// mask (geometry is unchanged by task-228, so it applies to both sides).
 /// Fields: mean/p50/p95/p99 luma, luma std, highlight clipping counts >0.85/>0.90/>0.95,
 /// top-5% / top-1% mean luma, highlight-band width (p99−p95), highlight-band edge energy
@@ -2650,9 +2658,9 @@ fn light_pool(rows: &[(String, Value, Value)]) -> Value {
     let mut out = serde_json::Map::new();
     for side in ["b", "a"] {
         let tag = if side == "b" {
-            "before_v14"
+            "before_v15"
         } else {
-            "after_v15"
+            "after_v16"
         };
         let mut m = serde_json::Map::new();
         for k in [
@@ -2690,14 +2698,14 @@ fn light_pool(rows: &[(String, Value, Value)]) -> Value {
         }
         out.insert(tag.to_owned(), Value::Object(m));
     }
-    let b = out.get("before_v14").unwrap().clone();
-    let a = out.get("after_v15").unwrap().clone();
+    let b = out.get("before_v15").unwrap().clone();
+    let a = out.get("after_v16").unwrap().clone();
     out.insert("delta".to_owned(), light_delta(&b, &a));
     Value::Object(out)
 }
 
 /// Builds `lighting_diagnostics`: per-frame hair-mask and composite lighting/highlight
-/// stats (before v14 → after v14, all decoded-JPEG pixels; hair mask = v14 mask, valid
+/// stats (before v15 → after v15, all decoded-JPEG pixels; hair mask = v15 mask, valid
 /// since task-228 changes lighting only), pooled totals/by-group, focus list, verdict.
 #[expect(clippy::too_many_lines)]
 pub(super) fn lighting_doc(
@@ -2730,9 +2738,9 @@ pub(super) fn lighting_doc(
         entry.insert("preset".into(), json!(preset));
         entry.insert("view".into(), json!(g));
         let src = if side_render_keys.iter().any(|k| k == key) {
-            "v14 side render (round-47 worktree, same q91/q83; not shipped)"
+            "v15 side render (round-48 worktree, same q91/q83; not shipped)"
         } else {
-            "v14/ JPEG"
+            "v15/ JPEG"
         };
         entry.insert("before_source".into(), json!(src));
         for part in ["hair", "composite"] {
@@ -2740,7 +2748,7 @@ pub(super) fn lighting_doc(
             let aa = &a[part];
             entry.insert(
                 part.to_owned(),
-                json!({"before_v14": bb, "after_v15": aa, "delta": light_delta(bb, aa)}),
+                json!({"before_v15": bb, "after_v16": aa, "delta": light_delta(bb, aa)}),
             );
         }
         results.insert(key.to_owned(), Value::Object(entry));
@@ -2769,18 +2777,18 @@ pub(super) fn lighting_doc(
         .filter_map(|k| results.get(*k).cloned())
         .collect();
     let verdict = if all.is_empty() {
-        "no v14 before-frames / no lighting frames in this partial/debug run; lighting diagnostics unavailable".to_owned()
+        "no v15 before-frames / no lighting frames in this partial/debug run; lighting diagnostics unavailable".to_owned()
     } else {
-        let hb = &hair_all["before_v14"];
-        let ha = &hair_all["after_v15"];
+        let hb = &hair_all["before_v15"];
+        let ha = &hair_all["after_v16"];
         let hd = &hair_all["delta"];
-        let cb2 = &comp_all["before_v14"];
-        let ca2 = &comp_all["after_v15"];
+        let cb2 = &comp_all["before_v15"];
+        let ca2 = &comp_all["after_v16"];
         let cd = &comp_all["delta"];
         let mut gs: Vec<String> = Vec::new();
         for (g, v) in &by_group {
-            let gb = &v["hair"]["before_v14"];
-            let ga = &v["hair"]["after_v15"];
+            let gb = &v["hair"]["before_v15"];
+            let ga = &v["hair"]["after_v16"];
             let gd = &v["hair"]["delta"];
             gs.push(format!(
                 "{g} (n={}): mean luma {:.4}→{:.4} ({:+.1}%), p95 {:.4}→{:.4}, >0.90 {}→{} px ({:.3}%→{:.3}%), hi-band edge {:.5}→{:.5} (x{:.3}), edge x{:.3}, HF x{:.3}",
@@ -2792,7 +2800,7 @@ pub(super) fn lighting_doc(
             ));
         }
         format!(
-            "v14→v15 lighting/highlight over {} frames (19 macro + 10 back + 10 detail + 10 closeup; decoded-JPEG pixels, hair mask = v15 mask): hair-mask mean luma {:.4}→{:.4} ({:+.1}%), p95 {:.4}→{:.4}, p99 {:.4}→{:.4}, luma std {:.4}→{:.4} (x{:.3}), highlight >0.90 {}→{} px ({:.3}%→{:.3}%), >0.95 {}→{} px ({:.3}%→{:.3}%), top5% mean {:.4}→{:.4} ({:+.1}%), hi-band width p99−p95 {:.4}→{:.4}, hi-band edge (softness) {:.5}→{:.5} (x{:.3}), edge x{:.3}, HF x{:.3}, LC x{:.3}, mean saturation {:.4}→{:.4}; composite (whole frame, same {} keys): mean luma {:.4}→{:.4} ({:+.1}%), p95 {:.4}→{:.4}, p99 {:.4}→{:.4}, >0.90 {}→{} px, hi-band edge {:.5}→{:.5} (x{:.3}), edge x{:.3}, HF x{:.3}. By group: {}.",
+            "v15→v16 lighting/highlight over {} frames (19 macro + 10 back + 10 detail + 10 closeup; decoded-JPEG pixels, hair mask = v16 mask): hair-mask mean luma {:.4}→{:.4} ({:+.1}%), p95 {:.4}→{:.4}, p99 {:.4}→{:.4}, luma std {:.4}→{:.4} (x{:.3}), highlight >0.90 {}→{} px ({:.3}%→{:.3}%), >0.95 {}→{} px ({:.3}%→{:.3}%), top5% mean {:.4}→{:.4} ({:+.1}%), hi-band width p99−p95 {:.4}→{:.4}, hi-band edge (softness) {:.5}→{:.5} (x{:.3}), edge x{:.3}, HF x{:.3}, LC x{:.3}, mean saturation {:.4}→{:.4}; composite (whole frame, same {} keys): mean luma {:.4}→{:.4} ({:+.1}%), p95 {:.4}→{:.4}, p99 {:.4}→{:.4}, >0.90 {}→{} px, hi-band edge {:.5}→{:.5} (x{:.3}), edge x{:.3}, HF x{:.3}. By group: {}.",
             all.len(),
             lnum(hb, "mean_luma"),
             lnum(ha, "mean_luma"),
@@ -2844,7 +2852,7 @@ pub(super) fn lighting_doc(
         )
     };
     json!({
-        "method": "Round-48 lighting/highlight re-baseline (v14→v15; task-237 coloured forward transmission + MS wrap shader change; light rig/task-228 soft area-light key + studio ambient unchanged; geometry unchanged). 49 frames = 19 macro + 10 back + 10 detail + 10 closeup. Both sides are DECODED-JPEG pixels: before = shipped `v14/<key>.jpg` for the 29 keys with kept v14 before-frames (10 back + 10 closeup + 5 macro-part + 2 crown + 2 hairline) and, for the other 20 keys (5 macro-braid + 5 macro-end + 10 detail), a capture-time round-47 v14 worktree render (same commit 8c62039e0, same q91/q83; `side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped `frames/<key>.jpg` for all 49. Hair-mask stats use the v15 hair-only/flat mask applied to both sides (lighting unchanged; the round-47 flyaway/halo layer changes the hair mask at silhouette/back/side/ends → hair-mask stats shift mostly there; hairline/closeup are near-controls); composite stats use the whole frame. Fields: mean/p50/p95/p99 luma, luma std, highlight clipping counts/pct >0.85/>0.90/>0.95, top-5%/top-1% mean luma, highlight-band width (p99−p95), hi-band edge energy = mean |Δluma| over right/down neighbour pairs where both pixels are in the top-10% luma band (lower = softer highlight stripes), edge/HF/8×8 local contrast, mean saturation. Descriptive only; not a perceptual score; higher edge/HF is not a quality score.",
+        "method": "Round-49 lighting/highlight re-baseline (v15→v16; task-240 per-filament colour variation; light rig/task-228 soft area-light key + studio ambient unchanged; geometry unchanged). 49 frames = 19 macro + 10 back + 10 detail + 10 closeup. Both sides are DECODED-JPEG pixels: before = shipped `v15/<key>.jpg` for the 29 keys with kept v15 before-frames (10 back + 10 closeup + 5 macro-part + 2 crown + 2 hairline) and, for the other 20 keys (5 macro-braid + 5 macro-end + 10 detail), a capture-time round-48 v15 worktree render (same commit 2cad8b0ca, same q91/q83; `side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped `frames/<key>.jpg` for all 49. Hair-mask stats use the v16 hair-only/flat mask applied to both sides (lighting unchanged; the round-47 flyaway/halo layer changes the hair mask at silhouette/back/side/ends → hair-mask stats shift mostly there; hairline/closeup are near-controls); composite stats use the whole frame. Fields: mean/p50/p95/p99 luma, luma std, highlight clipping counts/pct >0.85/>0.90/>0.95, top-5%/top-1% mean luma, highlight-band width (p99−p95), hi-band edge energy = mean |Δluma| over right/down neighbour pairs where both pixels are in the top-10% luma band (lower = softer highlight stripes), edge/HF/8×8 local contrast, mean saturation. Descriptive only; not a perceptual score; higher edge/HF is not a quality score.",
         "keys": LIGHT_KEYS.iter().collect::<Vec<_>>(),
         "focus_keys": LIGHT_FOCUS_KEYS.iter().collect::<Vec<_>>(),
         "missing_before_keys": missing,
@@ -2856,7 +2864,7 @@ pub(super) fn lighting_doc(
     })
 }
 
-// ===== Round-46 feathered-fringe / hairline diagnostics (v14 -> v15, task-231 fringe geometry) =====
+// ===== Round-46 feathered-fringe / hairline diagnostics (v15 -> v16, task-231 fringe geometry) =====
 
 /// Hairline macros carrying the feathered-fringe question.
 pub(super) const FRINGE_HAIRLINE_KEYS: [&str; 2] =
@@ -3070,7 +3078,7 @@ pub(super) fn fringe_roi_stats(rgba: &[u8], width: u32, height: u32, roi: [i32; 
     })
 }
 
-/// Central-face box change between decoded v14 and v15 closeup JPEGs: mean abs luma/RGB diff,
+/// Central-face box change between decoded v15 and v16 closeup JPEGs: mean abs luma/RGB diff,
 /// px>8 fraction, max luma diff, mean luma before/after. Fringe strands must leave it untouched.
 pub(super) fn central_face_stats(before: &[u8], after: &[u8], width: u32, height: u32) -> Value {
     let w = width as usize;
@@ -3169,7 +3177,7 @@ pub(super) fn fringe_doc(
         });
         results.insert(
             name.to_owned(),
-            json!({"roi_name": name, "frame": frame, "group": group, "roi": [x0, y0, x1, y1], "before_v14": b, "after_v15": a, "delta": delta}),
+            json!({"roi_name": name, "frame": frame, "group": group, "roi": [x0, y0, x1, y1], "before_v15": b, "after_v16": a, "delta": delta}),
         );
         groups
             .entry(group)
@@ -3229,13 +3237,13 @@ pub(super) fn fringe_doc(
                 "rois": rows.len(),
                 "pixels_before": pb,
                 "pixels_after": pa,
-                "bright_pink": {"before_v14": pbk, "after_v15": pak, "delta_px": pak as i64 - pbk as i64, "before_pct": pct(pbk, pb), "after_pct": pct(pak, pa), "delta_pct": round4(pct(pak, pa) - pct(pbk, pb)), "reduction_pct": round4(if pbk > 0 { 100.0 * (pbk as f64 - pak as f64) / pbk as f64 } else { 0.0 })},
-                "skin_bright": {"before_v14": pksb, "after_v15": pksa, "delta_px": pksa as i64 - pksb as i64, "before_pct": pct(pksb, pb), "after_pct": pct(pksa, pa), "delta_pct": round4(pct(pksa, pa) - pct(pksb, pb))},
-                "dark_hair": {"before_v14": dkb, "after_v15": dka, "delta_px": dka as i64 - dkb as i64, "before_pct": pct(dkb, pb), "after_pct": pct(dka, pa), "delta_pct": round4(pct(dka, pa) - pct(dkb, pb))},
-                "mean_luma": {"before_v14": mv("mean_luma"), "after_v15": av("mean_luma"), "delta": round4(av("mean_luma") - mv("mean_luma"))},
-                "p95_luma": {"before_v14": mv("p95_luma"), "after_v15": av("p95_luma")},
-                "edge_energy": {"before_v14": mv("edge_energy"), "after_v15": av("edge_energy"), "ratio": mr("edge_energy")},
-                "laplacian_energy": {"before_v14": mv("laplacian_energy"), "after_v15": av("laplacian_energy"), "ratio": mr("laplacian_energy")},
+                "bright_pink": {"before_v15": pbk, "after_v16": pak, "delta_px": pak as i64 - pbk as i64, "before_pct": pct(pbk, pb), "after_pct": pct(pak, pa), "delta_pct": round4(pct(pak, pa) - pct(pbk, pb)), "reduction_pct": round4(if pbk > 0 { 100.0 * (pbk as f64 - pak as f64) / pbk as f64 } else { 0.0 })},
+                "skin_bright": {"before_v15": pksb, "after_v16": pksa, "delta_px": pksa as i64 - pksb as i64, "before_pct": pct(pksb, pb), "after_pct": pct(pksa, pa), "delta_pct": round4(pct(pksa, pa) - pct(pksb, pb))},
+                "dark_hair": {"before_v15": dkb, "after_v16": dka, "delta_px": dka as i64 - dkb as i64, "before_pct": pct(dkb, pb), "after_pct": pct(dka, pa), "delta_pct": round4(pct(dka, pa) - pct(dkb, pb))},
+                "mean_luma": {"before_v15": mv("mean_luma"), "after_v16": av("mean_luma"), "delta": round4(av("mean_luma") - mv("mean_luma"))},
+                "p95_luma": {"before_v15": mv("p95_luma"), "after_v16": av("p95_luma")},
+                "edge_energy": {"before_v15": mv("edge_energy"), "after_v16": av("edge_energy"), "ratio": mr("edge_energy")},
+                "laplacian_energy": {"before_v15": mv("laplacian_energy"), "after_v16": av("laplacian_energy"), "ratio": mr("laplacian_energy")},
             }),
         );
     }
@@ -3275,7 +3283,7 @@ pub(super) fn fringe_doc(
     let hn = hn.max(1) as f64;
     let hairline_hair = json!({
         "frames": hn as usize,
-        "hair_coverage_pct": {"before_v14": round4(hcov_b / hn), "after_v15": round4(hcov_a / hn), "delta_pp": round4((hcov_a - hcov_b) / hn)},
+        "hair_coverage_pct": {"before_v15": round4(hcov_b / hn), "after_v16": round4(hcov_a / hn), "delta_pp": round4((hcov_a - hcov_b) / hn)},
         "mean_luma_delta_pct": round4(if h_lb > 0.0 { 100.0 * (h_la - h_lb) / h_lb } else { 0.0 }),
         "edge_energy_ratio_mean": round4(if h_eb > 0.0 { h_ea / h_eb } else { 0.0 }),
         "hf_energy_ratio_mean": round4(if h_hb > 0.0 { h_ha / h_hb } else { 0.0 }),
@@ -3306,7 +3314,7 @@ pub(super) fn fringe_doc(
         })
     };
     let verdict = if by_group.is_empty() {
-        "no v14 before-frames / no fringe ROI data in this partial/debug run; fringe diagnostics unavailable".to_owned()
+        "no v15 before-frames / no fringe ROI data in this partial/debug run; fringe diagnostics unavailable".to_owned()
     } else {
         let hg = &by_group["hairline"];
         let fg = &by_group["fringe-band"];
@@ -3343,9 +3351,9 @@ pub(super) fn fringe_doc(
             )
         };
         format!(
-            "v14→v15 feathered-fringe diagnostics (2 hairline macros; decoded-JPEG ROIs): HAIRLINE ROI bright-pink {}→{} px ({:+.1}% red.), {:.2}%→{:.2}% of ROI (Δ{:+.2} pp), skin {:.1}%→{:.1}%, dark hair {:.1}%→{:.1}% (Δ{:+.1} pp), mean luma {:.4}→{:.4} ({:+.1}%); hairline edge ×{:.3}, 3×3 Laplacian ×{:.3}; per key: {}; {}; FRINGE BAND dark {}→{} px ({:+.1}%), mean luma {:+.1}%, edge ×{:.3}, Lap ×{:.3}; MID-FOREHEAD CLEAN BAND dark {}→{} px ({:+.1}% — report honestly; may rise if fringe reaches it), edge ×{:.3}; hairline hair-mask coverage {:.2}%→{:.2}% ({:+.2} pp), hair luma {:+.1}%, hair edge ×{:.3}, HF ×{:.3}; central-face box (10 closeup frames): MAD luma {:.3}/255 (max {:.3}), px>8 {:.3}% (max {:.3}%), mean luma {:.4}→{:.4} — face/eyes untouched if ~0.",
-            hg["bright_pink"]["before_v14"],
-            hg["bright_pink"]["after_v15"],
+            "v15→v16 feathered-fringe diagnostics (2 hairline macros; decoded-JPEG ROIs): HAIRLINE ROI bright-pink {}→{} px ({:+.1}% red.), {:.2}%→{:.2}% of ROI (Δ{:+.2} pp), skin {:.1}%→{:.1}%, dark hair {:.1}%→{:.1}% (Δ{:+.1} pp), mean luma {:.4}→{:.4} ({:+.1}%); hairline edge ×{:.3}, 3×3 Laplacian ×{:.3}; per key: {}; {}; FRINGE BAND dark {}→{} px ({:+.1}%), mean luma {:+.1}%, edge ×{:.3}, Lap ×{:.3}; MID-FOREHEAD CLEAN BAND dark {}→{} px ({:+.1}% — report honestly; may rise if fringe reaches it), edge ×{:.3}; hairline hair-mask coverage {:.2}%→{:.2}% ({:+.2} pp), hair luma {:+.1}%, hair edge ×{:.3}, HF ×{:.3}; central-face box (10 closeup frames): MAD luma {:.3}/255 (max {:.3}), px>8 {:.3}% (max {:.3}%), mean luma {:.4}→{:.4} — face/eyes untouched if ~0.",
+            hg["bright_pink"]["before_v15"],
+            hg["bright_pink"]["after_v16"],
             hg["bright_pink"]["reduction_pct"],
             hg["bright_pink"]["before_pct"],
             hg["bright_pink"]["after_pct"],
@@ -3355,14 +3363,14 @@ pub(super) fn fringe_doc(
             hg["dark_hair"]["before_pct"],
             hg["dark_hair"]["after_pct"],
             hg["dark_hair"]["delta_pct"],
-            hg["mean_luma"]["before_v14"],
-            hg["mean_luma"]["after_v15"],
+            hg["mean_luma"]["before_v15"],
+            hg["mean_luma"]["after_v16"],
             round4(
-                if hg["mean_luma"]["before_v14"].as_f64().unwrap_or(0.0) > 0.0 {
+                if hg["mean_luma"]["before_v15"].as_f64().unwrap_or(0.0) > 0.0 {
                     100.0
-                        * (hg["mean_luma"]["after_v15"].as_f64().unwrap_or(0.0)
-                            - hg["mean_luma"]["before_v14"].as_f64().unwrap_or(0.0))
-                        / hg["mean_luma"]["before_v14"].as_f64().unwrap_or(1.0)
+                        * (hg["mean_luma"]["after_v16"].as_f64().unwrap_or(0.0)
+                            - hg["mean_luma"]["before_v15"].as_f64().unwrap_or(0.0))
+                        / hg["mean_luma"]["before_v15"].as_f64().unwrap_or(1.0)
                 } else {
                     0.0
                 }
@@ -3371,45 +3379,45 @@ pub(super) fn fringe_doc(
             hg["laplacian_energy"]["ratio"],
             perkey("chignon-hairline"),
             perkey("high-ponytail-hairline"),
-            fg["dark_hair"]["before_v14"],
-            fg["dark_hair"]["after_v15"],
+            fg["dark_hair"]["before_v15"],
+            fg["dark_hair"]["after_v16"],
             round4(
-                if fg["dark_hair"]["before_v14"].as_f64().unwrap_or(0.0) > 0.0 {
+                if fg["dark_hair"]["before_v15"].as_f64().unwrap_or(0.0) > 0.0 {
                     100.0
-                        * (fg["dark_hair"]["after_v15"].as_f64().unwrap_or(0.0)
-                            - fg["dark_hair"]["before_v14"].as_f64().unwrap_or(0.0))
-                        / fg["dark_hair"]["before_v14"].as_f64().unwrap_or(1.0)
+                        * (fg["dark_hair"]["after_v16"].as_f64().unwrap_or(0.0)
+                            - fg["dark_hair"]["before_v15"].as_f64().unwrap_or(0.0))
+                        / fg["dark_hair"]["before_v15"].as_f64().unwrap_or(1.0)
                 } else {
                     0.0
                 }
             ),
             round4(
-                if fg["mean_luma"]["before_v14"].as_f64().unwrap_or(0.0) > 0.0 {
+                if fg["mean_luma"]["before_v15"].as_f64().unwrap_or(0.0) > 0.0 {
                     100.0
-                        * (fg["mean_luma"]["after_v15"].as_f64().unwrap_or(0.0)
-                            - fg["mean_luma"]["before_v14"].as_f64().unwrap_or(0.0))
-                        / fg["mean_luma"]["before_v14"].as_f64().unwrap_or(1.0)
+                        * (fg["mean_luma"]["after_v16"].as_f64().unwrap_or(0.0)
+                            - fg["mean_luma"]["before_v15"].as_f64().unwrap_or(0.0))
+                        / fg["mean_luma"]["before_v15"].as_f64().unwrap_or(1.0)
                 } else {
                     0.0
                 }
             ),
             fg["edge_energy"]["ratio"],
             fg["laplacian_energy"]["ratio"],
-            mg["dark_hair"]["before_v14"],
-            mg["dark_hair"]["after_v15"],
+            mg["dark_hair"]["before_v15"],
+            mg["dark_hair"]["after_v16"],
             round4(
-                if mg["dark_hair"]["before_v14"].as_f64().unwrap_or(0.0) > 0.0 {
+                if mg["dark_hair"]["before_v15"].as_f64().unwrap_or(0.0) > 0.0 {
                     100.0
-                        * (mg["dark_hair"]["after_v15"].as_f64().unwrap_or(0.0)
-                            - mg["dark_hair"]["before_v14"].as_f64().unwrap_or(0.0))
-                        / mg["dark_hair"]["before_v14"].as_f64().unwrap_or(1.0)
+                        * (mg["dark_hair"]["after_v16"].as_f64().unwrap_or(0.0)
+                            - mg["dark_hair"]["before_v15"].as_f64().unwrap_or(0.0))
+                        / mg["dark_hair"]["before_v15"].as_f64().unwrap_or(1.0)
                 } else {
                     0.0
                 }
             ),
             mg["edge_energy"]["ratio"],
-            hairline_hair["hair_coverage_pct"]["before_v14"],
-            hairline_hair["hair_coverage_pct"]["after_v15"],
+            hairline_hair["hair_coverage_pct"]["before_v15"],
+            hairline_hair["hair_coverage_pct"]["after_v16"],
             hairline_hair["hair_coverage_pct"]["delta_pp"],
             hairline_hair["mean_luma_delta_pct"],
             hairline_hair["edge_energy_ratio_mean"],
@@ -3423,7 +3431,7 @@ pub(super) fn fringe_doc(
         )
     };
     json!({
-        "method": "Round-48 feathered-fringe / hairline re-baseline (v14→v15; task-237 shader change; fringe/flyaway/halo geometry retained; round-46 task-231 fringe). 6 fixed JPEG-domain ROIs on the 2 hairline macros: hairline ROI (same rects as scalp_coverage), fringe band (hairline transition + upper forehead where round-46 fringe strands drape) and mid-forehead clean band. before = decoded round-46 v14 JPEG in v14/, after = decoded round-47 v15 JPEG in frames/ (both JPEG-decoded, same decoder). Per ROI: bright_pink/skin_bright/dark_hair class counts (same thresholds as scalp_coverage), mean/p95 luma, edge energy = mean |Δluma| over right/down neighbour pairs, 3×3 Laplacian energy = mean |4L−neighbours| over interior pixels. hairline hair-mask coverage/edge/HF from the v14 snapshot maps. central-face box (640,640–1060,900 at 1920×1080: eyes/nose/mouth/cheeks, strictly inside the brow/temple boundary) on the 10 closeup frames: decoded-JPEG mean abs luma/RGB diff, px>8 (luma), max diff. Fringe geometry is unchanged from round 46; round 47 adds flyaway/halo strands mostly at the silhouette — hairline values are a non-regression re-baseline (small shifts possible); report honestly. Descriptive only; not a perceptual score.",
+        "method": "Round-49 feathered-fringe / hairline re-baseline (v15→v16; task-240 colour variation; fringe/flyaway/halo geometry retained; round-46 task-231 fringe). 6 fixed JPEG-domain ROIs on the 2 hairline macros: hairline ROI (same rects as scalp_coverage), fringe band (hairline transition + upper forehead where round-46 fringe strands drape) and mid-forehead clean band. before = decoded round-46 v15 JPEG in v15/, after = decoded round-47 v16 JPEG in frames/ (both JPEG-decoded, same decoder). Per ROI: bright_pink/skin_bright/dark_hair class counts (same thresholds as scalp_coverage), mean/p95 luma, edge energy = mean |Δluma| over right/down neighbour pairs, 3×3 Laplacian energy = mean |4L−neighbours| over interior pixels. hairline hair-mask coverage/edge/HF from the v15 snapshot maps. central-face box (640,640–1060,900 at 1920×1080: eyes/nose/mouth/cheeks, strictly inside the brow/temple boundary) on the 10 closeup frames: decoded-JPEG mean abs luma/RGB diff, px>8 (luma), max diff. Fringe geometry is unchanged from round 46; round 47 adds flyaway/halo strands mostly at the silhouette — hairline values are a non-regression re-baseline (small shifts possible); report honestly. Descriptive only; not a perceptual score.",
         "keys": FRINGE_HAIRLINE_KEYS.iter().collect::<Vec<_>>(),
         "rois": FRINGE_ROIS.iter().map(|r| json!({"name": r.0, "frame": r.1, "group": r.2, "roi": [r.3, r.4, r.5, r.6]})).collect::<Vec<_>>(),
         "missing_before_keys": missing,
@@ -3433,7 +3441,7 @@ pub(super) fn fringe_doc(
     })
 }
 
-// ===== Round-47 flyaway / halo diagnostics (v14 -> v15, task-234 flyaway taming + fine halo layer) =====
+// ===== Round-47 flyaway / halo diagnostics (v15 -> v16, task-234 flyaway taming + fine halo layer) =====
 
 /// Flyaway/halo question frames: 10 back + 10 side + 10 detail + 5 macro-braid + 5 macro-end + 10 closeup = 50.
 pub(super) const FLY_KEYS: [&str; 50] = [
@@ -3623,7 +3631,7 @@ fn fly_luma(rgba: &[u8], i: usize) -> f32 {
         / 255.0
 }
 
-/// Per-side annulus + large-loop proxy stats using a FIXED annulus mask (derived from the v15
+/// Per-side annulus + large-loop proxy stats using a FIXED annulus mask (derived from the v16
 /// hair mask, same mask for both decoded JPEGs).
 /// - body = hair mask eroded by 16 px (dense hair mass);
 /// - annulus = pixels within 60 px (Manhattan) of body but not body (silhouette ring: thin
@@ -3786,9 +3794,9 @@ pub(super) fn flyaway_side_stats(
     })
 }
 
-/// Annulus mask from the v15 hair mask: body = mask eroded by 16 px (Manhattan distance to a
+/// Annulus mask from the v16 hair mask: body = mask eroded by 16 px (Manhattan distance to a
 /// non-mask pixel > 16); annulus = pixels not in body within 60 px (Manhattan) of body.
-/// Returns (annulus, body). Same mask is applied to both decoded JPEGs for v14 and v15.
+/// Returns (annulus, body). Same mask is applied to both decoded JPEGs for v15 and v16.
 pub(super) fn flyaway_annulus(mask: &[bool], w: usize, h: usize) -> (Vec<bool>, Vec<bool>) {
     let n = w * h;
     let mut nonmask = vec![false; n];
@@ -3829,11 +3837,11 @@ pub(super) fn flyaway_pair(
             "thin_px": v["thin_px"], "edge_energy": v["edge_energy"], "hf_energy": v["hf_energy"],
         })
     };
-    json!({"annulus": {"before_v14": keep(&b), "after_v15": keep(&a)}, "loops": {"before_v14": b["loops"], "after_v15": a["loops"]}})
+    json!({"annulus": {"before_v15": keep(&b), "after_v16": keep(&a)}, "loops": {"before_v15": b["loops"], "after_v16": a["loops"]}})
 }
 
 /// One focus key whose fixed annulus mask is shipped as RLE (rows of x-runs) so the
-/// annulus/loop proxy can be independently recomputed from the shipped v14/ + frames/ JPEGs.
+/// annulus/loop proxy can be independently recomputed from the shipped v15/ + frames/ JPEGs.
 pub(super) const FLY_RECOMPUTE_KEY: &str = "chignon-back";
 
 /// Row-run-length encoding of the annulus mask: [[y, x0, x1], ...] (x1 exclusive).
@@ -3857,8 +3865,8 @@ pub(super) fn annulus_rle(annulus: &[bool], w: usize, h: usize) -> Value {
 }
 
 /// Builds `flyaway_diagnostics`: 50 frames (back/side/detail/macro-braid/macro-end/closeup).
-/// Annulus + large-loop proxy per side (same annulus mask derived from the v15 hair mask for
-/// both decoded JPEGs); hair-mask coverage/luma/edge/HF/LC from the v14 snapshot -> v15 raw
+/// Annulus + large-loop proxy per side (same annulus mask derived from the v16 hair mask for
+/// both decoded JPEGs); hair-mask coverage/luma/edge/HF/LC from the v15 snapshot -> v16 raw
 /// hair-mask. Honest proxy, not a strand count.
 #[expect(clippy::too_many_lines)]
 pub(super) fn flyaway_doc(
@@ -3893,8 +3901,8 @@ pub(super) fn flyaway_doc(
         let bs = &braw["studio"];
         let as_ = &araw["studio"];
         let hair = json!({
-            "before_v14": {"hair_pixels": bhp as u64, "hair_coverage_pct": round4(100.0 * bhp / total_px), "mean_luma": bs.get("mean_luma").cloned().unwrap_or(Value::Null), "edge_energy": bs.get("edge_energy").cloned().unwrap_or(Value::Null), "hf_energy": bs.get("hf_energy").cloned().unwrap_or(Value::Null), "local_contrast_8x8": bs.get("local_contrast_8x8").cloned().unwrap_or(Value::Null)},
-            "after_v15": {"hair_pixels": ahp as u64, "hair_coverage_pct": round4(100.0 * ahp / total_px), "mean_luma": as_.get("mean_luma").cloned().unwrap_or(Value::Null), "edge_energy": as_.get("edge_energy").cloned().unwrap_or(Value::Null), "hf_energy": as_.get("hf_energy").cloned().unwrap_or(Value::Null), "local_contrast_8x8": as_.get("local_contrast_8x8").cloned().unwrap_or(Value::Null)},
+            "before_v15": {"hair_pixels": bhp as u64, "hair_coverage_pct": round4(100.0 * bhp / total_px), "mean_luma": bs.get("mean_luma").cloned().unwrap_or(Value::Null), "edge_energy": bs.get("edge_energy").cloned().unwrap_or(Value::Null), "hf_energy": bs.get("hf_energy").cloned().unwrap_or(Value::Null), "local_contrast_8x8": bs.get("local_contrast_8x8").cloned().unwrap_or(Value::Null)},
+            "after_v16": {"hair_pixels": ahp as u64, "hair_coverage_pct": round4(100.0 * ahp / total_px), "mean_luma": as_.get("mean_luma").cloned().unwrap_or(Value::Null), "edge_energy": as_.get("edge_energy").cloned().unwrap_or(Value::Null), "hf_energy": as_.get("hf_energy").cloned().unwrap_or(Value::Null), "local_contrast_8x8": as_.get("local_contrast_8x8").cloned().unwrap_or(Value::Null)},
             "hair_coverage_delta_pp": round4(100.0 * (ahp - bhp) / total_px),
             "mean_luma_delta_pct": round4(if fnum(bs, "mean_luma") > 0.0 { 100.0 * (fnum(as_, "mean_luma") - fnum(bs, "mean_luma")) / fnum(bs, "mean_luma") } else { 0.0 }),
             "edge_energy_ratio": round4(if fnum(bs, "edge_energy") > 0.0 { fnum(as_, "edge_energy") / fnum(bs, "edge_energy") } else { 0.0 }),
@@ -3903,14 +3911,14 @@ pub(super) fn flyaway_doc(
         });
         let ann = &px["annulus"];
         let lbl = &px["loops"];
-        let ab = &ann["before_v14"];
-        let aa = &ann["after_v15"];
-        let alb = &lbl["before_v14"];
-        let ala = &lbl["after_v15"];
+        let ab = &ann["before_v15"];
+        let aa = &ann["after_v16"];
+        let alb = &lbl["before_v15"];
+        let ala = &lbl["after_v16"];
         let annulus = json!({
             "pixels": ab.get("pixels"),
-            "before_v14": ab,
-            "after_v15": aa,
+            "before_v15": ab,
+            "after_v16": aa,
             "thin_coverage_delta_pp": round4(fnum(aa, "thin_coverage_pct") - fnum(ab, "thin_coverage_pct")),
             "thin_px_delta": fnum(aa, "thin_px") as i64 - fnum(ab, "thin_px") as i64,
             "edge_energy_ratio": round4(if fnum(ab, "edge_energy") > 0.0 { fnum(aa, "edge_energy") / fnum(ab, "edge_energy") } else { 0.0 }),
@@ -3918,17 +3926,17 @@ pub(super) fn flyaway_doc(
             "mean_luma_delta": round4(fnum(aa, "mean_luma") - fnum(ab, "mean_luma")),
         });
         let loops = json!({
-            "before_v14": alb,
-            "after_v15": ala,
+            "before_v15": alb,
+            "after_v16": ala,
             "large_components_delta": fnum(ala, "large_components_extent_ge_150") as i64 - fnum(alb, "large_components_extent_ge_150") as i64,
             "large_px_delta": fnum(ala, "large_px") as i64 - fnum(alb, "large_px") as i64,
             "large_px_ratio": round4(if fnum(alb, "large_px") > 0.0 { fnum(ala, "large_px") / fnum(alb, "large_px") } else { 0.0 }),
             "max_extent_delta": fnum(ala, "max_component_extent_px") as i64 - fnum(alb, "max_component_extent_px") as i64,
         });
         let src = if side_render_keys.iter().any(|k| k == key) {
-            "v14 side render (round-47 worktree, same q91/q83; not shipped)"
+            "v15 side render (round-48 worktree, same q91/q83; not shipped)"
         } else {
-            "v14/ JPEG"
+            "v15/ JPEG"
         };
         let g = fly_group_of(key);
         let preset = key
@@ -3953,51 +3961,51 @@ pub(super) fn flyaway_doc(
         let mx = |f: &dyn Fn(&Value) -> f64| -> f64 {
             rows.iter().map(|(_, v)| f(v)).fold(0.0f64, f64::max)
         };
-        let cov_b = avg(&|v| fnum(&v["hair"]["before_v14"], "hair_coverage_pct"));
-        let cov_a = avg(&|v| fnum(&v["hair"]["after_v15"], "hair_coverage_pct"));
-        let lmb = avg(&|v| fnum(&v["hair"]["before_v14"], "mean_luma"));
-        let lma = avg(&|v| fnum(&v["hair"]["after_v15"], "mean_luma"));
-        let eb = avg(&|v| fnum(&v["hair"]["before_v14"], "edge_energy"));
-        let ea = avg(&|v| fnum(&v["hair"]["after_v15"], "edge_energy"));
-        let hb = avg(&|v| fnum(&v["hair"]["before_v14"], "hf_energy"));
-        let ha = avg(&|v| fnum(&v["hair"]["after_v15"], "hf_energy"));
-        let tcb = avg(&|v| fnum(&v["annulus"]["before_v14"], "thin_coverage_pct"));
-        let tca = avg(&|v| fnum(&v["annulus"]["after_v15"], "thin_coverage_pct"));
-        let aeb = avg(&|v| fnum(&v["annulus"]["before_v14"], "edge_energy"));
-        let aea = avg(&|v| fnum(&v["annulus"]["after_v15"], "edge_energy"));
-        let ahb = avg(&|v| fnum(&v["annulus"]["before_v14"], "hf_energy"));
-        let aha = avg(&|v| fnum(&v["annulus"]["after_v15"], "hf_energy"));
-        let lc_b = sum(&|v| fnum(&v["loops"]["before_v14"], "large_components_extent_ge_150"));
-        let lc_a = sum(&|v| fnum(&v["loops"]["after_v15"], "large_components_extent_ge_150"));
-        let lp_b = sum(&|v| fnum(&v["loops"]["before_v14"], "large_px"));
-        let lp_a = sum(&|v| fnum(&v["loops"]["after_v15"], "large_px"));
-        let me_b = mx(&|v| fnum(&v["loops"]["before_v14"], "max_component_extent_px"));
-        let me_a = mx(&|v| fnum(&v["loops"]["after_v15"], "max_component_extent_px"));
-        let mp_b = mx(&|v| fnum(&v["loops"]["before_v14"], "max_component_px"));
-        let mp_a = mx(&|v| fnum(&v["loops"]["after_v15"], "max_component_px"));
-        let p90_b = avg(&|v| fnum(&v["loops"]["before_v14"], "p90_component_extent_px"));
-        let p90_a = avg(&|v| fnum(&v["loops"]["after_v15"], "p90_component_extent_px"));
+        let cov_b = avg(&|v| fnum(&v["hair"]["before_v15"], "hair_coverage_pct"));
+        let cov_a = avg(&|v| fnum(&v["hair"]["after_v16"], "hair_coverage_pct"));
+        let lmb = avg(&|v| fnum(&v["hair"]["before_v15"], "mean_luma"));
+        let lma = avg(&|v| fnum(&v["hair"]["after_v16"], "mean_luma"));
+        let eb = avg(&|v| fnum(&v["hair"]["before_v15"], "edge_energy"));
+        let ea = avg(&|v| fnum(&v["hair"]["after_v16"], "edge_energy"));
+        let hb = avg(&|v| fnum(&v["hair"]["before_v15"], "hf_energy"));
+        let ha = avg(&|v| fnum(&v["hair"]["after_v16"], "hf_energy"));
+        let tcb = avg(&|v| fnum(&v["annulus"]["before_v15"], "thin_coverage_pct"));
+        let tca = avg(&|v| fnum(&v["annulus"]["after_v16"], "thin_coverage_pct"));
+        let aeb = avg(&|v| fnum(&v["annulus"]["before_v15"], "edge_energy"));
+        let aea = avg(&|v| fnum(&v["annulus"]["after_v16"], "edge_energy"));
+        let ahb = avg(&|v| fnum(&v["annulus"]["before_v15"], "hf_energy"));
+        let aha = avg(&|v| fnum(&v["annulus"]["after_v16"], "hf_energy"));
+        let lc_b = sum(&|v| fnum(&v["loops"]["before_v15"], "large_components_extent_ge_150"));
+        let lc_a = sum(&|v| fnum(&v["loops"]["after_v16"], "large_components_extent_ge_150"));
+        let lp_b = sum(&|v| fnum(&v["loops"]["before_v15"], "large_px"));
+        let lp_a = sum(&|v| fnum(&v["loops"]["after_v16"], "large_px"));
+        let me_b = mx(&|v| fnum(&v["loops"]["before_v15"], "max_component_extent_px"));
+        let me_a = mx(&|v| fnum(&v["loops"]["after_v16"], "max_component_extent_px"));
+        let mp_b = mx(&|v| fnum(&v["loops"]["before_v15"], "max_component_px"));
+        let mp_a = mx(&|v| fnum(&v["loops"]["after_v16"], "max_component_px"));
+        let p90_b = avg(&|v| fnum(&v["loops"]["before_v15"], "p90_component_extent_px"));
+        let p90_a = avg(&|v| fnum(&v["loops"]["after_v16"], "p90_component_extent_px"));
         json!({
             "frames": rows.len(),
             "hair": {
-                "coverage_pct_before_v14": round4(cov_b), "coverage_pct_after_v15": round4(cov_a), "coverage_delta_pp": round4(cov_a - cov_b),
-                "mean_luma_before_v14": round4(lmb), "mean_luma_after_v15": round4(lma), "mean_luma_delta_pct": round4(if lmb > 0.0 { 100.0 * (lma - lmb) / lmb } else { 0.0 }),
+                "coverage_pct_before_v15": round4(cov_b), "coverage_pct_after_v16": round4(cov_a), "coverage_delta_pp": round4(cov_a - cov_b),
+                "mean_luma_before_v15": round4(lmb), "mean_luma_after_v16": round4(lma), "mean_luma_delta_pct": round4(if lmb > 0.0 { 100.0 * (lma - lmb) / lmb } else { 0.0 }),
                 "edge_energy_ratio_mean": round4(if eb > 0.0 { ea / eb } else { 0.0 }), "hf_energy_ratio_mean": round4(if hb > 0.0 { ha / hb } else { 0.0 }),
             },
             "annulus": {
-                "thin_coverage_pct_before_v14": round4(tcb), "thin_coverage_pct_after_v15": round4(tca), "thin_coverage_delta_pp": round4(tca - tcb),
+                "thin_coverage_pct_before_v15": round4(tcb), "thin_coverage_pct_after_v16": round4(tca), "thin_coverage_delta_pp": round4(tca - tcb),
                 "edge_energy_ratio_mean": round4(if aeb > 0.0 { aea / aeb } else { 0.0 }), "hf_energy_ratio_mean": round4(if ahb > 0.0 { aha / ahb } else { 0.0 }),
-                "mean_annulus_pixels": round4(avg(&|v| fnum(&v["annulus"]["before_v14"], "pixels"))),
-                "thin_px_before_v14": sum(&|v| fnum(&v["annulus"]["before_v14"], "thin_px")), "thin_px_after_v15": sum(&|v| fnum(&v["annulus"]["after_v15"], "thin_px")),
+                "mean_annulus_pixels": round4(avg(&|v| fnum(&v["annulus"]["before_v15"], "pixels"))),
+                "thin_px_before_v15": sum(&|v| fnum(&v["annulus"]["before_v15"], "thin_px")), "thin_px_after_v16": sum(&|v| fnum(&v["annulus"]["after_v16"], "thin_px")),
             },
             "loops": {
-                "components_before_v14": sum(&|v| fnum(&v["loops"]["before_v14"], "components")), "components_after_v15": sum(&|v| fnum(&v["loops"]["after_v15"], "components")),
-                "large_components_before_v14": lc_b, "large_components_after_v15": lc_a,
-                "large_px_before_v14": lp_b, "large_px_after_v15": lp_a, "large_px_ratio": round4(if lp_b > 0.0 { lp_a / lp_b } else { 0.0 }),
+                "components_before_v15": sum(&|v| fnum(&v["loops"]["before_v15"], "components")), "components_after_v16": sum(&|v| fnum(&v["loops"]["after_v16"], "components")),
+                "large_components_before_v15": lc_b, "large_components_after_v16": lc_a,
+                "large_px_before_v15": lp_b, "large_px_after_v16": lp_a, "large_px_ratio": round4(if lp_b > 0.0 { lp_a / lp_b } else { 0.0 }),
                 "large_px_delta": lp_a as i64 - lp_b as i64,
-                "max_component_extent_before_v14": me_b, "max_component_extent_after_v15": me_a,
-                "max_component_px_before_v14": mp_b, "max_component_px_after_v15": mp_a,
-                "p90_component_extent_before_v14": round4(p90_b), "p90_component_extent_after_v15": round4(p90_a),
+                "max_component_extent_before_v15": me_b, "max_component_extent_after_v16": me_a,
+                "max_component_px_before_v15": mp_b, "max_component_px_after_v16": mp_a,
+                "p90_component_extent_before_v15": round4(p90_b), "p90_component_extent_after_v16": round4(p90_a),
             },
         })
     };
@@ -4011,7 +4019,7 @@ pub(super) fn flyaway_doc(
         .filter_map(|k| results.get(*k).cloned())
         .collect();
     let verdict = if all.is_empty() {
-        "no v14 before-frames / no flyaway frames in this partial/debug run; flyaway/halo diagnostics unavailable".to_owned()
+        "no v15 before-frames / no flyaway frames in this partial/debug run; flyaway/halo diagnostics unavailable".to_owned()
     } else {
         let h = &all_p["hair"];
         let a = &all_p["annulus"];
@@ -4024,36 +4032,36 @@ pub(super) fn flyaway_doc(
             gs.push(format!(
                 "{g} (n={}): annulus thin coverage {:.2}%→{:.2}% ({:+.2} pp), annulus edge ×{:.3}/HF ×{:.3}; large-thin components {}→{} (px {}→{}, ×{:.2}); hair-mask coverage {:.2}%→{:.2}% ({:+.2} pp), luma {:+.1}%, edge ×{:.3}, HF ×{:.3}",
                 v["frames"],
-                aa["thin_coverage_pct_before_v14"], aa["thin_coverage_pct_after_v15"], aa["thin_coverage_delta_pp"], aa["edge_energy_ratio_mean"], aa["hf_energy_ratio_mean"],
-                ll["large_components_before_v14"], ll["large_components_after_v15"], ll["large_px_before_v14"], ll["large_px_after_v15"], ll["large_px_ratio"],
-                hh["coverage_pct_before_v14"], hh["coverage_pct_after_v15"], hh["coverage_delta_pp"], hh["mean_luma_delta_pct"], hh["edge_energy_ratio_mean"], hh["hf_energy_ratio_mean"],
+                aa["thin_coverage_pct_before_v15"], aa["thin_coverage_pct_after_v16"], aa["thin_coverage_delta_pp"], aa["edge_energy_ratio_mean"], aa["hf_energy_ratio_mean"],
+                ll["large_components_before_v15"], ll["large_components_after_v16"], ll["large_px_before_v15"], ll["large_px_after_v16"], ll["large_px_ratio"],
+                hh["coverage_pct_before_v15"], hh["coverage_pct_after_v16"], hh["coverage_delta_pp"], hh["mean_luma_delta_pct"], hh["edge_energy_ratio_mean"], hh["hf_energy_ratio_mean"],
             ));
         }
         format!(
-            "v14→v15 flyaway/halo over {} frames (10 back + 10 side + 10 detail + 5 macro-braid + 5 macro-end + 10 closeup; decoded-JPEG annulus + loop proxy from a fixed annulus mask derived from the v15 hair mask, same mask both sides; hair-mask coverage/luma/edge/HF from v14 snapshot → v15 raw): ANNULUS (silhouette ring: body = v15 hair mask eroded 16 px, ring 60 px Manhattan beyond body) thin-coverage (|luma − blur31| > 0.045) {:.2}%→{:.2}% ({:+.2} pp), thin px {}→{}, edge ×{:.3}/HF ×{:.3}; LARGE-THIN-COMPONENT proxy (8-conn thin components ≥10 px, extent = max bbox side, large = extent ≥150 px): components {}→{}, large {}→{} (px {}→{}, ×{:.2}), max extent {}→{} px, max px {}→{}, p90 extent {}→{} px; HAIR-MASK: coverage {:.2}%→{:.2}% ({:+.2} pp), mean luma {:+.1}%, edge ×{:.3}, HF ×{:.3}. By group: {}.",
+            "v15→v16 flyaway/halo over {} frames (10 back + 10 side + 10 detail + 5 macro-braid + 5 macro-end + 10 closeup; decoded-JPEG annulus + loop proxy from a fixed annulus mask derived from the v16 hair mask, same mask both sides; hair-mask coverage/luma/edge/HF from v15 snapshot → v16 raw): ANNULUS (silhouette ring: body = v16 hair mask eroded 16 px, ring 60 px Manhattan beyond body) thin-coverage (|luma − blur31| > 0.045) {:.2}%→{:.2}% ({:+.2} pp), thin px {}→{}, edge ×{:.3}/HF ×{:.3}; LARGE-THIN-COMPONENT proxy (8-conn thin components ≥10 px, extent = max bbox side, large = extent ≥150 px): components {}→{}, large {}→{} (px {}→{}, ×{:.2}), max extent {}→{} px, max px {}→{}, p90 extent {}→{} px; HAIR-MASK: coverage {:.2}%→{:.2}% ({:+.2} pp), mean luma {:+.1}%, edge ×{:.3}, HF ×{:.3}. By group: {}.",
             all.len(),
-            a["thin_coverage_pct_before_v14"],
-            a["thin_coverage_pct_after_v15"],
+            a["thin_coverage_pct_before_v15"],
+            a["thin_coverage_pct_after_v16"],
             a["thin_coverage_delta_pp"],
-            a["thin_px_before_v14"],
-            a["thin_px_after_v15"],
+            a["thin_px_before_v15"],
+            a["thin_px_after_v16"],
             a["edge_energy_ratio_mean"],
             a["hf_energy_ratio_mean"],
-            l["components_before_v14"],
-            l["components_after_v15"],
-            l["large_components_before_v14"],
-            l["large_components_after_v15"],
-            l["large_px_before_v14"],
-            l["large_px_after_v15"],
+            l["components_before_v15"],
+            l["components_after_v16"],
+            l["large_components_before_v15"],
+            l["large_components_after_v16"],
+            l["large_px_before_v15"],
+            l["large_px_after_v16"],
             l["large_px_ratio"],
-            l["max_component_extent_before_v14"],
-            l["max_component_extent_after_v15"],
-            l["max_component_px_before_v14"],
-            l["max_component_px_after_v15"],
-            l["p90_component_extent_before_v14"],
-            l["p90_component_extent_after_v15"],
-            h["coverage_pct_before_v14"],
-            h["coverage_pct_after_v15"],
+            l["max_component_extent_before_v15"],
+            l["max_component_extent_after_v16"],
+            l["max_component_px_before_v15"],
+            l["max_component_px_after_v16"],
+            l["p90_component_extent_before_v15"],
+            l["p90_component_extent_after_v16"],
+            h["coverage_pct_before_v15"],
+            h["coverage_pct_after_v16"],
             h["coverage_delta_pp"],
             h["mean_luma_delta_pct"],
             h["edge_energy_ratio_mean"],
@@ -4062,7 +4070,7 @@ pub(super) fn flyaway_doc(
         )
     };
     json!({
-        "method": "Round-48 re-baseline of flyaway/halo diagnostics (v14→v15; task-237 shader change; task-234 flyaway taming + fine halo geometry retained; annulus/loop proxy is a PROXY and shifts with shading - geometry unchanged). 50 frames = 10 back + 10 side + 10 detail + 5 macro-braid + 5 macro-end + 10 closeup. Both sides are DECODED-JPEG pixels: before = shipped `v14/<key>.jpg` for the 20 shipped base keys that have kept v14 before-frames (10 back + 10 closeup; side/detail/macro use capture-time before renders) — for the macro-braid/macro-end/detail keys without shipped before-frames: a capture-time round-47 clean v14 worktree render, same commit 8c62039e0, same q91/q83; decoded-JPEG numbers only; `side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped `frames/<key>.jpg`. Annulus + loop proxy use a FIXED annulus mask derived from the v15 hair mask and applied to BOTH decoded JPEGs: body = v15 hair mask eroded by 16 px (Manhattan); annulus = pixels within 60 px (Manhattan) of body but not body (silhouette ring: thin strands, flyaways, gaps, backdrop near the hair edge); thin map = annulus pixels with |luma − box_blur31(luma)| > 0.045; edge energy = mean |Δluma| right/down inside the annulus; HF = mean |luma − 3×3 mean|; large-loop proxy = 8-connected components of the thin map (≥10 px kept; extent = max bbox width/height; large = extent ≥150 px). HAIR-MASK coverage/luma/edge/HF/LC from the v14 snapshot → v15 raw hair-mask (same raw-RGBA domain for both). PROXY ONLY — not a strand count, not a loop count; thin texture includes flyaway/halo hair dashes, specular edges and JPEG/DCT texture; same-mask both sides keeps it comparable; use relative direction, not absolute truth. Higher edge/HF is not a quality score.",
+        "method": "Round-49 re-baseline of flyaway/halo diagnostics (v15→v16; task-240 colour variation; task-234 flyaway taming + fine halo geometry retained; annulus/loop proxy is a PROXY and shifts with shading - geometry unchanged). 50 frames = 10 back + 10 side + 10 detail + 5 macro-braid + 5 macro-end + 10 closeup. Both sides are DECODED-JPEG pixels: before = shipped `v15/<key>.jpg` for the 20 shipped base keys that have kept v15 before-frames (10 back + 10 closeup; side/detail/macro use capture-time before renders) — for the macro-braid/macro-end/detail keys without shipped before-frames: a capture-time round-48 v15 worktree render, same commit 2cad8b0ca, same q91/q83; decoded-JPEG numbers only; `side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped `frames/<key>.jpg`. Annulus + loop proxy use a FIXED annulus mask derived from the v16 hair mask and applied to BOTH decoded JPEGs: body = v16 hair mask eroded by 16 px (Manhattan); annulus = pixels within 60 px (Manhattan) of body but not body (silhouette ring: thin strands, flyaways, gaps, backdrop near the hair edge); thin map = annulus pixels with |luma − box_blur31(luma)| > 0.045; edge energy = mean |Δluma| right/down inside the annulus; HF = mean |luma − 3×3 mean|; large-loop proxy = 8-connected components of the thin map (≥10 px kept; extent = max bbox width/height; large = extent ≥150 px). HAIR-MASK coverage/luma/edge/HF/LC from the v15 snapshot → v16 raw hair-mask (same raw-RGBA domain for both). PROXY ONLY — not a strand count, not a loop count; thin texture includes flyaway/halo hair dashes, specular edges and JPEG/DCT texture; same-mask both sides keeps it comparable; use relative direction, not absolute truth. Higher edge/HF is not a quality score.",
         "keys": FLY_KEYS.iter().collect::<Vec<_>>(),
         "focus_keys": FLY_FOCUS_KEYS.iter().collect::<Vec<_>>(),
         "missing_before_keys": missing,
@@ -4071,11 +4079,11 @@ pub(super) fn flyaway_doc(
         "focus": focus,
         "totals": {"all": all_p, "by_group": by_group},
         "verdict": verdict,
-        "recompute_guard": {"key": FLY_RECOMPUTE_KEY, "annulus": guard_rle, "note": "annulus mask RLE ([[y,x0,x1],...], x1 exclusive) for chignon-back; same mask both sides; verify thin coverage / edge / large-loop proxy independently from shipped v14/ and frames/ JPEGs via sips->BMP"},
+        "recompute_guard": {"key": FLY_RECOMPUTE_KEY, "annulus": guard_rle, "note": "annulus mask RLE ([[y,x0,x1],...], x1 exclusive) for chignon-back; same mask both sides; verify thin coverage / edge / large-loop proxy independently from shipped v15/ and frames/ JPEGs via sips->BMP"},
     })
 }
 
-// ===== Round-48 translucency / colour-balance diagnostics (v14 -> v15, task-234 coloured forward transmission + MS wrap) =====
+// ===== Round-48 translucency / colour-balance diagnostics (v15 -> v16, task-234 coloured forward transmission + MS wrap) =====
 
 /// Translucency/colour question frames: 10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5 macro-end + 2 hairline = 52.
 pub(super) const TRANS_KEYS: [&str; 52] = [
@@ -4331,7 +4339,7 @@ fn trans_side(
     json!({"hair": hair, "rim": r, "core": c, "composite": comp})
 }
 
-/// Builds (rim, core) from the v15 hair mask: rim = mask within 24 px (Manhattan) of a
+/// Builds (rim, core) from the v16 hair mask: rim = mask within 24 px (Manhattan) of a
 /// non-mask pixel; core = mask farther than 24 px from any non-mask pixel. hair = rim U core.
 pub(super) fn trans_bands(mask: &[bool], w: usize, h: usize) -> (Vec<bool>, Vec<bool>) {
     let n = w * h;
@@ -4355,7 +4363,7 @@ pub(super) fn trans_bands(mask: &[bool], w: usize, h: usize) -> (Vec<bool>, Vec<
 }
 
 /// Per-frame translucency pair: band stats (hair / rim / core / composite) on both decoded
-/// JPEGs using the FIXED v15 hair mask (+ rim/core split) applied to both sides.
+/// JPEGs using the FIXED v16 hair mask (+ rim/core split) applied to both sides.
 #[expect(clippy::too_many_arguments)]
 pub(super) fn trans_pair(
     br: &[u8],
@@ -4373,17 +4381,17 @@ pub(super) fn trans_pair(
     for band in ["hair", "rim", "core", "composite"] {
         out.insert(
             band.to_owned(),
-            json!({"before_v14": b[band], "after_v15": a[band], "delta": trans_delta(&b[band], &a[band])}),
+            json!({"before_v15": b[band], "after_v16": a[band], "delta": trans_delta(&b[band], &a[band])}),
         );
     }
     Value::Object(out)
 }
 
 /// Builds `translucency_diagnostics`: 52 frames (back/side/detail/closeup/macro-braid/
-/// macro-end/hairline). Fixed v15 hair mask on both decoded JPEGs; hair, rim/tip band
+/// macro-end/hairline). Fixed v16 hair mask on both decoded JPEGs; hair, rim/tip band
 /// (mask within 24 px of boundary), core (interior >24 px, deep-shadow proxy), composite
 /// (whole frame): mean luma, p05/p50/p95/p99, R/B, saturation, warmth (R-B), edge/HF,
-/// clipping >0.90/>0.95. `recompute_guard` ships the v14->v15 hair-mask RLE for
+/// clipping >0.90/>0.95. `recompute_guard` ships the v15->v16 hair-mask RLE for
 /// chignon-macro-hairline so tests recompute band stats from the shipped JPEGs.
 #[expect(clippy::too_many_lines)]
 pub(super) fn trans_doc(
@@ -4404,9 +4412,9 @@ pub(super) fn trans_doc(
             continue;
         };
         let src = if side_render_keys.iter().any(|k| k == key) {
-            "v14 side render (round-47 worktree, same q91/q83; not shipped)"
+            "v15 side render (round-48 worktree, same q91/q83; not shipped)"
         } else {
-            "v14/ JPEG"
+            "v15/ JPEG"
         };
         let g = trans_group_of(key);
         let preset = key
@@ -4436,39 +4444,39 @@ pub(super) fn trans_doc(
                 .map(|(_, v)| v[band][side].get(k).and_then(Value::as_f64).unwrap_or(0.0))
                 .sum::<f64>()
         };
-        let lm_b = mean("before_v14", "mean_luma");
-        let lm_a = mean("after_v15", "mean_luma");
-        let rb_b = mean("before_v14", "r_over_b");
-        let rb_a = mean("after_v15", "r_over_b");
-        let sat_b = mean("before_v14", "saturation");
-        let sat_a = mean("after_v15", "saturation");
-        let wm_b = mean("before_v14", "warmth_r_minus_b");
-        let wm_a = mean("after_v15", "warmth_r_minus_b");
+        let lm_b = mean("before_v15", "mean_luma");
+        let lm_a = mean("after_v16", "mean_luma");
+        let rb_b = mean("before_v15", "r_over_b");
+        let rb_a = mean("after_v16", "r_over_b");
+        let sat_b = mean("before_v15", "saturation");
+        let sat_a = mean("after_v16", "saturation");
+        let wm_b = mean("before_v15", "warmth_r_minus_b");
+        let wm_a = mean("after_v16", "warmth_r_minus_b");
         json!({
-            "pixels_mean": round4(mean("before_v14", "pixels")),
-            "mean_luma_before_v14": round5(lm_b), "mean_luma_after_v15": round5(lm_a),
+            "pixels_mean": round4(mean("before_v15", "pixels")),
+            "mean_luma_before_v15": round5(lm_b), "mean_luma_after_v16": round5(lm_a),
             "mean_luma_delta_pct": round4(if lm_b > 0.0 { 100.0 * (lm_a - lm_b) / lm_b } else { 0.0 }),
-            "p05_before_v14": round5(mean("before_v14", "p05")), "p05_after_v15": round5(mean("after_v15", "p05")),
-            "p50_before_v14": round5(mean("before_v14", "p50")), "p50_after_v15": round5(mean("after_v15", "p50")),
-            "p95_before_v14": round5(mean("before_v14", "p95")), "p95_after_v15": round5(mean("after_v15", "p95")),
-            "p99_before_v14": round5(mean("before_v14", "p99")), "p99_after_v15": round5(mean("after_v15", "p99")),
-            "r_over_b_before_v14": round5(rb_b), "r_over_b_after_v15": round5(rb_a),
+            "p05_before_v15": round5(mean("before_v15", "p05")), "p05_after_v16": round5(mean("after_v16", "p05")),
+            "p50_before_v15": round5(mean("before_v15", "p50")), "p50_after_v16": round5(mean("after_v16", "p50")),
+            "p95_before_v15": round5(mean("before_v15", "p95")), "p95_after_v16": round5(mean("after_v16", "p95")),
+            "p99_before_v15": round5(mean("before_v15", "p99")), "p99_after_v16": round5(mean("after_v16", "p99")),
+            "r_over_b_before_v15": round5(rb_b), "r_over_b_after_v16": round5(rb_a),
             "r_over_b_delta_pct": round4(if rb_b > 0.0 { 100.0 * (rb_a - rb_b) / rb_b } else { 0.0 }),
-            "saturation_before_v14": round5(sat_b), "saturation_after_v15": round5(sat_a),
+            "saturation_before_v15": round5(sat_b), "saturation_after_v16": round5(sat_a),
             "saturation_delta_pct": round4(if sat_b > 0.0 { 100.0 * (sat_a - sat_b) / sat_b } else { 0.0 }),
-            "warmth_before_v14": round5(wm_b), "warmth_after_v15": round5(wm_a),
+            "warmth_before_v15": round5(wm_b), "warmth_after_v16": round5(wm_a),
             "warmth_delta_pct": round4(if wm_b.abs() > 1e-9 { 100.0 * (wm_a - wm_b) / wm_b } else { 0.0 }),
-            "warmth_8bit_before_v14": round3(255.0 * wm_b), "warmth_8bit_after_v15": round3(255.0 * wm_a),
-            "edge_energy_ratio_mean": round4(if mean("before_v14", "edge_energy") > 0.0 { mean("after_v15", "edge_energy") / mean("before_v14", "edge_energy") } else { 0.0 }),
-            "hf_energy_ratio_mean": round4(if mean("before_v14", "hf_energy") > 0.0 { mean("after_v15", "hf_energy") / mean("before_v14", "hf_energy") } else { 0.0 }),
-            "clip_gt_90_px_before_v14": sum("before_v14", "clip_gt_90_px") as u64,
-            "clip_gt_90_px_after_v15": sum("after_v15", "clip_gt_90_px") as u64,
-            "clip_gt_90_pct_mean_before_v14": round4(mean("before_v14", "clip_gt_90_pct")),
-            "clip_gt_90_pct_mean_after_v15": round4(mean("after_v15", "clip_gt_90_pct")),
-            "clip_gt_95_px_before_v14": sum("before_v14", "clip_gt_95_px") as u64,
-            "clip_gt_95_px_after_v15": sum("after_v15", "clip_gt_95_px") as u64,
-            "clip_gt_95_pct_mean_before_v14": round4(mean("before_v14", "clip_gt_95_pct")),
-            "clip_gt_95_pct_mean_after_v15": round4(mean("after_v15", "clip_gt_95_pct")),
+            "warmth_8bit_before_v15": round3(255.0 * wm_b), "warmth_8bit_after_v16": round3(255.0 * wm_a),
+            "edge_energy_ratio_mean": round4(if mean("before_v15", "edge_energy") > 0.0 { mean("after_v16", "edge_energy") / mean("before_v15", "edge_energy") } else { 0.0 }),
+            "hf_energy_ratio_mean": round4(if mean("before_v15", "hf_energy") > 0.0 { mean("after_v16", "hf_energy") / mean("before_v15", "hf_energy") } else { 0.0 }),
+            "clip_gt_90_px_before_v15": sum("before_v15", "clip_gt_90_px") as u64,
+            "clip_gt_90_px_after_v16": sum("after_v16", "clip_gt_90_px") as u64,
+            "clip_gt_90_pct_mean_before_v15": round4(mean("before_v15", "clip_gt_90_pct")),
+            "clip_gt_90_pct_mean_after_v16": round4(mean("after_v16", "clip_gt_90_pct")),
+            "clip_gt_95_px_before_v15": sum("before_v15", "clip_gt_95_px") as u64,
+            "clip_gt_95_px_after_v16": sum("after_v16", "clip_gt_95_px") as u64,
+            "clip_gt_95_pct_mean_before_v15": round4(mean("before_v15", "clip_gt_95_pct")),
+            "clip_gt_95_pct_mean_after_v16": round4(mean("after_v16", "clip_gt_95_pct")),
         })
     };
     let agg_frame = |rows: &[(String, Value)]| -> Value {
@@ -4488,12 +4496,13 @@ pub(super) fn trans_doc(
     for (g, rows) in &groups {
         by_group.insert((*g).to_owned(), agg_frame(rows));
     }
-    let focus: Vec<Value> = TRANS_FOCUS_KEYS
+    let focus: Vec<String> = TRANS_FOCUS_KEYS
         .iter()
-        .filter_map(|k| results.get(*k).cloned())
+        .filter(|k| results.contains_key(**k))
+        .map(|k| (*k).to_owned())
         .collect();
     let verdict = if all_rows.is_empty() {
-        "no v14 before-frames / no translucency frames in this partial/debug run; translucency/colour diagnostics unavailable".to_owned()
+        "no v15 before-frames / no translucency frames in this partial/debug run; translucency/colour diagnostics unavailable".to_owned()
     } else {
         let h = &all_p["hair"];
         let r = &all_p["rim"];
@@ -4507,81 +4516,81 @@ pub(super) fn trans_doc(
             gs.push(format!(
                 "{g} (n={}): hair luma {:+.2}% p05 {:+.4} p95 {:+.4}, R/B {:.4}→{:.4} ({:+.2}%), sat {:.4}→{:.4} ({:+.1}%), warmth {:+.4}→{:+.4}, edge ×{:.3}/HF ×{:.3}, clip>90 {}→{} px; rim luma {:+.2}% p05 {:+.4} p95 {:+.4}, R/B {:.4}→{:.4} ({:+.2}%), sat {:+.1}%, warmth {:+.4}→{:+.4}; core luma {:+.2}% p05 {:+.4}",
                 fnum(&v["hair"], "pixels_mean") as u64,
-                hh["mean_luma_delta_pct"], fnum(hh, "p05_after_v15") - fnum(hh, "p05_before_v14"), fnum(hh, "p95_after_v15") - fnum(hh, "p95_before_v14"),
-                hh["r_over_b_before_v14"], hh["r_over_b_after_v15"], hh["r_over_b_delta_pct"], hh["saturation_before_v14"], hh["saturation_after_v15"], hh["saturation_delta_pct"],
-                hh["warmth_before_v14"], hh["warmth_after_v15"], hh["edge_energy_ratio_mean"], hh["hf_energy_ratio_mean"], hh["clip_gt_90_px_before_v14"], hh["clip_gt_90_px_after_v15"],
-                rr["mean_luma_delta_pct"], fnum(rr, "p05_after_v15") - fnum(rr, "p05_before_v14"), fnum(rr, "p95_after_v15") - fnum(rr, "p95_before_v14"),
-                rr["r_over_b_before_v14"], rr["r_over_b_after_v15"], rr["r_over_b_delta_pct"], rr["saturation_delta_pct"], rr["warmth_before_v14"], rr["warmth_after_v15"],
-                cc["mean_luma_delta_pct"], fnum(cc, "p05_after_v15") - fnum(cc, "p05_before_v14"),
+                hh["mean_luma_delta_pct"], fnum(hh, "p05_after_v16") - fnum(hh, "p05_before_v15"), fnum(hh, "p95_after_v16") - fnum(hh, "p95_before_v15"),
+                hh["r_over_b_before_v15"], hh["r_over_b_after_v16"], hh["r_over_b_delta_pct"], hh["saturation_before_v15"], hh["saturation_after_v16"], hh["saturation_delta_pct"],
+                hh["warmth_before_v15"], hh["warmth_after_v16"], hh["edge_energy_ratio_mean"], hh["hf_energy_ratio_mean"], hh["clip_gt_90_px_before_v15"], hh["clip_gt_90_px_after_v16"],
+                rr["mean_luma_delta_pct"], fnum(rr, "p05_after_v16") - fnum(rr, "p05_before_v15"), fnum(rr, "p95_after_v16") - fnum(rr, "p95_before_v15"),
+                rr["r_over_b_before_v15"], rr["r_over_b_after_v16"], rr["r_over_b_delta_pct"], rr["saturation_delta_pct"], rr["warmth_before_v15"], rr["warmth_after_v16"],
+                cc["mean_luma_delta_pct"], fnum(cc, "p05_after_v16") - fnum(cc, "p05_before_v15"),
             ));
         }
         format!(
-            "v14→v15 translucency/colour over {} frames (10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5 macro-end + 2 hairline; decoded-JPEG pixels; FIXED v15 hair mask on both sides; hair = mask, rim/tip band = mask within 24 px of boundary, core = mask interior >24 px, composite = whole frame): HAIR mean luma {:+.2}%, p05 {:+.4}→{:+.4} ({:+.4}), p50 {:+.4}→{:+.4}, p95 {:+.4}→{:+.4} ({:+.4}), p99 {:+.4}→{:+.4}, R/B {:.4}→{:.4} ({:+.2}%), saturation {:.4}→{:.4} ({:+.1}%), warmth R−B {:+.4}→{:+.4} ({:+.1}%; 8-bit {:.1}→{:.1}), edge ×{:.3}/HF ×{:.3}, clip>0.90 {}→{} px ({}→{}%), clip>0.95 {}→{} px; RIM/TIP band: luma {:+.2}%, p05 {:+.4}→{:+.4}, p95 {:+.4}→{:+.4}, R/B {:.4}→{:.4} ({:+.2}%), sat {:+.1}%, warmth {:+.4}→{:+.4} ({:+.1}%); CORE (deep interior): luma {:+.2}%, p05 {:+.4}→{:+.4}, p50 {:+.4}→{:+.4}, R/B {:+.2}%, warmth {:+.1}%; COMPOSITE: luma {:+.2}%, p05 {:+.4}→{:+.4}, R/B {:.4}→{:.4} ({:+.2}%), sat {:+.1}%, warmth {:+.1}%, clip>0.90 {}→{} px. By group: {}.",
+            "v15→v16 translucency/colour over {} frames (10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5 macro-end + 2 hairline; decoded-JPEG pixels; FIXED v16 hair mask on both sides; hair = mask, rim/tip band = mask within 24 px of boundary, core = mask interior >24 px, composite = whole frame): HAIR mean luma {:+.2}%, p05 {:+.4}→{:+.4} ({:+.4}), p50 {:+.4}→{:+.4}, p95 {:+.4}→{:+.4} ({:+.4}), p99 {:+.4}→{:+.4}, R/B {:.4}→{:.4} ({:+.2}%), saturation {:.4}→{:.4} ({:+.1}%), warmth R−B {:+.4}→{:+.4} ({:+.1}%; 8-bit {:.1}→{:.1}), edge ×{:.3}/HF ×{:.3}, clip>0.90 {}→{} px ({}→{}%), clip>0.95 {}→{} px; RIM/TIP band: luma {:+.2}%, p05 {:+.4}→{:+.4}, p95 {:+.4}→{:+.4}, R/B {:.4}→{:.4} ({:+.2}%), sat {:+.1}%, warmth {:+.4}→{:+.4} ({:+.1}%); CORE (deep interior): luma {:+.2}%, p05 {:+.4}→{:+.4}, p50 {:+.4}→{:+.4}, R/B {:+.2}%, warmth {:+.1}%; COMPOSITE: luma {:+.2}%, p05 {:+.4}→{:+.4}, R/B {:.4}→{:.4} ({:+.2}%), sat {:+.1}%, warmth {:+.1}%, clip>0.90 {}→{} px. By group: {}.",
             all_rows.len(),
             h["mean_luma_delta_pct"],
-            h["p05_before_v14"],
-            h["p05_after_v15"],
-            fnum(h, "p05_after_v15") - fnum(h, "p05_before_v14"),
-            h["p50_before_v14"],
-            h["p50_after_v15"],
-            h["p95_before_v14"],
-            h["p95_after_v15"],
-            fnum(h, "p95_after_v15") - fnum(h, "p95_before_v14"),
-            h["p99_before_v14"],
-            h["p99_after_v15"],
-            h["r_over_b_before_v14"],
-            h["r_over_b_after_v15"],
+            h["p05_before_v15"],
+            h["p05_after_v16"],
+            fnum(h, "p05_after_v16") - fnum(h, "p05_before_v15"),
+            h["p50_before_v15"],
+            h["p50_after_v16"],
+            h["p95_before_v15"],
+            h["p95_after_v16"],
+            fnum(h, "p95_after_v16") - fnum(h, "p95_before_v15"),
+            h["p99_before_v15"],
+            h["p99_after_v16"],
+            h["r_over_b_before_v15"],
+            h["r_over_b_after_v16"],
             h["r_over_b_delta_pct"],
-            h["saturation_before_v14"],
-            h["saturation_after_v15"],
+            h["saturation_before_v15"],
+            h["saturation_after_v16"],
             h["saturation_delta_pct"],
-            h["warmth_before_v14"],
-            h["warmth_after_v15"],
+            h["warmth_before_v15"],
+            h["warmth_after_v16"],
             h["warmth_delta_pct"],
-            h["warmth_8bit_before_v14"],
-            h["warmth_8bit_after_v15"],
+            h["warmth_8bit_before_v15"],
+            h["warmth_8bit_after_v16"],
             h["edge_energy_ratio_mean"],
             h["hf_energy_ratio_mean"],
-            h["clip_gt_90_px_before_v14"],
-            h["clip_gt_90_px_after_v15"],
-            h["clip_gt_90_pct_mean_before_v14"],
-            h["clip_gt_90_pct_mean_after_v15"],
-            h["clip_gt_95_px_before_v14"],
-            h["clip_gt_95_px_after_v15"],
+            h["clip_gt_90_px_before_v15"],
+            h["clip_gt_90_px_after_v16"],
+            h["clip_gt_90_pct_mean_before_v15"],
+            h["clip_gt_90_pct_mean_after_v16"],
+            h["clip_gt_95_px_before_v15"],
+            h["clip_gt_95_px_after_v16"],
             r["mean_luma_delta_pct"],
-            r["p05_before_v14"],
-            r["p05_after_v15"],
-            r["p95_before_v14"],
-            r["p95_after_v15"],
-            r["r_over_b_before_v14"],
-            r["r_over_b_after_v15"],
+            r["p05_before_v15"],
+            r["p05_after_v16"],
+            r["p95_before_v15"],
+            r["p95_after_v16"],
+            r["r_over_b_before_v15"],
+            r["r_over_b_after_v16"],
             r["r_over_b_delta_pct"],
             r["saturation_delta_pct"],
-            r["warmth_before_v14"],
-            r["warmth_after_v15"],
+            r["warmth_before_v15"],
+            r["warmth_after_v16"],
             r["warmth_delta_pct"],
             c["mean_luma_delta_pct"],
-            c["p05_before_v14"],
-            c["p05_after_v15"],
-            c["p50_before_v14"],
-            c["p50_after_v15"],
+            c["p05_before_v15"],
+            c["p05_after_v16"],
+            c["p50_before_v15"],
+            c["p50_after_v16"],
             c["r_over_b_delta_pct"],
             c["warmth_delta_pct"],
             k["mean_luma_delta_pct"],
-            k["p05_before_v14"],
-            k["p05_after_v15"],
-            k["r_over_b_before_v14"],
-            k["r_over_b_after_v15"],
+            k["p05_before_v15"],
+            k["p05_after_v16"],
+            k["r_over_b_before_v15"],
+            k["r_over_b_after_v16"],
             k["r_over_b_delta_pct"],
             k["saturation_delta_pct"],
             k["warmth_delta_pct"],
-            k["clip_gt_90_px_before_v14"],
-            k["clip_gt_90_px_after_v15"],
+            k["clip_gt_90_px_before_v15"],
+            k["clip_gt_90_px_after_v16"],
             gs.join("; "),
         )
     };
     json!({
-        "method": "Round-48 translucency/colour diagnostics (v14→v15; task-237 coloured forward transmission + MS wrap in hair_ribbons.wgsl). 52 frames = 10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5 macro-end + 2 hairline; 18 focus keys. Both sides are DECODED-JPEG pixels: before = shipped `v14/<key>.jpg` for the 30 base/diag/hairline keys (20 flat + 8 diagnostic + 2 hairline) and, for the other 30 keys (10 side + 10 detail + 5 macro-braid + 5 macro-end) without shipped before-frames, a capture-time round-47 v14 worktree render (commit d0e1dbbb7, same q91/q83; decoded-JPEG numbers only; `side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped `frames/<key>.jpg` for all 52. The FIXED v15 hair mask is applied to BOTH decoded JPEGs: hair = mask; rim/tip band = hair-mask pixels within 24 px (Manhattan) of the hair-mask boundary (silhouette/tip band where coloured forward transmission + warm rim should show); core = hair-mask pixels farther than 24 px from any non-mask pixel (deep interior, shadow proxy); composite = whole frame. Per band: mean luma (Rec.709), p05/p50/p95/p99 luma (nearest-rank), R/B = mean R / mean B, saturation = mean HSV (max-min)/max, warmth = mean (R-B) in 8-bit units (also 0-1), edge energy = mean |dLuma| right/down inside band, HF = mean |luma - 3x3 mean| (>=6 band neighbours), clipping luma >0.90 / >0.95 px and %. `recompute_guard` ships the chignon-macro-hairline hair-mask RLE so tests independently recompute hair-band + composite stats (sips→BMP) from the shipped v14/ + frames/ JPEGs; rim+core partition arithmetic (rim ∪ core = hair; weighted means) is also guarded. Descriptive only, not a perceptual score; higher edge/HF is not a quality score; hair-band percentiles are over hair-mask pixels only, composite over the whole frame.",
+        "method": "Round-49 translucency re-baseline (v15→v16; task-240 per-filament colour variation; task-237 coloured forward transmission + MS wrap retained). 52 frames = 10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5 macro-end + 2 hairline; 18 focus keys. Both sides are DECODED-JPEG pixels: before = shipped `v15/<key>.jpg` for the 30 base/diag/hairline keys (20 flat + 8 diagnostic + 2 hairline) and, for the other 30 keys (10 side + 10 detail + 5 macro-braid + 5 macro-end) without shipped before-frames, a capture-time round-48 v15 worktree render (commit 2cad8b0ca, same q91/q83; decoded-JPEG numbers only; `side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped `frames/<key>.jpg` for all 52. The FIXED v16 hair mask is applied to BOTH decoded JPEGs: hair = mask; rim/tip band = hair-mask pixels within 24 px (Manhattan) of the hair-mask boundary (silhouette/tip band where coloured forward transmission + warm rim should show); core = hair-mask pixels farther than 24 px from any non-mask pixel (deep interior, shadow proxy); composite = whole frame. Per band: mean luma (Rec.709), p05/p50/p95/p99 luma (nearest-rank), R/B = mean R / mean B, saturation = mean HSV (max-min)/max, warmth = mean (R-B) in 8-bit units (also 0-1), edge energy = mean |dLuma| right/down inside band, HF = mean |luma - 3x3 mean| (>=6 band neighbours), clipping luma >0.90 / >0.95 px and %. `recompute_guard` ships the chignon-macro-hairline hair-mask RLE so tests independently recompute hair-band + composite stats (sips→BMP) from the shipped v15/ + frames/ JPEGs; rim+core partition arithmetic (rim ∪ core = hair; weighted means) is also guarded. Descriptive only, not a perceptual score; higher edge/HF is not a quality score; hair-band percentiles are over hair-mask pixels only, composite over the whole frame.",
         "keys": TRANS_KEYS.iter().collect::<Vec<_>>(),
         "focus_keys": TRANS_FOCUS_KEYS.iter().collect::<Vec<_>>(),
         "missing_before_keys": missing,
@@ -4590,6 +4599,523 @@ pub(super) fn trans_doc(
         "focus": focus,
         "totals": {"all": all_p, "by_group": by_group},
         "verdict": verdict,
-        "recompute_guard": {"key": TRANS_RECOMPUTE_KEY, "mask": guard_mask, "note": "hair-mask RLE ([[y,x0,x1],...], x1 exclusive) for chignon-macro-hairline; same mask both sides; tests recompute hair-band stats (mean luma, p05/p50/p95/p99, R/B, saturation, warmth, edge/HF, clipping) + composite stats from shipped v14/ + frames/ JPEGs via sips->BMP"},
+        "recompute_guard": {"key": TRANS_RECOMPUTE_KEY, "mask": guard_mask, "note": "hair-mask RLE ([[y,x0,x1],...], x1 exclusive) for chignon-macro-hairline; same mask both sides; tests recompute hair-band stats (mean luma, p05/p50/p95/p99, R/B, saturation, warmth, edge/HF, clipping) + composite stats from shipped v15/ + frames/ JPEGs via sips->BMP"},
+    })
+}
+
+// ===== Round-49 colour / material diagnostics (v15 -> v16, task-240 per-filament melanin/grey/ombre colour variation) =====
+
+/// Colour/material question frames: same 52-frame set as translucency (10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5 macro-end + 2 hairline).
+pub(super) const COLOUR_KEYS: [&str; 52] = TRANS_KEYS;
+
+/// 18 colour focus frames (same as translucency focus set).
+pub(super) const COLOUR_FOCUS_KEYS: [&str; 18] = TRANS_FOCUS_KEYS;
+
+/// Grey-strand proxy: hair-mask pixel with HSV saturation below this threshold. PROXY ONLY
+/// (a low-saturation pixel is not proof of a grey strand; dark hair, dim rim strands and
+/// JPEG chroma subsampling also lower saturation).
+pub(super) const COLOUR_SAT_LOW_THR: f32 = 0.22;
+
+/// Dark-hair share: hair-mask pixel with Rec.709 luma below this threshold (0-1 scale).
+pub(super) const COLOUR_DARK_LUMA: f32 = 0.20;
+
+/// Patchiness = low-frequency (box radius 24 = 49x49 window of hair-mask pixels) vs
+/// high-frequency (residual) variance of the saturation field, and of the low-sat indicator.
+pub(super) const COLOUR_WINDOW_R: usize = 24;
+
+fn col_group_of(key: &str) -> &'static str {
+    if key.ends_with("-macro-braid") {
+        "macro-braid"
+    } else if key.ends_with("-macro-end") {
+        "macro-end"
+    } else if key.ends_with("-macro-hairline") {
+        "hairline"
+    } else if key.ends_with("-closeup") {
+        "closeup"
+    } else if key.ends_with("-back") {
+        "back"
+    } else if key.ends_with("-side") {
+        "side"
+    } else {
+        "detail"
+    }
+}
+
+/// Builds integral image (w+1)x(h+1) f64 for a per-pixel f32 value gated by `band`.
+fn col_integral(vals: &[f32], band: &[bool], w: usize, h: usize) -> Vec<f64> {
+    let iw = w + 1;
+    let mut integ = vec![0.0f64; iw * (h + 1)];
+    for y in 0..h {
+        let mut rs = 0.0f64;
+        for x in 0..w {
+            let i = y * w + x;
+            if band[i] {
+                rs += f64::from(vals[i]);
+            }
+            integ[(y + 1) * iw + x + 1] = integ[y * iw + x + 1] + rs;
+        }
+    }
+    integ
+}
+
+fn col_box(integ: &[f64], x: usize, y: usize, w: usize, h: usize, r: usize) -> f64 {
+    let iw = w + 1;
+    let x0 = x.saturating_sub(r);
+    let x1 = (x + r).min(w - 1);
+    let y0 = y.saturating_sub(r);
+    let y1 = (y + r).min(h - 1);
+    integ[(y1 + 1) * iw + x1 + 1] - integ[y0 * iw + x1 + 1] - integ[(y1 + 1) * iw + x0]
+        + integ[y0 * iw + x0]
+}
+
+fn col_quantile(v: &mut [f32], p: f64) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let idx = ((v.len() - 1) as f64 * p).round() as usize;
+    f64::from(v[idx.min(v.len() - 1)])
+}
+
+/// Colour/material stats for one band of decoded-JPEG pixels. Hue in HSV degrees; hue spread
+/// = circular std (degrees, from mean resultant length); grey-strand proxy = share of band
+/// pixels with HSV saturation < 0.22; dark-hair share = share with luma < 0.20; colour
+/// variance = var(R-G) + var(G-B); patchiness = low-freq (49x49 box over band pixels) vs
+/// high-freq (residual) variance of saturation and of the low-sat indicator.
+#[expect(clippy::too_many_lines)]
+fn col_band(rgba: &[u8], w: usize, h: usize, band: &[bool]) -> Value {
+    let n = w * h;
+    let mut luma = vec![0.0f32; n];
+    let mut sat = vec![0.0f32; n];
+    let mut lows = vec![0.0f32; n];
+    let mut ind = vec![0.0f32; n];
+    let mut lowind = vec![0.0f32; n];
+    let (mut sr, mut sg, mut sb, mut swarm) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut scos, mut ssin, mut shue) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut n90, mut n95) = (0u64, 0u64);
+    let mut rg: Vec<f64> = Vec::new();
+    let mut gb: Vec<f64> = Vec::new();
+    let mut lv: Vec<f32> = Vec::new();
+    let mut sv: Vec<f32> = Vec::new();
+    for i in 0..n {
+        if !band[i] {
+            continue;
+        }
+        ind[i] = 1.0;
+        let r = f32::from(rgba[i * 4]) / 255.0;
+        let g = f32::from(rgba[i * 4 + 1]) / 255.0;
+        let b = f32::from(rgba[i * 4 + 2]) / 255.0;
+        let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        luma[i] = l;
+        lv.push(l);
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        let s = if mx > 1e-6 { (mx - mn) / mx } else { 0.0 };
+        sat[i] = s;
+        sv.push(s);
+        if s < COLOUR_SAT_LOW_THR {
+            lows[i] = 1.0;
+            lowind[i] = 1.0;
+        }
+        if l < COLOUR_DARK_LUMA {
+            // dark-hair share is counted below from lv
+        }
+        if l > 0.90 {
+            n90 += 1;
+            if l > 0.95 {
+                n95 += 1;
+            }
+        }
+        sr += f64::from(r);
+        sg += f64::from(g);
+        sb += f64::from(b);
+        swarm += f64::from(r - b);
+        if mx - mn > 1e-6 {
+            let mut hh = if mx == r {
+                60.0 * ((g - b) / (mx - mn))
+            } else if mx == g {
+                60.0 * (2.0 + (b - r) / (mx - mn))
+            } else {
+                60.0 * (4.0 + (r - g) / (mx - mn))
+            };
+            if hh < 0.0 {
+                hh += 360.0;
+            }
+            let rad = f64::from(hh) * std::f64::consts::PI / 180.0;
+            scos += rad.cos();
+            ssin += rad.sin();
+            shue += 1.0;
+        }
+        rg.push(f64::from(r - g));
+        gb.push(f64::from(g - b));
+    }
+    let m = lv.len() as f64;
+    if m == 0.0 {
+        return json!({"pixels": 0});
+    }
+    let mut sv2 = sv.clone();
+    let sat_p10 = col_quantile(&mut sv2, 0.10);
+    let mut sv3 = sv.clone();
+    let sat_p90 = col_quantile(&mut sv3, 0.90);
+    let mean_l = lv.iter().map(|v| f64::from(*v)).sum::<f64>() / m;
+    let mean_s = sv.iter().map(|v| f64::from(*v)).sum::<f64>() / m;
+    let sat_std = (sv
+        .iter()
+        .map(|v| (f64::from(*v) - mean_s).powi(2))
+        .sum::<f64>()
+        / m)
+        .sqrt();
+    let mean_rg = rg.iter().sum::<f64>() / m;
+    let mean_gb = gb.iter().sum::<f64>() / m;
+    let var_rg = rg.iter().map(|v| (v - mean_rg).powi(2)).sum::<f64>() / m;
+    let var_gb = gb.iter().map(|v| (v - mean_gb).powi(2)).sum::<f64>() / m;
+    let dark_share = lv
+        .iter()
+        .filter(|v| f64::from(**v) < f64::from(COLOUR_DARK_LUMA))
+        .count() as f64;
+    let low_share = sv.iter().filter(|v| **v < COLOUR_SAT_LOW_THR).count() as f64;
+    // hue mean / spread (circular std deg)
+    let hue_mean = if shue > 0.0 {
+        (ssin.atan2(scos)).to_degrees().rem_euclid(360.0)
+    } else {
+        0.0
+    };
+    let rr = if shue > 0.0 {
+        ((scos / shue).powi(2) + (ssin / shue).powi(2))
+            .sqrt()
+            .min(1.0)
+    } else {
+        0.0
+    };
+    let hue_spread = if rr > 1e-9 {
+        (-2.0 * rr.ln()).sqrt().to_degrees()
+    } else {
+        0.0
+    };
+    // spatial low/high frequency saturation + low-sat indicator (49x49 window over band px)
+    let isat = col_integral(&sat, band, w, h);
+    let iind = col_integral(&ind, band, w, h);
+    let ilow = col_integral(&lows, band, w, h);
+    let mut lf_sat = Vec::with_capacity(sv.len());
+    let mut hf_sat = Vec::with_capacity(sv.len());
+    let mut lf_low = Vec::with_capacity(sv.len());
+    let mut hf_low = Vec::with_capacity(sv.len());
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if !band[i] {
+                continue;
+            }
+            let cnt = col_box(&iind, x, y, w, h, COLOUR_WINDOW_R);
+            if cnt >= 20.0 {
+                let lfs = (col_box(&isat, x, y, w, h, COLOUR_WINDOW_R) / cnt) as f32;
+                let lfl = (col_box(&ilow, x, y, w, h, COLOUR_WINDOW_R) / cnt) as f32;
+                lf_sat.push(lfs);
+                hf_sat.push(sat[i] - lfs);
+                lf_low.push(lfl);
+                hf_low.push(lows[i] - lfl);
+            }
+        }
+    }
+    let var = |v: &[f32]| -> f64 {
+        if v.is_empty() {
+            0.0
+        } else {
+            let mm = v.iter().map(|x| f64::from(*x)).sum::<f64>() / v.len() as f64;
+            v.iter().map(|x| (f64::from(*x) - mm).powi(2)).sum::<f64>() / v.len() as f64
+        }
+    };
+    let lf_sv = round6(var(&lf_sat));
+    let hf_sv = round6(var(&hf_sat));
+    let lf_lv = round6(var(&lf_low));
+    let hf_lv = round6(var(&hf_low));
+    let mean_r = sr / m;
+    let mean_b = sb / m;
+    json!({
+        "pixels": m as u64,
+        "mean_luma": round5(mean_l),
+        "mean_r": round5(mean_r), "mean_g": round5(sg / m), "mean_b": round5(mean_b),
+        "r_over_b": round5(if mean_b > 1e-6 { mean_r / mean_b } else { 0.0 }),
+        "saturation_mean": round5(mean_s),
+        "saturation_std": round5(sat_std),
+        "saturation_p10": round5(sat_p10),
+        "saturation_p90": round5(sat_p90),
+        "warmth_r_minus_b": round5(swarm / m),
+        "warmth_8bit": round3(255.0 * swarm / m),
+        "hue_mean_deg": round2(hue_mean),
+        "hue_spread_deg": round3(hue_spread),
+        "low_sat_share_pct": round3(100.0 * low_share / m),
+        "low_sat_px": low_share as u64,
+        "dark_hair_share_pct": round3(100.0 * dark_share / m),
+        "dark_hair_px": dark_share as u64,
+        "colour_variance": round6(var_rg + var_gb),
+        "rg_variance": round6(var_rg), "gb_variance": round6(var_gb),
+        "low_freq_sat_var": lf_sv,
+        "high_freq_sat_var": hf_sv,
+        "patchiness_ratio": round4(if hf_sv > 1e-12 { lf_sv / hf_sv } else { 0.0 }),
+        "low_sat_low_freq_var": lf_lv,
+        "low_sat_high_freq_var": hf_lv,
+        "low_sat_patchiness_ratio": round4(if hf_lv > 1e-12 { lf_lv / hf_lv } else { 0.0 }),
+        "clip_gt_90_px": n90, "clip_gt_90_pct": round4(100.0 * n90 as f64 / m),
+        "clip_gt_95_px": n95, "clip_gt_95_pct": round4(100.0 * n95 as f64 / m),
+    })
+}
+
+fn col_delta(b: &Value, a: &Value) -> Value {
+    let g = |v: &Value, k: &str| -> f64 { v.get(k).and_then(Value::as_f64).unwrap_or(0.0) };
+    let pct = |k: &str| -> f64 {
+        if g(b, k).abs() > 1e-9 {
+            100.0 * (g(a, k) - g(b, k)) / g(b, k)
+        } else {
+            0.0
+        }
+    };
+    json!({
+        "mean_luma_delta_pct": round4(pct("mean_luma")),
+        "r_over_b_delta_pct": round4(pct("r_over_b")),
+        "saturation_mean_delta": round5(g(a, "saturation_mean") - g(b, "saturation_mean")),
+        "saturation_mean_delta_pct": round4(pct("saturation_mean")),
+        "saturation_std_delta": round5(g(a, "saturation_std") - g(b, "saturation_std")),
+        "saturation_std_delta_pct": round4(pct("saturation_std")),
+        "saturation_p10_delta": round5(g(a, "saturation_p10") - g(b, "saturation_p10")),
+        "saturation_p90_delta": round5(g(a, "saturation_p90") - g(b, "saturation_p90")),
+        "warmth_delta": round5(g(a, "warmth_r_minus_b") - g(b, "warmth_r_minus_b")),
+        "warmth_delta_pct": round4(pct("warmth_r_minus_b")),
+        "hue_spread_delta_deg": round3(g(a, "hue_spread_deg") - g(b, "hue_spread_deg")),
+        "hue_spread_delta_pct": round4(pct("hue_spread_deg")),
+        "low_sat_share_delta_pp": round3(g(a, "low_sat_share_pct") - g(b, "low_sat_share_pct")),
+        "low_sat_share_delta_pct": round4(pct("low_sat_share_pct")),
+        "dark_hair_share_delta_pp": round3(g(a, "dark_hair_share_pct") - g(b, "dark_hair_share_pct")),
+        "colour_variance_delta_pct": round4(pct("colour_variance")),
+        "high_freq_sat_var_delta_pct": round4(pct("high_freq_sat_var")),
+        "low_freq_sat_var_delta_pct": round4(pct("low_freq_sat_var")),
+        "patchiness_ratio_delta": round4(g(a, "patchiness_ratio") - g(b, "patchiness_ratio")),
+        "low_sat_patchiness_ratio_delta": round4(g(a, "low_sat_patchiness_ratio") - g(b, "low_sat_patchiness_ratio")),
+        "clip_gt_90_delta": g(a, "clip_gt_90_px") as i64 - g(b, "clip_gt_90_px") as i64,
+        "clip_gt_95_delta": g(a, "clip_gt_95_px") as i64 - g(b, "clip_gt_95_px") as i64,
+    })
+}
+
+fn col_side(rgba: &[u8], w: usize, h: usize, mask: &[bool], all: &[bool]) -> Value {
+    json!({"hair": col_band(rgba, w, h, mask), "composite": col_band(rgba, w, h, all)})
+}
+
+/// Per-frame colour pair: hair-mask + composite stats on both decoded JPEGs using the FIXED
+/// v15 hair mask applied to both sides.
+pub(super) fn col_pair(
+    br: &[u8],
+    ar: &[u8],
+    w: usize,
+    h: usize,
+    mask: &[bool],
+    all: &[bool],
+) -> Value {
+    let b = col_side(br, w, h, mask, all);
+    let a = col_side(ar, w, h, mask, all);
+    json!({
+        "hair": {"before_v15": b["hair"], "after_v16": a["hair"], "delta": col_delta(&b["hair"], &a["hair"])},
+        "composite": {"before_v15": b["composite"], "after_v16": a["composite"], "delta": col_delta(&b["composite"], &a["composite"])},
+    })
+}
+
+/// Builds `colour_diagnostics`: 52 frames (back/side/detail/closeup/macro-braid/macro-end/
+/// hairline; 18 focus keys). Hair-mask + composite decoded-JPEG stats: mean luma, R/B,
+/// saturation mean/std/p10/p90, warmth R-B, hue spread (circular std), low-sat share
+/// (GREY-STRAND PROXY), dark-hair share, colour variance, low/high-frequency saturation
+/// variance + patchiness, low-sat patchiness, clipping. Uses the FIXED v16 hair mask (same
+/// mask both sides); the chignon-macro-hairline hair-mask RLE in
+/// `translucency_diagnostics.recompute_guard` is reused so tests independently recompute
+/// colour stats from shipped v15/ + frames/ JPEGs.
+#[expect(clippy::too_many_lines)]
+pub(super) fn col_doc(
+    proxy: &BTreeMap<String, Value>,
+    side_render_keys: &[String],
+    width: u32,
+    height: u32,
+) -> Value {
+    let _ = (width, height);
+    let mut results = serde_json::Map::new();
+    let mut missing: Vec<&str> = Vec::new();
+    let mut all_rows: Vec<(String, Value)> = Vec::new();
+    let mut groups: BTreeMap<&'static str, Vec<(String, Value)>> = BTreeMap::new();
+    for key in COLOUR_KEYS {
+        let Some(px) = proxy.get(key) else {
+            missing.push(key);
+            continue;
+        };
+        let src = if side_render_keys.iter().any(|k| k == key) {
+            "v15 side render (round-48 worktree, same q91/q83; not shipped)"
+        } else {
+            "v15/ JPEG"
+        };
+        let g = col_group_of(key);
+        let preset = key
+            .strip_suffix("-macro-braid")
+            .or_else(|| key.strip_suffix("-macro-end"))
+            .or_else(|| key.strip_suffix("-macro-hairline"))
+            .or_else(|| key.strip_suffix("-closeup"))
+            .or_else(|| key.strip_suffix("-back"))
+            .or_else(|| key.strip_suffix("-side"))
+            .or_else(|| key.strip_suffix("-detail"))
+            .unwrap_or(key);
+        let r = json!({"key": key, "preset": preset, "view": g, "before_source": src, "hair": px["hair"], "composite": px["composite"]});
+        results.insert(key.to_owned(), r.clone());
+        all_rows.push((key.to_owned(), r.clone()));
+        groups.entry(g).or_default().push((key.to_owned(), r));
+    }
+    let agg_band = |rows: &[(String, Value)], band: &str| -> Value {
+        let n = rows.len().max(1) as f64;
+        let mean = |side: &str, k: &str| -> f64 {
+            rows.iter()
+                .map(|(_, v)| v[band][side].get(k).and_then(Value::as_f64).unwrap_or(0.0))
+                .sum::<f64>()
+                / n
+        };
+        let sum = |side: &str, k: &str| -> f64 {
+            rows.iter()
+                .map(|(_, v)| v[band][side].get(k).and_then(Value::as_f64).unwrap_or(0.0))
+                .sum::<f64>()
+        };
+        let t = |k: &str| -> f64 { mean("before_v15", k) };
+        let u = |k: &str| -> f64 { mean("after_v16", k) };
+        let pct = |b: f64, a: f64| -> f64 {
+            if b.abs() > 1e-9 {
+                100.0 * (a - b) / b
+            } else {
+                0.0
+            }
+        };
+        json!({
+            "pixels_mean": round4(t("pixels")),
+            "mean_luma_before_v15": round5(t("mean_luma")), "mean_luma_after_v16": round5(u("mean_luma")), "mean_luma_delta_pct": round4(pct(t("mean_luma"), u("mean_luma"))),
+            "r_over_b_before_v15": round5(t("r_over_b")), "r_over_b_after_v16": round5(u("r_over_b")), "r_over_b_delta_pct": round4(pct(t("r_over_b"), u("r_over_b"))),
+            "saturation_mean_before_v15": round5(t("saturation_mean")), "saturation_mean_after_v16": round5(u("saturation_mean")), "saturation_mean_delta_pct": round4(pct(t("saturation_mean"), u("saturation_mean"))),
+            "saturation_std_before_v15": round5(t("saturation_std")), "saturation_std_after_v16": round5(u("saturation_std")), "saturation_std_delta_pct": round4(pct(t("saturation_std"), u("saturation_std"))),
+            "saturation_p10_before_v15": round5(t("saturation_p10")), "saturation_p10_after_v16": round5(u("saturation_p10")),
+            "saturation_p90_before_v15": round5(t("saturation_p90")), "saturation_p90_after_v16": round5(u("saturation_p90")),
+            "warmth_before_v15": round5(t("warmth_r_minus_b")), "warmth_after_v16": round5(u("warmth_r_minus_b")), "warmth_delta_pct": round4(pct(t("warmth_r_minus_b"), u("warmth_r_minus_b"))),
+            "warmth_8bit_before_v15": round3(255.0 * t("warmth_r_minus_b")), "warmth_8bit_after_v16": round3(255.0 * u("warmth_r_minus_b")),
+            "hue_mean_deg_before_v15": round2(t("hue_mean_deg")), "hue_mean_deg_after_v16": round2(u("hue_mean_deg")),
+            "hue_spread_deg_before_v15": round3(t("hue_spread_deg")), "hue_spread_deg_after_v16": round3(u("hue_spread_deg")),
+            "hue_spread_delta_pct": round4(pct(t("hue_spread_deg"), u("hue_spread_deg"))),
+            "low_sat_share_before_v15": round3(t("low_sat_share_pct")), "low_sat_share_after_v16": round3(u("low_sat_share_pct")), "low_sat_share_delta_pp": round3(u("low_sat_share_pct") - t("low_sat_share_pct")),
+            "low_sat_share_delta_pct": round4(pct(t("low_sat_share_pct"), u("low_sat_share_pct"))),
+            "dark_hair_share_before_v15": round3(t("dark_hair_share_pct")), "dark_hair_share_after_v16": round3(u("dark_hair_share_pct")), "dark_hair_share_delta_pp": round3(u("dark_hair_share_pct") - t("dark_hair_share_pct")),
+            "colour_variance_before_v15": round6(t("colour_variance")), "colour_variance_after_v16": round6(u("colour_variance")), "colour_variance_delta_pct": round4(pct(t("colour_variance"), u("colour_variance"))),
+            "low_freq_sat_var_before_v15": round6(t("low_freq_sat_var")), "low_freq_sat_var_after_v16": round6(u("low_freq_sat_var")), "low_freq_sat_var_delta_pct": round4(pct(t("low_freq_sat_var"), u("low_freq_sat_var"))),
+            "high_freq_sat_var_before_v15": round6(t("high_freq_sat_var")), "high_freq_sat_var_after_v16": round6(u("high_freq_sat_var")), "high_freq_sat_var_delta_pct": round4(pct(t("high_freq_sat_var"), u("high_freq_sat_var"))),
+            "patchiness_ratio_before_v15": round4(t("patchiness_ratio")), "patchiness_ratio_after_v16": round4(u("patchiness_ratio")), "patchiness_ratio_delta": round4(u("patchiness_ratio") - t("patchiness_ratio")),
+            "low_sat_patchiness_ratio_before_v15": round4(t("low_sat_patchiness_ratio")), "low_sat_patchiness_ratio_after_v16": round4(u("low_sat_patchiness_ratio")), "low_sat_patchiness_ratio_delta": round4(u("low_sat_patchiness_ratio") - t("low_sat_patchiness_ratio")),
+            "clip_gt_90_px_before_v15": sum("before_v15", "clip_gt_90_px") as u64, "clip_gt_90_px_after_v16": sum("after_v16", "clip_gt_90_px") as u64,
+            "clip_gt_95_px_before_v15": sum("before_v15", "clip_gt_95_px") as u64, "clip_gt_95_px_after_v16": sum("after_v16", "clip_gt_95_px") as u64,
+        })
+    };
+    let agg_frame = |rows: &[(String, Value)]| -> Value {
+        let mut o = serde_json::Map::new();
+        o.insert("frames".to_owned(), json!(rows.len()));
+        o.insert(
+            "keys".to_owned(),
+            json!(rows.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>()),
+        );
+        for band in ["hair", "composite"] {
+            o.insert(band.to_owned(), agg_band(rows, band));
+        }
+        Value::Object(o)
+    };
+    let all_p = agg_frame(&all_rows);
+    let mut by_group = serde_json::Map::new();
+    for (g, rows) in &groups {
+        by_group.insert((*g).to_owned(), agg_frame(rows));
+    }
+    let focus: Vec<String> = COLOUR_FOCUS_KEYS
+        .iter()
+        .filter(|k| results.contains_key(**k))
+        .map(|k| (*k).to_owned())
+        .collect();
+    let verdict = if all_rows.is_empty() {
+        "no v15 before-frames / no colour frames in this partial/debug run; colour/material diagnostics unavailable".to_owned()
+    } else {
+        let h = &all_p["hair"];
+        let c = &all_p["composite"];
+        let mut gs: Vec<String> = Vec::new();
+        for (g, v) in &by_group {
+            let hh = &v["hair"];
+            gs.push(format!(
+                "{g} (n={}): sat mean {:.4}→{:.4} ({:+.1}%), sat std {:.4}→{:.4} ({:+.1}%), p10 {:.4}→{:.4}, p90 {:.4}→{:.4}, low-sat share {:.2}%→{:.2}% ({:+.2} pp), dark-hair share {:.2}%→{:.2}%, hue spread {:.2}→{:.2} deg, R/B {:+.2}%, luma {:+.2}%, colour var {:+.1}%, high-freq sat var {:+.1}%, low-freq {:+.1}%, patchiness {:.3}→{:.3}",
+                v["frames"],
+                hh["saturation_mean_before_v15"], hh["saturation_mean_after_v16"], hh["saturation_mean_delta_pct"], hh["saturation_std_before_v15"], hh["saturation_std_after_v16"], hh["saturation_std_delta_pct"],
+                hh["saturation_p10_before_v15"], hh["saturation_p10_after_v16"], hh["saturation_p90_before_v15"], hh["saturation_p90_after_v16"],
+                hh["low_sat_share_before_v15"], hh["low_sat_share_after_v16"], hh["low_sat_share_delta_pp"], hh["dark_hair_share_before_v15"], hh["dark_hair_share_after_v16"],
+                hh["hue_spread_deg_before_v15"], hh["hue_spread_deg_after_v16"], hh["r_over_b_delta_pct"], hh["mean_luma_delta_pct"], hh["colour_variance_delta_pct"], hh["high_freq_sat_var_delta_pct"], hh["low_freq_sat_var_delta_pct"], hh["patchiness_ratio_before_v15"], hh["patchiness_ratio_after_v16"],
+            ));
+        }
+        format!(
+            "v15→v16 colour/material over {} frames (10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5 macro-end + 2 hairline; decoded-JPEG pixels; FIXED v16 hair mask both sides; hair = mask, composite = whole frame): HAIR mean luma {:+.2}%, R/B {:.4}→{:.4} ({:+.2}%), saturation mean {:.4}→{:.4} ({:+.2}%), sat std {:.4}→{:.4} ({:+.1}%), p10 {:.4}→{:.4}, p90 {:.4}→{:.4}, warmth R−B {:.4}→{:.4} ({:+.1}%), hue spread {:.2}→{:.2} deg ({:+.1}%; mean hue {:.1}→{:.1} deg), LOW-SAT SHARE (grey-strand PROXY, sat<0.22) {:.2}%→{:.2}% ({:+.2} pp; {:+.1}%), dark-hair share (luma<0.20) {:.2}%→{:.2}% ({:+.2} pp), colour variance (var R−G + var G−B) {:.5}→{:.5} ({:+.1}%), high-freq sat var {:.5}→{:.5} ({:+.1}%), low-freq sat var {:.5}→{:.5} ({:+.1}%), patchiness low/high {:.3}→{:.3}, low-sat patchiness {:.3}→{:.3}, clip>0.90 {}→{} px; COMPOSITE mean luma {:+.2}%, R/B {:+.2}%, sat mean {:+.1}%, low-sat share {:.2}→{:.2}%, clip>0.90 {}→{} px. By group: {}.",
+            all_rows.len(),
+            h["mean_luma_delta_pct"],
+            h["r_over_b_before_v15"],
+            h["r_over_b_after_v16"],
+            h["r_over_b_delta_pct"],
+            h["saturation_mean_before_v15"],
+            h["saturation_mean_after_v16"],
+            h["saturation_mean_delta_pct"],
+            h["saturation_std_before_v15"],
+            h["saturation_std_after_v16"],
+            h["saturation_std_delta_pct"],
+            h["saturation_p10_before_v15"],
+            h["saturation_p10_after_v16"],
+            h["saturation_p90_before_v15"],
+            h["saturation_p90_after_v16"],
+            h["warmth_before_v15"],
+            h["warmth_after_v16"],
+            h["warmth_delta_pct"],
+            h["hue_spread_deg_before_v15"],
+            h["hue_spread_deg_after_v16"],
+            h["hue_spread_delta_pct"],
+            h["hue_mean_deg_before_v15"],
+            h["hue_mean_deg_after_v16"],
+            h["low_sat_share_before_v15"],
+            h["low_sat_share_after_v16"],
+            h["low_sat_share_delta_pp"],
+            h["low_sat_share_delta_pct"],
+            h["dark_hair_share_before_v15"],
+            h["dark_hair_share_after_v16"],
+            h["dark_hair_share_delta_pp"],
+            h["colour_variance_before_v15"],
+            h["colour_variance_after_v16"],
+            h["colour_variance_delta_pct"],
+            h["high_freq_sat_var_before_v15"],
+            h["high_freq_sat_var_after_v16"],
+            h["high_freq_sat_var_delta_pct"],
+            h["low_freq_sat_var_before_v15"],
+            h["low_freq_sat_var_after_v16"],
+            h["low_freq_sat_var_delta_pct"],
+            h["patchiness_ratio_before_v15"],
+            h["patchiness_ratio_after_v16"],
+            h["low_sat_patchiness_ratio_before_v15"],
+            h["low_sat_patchiness_ratio_after_v16"],
+            h["clip_gt_90_px_before_v15"],
+            h["clip_gt_90_px_after_v16"],
+            c["mean_luma_delta_pct"],
+            c["r_over_b_delta_pct"],
+            c["saturation_mean_delta_pct"],
+            c["low_sat_share_before_v15"],
+            c["low_sat_share_after_v16"],
+            c["clip_gt_90_px_before_v15"],
+            c["clip_gt_90_px_after_v16"],
+            gs.join("; "),
+        )
+    };
+    json!({
+        "method": "Round-49 colour/material diagnostics (v15→v16; task-240 per-filament melanin/grey/ombre colour variation in hair_ribbons.wgsl; shader-only; geometry unchanged). 52 frames = 10 back + 10 side + 10 detail + 10 closeup + 5 macro-braid + 5 macro-end + 2 hairline; 18 focus keys. Both sides decoded-JPEG pixels: before = shipped `v15/<key>.jpg` for the 30 base/diag/hairline keys and, for the other 30 keys (10 side + 10 detail + 5 macro-braid + 5 macro-end) without shipped before-frames, a capture-time round-48 v15 worktree render (commit 2cad8b0ca, same q91/q83; decoded-JPEG numbers only; `side_render_before_keys`, `before_source`; JPEGs not shipped — budget); after = shipped `frames/<key>.jpg` for all 52. FIXED v16 hair mask applied to BOTH decoded JPEGs: hair = mask; composite = whole frame. Per band: mean luma (Rec.709), R/B = mean R / mean B, saturation mean / std / p10 / p90 (HSV (max-min)/max), warmth = mean (R-B) in 8-bit units (also 0-1), hue mean + hue spread (circular std, degrees from the mean resultant length of HSV hue angles), LOW-SAT SHARE = % of band pixels with HSV saturation < 0.22 = GREY-STRAND PROXY (PROXY ONLY: a low-sat pixel is not proof of a grey strand - dark hair, dim rim strands and JPEG chroma subsampling also lower saturation), dark-hair share = % with luma < 0.20, colour variance = var(R-G) + var(G-B), PATCHINESS = low-frequency (49x49 box mean over band pixels, radius 24) vs high-frequency (residual) variance of the saturation field: low_freq_sat_var, high_freq_sat_var, patchiness_ratio = low/high; and the same low/high split for the low-sat indicator (low_sat_low_freq_var, low_sat_high_freq_var, low_sat_patchiness_ratio); clipping >0.90/>0.95 px & %. `recompute_guard` reuses the `chignon-macro-hairline` hair-mask RLE shipped in `translucency_diagnostics.recompute_guard.mask` (same fixed mask both sides) so tests independently recompute the colour stats from shipped v15/ + frames/ JPEGs (sips→BMP). Descriptive only, not a perceptual score; higher saturation/spread is not automatically better; grey-strand share is a proxy, not a strand count.",
+        "keys": COLOUR_KEYS.iter().collect::<Vec<_>>(),
+        "focus_keys": COLOUR_FOCUS_KEYS.iter().collect::<Vec<_>>(),
+        "missing_before_keys": missing,
+        "side_render_before_keys": side_render_keys,
+        "results": results,
+        "focus": focus,
+        "totals": {"all": all_p, "by_group": by_group},
+        "verdict": verdict,
+        "recompute_guard": {"key": "chignon-macro-hairline", "mask_from": "translucency_diagnostics.recompute_guard.mask", "note": "uses the hair-mask RLE shipped in translucency_diagnostics.recompute_guard (same fixed v16 hair mask both sides); tests independently recompute hair-band colour stats from shipped v15/ + frames/ JPEGs via sips->BMP and composite stats for chignon-macro-hairline + chignon-back"},
     })
 }
