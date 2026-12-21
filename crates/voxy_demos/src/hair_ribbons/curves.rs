@@ -334,7 +334,9 @@ pub(super) fn flyaway_curl(
         let t = j as f32 / n;
         let u = ramp(((t - release) / (1.0 - release)).clamp(0.0, 1.0));
         let bend = u * u * (1.0 + 0.38 * (u * 5.0 + phase).sin());
-        *p += dir * (amplitude * bend) + side * (0.28 * amplitude * u * (u * 4.0 + phase).sin());
+        // Round-38 restraint: a gentler sideways curl (0.18 vs 0.28) keeps
+        // the wisp curved without long straight criss-cross strips.
+        *p += dir * (amplitude * bend) + side * (0.18 * amplitude * u * (u * 4.0 + phase).sin());
     }
 }
 
@@ -351,16 +353,25 @@ pub(super) const SUBFILAMENT_ROOT_START: f32 = 0.010;
 #[cfg(test)]
 pub(super) const SUBFILAMENT_ROOT_END: f32 = 0.085;
 
-/// 2 sub-fibres for short fringe, 4 for gathered braid/tie bundles, 3 otherwise.
+/// 2 sub-fibres for short fringe, 6 for gathered braid/tie bundles (round 38:
+/// was 4), 3 otherwise.
 #[cfg(test)]
 pub(super) fn subfilament_count(fringe: f32) -> usize {
     if fringe > 0.5 {
         2
     } else if fringe < 0.0 {
-        4
+        6
     } else {
         3
     }
+}
+
+/// Round-38 soft tip alpha/coverage fade over the last 10% of arc: `1` at
+/// `arc <= 0.90`, `0.15` at the tip (`1 - 0.85·smoothstep(0.90, 1.0, arc)`),
+/// mirrored from the WGSL `tip_alpha`.
+#[cfg(test)]
+pub(super) fn tip_alpha_fade(arc: f32) -> f32 {
+    1.0 - 0.85 * ramp((arc - 0.90) / 0.10)
 }
 
 /// Rootlet/stubble weight over arc: 1 at the follicle, 0 from the end of the
@@ -398,16 +409,28 @@ pub(super) fn subfilament_seed(rgb: [f32; 3]) -> f32 {
 /// `lat = radial.y / radius` in `-1..=1`: narrow lobes (rootlets at the root)
 /// with gaps whose depth grows from 0.55 mid-strand to 0.97 at the root.
 #[cfg(test)]
-pub(super) fn subfilament_mask(lat: f32, seed: f32, count: usize, rootlet: f32) -> (f32, f32, f32) {
+pub(super) fn subfilament_mask(
+    lat: f32,
+    seed: f32,
+    count: usize,
+    rootlet: f32,
+    gathered: bool,
+) -> (f32, f32, f32) {
     let nf = count as f32;
-    let band = ((lat * 0.5 + 0.5) * nf + (seed - 0.5) * 0.62).clamp(0.0, nf - 0.0001);
+    let lane = if gathered { 1.0 } else { 0.0 };
+    let band = ((lat * 0.5 + 0.5) * nf + (seed - 0.5) * (0.62 + (1.05 - 0.62) * lane))
+        .clamp(0.0, nf - 0.0001);
     let k = band.floor();
     let f = band - k;
-    let inner = 0.13 + 0.11 * rootlet;
+    let fh_raw = ((k * 1.7 + seed * 13.1 + 1.0) * 12.9898).sin() * 43758.5453;
+    let fh = fh_raw - fh_raw.floor();
+    let inner_base = ((0.13 + 0.11 * rootlet) * (1.0 + 0.28 * lane)).min(0.30);
+    let inner = (inner_base + (fh - 0.5) * 0.06).clamp(0.08, 0.33);
     // Match WGSL smoothstep edges exactly: span = edge1 - edge0.
     let span = inner - inner * 0.30;
     let lobe = ramp((f - inner * 0.30) / span) * (1.0 - ramp((f - (1.0 - inner)) / span));
-    let gap_depth = 0.55 + 0.42 * rootlet;
+    let gap_base = 0.55 + 0.11 * lane;
+    let gap_depth = gap_base + (0.97 - gap_base) * rootlet;
     let sub_mask = 1.0 + (lobe - 1.0) * gap_depth;
     let edge_fade = 1.0
         - ramp((lat.abs() - (0.82 + 0.12 * seed)) / (1.0 - (0.82 + 0.12 * seed)))
@@ -449,32 +472,29 @@ pub(super) enum RootKind {
     Long,
 }
 
-/// Root-only ADDITIVE width boost from the parting seam and (for gathered
-/// styles) the crown/tie: +2.20·seam for normal strips (+0.30·seam short
-/// fringe) and +1.10·crown for styled/woven guides. The caller adds this to
-/// the base root-width factor and caps the total at 1.0 (`capped_root_width`),
-/// so it is not a multiplier: long seam 0.62→1.00 (+61%), woven crown
-/// 0.008→1.00. Fades to exact zero by 6-7% of arc; wraps, baby wisps and
-/// non-gathered long strips get no crown term. This lets the shader rootlet
-/// lobes + follicle stipple cover the parting gap without widening the visible
-/// strand above the root.
+/// Root-only ADDITIVE width boost for the gathered crown/tie: +1.10·crown for
+/// styled/woven guides. Round 38 retired the round-35 parting-seam boost
+/// (`+2.20·seam` long / `+0.30·seam` short): it widened seam-rooted long
+/// guides to the 1.0 cap, producing the dark crossing root stroke across the
+/// chignon/braid front parting now that the dedicated stubble layer fills the
+/// part. The caller adds this to the base root-width factor and caps the total
+/// at `1.0` (`capped_root_width`) or `0.86` for short fringe; a long seam strip
+/// now keeps base 0.62 instead of 1.0. Fades to exact zero by 6% of arc; wraps,
+/// baby wisps and non-gathered long strips get no crown term. `seam` is kept
+/// in the signature for the documented seam-exposure lift in emit.
 pub(super) fn root_stubble_boost(seam: f32, crown: f32, t: f32, kind: RootKind) -> f32 {
+    let _ = seam;
     match kind {
-        RootKind::Baby | RootKind::Wrap => 0.0,
-        RootKind::Short => seam * 0.30 * (1.0 - ramp(t / 0.070)),
-        RootKind::Gathered => {
-            seam * 2.20 * (1.0 - ramp(t / 0.070)) + crown * 1.10 * (1.0 - ramp(t / 0.060))
-        }
-        RootKind::Long => seam * 2.20 * (1.0 - ramp(t / 0.070)),
+        RootKind::Baby | RootKind::Wrap | RootKind::Short | RootKind::Long => 0.0,
+        RootKind::Gathered => crown * 1.10 * (1.0 - ramp(t / 0.060)),
     }
 }
 
-/// Add the round-35 root-only boost to the base root-width factor and cap the
-/// total at `1.0` (the mid-strand half-width factor): long seam 0.62 + 2.20 ->
-/// 1.00 (+61% over the 0.62 base), gathered/woven crown 0.008 + 1.10 -> 1.00,
-/// seam+crown 0.008 + 3.30 -> 1.00, short fringe seam 1.12 + 0.30 -> 1.00.
-/// Strips without a boost keep their base root width unchanged (including
-/// short fringe roots > 1.0). The boost is additive, not a multiplier.
+/// Add the round-38 gathered crown/tie boost to the base root-width factor and
+/// cap the total at `1.0` (the mid-strand half-width factor): gathered crown
+/// 0.008 + 1.10 -> 1.00. The round-35 seam boost was retired in round 38, so a
+/// long seam strip now keeps its 0.62 base. Strips without a boost keep their
+/// base root width unchanged. The boost is additive, not a multiplier.
 /// Round-37 short-fringe root-width cap: `(base + boost).min(0.86)` so a
 /// short fringe root cannot exceed 86% of the mid-strand half-width factor
 /// (round-35 allowed up to 1.0 and short roots alone were > 1.1). Long,
@@ -500,6 +520,16 @@ pub(super) fn capped_root_width(root_width: f32, boost: f32) -> f32 {
     } else {
         root_width
     }
+}
+
+/// Round-38 seam exposure lift: seam-rooted strips get an extra lift toward
+/// 1.0 over the first 10% of arc (`+0.55·seam` at the root, fading to 0 at
+/// `t = 0.10`). The seam root-width boost is retired, so this attenuates the
+/// dark crossing root stroke at the front parting. `exposure` is the already
+/// `root_exposure_lift`-ed value.
+pub(super) fn seam_exposure_lift(exposure: f32, t: f32, seam: f32) -> f32 {
+    let lift = 0.55 * seam * (1.0 - ramp(t / 0.10));
+    (exposure + (1.0 - exposure) * lift).clamp(0.15, 1.0)
 }
 
 pub(super) fn crossing_lift(points: &[Vec3], j: usize) -> Vec3 {

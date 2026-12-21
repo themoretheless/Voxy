@@ -320,8 +320,42 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 37): не достигнут — 0 из 8 критериев
-приёмки.** **Stubble v2**: 5 600 коротких rootlet-заглушек в 1–3-элементных
+**Статус фотореализма (21 декабря 2026, раунд 38): не достигнут — 0 из 8 критериев
+приёмки.** Макро-дефекты раунда 37 частично закрыты: **soft tips** — tip alpha fade
+`1−0.85·smoothstep(0.90,1.0,arc)` (1 до 0.90 → 0.575 на 0.95 → 0.15 на кончике) вместе
+с геометрическим taper/tip_dim/пигментом → кончики растворяются в тонкие
+полупрозрачные wisps, а не обрубленные «табы» (на скользящем свете всё ещё
+светлеют); **цена** — видимая hair-mask coverage падает: soft-waves-macro-end
+741 095→676 698 px (−8.7%), braid-macro-end 179 287→168 963 (−5.8%), концы
+визуально отступают ~7% высоты кадра (осознанный trade-off, не «unchanged»);
+**braid** — gathered sub-fibres 4→6 (phase 1.05, lane inner ×1.28, lobe wobble,
+gap 0.66, exposure 0.78–1.14, tint 0.30, tangent/normal jitter ×1.28/×1.30),
+но v4→v5 hair MAD всего **0.97/255**, 4.1% px >8 — визуально едва различимо;
+это всё ещё скрученный ribbon-жгут, не отдельные плетёные волокна; **тёмный
+пересекающий штрих** — попытка исправления (причина предполагалась в длинных
+seam-rooted guides: seam-boost раунда 35 отменён, seam exposure lift
++0.55·seam·(1−ramp(t/0.10)), seam root radius ×0.45) **не дала видимого
+сокращения**: в v5 тёмное ядро не меньше/темнее v4 (px <0.10 luma:
+chignon-macro-part 3572→4367 +22%, braid-macro-part 2289→2778 +21%,
+chignon-crown 470→526; широкая область <0.20 чуть меньше 13 229→10 848,
+crown 3 640→2 477), та же угловатая тёмная полилиния; **причина не
+подтверждена/открыта, толстая тёмная дуга остаётся нерешённым дефектом**;
+**flyaways** — код меняет направление (side 1.25→0.65, back 0.90→0.45),
+амплитуду 4–14 мм (смещение до ~1.38× амплитуды), release 0.35–0.75, curl 0.18,
+long-guide ×0.82, подавление radius/exposure/visibility −0.12/−0.12/−0.10;
+но v4→v5 MAD **0.93/255**, 1.49% px >8 — визуально почти без изменений,
+длинные прямые criss-cross полосы остаются. **Macro reference boards**: +4 лицензированных Pexels close-up
+фото (braid/curly/part/end; credits+EXIF+mismatch; «NOT A CALIBRATED MATCH») → 8
+boards; rubric criterion 8 обновлён (macro-level gap: волокна/скальп/кончики).
+Look-dev v5: 65 кадров, 20 flat A/B, 20 v4-before + v4-v5 (JPEG-доменное сравнение
+источников, post не менялся), 12 depth/CoC карт, 8 boards; 36.94 MiB, бюджет явно
+повышен 36–40 MiB; 0/65 hair px blurred; macro-part non-hair blur 0–149 px.
+Рубрика: **0/8 met**; hairline/parting Partial (stubble v2 без изменений: розовая
+полоса с «штрихами», кожа между, crown/whorl скрыты); strand detail/colour Partial
+(кончики и braid лучше, но ribbon-пределы видны); head/skin/eyes Not met; DOF
+Partial; shadow Partial; flyaways weak; reference match Not met.
+
+**Ранее (21 декабря 2026, раунд 37): не достигнут — 0/8.** **Stubble v2**: 5 600 коротких rootlet-заглушек в 1–3-элементных
 фолликулярных кластерах (1.2–6 мм, радиус 0.11–0.5 мм, наклон 5–55°, 1–4 сегмента;
 вес пробора +3.4/60 мм, макушки/вихря +2.8/55 мм, hairline +1.0), привязанных к
 корням направляющих; в макро-видах `macro-part` проборы `chignon`/`wolf-cut`
@@ -2335,6 +2369,71 @@ multiple scattering, калибровка по фотоэталонам (см. `
   зелёные; верификатор раунда 37 — PASS (без блокеров; исправлены jitter/crown
   числа, pink-band/dark-stroke формулировки, макро-рамка refit, DOF-оговорки);
   внешние leftover других сессий не входят. Остатки: см. рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 38 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  макро-дефекты раунда 37: tips улучшены; dark-stroke/braid/flyaway попытки без
+  видимого эффекта — verifier38): (1) **soft tips**: WGSL
+  `tip_alpha=1−0.85·smoothstep(0.90,1.0,arc)` в alpha/coverage (1 до 0.90 → 0.575
+  на 0.95 → 0.15 tip), согласовано с taper/tip_dim/пигментом; CPU-зеркало
+  `tip_alpha_fade` + тесты; stubble tips тоже затухают; кончики больше не
+  «обрубленные табы», а тонкие полупрозрачные wisps; **но** hair-mask coverage
+  падает: soft-waves-macro-end 741 095→676 698 px (−8.7%), braid-macro-end
+  179 287→168 963 (−5.8%), видимые концы отступают ~7% высоты кадра (trade-off);
+  (2) **braid/gathered**:
+  sub-fibres 4→6, phase 0.62→1.05, lane inner ×1.28 (cap 0.30), lobe wobble ±0.03,
+  gap base 0.55→0.66, exposure 0.78–1.14, tint amp 0.20→0.30, tangent jitter
+  ×1.28/normal ×1.30; fringe 2/default 3; топология/вершины не менялись; но
+  v4→v5 hair MAD 0.97/255 (4.1% px >8) — визуально едва различимо; остаётся
+  twisted ribbon bundle; (3) **тёмный crossing stroke**: гипотеза — длинные
+  seam-rooted guides (seam≈1, корни ~(±0.01,0.78,0.13)), расширенные до cap 1.0
+  seam-boost'ом раунда 35 + тёмный root exposure; попытка: seam width boost
+  отменён (long/draped base 0.62; для braid/woven base 0.008+0.992·ramp(t/0.064)),
+  seam exposure lift `+0.55·seam·(1−ramp(t/0.10))` (0.50→0.65→≈0.84 у корня),
+  seam root radius ×0.45 у корня с затуханием к 9% дуги; **результат: видимого
+  сокращения нет** — px <0.10 luma в v5: chignon-macro-part 3572→4367 (+22%),
+  braid-macro-part 2289→2778 (+21%), chignon-crown 470→526; широкая область
+  <0.20: 13 229→10 848 (crown 3 640→2 477); та же тёмная полилиния (braid в v5
+  толще/длиннее); причина не подтверждена — **дефект остаётся открытым**, не
+  «тонкая линия»; (4) **flyaway restraint**:
+  вверх-смещённое направление (side 1.25→0.65, back 0.90→0.45), амплитуда
+  6–23→4–14 мм, release 0.26–0.70→0.35–0.75, sideways curl 0.28→0.18, long
+  guides >0.35 м amplitude ×0.82, `fly_long=(length−0.28)/0.22` доп. подавление
+  radius −0.12/exposure −0.12/visibility −0.10; смещение до ~1.38× амплитуды;
+  но v4→v5 MAD 0.93/255 (1.49% px >8) — визуально почти без изменений, длинные
+  прямые criss-cross полосы остаются; (5) **look-dev v5 + macro refs**: 4 новых лицензированных
+  Pexels close-up фото (Burak Evlivan 29858713 braid, Eric QUINONES 35721587 curly,
+  Vurzie Kim 15576674 part, RDNE Stock project 6923472 end) с credits/EXIF/
+  mismatch-нотами и «NOT A CALIBRATED MATCH» → **8 boards** (4 base + 4 macro);
+  v5: 65 кадров (50 base+15 macro), 20 flat A/B, 20 round-37 v4 before-кадров в
+  `v4/` + `v4-v5-sheet` (JPEG-доменное сравнение источников, post не менялся,
+  q93→q93; v4→v5 hair luma +0.03% avg, edge 0.998, HF 1.010, hair MAD 2.39–6.67/
+  255, bg MAD 0.48), 12 depth/CoC карт, contact/ab/v4-v5/macro-contact sheets;
+  36.94 MiB (38 732 064 B), бюджет явно повышен **36–40 MiB**, 41 sources/138
+  outputs, non_hair 23, filtered 454; DOF: 0/65 hair px blurred, mean 1 499 118
+  px/frame, 358 163 non-hair subject px; macro-part non-hair blur 0–149 px;
+  (6) **рубрика**: **0/8 met**; hairline/parting Partial (stubble v2 без
+  изменений — розовая полоса с «штрихами» ещё видна, кожа между, crown/whorl
+  скрыты, crown-патчи); strand detail/colour Partial (кончики-«wisps» реально
+  улучшены ценой −6–9% coverage; braid/flyaway — код изменён, но визуально
+  почти без разницы; макро-референсы обнажают нехватку волокон, скальпа,
+  кончиков); head/skin/eyes
+  Not met; DOF Partial; shadow Partial; flyaways weak; reference match Not met
+  (macro-level gap); (7) **evidence**: gallery перегенерирована (46 пресетов
+  rest+relaxed, PASS, 0 флагов, determinism verified, 35.3 MiB, 960×540):
+  минимумы 0.2435 (chignon/low-twist; all/variant) и 0.2658 (braided-crown/
+  fishtail-crown), пороги 0.22/0.22/0.22 (margins +0.0235/+0.0458/+0.0235);
+  lookdev v5 — 36.94 MiB (38 732 064 B): 65 кадров + 20 flat A/B + 20 v4 + 12
+  depth/CoC карт + 8 boards, 41 sources/138 outputs, selfcheck OK; тесты: lookdev
+  **514/514** (two-process determinism: 20 файлов byte-identical, включая макро и
+  depth/CoC; honest-phrase/no-overclaim guards), Python gallery 41 + presets 14 + constructor 33 OK, `ribbons::`
+  19/0, `voxy_demos` lib 329/0/181 ignored, `ribbon_catalogue_geometry` (46
+  пресетов) passed; итоговый полный workspace suite — **8510 passed, 0 failed,
+  453 ignored, 121 binaries**; clippy/fmt/diff-check/boundaries/depgraph/wasm —
+  зелёные; **верификатор раунда 38: HIGH** — заявленное сокращение dark stroke не
+  подтверждено (ядро темнее/шире), braid/flyaway визуально едва заметны, tip fade
+  снижает coverage; документы/README исправлены на честные формулировки, толстая
+  тёмная дуга остаётся открытым дефектом; внешние leftover других сессий не
+  входят. Остатки: см. рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

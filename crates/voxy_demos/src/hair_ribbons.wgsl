@@ -68,7 +68,12 @@ struct Output {
  let area=clamp(min(2.0*radius,radius+0.5-abs(in.radial.y)),0.0,1.0);
  let front=mix(in.coverage,area,0.15*(1.0-fringe));
  let near_root=1.0-smoothstep(0.065,0.29,arc);
- let alpha0=(1.0-(1.0-front)*exp(-(0.79+0.72*fringe+1.45*near_root)*front*(1.0-smoothstep(0.52,0.86,arc))))*root_weight;
+ // Round-38 soft tip: fade true alpha/coverage over the last 10% of arc
+ // (1 at <=0.90, 0.15 at the tip) so macro ends fade softly instead of
+ // reading as clipped rectangles/stacked tabs; geometric taper and tip_dim
+ // stay coordinated with it.
+ let tip_alpha=1.0-0.85*smoothstep(0.90,1.0,arc);
+ let alpha0=(1.0-(1.0-front)*exp(-(0.79+0.72*fringe+1.45*near_root)*front*(1.0-smoothstep(0.52,0.86,arc))))*root_weight*tip_alpha;
  // Round-35 multi-filament breakup. The seed hashes ONLY the rest pigment
  // (`color.rgb`), never the pose-dependent visibility (`params.z`) or time:
  // the pattern therefore stays identical across poses/frames. The lateral
@@ -77,29 +82,40 @@ struct Output {
  // the arc.
  let seed=fract(sin(dot(in.color.rgb*vec3<f32>(127.1,311.7,74.7)+vec3<f32>(0.0,3.73,7.17),vec3<f32>(12.9898,78.233,37.719)))*43758.5453);
  let rootlet=1.0-smoothstep(0.010,0.085,arc);
- let nf=select(select(3.0,4.0,in.fringe<0.0),2.0,in.fringe>0.5);
- let band=clamp((lat*0.5+0.5)*nf+(seed-0.5)*0.62,0.0,nf-0.0001);
+ // Round-38 braid definition: gathered/braid strips use SIX sub-fibres (was
+ // 4) with a wider phase offset, stronger lane modulation, a per-filament
+ // lobe-width wobble, deeper lane gaps and larger per-filament highlight
+ // variation. Fringe stays 2, default 3; topology/vertices are unchanged.
+ let nf=select(select(3.0,6.0,in.fringe<0.0),2.0,in.fringe>0.5);
+ let gathered_lane=select(0.0,1.0,in.fringe<0.0);
+ let band=clamp((lat*0.5+0.5)*nf+(seed-0.5)*mix(0.62,1.05,gathered_lane),0.0,nf-0.0001);
  let k=floor(band);
  let f=fract(band);
- let inner=mix(0.13,0.24,rootlet);
+ let fh=fract(sin((k*1.7+seed*13.1+1.0)*12.9898)*43758.5453);
+ let fh2=fract(sin((k*2.3+seed*7.7+2.1)*45.164)*24634.63);
+ let inner_base=min(mix(0.13,0.24,rootlet)*mix(1.0,1.28,gathered_lane),0.30);
+ let inner=clamp(inner_base+(fh-0.5)*0.06,0.08,0.33);
+ let span=inner-inner*0.30;
  let lobe=smoothstep(inner*0.30,inner,f)*(1.0-smoothstep(1.0-inner,1.0-inner*0.30,f));
- let gap_depth=mix(0.55,0.97,rootlet);
+ let gap_depth=mix(mix(0.55,0.66,gathered_lane),0.97,rootlet);
  let sub_mask=mix(1.0,lobe,gap_depth);
  let edge_fade=1.0-smoothstep(0.82+0.12*seed,1.0,abs(lat))*mix(0.72,0.94,rootlet);
  let alpha=alpha0*sub_mask*edge_fade;
- // Per-filament exposure/tint/tangent/normal jitter. Small bounded offsets
- // break the single smooth cylinder highlight into strand-like variation.
- let fh=fract(sin((k*1.7+seed*13.1+1.0)*12.9898)*43758.5453);
- let fh2=fract(sin((k*2.3+seed*7.7+2.1)*45.164)*24634.63);
- let exposure=clamp(in.color.a*mix(0.84,1.10,fh)*mix(1.0,0.82+0.14*fh,rootlet*0.75),0.15,1.0);
- let pigment=in.color.rgb*(vec3<f32>(1.0)+vec3<f32>(fh2-0.5,(fh-0.5)*0.6,(0.5-fh2)*0.6)*0.20);
+ // Per-filament exposure/tint/tangent/normal jitter. Gathered strips get a
+ // wider range so six sub-fibres separate as fine strands rather than a rope.
+ let exp_lo=select(0.84,0.78,in.fringe<0.0);
+ let exp_hi=select(1.10,1.14,in.fringe<0.0);
+ let exposure=clamp(in.color.a*mix(exp_lo,exp_hi,fh)*mix(1.0,0.82+0.14*fh,rootlet*0.75),0.15,1.0);
+ let tint_amp=select(0.20,0.30,in.fringe<0.0);
+ let pigment=in.color.rgb*(vec3<f32>(1.0)+vec3<f32>(fh2-0.5,(fh-0.5)*0.6,(0.5-fh2)*0.6)*tint_amp);
  let t0=hair_unit(in.tangent);
  let v=hair_unit(in.view);
  let s0=hair_unit(cross(t0,v));
  let n0=hair_unit(cross(s0,t0));
- let t=hair_unit(t0+s0*((fh-0.5)*0.55)+n0*((fh2-0.5)*0.28));
+ let tj=select(1.0,1.28,in.fringe<0.0);
+ let t=hair_unit(t0+s0*((fh-0.5)*0.55*tj)+n0*((fh2-0.5)*0.28*tj));
  let s=hair_unit(cross(t,v));
- let h=clamp(in.params.y+(fh2-0.5)*0.36*select(0.40,1.0,fringe>0.5),-0.98,0.98)*mix(0.24,1.0,alpha);
+ let h=clamp(in.params.y+(fh2-0.5)*0.36*select(0.40,1.0,fringe>0.5)*select(1.0,1.30,in.fringe<0.0),-0.98,0.98)*mix(0.24,1.0,alpha);
  let n=hair_unit(cross(s,t)*sqrt(1.0-h*h)+s*h);
  let key=hair_unit(vec3<f32>(-0.4,0.7,0.6));
  // Two directions across the key source distribute specular energy

@@ -345,13 +345,19 @@ impl MovingGuide<'_> {
             let up = self.pose.transform_vector3(self.scalp * normal);
             let side = self.pose.transform_vector3(self.scalp * Vec3::X);
             let back = self.pose.transform_vector3(self.scalp * Vec3::Z);
-            let dir = (up * (0.40 + 0.60 * random(317))
-                + side * ((random(318) - 0.5) * 1.25)
-                + back * ((random(319) - 0.5) * 0.9))
+            // Round-38 restraint: mostly upward/outward (smaller sideways and
+            // back components => fewer criss-crossing directions), shorter
+            // amplitude for long guides, later release for softer bends.
+            let dir = (up * (0.55 + 0.45 * random(317))
+                + side * ((random(318) - 0.5) * 0.65)
+                + back * ((random(319) - 0.5) * 0.45))
                 .normalize_or_zero();
-            let amplitude =
-                (0.006 + 0.017 * random(320)) * w * if self.style.short() { 0.72 } else { 1.0 };
-            let release = 0.26 + 0.44 * random(321);
+            let long_scale = if self.style.length > 0.35 { 0.82 } else { 1.0 };
+            let amplitude = (0.004 + 0.010 * random(320))
+                * w
+                * long_scale
+                * if self.style.short() { 0.72 } else { 1.0 };
+            let release = 0.35 + 0.40 * random(321);
             flyaway_curl(
                 points,
                 dir,
@@ -420,11 +426,13 @@ impl MovingGuide<'_> {
         (takeoff, len)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn emit(&self, out: &mut Output<'_>, f: Fibre, stroke: &Stroke<'_>, target: &Target<'_>) {
         let Style {
             rod,
             woven,
             compact,
+            seam,
             ..
         } = self.style;
         let short = self.style.short();
@@ -498,8 +506,16 @@ impl MovingGuide<'_> {
             // reads as strands rather than a solid dark cap. Flyaway wisps
             // carry less exposure (x0.58 at full weight); visible alpha is not
             // reduced by this factor.
+            let fly_long = flyaway * ramp((self.style.length - 0.28) / 0.22);
             let lifted = root_exposure_lift(color.w, t, baby);
-            color.w = (lifted * (1. - 0.42 * flyaway)).clamp(0.15, 1.);
+            // Round-38 dark-crossing-stroke mitigation: seam-rooted strips get
+            // an extra exposure lift toward 1.0 over the first 10% of arc
+            // (+0.55 at the root; 0.50 -> ~0.84), while the seam root-width
+            // boost is retired. The root band is narrower and not dark, so the
+            // wide crossing stroke at the front parting is attenuated; physical
+            // AO still applies and the stubble layer covers the part.
+            let lifted = seam_exposure_lift(lifted, t, seam);
+            color.w = (lifted * (1. - 0.42 * flyaway - 0.12 * fly_long)).clamp(0.15, 1.);
             // Round-37 tip polish: settle the last ~28% of the arc toward a
             // darker pigment and lower exposure so subpixel/staggered ends do
             // not read pale/frosted/forked; the staggered trims and width
@@ -514,10 +530,21 @@ impl MovingGuide<'_> {
             color.w = (color.w * (1. - 0.20 * tip_blend)).clamp(0.15, 1.);
             let tangent = d.try_normalize().unwrap_or(Vec3::Y).to_array();
 
+            // Round-38 flyaway restraint (fly_long above): the longest guides'
+            // flyaways get extra radius/visibility reduction. Seam roots are
+            // also thinned over the first 9% of arc (0.45x at the root) so the
+            // dense seam-root overlap no longer reads as a dark crossing
+            // stroke across the front parting; stubble fills the part.
+            let seam_fade = if baby {
+                0.0
+            } else {
+                seam * (1.0 - ramp(t / 0.090))
+            };
             let radius = self.width(f, target, t)
                 * root_width_feather(t, short, baby)
                 * tip_width_variation(self.style.i, f.id, t)
-                * (1. - 0.58 * flyaway);
+                * (1. - 0.58 * flyaway - 0.12 * fly_long)
+                * (1. - 0.55 * seam_fade);
             let footprint = self.footprint(f);
             out.destination.put(
                 out.next,
@@ -532,7 +559,7 @@ impl MovingGuide<'_> {
                         radius,
                         footprint,
                         (1. - shadow * (1. - fill * (0.70 + 0.18 * facing + 0.12 * depth)))
-                            * (1. - 0.30 * flyaway),
+                            * (1. - 0.30 * flyaway - 0.10 * fly_long),
                     ],
                 },
             );

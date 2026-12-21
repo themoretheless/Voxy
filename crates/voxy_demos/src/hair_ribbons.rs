@@ -565,10 +565,11 @@ mod tests {
     fn subfilament_breakup_and_rootlet_stipple_are_bounded_and_deterministic() {
         assert_eq!(subfilament_count(0.0), 3);
         assert_eq!(subfilament_count(1.0), 2);
-        assert_eq!(subfilament_count(-1.0), 4);
+        assert_eq!(subfilament_count(-1.0), 6);
         for fringe in [0.0f32, 0.55, -1.0] {
             let count = subfilament_count(fringe);
-            assert!((2..=4).contains(&count));
+            let gathered = fringe < 0.0;
+            assert!((2..=6).contains(&count));
             // Rootlet envelope: 1 at the follicle, exact 0 from the end of the
             // window onward, monotone decay in between.
             assert!((rootlet_envelope(0.0) - 1.0).abs() < 1e-6);
@@ -589,11 +590,14 @@ mod tests {
                     let mut max = 0.0f32;
                     for i in 0..=200 {
                         let lat = -1.0 + 2.0 * i as f32 / 200.0;
-                        let (mask, k, f) = subfilament_mask(lat, seed, count, rootlet);
+                        let (mask, k, f) = subfilament_mask(lat, seed, count, rootlet, gathered);
                         assert!(mask.is_finite() && (0.0..=1.0).contains(&mask), "{mask}");
                         assert!(k.is_finite() && k >= 0.0 && k < count as f32);
                         assert!((0.0..=1.0).contains(&f));
-                        assert_eq!(mask, subfilament_mask(lat, seed, count, rootlet).0);
+                        assert_eq!(
+                            mask,
+                            subfilament_mask(lat, seed, count, rootlet, gathered).0
+                        );
                         min = min.min(mask);
                         max = max.max(mask);
                     }
@@ -615,7 +619,7 @@ mod tests {
                 (0..=200)
                     .map(|i| {
                         let lat = -1.0 + 2.0 * i as f32 / 200.0;
-                        subfilament_mask(lat, 0.37, count, rootlet).0
+                        subfilament_mask(lat, 0.37, count, rootlet, gathered).0
                     })
                     .sum::<f32>()
                     / 201.0
@@ -657,34 +661,57 @@ mod tests {
 
     #[test]
     fn root_stubble_boost_is_root_only_and_handles_wraps_and_baby() {
-        // Raw boosts are ADDITIVE (not multipliers): +2.20 seam for long strips,
-        // +1.10 crown for gathered styles, +0.30 seam for short fringe; they
-        // decay to zero by 7%/6% of arc and are capped by `capped_root_width`.
-        let seam = root_stubble_boost(1.0, 0.0, 0.0, RootKind::Long);
-        assert!(
-            (seam - 2.20).abs() < 1e-5,
-            "seam boost not additive 2.20: {seam}"
-        );
-        assert_eq!(root_stubble_boost(1.0, 0.0, 0.070, RootKind::Long), 0.0);
-        assert_eq!(root_stubble_boost(1.0, 0.0, 0.5, RootKind::Long), 0.0);
+        // Round-38: the round-35 parting-seam width boost is retired (it made
+        // the dark crossing root stroke at the front parting and stubble now
+        // fills the part); only the gathered crown/tie additive boost (+1.10
+        // crown, zero by 6% of arc) remains.
+        for kind in [
+            RootKind::Long,
+            RootKind::Short,
+            RootKind::Gathered,
+            RootKind::Wrap,
+            RootKind::Baby,
+        ] {
+            assert_eq!(
+                root_stubble_boost(1.0, 0.0, 0.0, kind),
+                0.0,
+                "seam boost retired"
+            );
+        }
         let crown = root_stubble_boost(0.0, 1.0, 0.0, RootKind::Gathered);
         assert!(
             (crown - 1.10).abs() < 1e-5,
             "crown boost not additive 1.10: {crown}"
         );
+        assert_eq!(root_stubble_boost(1.0, 1.0, 0.0, RootKind::Gathered), 1.10);
         assert_eq!(root_stubble_boost(0.0, 1.0, 0.060, RootKind::Gathered), 0.0);
-        // Wraps and baby wisps are excluded; non-gathered long strips get no
-        // crown term; short fringe only gets the smaller seam term.
+        assert_eq!(root_stubble_boost(0.0, 1.0, 0.5, RootKind::Gathered), 0.0);
+        // Wraps and baby wisps are excluded; long strips get no crown term.
         assert_eq!(root_stubble_boost(1.0, 1.0, 0.0, RootKind::Wrap), 0.0);
         assert_eq!(root_stubble_boost(1.0, 1.0, 0.0, RootKind::Baby), 0.0);
-        let long_crown = root_stubble_boost(0.0, 1.0, 0.0, RootKind::Long);
-        assert_eq!(long_crown, 0.0);
-        let fringe = root_stubble_boost(1.0, 0.0, 0.0, RootKind::Short);
-        assert!(
-            (fringe - 0.30).abs() < 1e-5,
-            "fringe boost not additive 0.30: {fringe}"
-        );
+        assert_eq!(root_stubble_boost(0.0, 1.0, 0.0, RootKind::Long), 0.0);
         assert!(root_stubble_boost(0.5, 0.5, 0.0, RootKind::Gathered).is_finite());
+        // Round-38 seam exposure lift: +0.55·seam toward 1.0 over the first 10%
+        // of arc, zero at seam 0 or t >= 0.10.
+        assert_eq!(seam_exposure_lift(0.42, 0.0, 0.0), 0.42);
+        assert_eq!(
+            seam_exposure_lift(0.42, 0.05, 1.0),
+            0.42 + (1.0 - 0.42) * 0.55 * 0.5
+        );
+        assert_eq!(seam_exposure_lift(0.42, 0.10, 1.0), 0.42);
+        assert_eq!(seam_exposure_lift(0.42, 0.5, 1.0), 0.42);
+        let root_lifted = seam_exposure_lift(0.65, 0.0, 1.0);
+        assert!(
+            (root_lifted - 0.8425).abs() < 1e-5,
+            "seam root exposure {root_lifted}"
+        );
+        assert!(root_lifted <= 1.0 && root_lifted > 0.65);
+        let mut prev = root_lifted;
+        for step in 1..=20 {
+            let e = seam_exposure_lift(0.65, step as f32 / 20.0 * 0.2, 1.0);
+            assert!(e <= prev + 1e-6 && e >= 0.65 - 1e-6);
+            prev = e;
+        }
     }
 
     #[test]
@@ -729,26 +756,35 @@ mod tests {
         // floor-based fract; the CPU mirrors must match exactly.
         for &(lat, seed, count, rootlet, t, sub_mask) in &[
             (-0.93f32, 0.17f32, 3usize, 0.0f32, 0.30f32, 0.41f32),
-            (-0.40, 0.50, 4, 1.0, 0.02, 0.10),
+            (-0.40, 0.50, 6, 1.0, 0.02, 0.10),
             (0.0, 0.93, 3, 0.5, 0.05, 0.55),
             (0.37, 0.0, 2, 0.0, 0.20, 0.80),
-            (0.86, 1.0, 4, 1.0, 0.01, 0.03),
+            (0.86, 1.0, 6, 1.0, 0.01, 0.03),
+            (-0.55, 0.31, 6, 0.0, 0.40, 0.60),
         ] {
+            let gathered = count == 6;
+            let lane = if gathered { 1.0 } else { 0.0 };
             let nf = count as f32;
-            let band = ((lat * 0.5 + 0.5) * nf + (seed - 0.5) * 0.62).clamp(0.0, nf - 0.0001);
+            let band = ((lat * 0.5 + 0.5) * nf + (seed - 0.5) * (0.62 + (1.05 - 0.62) * lane))
+                .clamp(0.0, nf - 0.0001);
             let k = band.floor();
             let f = band - k;
-            let inner = 0.13 + 0.11 * rootlet;
+            let fh_raw = ((k * 1.7 + seed * 13.1 + 1.0) * 12.9898).sin() * 43758.5453;
+            let fh = fh_raw - fh_raw.floor();
+            let inner_base = ((0.13 + 0.11 * rootlet) * (1.0 + 0.28 * lane)).min(0.30);
+            let inner = (inner_base + (fh - 0.5) * 0.06).clamp(0.08, 0.33);
             let sstep = |e0: f32, e1: f32, x: f32| {
                 let u = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
                 u * u * (3.0 - 2.0 * u)
             };
             let lobe =
                 sstep(inner * 0.30, inner, f) * (1.0 - sstep(1.0 - inner, 1.0 - inner * 0.30, f));
-            let gap_depth = 0.55 + 0.42 * rootlet;
+            let gap_base = 0.55 + 0.11 * lane;
+            let gap_depth = gap_base + (0.97 - gap_base) * rootlet;
             let sub = 1.0 + (lobe - 1.0) * gap_depth;
             let edge = 1.0 - sstep(0.82 + 0.12 * seed, 1.0, lat.abs()) * (0.72 + 0.22 * rootlet);
-            let (mirror_mask, mirror_k, mirror_f) = subfilament_mask(lat, seed, count, rootlet);
+            let (mirror_mask, mirror_k, mirror_f) =
+                subfilament_mask(lat, seed, count, rootlet, gathered);
             assert_eq!(mirror_mask, sub * edge, "mask mirror differs");
             assert_eq!(mirror_k, k);
             assert_eq!(mirror_f, f);
@@ -1390,6 +1426,20 @@ mod tests {
         assert_eq!(line[10], Vec3::Y * 10.);
         assert!(line[20].y < before.y);
         assert!(line.windows(2).all(|p| p[0].y <= p[1].y));
+        // Round-38 soft tip alpha fade: 1 until 0.90, monotone to 0.15 at the
+        // tip; the last 10% is the only region affected.
+        assert_eq!(tip_alpha_fade(0.0), 1.0);
+        assert_eq!(tip_alpha_fade(0.90), 1.0);
+        let mut prev = 1.0f32;
+        for step in 0..=20 {
+            let a = 0.90 + 0.10 * step as f32 / 20.0;
+            let v = tip_alpha_fade(a);
+            assert!((0.149..=1.0).contains(&v), "tip alpha {v}");
+            assert!(v <= prev + 1e-6, "tip alpha not monotone at {a}");
+            prev = v;
+        }
+        assert!((tip_alpha_fade(1.0) - 0.15).abs() < 1e-5);
+        assert!((tip_alpha_fade(0.95) - 0.575).abs() < 1e-5);
         // Flyaway curl is pinned at the root, finite and bounded by amplitude.
         let mut strand: Vec<_> = (0..=20).map(|i| Vec3::Y * (i as f32 * 0.01)).collect();
         flyaway_curl(&mut strand, Vec3::X, Vec3::Z, 0.02, 0.3, 1.2);

@@ -337,3 +337,22 @@ pub(super) fn read_jpeg_rgba(path: &std::path::Path) -> Result<Vec<u8>, String> 
         .to_rgba8();
     Ok(image.into_raw())
 }
+
+/// Strips alpha from RGBA8 (RGB bytes, row-major).
+pub(super) fn rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
+    for p in rgba.chunks_exact(4) {
+        rgb.extend_from_slice(&p[..3]);
+    }
+    rgb
+}
+
+/// Adds opaque alpha to RGB8 (RGBA bytes, row-major).
+pub(super) fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(rgb.len() / 3 * 4);
+    for p in rgb.chunks_exact(3) {
+        rgba.extend_from_slice(p);
+        rgba.push(255);
+    }
+    rgba
+}
