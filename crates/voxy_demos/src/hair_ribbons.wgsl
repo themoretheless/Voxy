@@ -210,8 +210,9 @@ fn hair_soft_key_area(
  // neutral-sheen/fill suppression + low-sat warm tint + reduced peak whitening below.
  // (No edge term; wisp2 = thin/fringe/rootlet only.)
  let thin_est=clamp(1.0-smoothstep(0.55,1.60,max(in.radial.x,0.0001)),0.0,1.0);
+ let edge_est2=smoothstep(0.35,1.0,abs(in.radial.y)/max(in.radial.x,0.0001));
  let fringe_est=select(0.0,1.0,in.fringe>0.5);
- let wisp2=clamp(max(thin_est,max(fringe_est,0.80*rootlet)),0.0,1.0);
+ let wisp2=clamp(max(fringe_est,max(0.60*edge_est2,0.80*rootlet)),0.0,1.0);
  // Round-55: grey suppression on thin/fringe/rootlet as in v21 (main mass grey kept).
  let grey_supp=(1.0-smoothstep(0.12,0.80,thin_est))*(1.0-0.92*fringe_est)*(1.0-0.78*rootlet);
  let grey_w=smoothstep(0.960,0.966,strip_h)*grey_supp;
@@ -346,10 +347,14 @@ fn hair_soft_key_area(
  // Thin loose strands still get less (face box / halo guard).
  let sl_luma=dot(strand_lit0,vec3<f32>(0.2126,0.7152,0.0722));
  let arc_gate=smoothstep(HAIR_END_ARC_START,HAIR_END_ARC_FULL,arc);
- let glint_gate=smoothstep(0.42,0.75,arc); // Round-55: glint only on LONG exposed arcs
+ let glint_gate=smoothstep(0.42,0.75,arc); // Round-56: glint on LONG exposed arcs
  let end_gate=arc_gate*(1.0-0.92*rootlet)*smoothstep(0.38,0.86,visibility);
+ // Round-56: glint is further gated to the MAIN MASS (1-.85*wisp2) so thin/fringe/
+ // rootlet wisps get almost none of it — contrast/bright recovery must not
+ // re-brighten the white wisps.
+ let main_mass=1.0; // Round-56b: no main-mass gate (wisp2 narrowed instead)
  let hi_lift=1.0+(HAIR_HIGHLIGHT_LIFT*smoothstep(0.03,0.14,sl_luma)*arc_gate
-     +HAIR_END_GLINT*pow(smoothstep(0.05,0.14,sl_luma),2.0)*glint_gate)
+     +HAIR_END_GLINT*pow(smoothstep(0.05,0.14,sl_luma),2.0)*glint_gate*main_mass)
      *(1.0-0.92*rootlet)*smoothstep(0.38,0.86,visibility)
      *(1.0-0.55*thin_px)*(1.0-0.80*smoothstep(0.4,0.8,fringe));
  let strand_lit_hi0=strand_lit0*hi_lift;

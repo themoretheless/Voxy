@@ -1,10 +1,10 @@
-hair lookdev v22 tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
+hair lookdev v23 tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
 Rust self-test (post/camera/metrics pure checks, incl. macro cameras + depth DOF) — 1 checks ok
 Evidence manifest / provenance / macro+crown views / dark-stroke diagnostics / reference boards / depth-DOF / skin check / scope / size — 13473 checks ok
 Docs, honesty rubric, macro/crown terms and reference credits — 421 checks ok
 Round-50 reference calibration: 8 boards, fixed manual ROIs, stats/gaps/ratios/group means, independent JPEG recompute, report/summary/provenance/rubric — 1031 checks ok
-Round-55 contrast/DR diagnostics: 52-frame bands, totals/group arithmetic, independent sips->BMP recompute; reference_calibration prior_v21 + gap_closure arithmetic; v21 before-frames — 3705 checks ok
-Round-55 hairline/halo tone diagnostics: white-wisp proxy bands, main-body grey proxy, arithmetic, independent sips->BMP recompute — 95 checks ok
+Round-56 contrast/DR diagnostics: 52-frame bands, totals/group arithmetic, independent sips->BMP recompute; reference_calibration prior_v22 + gap_closure arithmetic; v22 before-frames — 3705 checks ok
+Round-56 hairline/halo tone diagnostics: white-wisp proxy bands, main-body grey proxy, arithmetic, independent sips->BMP recompute — 97 checks ok
 Determinism: two separate 480x270 processes (braid,chignon; back,closeup + 3 macro views; depth maps) — 9 checks ok
-HAIR LOOKDEV TESTS: 18735/18735 checks passed, 0 failed
+HAIR LOOKDEV TESTS: 18737/18737 checks passed, 0 failed
 HAIR LOOKDEV TESTS PASS
