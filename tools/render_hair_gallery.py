@@ -1408,7 +1408,7 @@ def write_readme(
         "of photoreal quality; the sibling `rendering*` evidence carries BSDF calibration only."
     )
     lines.append(
-        "- Residual visual defects in the round-52 ribbon review: round-35 multi-filament "
+        "- Residual visual defects in the round-53 ribbon review (round-52 hotfix history below): round-35 multi-filament "
         "breakup, tamed tips, round-39 skin-shader fix, round-40 crown/whorl stubble+shadow, "
         "round-41 seam/front stubble + baby wisps, round-42 60 thinner strips/guide + nested "
         "60-LOD, round-43 long scalp wisps, round-44 mid-guide escape strands, round-45 soft "
@@ -1445,7 +1445,7 @@ def write_readme(
         "warm/pinkish; braid three plaited bundles; crown patches; chunky fringe roots / "
         "straight flyaways / grazing-angle tip glow; long flyaway strands on `high-ponytail`/"
         "`ponytail-wrap` at +0.5/+0.8 s; halo thin/bounded; analytic only; #8 not met; "
-        "#3/#4/#5/#7 Partial; 0/8. **Round-52 HOTFIX (final `3ff26bc8`; `eeac85d7` rejected for clipping)**: added in-shader soft highlight rolloff (`HAIR_ROLL_KNEE .46`, `WIDTH .14` → luma above .46 compressed toward ≈.60, luma-preserving chroma) + shadows slightly deeper (floor .253/power 1.84/scatter .632/MS .358/ambient .333); same arc/end/rootlet/visibility-gated lift .98 + glint 2.60, peak whitening, chroma nudge 1.025, upper gain 1.05. A/B vs v18: **clip>.90 77,584→3,222 px = 0.013% hair-mask (23 baseline; >.95 42; lighting 70; my fixed-mask 0.0074%, whole-frame 3,451 px)**; ALL contrast ×.579→**×.615** (base ×.694; macro ×.550), p05 .1401, p95 .4109; bright>.65 base .14→**.52%**, macro .00→**.09%**; dark<.20 24.9→26.9%; mean −0.7%; sat +1.3%; R/B −1.0%; edge/HF ×1.106/×1.107; dark chignon 735 (×1.11, run 8), braid 131 (×1.15, run 2), primary 910; hairline 52.05/43.35, total 249,161 (−0.74%); **wolf pink 23,280 (+22.6% vs pre-246; −7.2% vs v18), mean +.059 (improved from +.0856; still above the +.04–.05 aim)**; face px>8 ≤1.5% (max 1.263%). Residual: wolf luma +.059; bright still far below refs; macro contrast just ≥.55; #8 not met; 0/8. The library is a consistent stylised look, not "
+        "#3/#4/#5/#7 Partial; 0/8. **Round-52 HOTFIX (final `3ff26bc8`; `eeac85d7` rejected for clipping)**: added in-shader soft highlight rolloff (`HAIR_ROLL_KNEE .46`, `WIDTH .14` → luma above .46 compressed toward ≈.60, luma-preserving chroma) + shadows slightly deeper (floor .253/power 1.84/scatter .632/MS .358/ambient .333); same arc/end/rootlet/visibility-gated lift .98 + glint 2.60, peak whitening, chroma nudge 1.025, upper gain 1.05. A/B vs v18: **clip>.90 77,584→3,222 px = 0.013% hair-mask (23 baseline; >.95 42; lighting 70; my fixed-mask 0.0074%, whole-frame 3,451 px)**; ALL contrast ×.579→**×.615** (base ×.694; macro ×.550), p05 .1401, p95 .4109; bright>.65 base .14→**.52%**, macro .00→**.09%**; dark<.20 24.9→26.9%; mean −0.7%; sat +1.3%; R/B −1.0%; edge/HF ×1.106/×1.107; dark chignon 735 (×1.11, run 8), braid 131 (×1.15, run 2), primary 910; hairline 52.05/43.35, total 249,161 (−0.74%); **wolf pink 23,280 (+22.6% vs pre-246; −7.2% vs v18), mean +.059 (improved from +.0856; still above the +.04–.05 aim)**; face px>8 ≤1.5% (max 1.263%). Residual: wolf luma +.059; bright still far below refs; macro contrast just ≥.55; #8 not met; 0/8. **Round-53 clean-up (final `af2cb33f`)**: stronger containment (`END_ARC_START .28`, rootlet `1−.92`, thin `.55`, fringe damp `.80`, lift 1.10 / glint 2.98 on longer arcs), saturation calibration (`CHROMA_NUDGE 1.16`, channel balance R×0.94/B×1.055, DESAT .55), slightly deeper shadows (floor .246/power 1.895/scatter .607/MS .334/ambient .318); rolloff .46/.14 unchanged. A/B vs v19 (52f hair mask): ALL contrast ×.6155→**.6009**, base **.6670**, macro **.5461**; bright base .52→**.403%**, macro .09→**.070%**; mean −2.34%; **sat +3.88% (ratio .8680)**, **R/B +1.87% (ratio .9695)**; clip hair-mask **0.0137%** (3,345 px / >.95 39; composite 3,367; lighting 73), max .996; dark primary 1,012, chignon 803, braid 155, run 6; hairline 51.23/42.75, total 245,479 (−1.47% vs v19); **wolf pink 20,466 (−12.1% v19; +7.8% pre-246), mean luma +.0445 (from +.0590), skin_bright 24.05→21.30%**; **face max diff 83.3→39.57, px>8 .127% mean/.475% max**; edge/HF ×.974. Residuals: wolf mean +.0445 (aim ≤.035), skin 21.3 (aim ≤15), **sat ratio .868 < .88 (R/B .95–.97 and sat ≥.88 are coupled for warm hair: sat≈1−B/R; chose R/B .9695 + sat +3.88%)**, macro contrast .546 at edge, bright base .403 bottom of band; #8 not met; 0/8. The library is a consistent stylised look, not The library is a consistent stylised look, not "
         "production-grade realism."
     )
     lines.append(
@@ -1639,7 +1639,7 @@ def write_readme(
             "compact for the preset-count/evidence-size budget; all metrics are computed on the "
             "full-resolution frames and `--layout split` stores full-resolution rest frames; "
             "`--rest-sheet-width 960` gives 960x540 sheets (480x270/view) and 1920 restores "
-            "960x540-per-view sheets. The round-52 checked-in evidence uses the compact "
+            "960x540-per-view sheets. The round-53 checked-in evidence uses the compact "
             "960x540/480x270-per-view layout: the sharded harness defaults to 960 and now "
             "forwards `--rest-sheet-width` to every shard and to the determinism sample. Earlier "
             "round-32/33 evidence was 1280x720 because the sample/shard rest-sheet-width was not "
@@ -1703,7 +1703,7 @@ def write_readme(
             f"{provenance.get('rest_sheet_width', 1280) * metrics['height'] // metrics['width']} "
             f"({provenance.get('rest_sheet_width', 1280) // 2}x"
             f"{provenance.get('rest_sheet_width', 1280) * metrics['height'] // metrics['width'] // 2}/view) "
-            "and motion strips are small (1038x566); the checked-in round-52 sheets are compact "
+            "and motion strips are small (1038x566); the checked-in round-53 sheets are compact "
             "960x540/480x270-per-view (earlier 1280-wide sheets came from the harness forwarding "
             "bug now fixed)."
         )
@@ -2250,7 +2250,7 @@ def write_readme(
         "wolf-cut band brighter; translucent edges subtle; lower-front part still warm/pinkish; "
         "braid still three plaited bundles; crown patches on chignon/bubble-ponytail/sleek-long; "
         "some fringe roots still chunky; some flyaways remain straight; some grazing-angle tip "
-        "glow; and `high-ponytail`/`ponytail-wrap` long flyaway strands at +0.5/+0.8 s. "
+        "glow; and `high-ponytail`/`ponytail-wrap` long flyaway strands at +0.5/+0.8 s. **Round-53 clean-up**: shorter/root/parting strands get less lift (wolf-cut band +.0445 luma, skin 21.3%, pink +7.8% vs pre-246; face max diff 40, px>8 .31% mean/.81% max) while exposed longer arcs keep the highlights (contrast ×.601 all / ×.667 base / ×.546 macro; bright .40%/.07%; clip 0.0056%; dark chignon 804/braid 156/primary 1,013), and saturation rises +3.5% (ratio .867) with R/B .969 (the two are coupled for warm hair: sat≈1−B/R). Remaining gaps: wolf luma/skin still above aims; sat ratio below .88 if R/B must stay .95–.97; bright still far below refs; dark 28.5 vs 54.7. "
         "Known limits "
         "are reviewed on the sheets: some front-drape "
         "or fringe styles still place loose strands over the forehead/brow, `high-ponytail` has a "
@@ -2271,7 +2271,7 @@ def write_readme(
         "elastic skin solve), and each hair tick is solved against that pose with roots following "
         "the published head matrix (initial guide roots/orientation aligned to the gait t=0 "
         "targets; collider rebased with zero surface velocity; baseline gait t=0, root-drift bound "
-        "0.25 m). However the checked-in round-52 evidence includes only `relaxed`: a 120-tick "
+        "0.25 m). However the checked-in round-53 evidence includes only `relaxed`: a 120-tick "
         "`walk` probe on the default groom admitted (`t=1.0 s`), but the full 46-preset "
         "`relaxed+walk` run exceeded the round timebox (gait hair retries on curly/braided grooms "
         "made it ~3× slower than relaxed), and `jog` at 120 Hz failed at tick 57 (~0.47 s, `hair "
