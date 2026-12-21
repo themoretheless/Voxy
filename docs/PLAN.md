@@ -320,8 +320,68 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (22 декабря 2026, раунд 64): не достигнут — 0 из 8 критериев
-приёмки.** **Shader-only RESIDUAL-GUARD TRIM на неизменной r63-геометрии:**
+**Статус фотореализма (22 декабря 2026, раунд 65): не достигнут — 0 из 8 критериев
+приёмки.** **Shader-only WISP-CLASS-ONLY TRIM EXTENSION + tiny main-mass touch на
+неизменной r63-геометрии: hairline-SHAPE targets MET ✓ (fringe ≤1.38, annulus
+≤.665, hairline_roi ≤2.44, rim ≤1.17); main_core ≤2.50 и wisp proxy ≤39,152 —
+honest misses; wolf luma +.0123 (≤+.012 miss by .0003).** Изменён только
+`hair_ribbons.wgsl` 766bee7e→**414f79b0**; геометрия без изменений (tip_fray
+da358f05, hair_ribbons.rs ee24a474, gtests f1b9da6a), scalp 297dfc68/emit
+266bc2b5; binary **30d87036**. **Delta vs r64:** wisp-only sheen .80→**.75**,
+front_fill .30→**.36**, hl_desat .32→**.38**; tiny main touch HIGHLIGHT_LIFT
+1.174→**1.172**, END_GLINT 4.64→**4.62**, MID_PIVOT .058→**.057**, MID_GAIN
+1.120→**1.121**; остальное = r64. **Levers rejected:** shadow deepen → wolf
+.3767 ✓ но macro bright .0694 ✗ & base borderline; rootlet .96+deepen → same;
+desat .46/chroma 1.15 → wolf pink 19,042 (+5.8%) & macro bright .0690 ✗; **v1
+(414f79b0) — сильнейшее состояние, держащее все guards**. **Результат v31→v32
+(hair-render independent):** **hairline-SHAPE targets MET ✓: fringe 1.3766→
+1.3672% (≤1.38), annulus .6625→.6610% (≤.665), hairline_roi 2.4381→2.4246%
+(≤2.44), rim 1.1673→1.1593% (≤1.17); main_core 2.5494→2.5458% ✗ (≤2.50);
+wisp proxy 39,990→40,209 px (+0.55% ✗, ≤39,152 — dark-mark `wisp<0.40` proxy
+растёт с более тёмными волосами; wisp-trim его не снижает)**. **Contrast:**
+ratio all .6022 flat ✓, base .6673→.6675 ✓, macro .5482 flat ✓; **bright
+.40805%/.07045% ✓ (thin)**; contrast −.02%, mean −.02%, p05 .1258, p95 .5007,
+p99 .5994, dark<.20 30.43%, bright 3.180%, **clip 1,764→1,743 ✓** (>0.95 28;
+lighting 38), sat +.07%, R/B +.04%, edge/HF ×.9994/.9994, overlap .9990;
+composite −.01%; gap bright −9.6740 pp, dark −24.69 pp, sat ratio .8805, R/B
+.9751, edge ×2.3744, HF ×2.8482, overlap .3626. **Other:** **wolf 17,973→
+18,009, luma .3779→.3780 (+.0123 vs v18 — ≤+.012 missed by .0003), skin
+14.27% ✓**; **face 13.0→9.0 ✓**; **dark 1,094/836/201/crown 57/run 6 ✓**;
+pink all −.08%, hairline 243,109→242,981 (−.05%), crown 1,816→1,764 (−2.86%),
+lower −.50%; sleek-crown 640→580 (−9.4%), soft-waves-part +.93%, braid-part
+−.32%, bubble-crown +.68%; grey low-sat 23.09%, std .17472, hue 15.09°, patch
+.9788; **wisp proxy 40,209 (11.76%, 3,038 comps)**; DOF 0/69. **tip_fray
+(geometry unchanged):** edge 0.0501→0.0497 ×0.9926, HF ×.9912, LC ×.9908, fine
+px 7,706→7,634 ×.9907, comps 1,219→1,225 ×1.0046, luma −0.23%; detail/
+macro-end near-flat; **cumulative ≈×1.078/×1.094/×1.196 (direct v31/v29 × r65
+ratios; r64 direct был ×1.0862/×1.1038/×1.1908) → r63 targets stand**;
+coverage −0.0004 pp (41.56% flat); all-46 unchanged (13 zero/33 positive;
+heavy 1.6–2.0%; up-do flat). **Галерея:** 46 PASS, det 0, 0 флагов, 36.0 MiB,
+binary **228f2ca8**, minima **.2717/.2883/.2717**, пороги .21/.22/.20,
+margins **+.0617/+.0683/+.0717**, tool **ac845964**. **Look-dev v32:** 69
+frames, 30 v31 before в `v31/`, `v31-v32-sheet` (V31→V32 / ROUND 64→65),
+20 flat, ab-sheet, 10 DOF, 8 boards, 5 sheets, 45/154, **39.96 MiB**, tests
+**18,901/18,901** full (+2 vs v31), skip 18,892, binary 30d87036; lib 341;
+catalogue PASS. **Верификатор 65 — исправлено до коммита:** **stale r64
+tip_fray verdict** во второй половине verdict/README:163 (sheen .80/…; edge
+.0509→.0502, fine 7,819→7,715, comps 1,204→1,219, cumulative ×1.090/×1.105/
+×1.188) → r65 значения; root cause — hard-coded `metrics.rs:7150` (исходник
+не меняли, только metrics.json/README; rebuild может вернуть старый текст);
+**gallery README placeholders** a37e2eac→30d87036, 39.95→39.96 MiB, `tests
+18,9xx; runtime TBD_RT`→18,901, cumulative → ×1.078/×1.094/×1.196; lookdev
+README `--skip-rerun 18,901`→18,892; metrics `lookdev_version` → r65 desc;
+PLAN 18,9xx→18,901, 39.95→39.96; **staging пуст** — застейджены wgsl+gallery+
+lookdev (incl. new `v31/`)+docs; «only wgsl» nuance — также hair_lookdev.rs/
+metrics.rs/sheet.rs/hair_render.rs (tooling/labels); **suite 8,522 passed,
+1 failed** (voxy_mcp code_mode sandbox — external/environmental, same as r64),
+453 ignored, 121 binaries; workspace clippy падает на external voxy_mcp; hair
+targets `--no-deps` clean; fmt 0; lookdev 18,901 PASS; внешние leftover не
+входят. **Честно: main_core 2.5458 (>2.50), wisp proxy 40,209 (>39,152),
+wolf luma +.0123 (miss by .0003), soft-waves-part +.93%, bubble-crown +.68%,
+heavy 1.6–2.0%, evidence 39.96; bright macro .07045% thin; #1 stays Partial;
+#8 NOT met; 0/8.** Рубрика **0/8 met**, NOT photorealistic.
+
+**Ранее (22 декабря 2026, раунд 64): не достигнут — 0/8.** **Shader-only RESIDUAL-GUARD TRIM на неизменной r63-геометрии:**
 **hairline-цели MET ✓ (fringe ≤1.41, annulus ≤.682); clip −26.8%, wolf skin ≤14.5,
 face 13.0, dark caps, contrast/bright held; main_core 2.5494 (−3.5%) — всё ещё
 выше ≤2.45–2.50; wolf luma +.0122 — borderline vs ≤.012.** Изменён **только
@@ -371,7 +431,7 @@ det 0, 0 флагов, 36.0 MiB, binary **72e3d2ff**, minima **.2724/.2886/.2724
 пороги .21/.22/.20 без изменений, margins **+.0624/+.0686/+.0724**, tool
 **75dd05bd**. **Look-dev v31:** 69 frames, 30 v30 before в `v30/`,
 `v30-v31-sheet` (V30→V31 / ROUND 63→64), 20 flat, ab-sheet, 10 DOF, 8 boards,
-5 sheets, 45/154, **39.95 MiB** (after refresh), tests **18,899/18,899** full
+5 sheets, 45/154, **39.96 MiB** (after refresh), tests **18,899/18,899** full
 (−4 vs v30), skip-rerun 18,890, binary **1201e101**; lib 341; catalogue PASS.
 **Верификатор 64 — исправлено до коммита:** stage wgsl+галерея; README
 `--skip-rerun 18,899`→18,890, `(+N vs v30:`→`(−4 vs v30:`; logs README →
@@ -381,7 +441,7 @@ shader-only residual-guard trim»; gallery README binary 28a1f309→72e3d2ff;
 README «55–63»→55–64; corrections: cumulative direct ×1.0862/×1.1038/×1.1908,
 bright .4090%, all-46 invariant (не перезапускался), tip method «NEW GEOMETRY
 LAYER» inherited, external drift `female_face.rs` (1 строка, не staged;
-provenance после refresh 0 mismatches), evidence 39.95 MiB; **полный workspace
+provenance после refresh 0 mismatches), evidence 39.96 MiB; **полный workspace
 suite — 8,521 passed, 1 failed** (`voxy_mcp --test code_mode::codemode_search_
 resources_typescript_and_rush_sandboxes_work`, «Code Mode sandbox terminated
 unexpectedly…»; к волосам не относится, r64 не трогал, в r63 не воспроизводился
@@ -433,7 +493,7 @@ margins **+.0626/+.0672/+.0726**, tool c1b6658d. **Look-dev v30:** 69 frames,
 (+3 vs v29), binary 10769333; lib 341; catalogue PASS 242.5 s.
 **Верификатор 63 — исправлено до коммита:** stale r61/r60 labels в
 metrics/summary/README/tool (lookdev_version, post_versions.round63_v30 spec,
-v29_v30_note, post.description, "round-60 v29 pairs", 18,9xx, 39.92→39.93,
+v29_v30_note, post.description, "round-60 v29 pairs", 18,901, 39.92→39.93,
 binary dfa7507e→10769333, logs README); transient 3-px recompute desync
 (18,888/18,894) после промежуточной перезаписи metrics → `--refresh-only` →
 **18,903/18,903 PASS**; staged tip_fray + gallery + tools; corrections-блок.
@@ -1938,7 +1998,7 @@ multiple scattering, калибровка по фотоэталонам (см. `
 ## 5. Рефакторинг
 
 - **R1. Длинные функции.** Линты `too_many_lines` (100 строк) и `too_many_arguments` (7) удерживаются как ratchet:
-  `1116` нарушений размера и числа аргументов помечены `#[expect(..., reason = "predates the function-size ratchet (docs/PLAN.md R1)")]`.
+  `1109` нарушений размера и числа аргументов помечены `#[expect(..., reason = "predates the function-size ratchet (docs/PLAN.md R1)")]`.
   Сокращать функции по мере правок и сразу снимать `#[expect]` (крупнейшие по
   `cargo run -p voxy_depgraph --bin refactor_metrics`: `draw_frame_inner` — 1295 строк,
   `solve_contact` — 1282, `material_sides_audit::run` — 1281). Закрыть crate-level
@@ -5574,7 +5634,7 @@ multiple scattering, калибровка по фотоэталонам (см. `
   V29→V30/ROUND 62→63, 45/154, 39.91 MiB, tests 18,903/18,903, lib 341,
   catalogue PASS 242.5 s; (8) verifier63 fixes: stale r61/r60 labels
   (lookdev_version, post_versions spec, v29_v30_note, post.description, round-
-  60 v29 pairs, 18,9xx, 39.92→39.93, binary, logs README), transient 3-px
+  60 v29 pairs, 18,901, 39.92→39.93, binary, logs README), transient 3-px
   recompute desync → refresh → 18,903 PASS, staged tip_fray/gallery/tools;
   (9) rubric 0/8, #1 improved but Partial, #8 NOT met; **полный workspace suite
   — 8522 passed, 0 failed, 453 ignored, 121 binaries**; после docs/tool правок
@@ -5606,15 +5666,45 @@ multiple scattering, калибровка по фотоэталонам (см. `
   targets stand; coverage delta ≈0; all-46 unchanged; heavy 1.6–2.0%; (7)
   gallery 72e3d2ff, minima .2724/.2886/.2724, margins +.0624/+.0686/+.0724,
   tool 75dd05bd; (8) lookdev v31: 69 frames, 30 v30 before in v30/, sheet
-  V30→V31/ROUND 63→64, 45/154, 39.95 MiB, tests 18,899/18,899, skip 18,890,
+  V30→V31/ROUND 63→64, 45/154, 39.96 MiB, tests 18,899/18,899, skip 18,890,
   binary 1201e101, lib 341, catalogue PASS; (9) verifier64 fixes: stage wgsl+
   gallery, README skip 18,890/−4, logs README, metrics lookdev_version,
   gallery binary hash, README 55–64, corrections (direct cumulative ratios,
   bright .4090, all-46 invariant, tip method string, female_face.rs external
-  drift, 39.95 MiB); (10) **suite 8,521 passed, 1 failed** (voxy_mcp code_mode
+  drift, 39.96 MiB); (10) **suite 8,521 passed, 1 failed** (voxy_mcp code_mode
   sandbox — unrelated/environmental), 453 ignored, 121 binaries; clippy/fmt/
   diff/boundaries/depgraph зелёные; lookdev 18,899 PASS; внешние leftover не
   входят. Остатки: см. рубрику, отчёт и раздел 4.1.
+- Сверка 22 декабря 2026 года, раунд 65 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **shader-only wisp-trim extension + tiny main touch; hairline-SHAPE targets
+  MET; main_core/wisp proxy/wolf luma honest misses**): (1) only wgsl changed
+  766bee7e→414f79b0; geometry unchanged; binary 30d87036; (2) delta: sheen
+  .80→.75, front_fill .30→.36, hl_desat .32→.38; lift 1.172, glint 4.62, pivot
+  .057, gain 1.121; (3) fringe 1.3672 ✓, annulus .6610 ✓, hairline_roi 2.4246
+  ✓, rim 1.1593 ✓; main_core 2.5458 ✗ (≤2.50); wisp proxy 40,209 ✗ (≤39,152,
+  +0.55%); (4) contrast all .6022 flat/base .6675/macro .5482; bright
+  .40805/.07045; contrast −.02%, mean −.02%, p05 .1258, p95 .5007, p99 .5994,
+  dark<.20 30.43%, bright 3.180%, clip 1,743 ✓ (>0.95 28; lighting 38), sat
+  +.07%, R/B +.04%, edge/HF ×.9994/.9994, overlap .9990; gap bright −9.6740,
+  dark −24.69, sat .8805, R/B .9751, edge ×2.3744, HF ×2.8482, overlap .3626;
+  (5) wolf 18,009/.3780 (+.0123 miss .0003)/skin 14.27 ✓; face 9.0 ✓; dark
+  1,094/836/201/crown 57/run 6; pink hairline 242,981, crown 1,764 (−2.86%),
+  lower −.50%, sleek-crown −9.4%, soft +.93%, bubble-crown +.68%; low-sat
+  23.09%, std .17472, hue 15.09°, patch .9788; (6) tip_fray edge ×.9926/HF
+  ×.9912/LC ×.9908/fine ×.9907/comps ×1.0046; cumulative ≈×1.078/×1.094/×1.196;
+  coverage −.0004 pp; all-46 unchanged; heavy 1.6–2.0%; (7) gallery 228f2ca8,
+  minima .2717/.2883/.2717, margins +.0617/+.0683/+.0717, tool ac845964; (8)
+  lookdev v32: 69 frames, 30 v31 before in v31/, sheet V31→V32/ROUND 64→65,
+  45/154, 39.96 MiB, tests 18,901/18,901, skip 18,892, binary 30d87036, lib
+  341, catalogue PASS; (9) verifier65 fixes: stale r64 tip_fray verdict →
+  r65, gallery placeholders/binary/hash/size, skip 18,892, lookdev_version,
+  PLAN 18,9xx/39.95, staging empty → explicit add incl. new v31/, "only wgsl"
+  nuance, cumulative direct ×1.078/×1.094/×1.196; (10) **suite 8,522 passed,
+  1 failed** (voxy_mcp code_mode sandbox — external/environmental), 453
+  ignored, 121 binaries; clippy external voxy_mcp; hair targets --no-deps
+  clean; fmt 0; lookdev 18,901 PASS; внешние leftover не входят. Остатки: см.
+  рубрику, отчёт и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

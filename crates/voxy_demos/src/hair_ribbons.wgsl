@@ -95,8 +95,8 @@ const HAIR_SHADOW_POWER: f32 = 1.97; // round-52: was 1.22; >1 deepens occluded 
 // (arc < ~0.22, rootlet, fringe) get NO lift; exposed mid-lengths/ends (arc up to
 // 1) get a stronger lift plus a tight high-peak glint on the brightest exposed
 // strands. Shader-only; no post/geometry. See docs Round-52.
-const HAIR_HIGHLIGHT_LIFT: f32 = 1.174; // end-gated top lift (smoothstep .03..14 of linear strand luma)
-const HAIR_END_GLINT: f32 = 4.64; // tight high-peak glint on exposed bright mid/ends
+const HAIR_HIGHLIGHT_LIFT: f32 = 1.172; // end-gated top lift (smoothstep .03..14 of linear strand luma)
+const HAIR_END_GLINT: f32 = 4.62; // tight high-peak glint on exposed bright mid/ends
 const HAIR_END_ARC_START: f32 = 0.32; // arc gate start (roots excluded)
 const HAIR_END_ARC_FULL: f32 = 0.63; // arc gate full
 const HAIR_CHROMA_NUDGE: f32 = 1.140; // small in-shader saturation nudge (round-51 sat drift −4%)
@@ -111,8 +111,8 @@ const HAIR_ROLL_WIDTH: f32 = 0.130;
 // Round-52 hotfix: mild in-shader upper-mid/highlight gain (above pivot 0.13 linear, ×1.04)
 // applied after the highlight lift/chroma nudge — raises p95/p99 & macro contrast while
 // leaving the deep shadows/p05/dark guard untouched. No global post change.
-const HAIR_MID_PIVOT: f32 = 0.058;
-const HAIR_MID_GAIN: f32 = 1.120; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
+const HAIR_MID_PIVOT: f32 = 0.057;
+const HAIR_MID_GAIN: f32 = 1.121; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
 // Round-48 translucency & multiple-scattering approximation (analytic only:
 // no ray-traced transport / HDRI / strand self-shadow). Constants in shader.
 const HAIR_FWD_TRANSMIT_GAIN: f32 = 0.42; // coloured forward transmission (key+rim)
@@ -275,7 +275,7 @@ fn hair_soft_key_area(
  let tip_dim=1.0-0.35*smoothstep(0.76,1.0,arc);
  // Round-57: partially suppress the NEUTRAL sheen on wisp-class strands only
  // (12%; the whole main mass keeps full sheen); pigment fill + warm transmit stay.
- let sheen_w=sheen*mix(1.0,0.80,wisp2);
+ let sheen_w=sheen*mix(1.0,0.75,wisp2);
  let fill=HAIR_RIM_GAIN*in.params.z*max(dot(rim,v),0.0)
      * (0.23*pigment+vec3<f32>(0.223,0.197,0.172)*sheen_w*in.params.z)*tip_dim;
  let rear=max(dot(rim,v),0.0);
@@ -299,7 +299,7 @@ fn hair_soft_key_area(
  let sparkle=0.45*exp(-angle*angle/0.062) + 0.55*exp(-turn*turn/0.037);
  let path=sqrt(max(0.0,exposure*visibility));
  let exposed=max(dot(v,edge),0.0)*path;
- let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle*(1.0-0.30*wisp2))*tip_dim;
+ let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle*(1.0-0.36*wisp2))*tip_dim;
  // Round-48: coloured forward transmission through exposed thin fibres —
  // tips/ends, fringe, halo/escape edges. View-toward-light (key + rim),
  // tangent-across factor, thin-radius/edge/tip looseness and visibility;
@@ -370,7 +370,7 @@ fn hair_soft_key_area(
  let hl_luma=dot(strand_lit_hi0,vec3<f32>(0.2126,0.7152,0.0722));
  // Round-57: less peak whitening/desat on wisp-class strands only.
  let hl_desat=HAIR_HIGHLIGHT_DESAT*smoothstep(1.70,2.70,hi_lift)*end_gate
-     *(1.0-0.32*wisp2);
+     *(1.0-0.38*wisp2);
  let strand_lit_hi=mix(strand_lit_hi0,vec3<f32>(hl_luma),hl_desat);
  // Round-52 small chroma nudge: recover the saturation lost to round-51's
  // deeper shadows / stronger neutral key (target ~+1–2% sat, R/B near v18).
