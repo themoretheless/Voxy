@@ -9,16 +9,17 @@
 //! they reuse the ribbon shader's MSAA coverage, alpha blend and LOD/paired
 //! upload path without new attributes or controls.
 //!
-//! Round 37 raises the budget to 5,600 stubs in small 1–3-stub follicle
+//! Round 40 raises the budget to 7,000 stubs with a dedicated stronger,
+//! tighter crown/whorl priority and radial whorl sweep; round 37 had 5,600
 //! clusters with deterministic jitter, wider length/radius/tilt/segment/curl
 //! variation and stronger parting-seam and crown/whorl weighting.
 
 use super::*;
 
-/// Deterministic stub budget (round-37 range 5000–6000).
-pub(crate) const STUB_TARGET: usize = 5600;
-/// Candidate surface points before priority selection (12000 R2 points).
-const STUB_CANDIDATES: usize = 12000;
+/// Deterministic stub budget (round-40 range 6500–7500; round-37 was 5000–6000).
+pub(crate) const STUB_TARGET: usize = 7000;
+/// Candidate surface points before priority selection (16000 R2 points).
+const STUB_CANDIDATES: usize = 16000;
 /// Maximum stubs generated around one follicle candidate.
 const MAX_CLUSTER: usize = 3;
 
@@ -183,13 +184,17 @@ impl ScalpStubble {
                 // the smaller hairline/temple band boost.
                 let mut weight = 1.0f32;
                 if let Some(line) = line_x {
-                    let seam = (1.0 - smooth01((p.x - line).abs() / 0.060))
+                    let seam = (1.0 - smooth01((p.x - line).abs() / 0.055))
                         * smooth01((p.z - 0.010) / 0.025)
                         * smooth01((p.y - 0.745) / 0.020);
-                    weight += 3.4 * seam;
+                    weight += 1.4 * seam;
                 }
                 let d = p.distance(whorl);
-                weight += 2.8 * (1.0 - smooth01((d - 0.020) / 0.055));
+                // Round-40: stronger, tighter crown/whorl priority at two
+                // scales (broad crown + dense whorl core); the round-37 term
+                // was +2.8 with a 20–75 mm falloff.
+                weight += 4.6 * (1.0 - smooth01((d - 0.018) / 0.048));
+                weight += 2.0 * (1.0 - smooth01(d / 0.030));
                 weight +=
                     1.0 * smooth01((p.z - 0.030) / 0.040) * (1.0 - smooth01((p.y - 0.76) / 0.03));
                 let priority = h(0x5354, 7, k) / weight.max(0.05);
@@ -200,7 +205,8 @@ impl ScalpStubble {
         }
         // Take candidates by deterministic priority and expand each into a
         // small 1–3-stub follicle cluster with jitter, stopping exactly at the
-        // 5,600 budget. Candidate ids keep the cluster grouping deterministic.
+        // 7,000 budget (round 40; round 37 was 5,600). Candidate ids keep the
+        // cluster grouping deterministic.
         candidates.sort_by(|x, y| {
             x.2.partial_cmp(&y.2)
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -212,7 +218,11 @@ impl ScalpStubble {
             if clustered.len() >= STUB_TARGET {
                 break;
             }
-            let cluster_size = (1 + (h(0x5354, 21, *k) * (MAX_CLUSTER as f32 - 0.001)) as u8)
+            // Round-40: bias follicle clusters towards 2–3 stubs inside the
+            // crown/whorl zone (still 1–3, all sizes remain represented).
+            let near_whorl = 1.0 - smooth01((p.distance(whorl) - 0.015) / 0.050);
+            let cluster_size = (1
+                + (h(0x5354, 21, *k) * (MAX_CLUSTER as f32 - 0.001 - 0.90 * near_whorl)) as u8)
                 .clamp(1, MAX_CLUSTER as u8);
             let t1 = {
                 let projected = Vec3::X - *n * n.x;
@@ -264,13 +274,32 @@ impl ScalpStubble {
             };
             // Sweep toward the local groom: front hairline/temple forward +
             // sideways, crown/back down/back; project onto the tangent plane.
-            let raw_sweep = if p.z > 0.065 && p.y < 0.795 {
+            let mut raw_sweep = if p.z > 0.065 && p.y < 0.795 {
                 Vec3::new(side * 0.55, -0.28, 0.26)
             } else if p.y > 0.79 {
                 Vec3::new(side * 0.38, -0.24, -0.62)
             } else {
                 Vec3::new(side * 0.30, -0.42, -0.70)
             };
+            // Round-40 whorl-radial variation: inside the crown/whorl zone
+            // blend the local groom sweep with a per-stub radial/swirl
+            // direction (hash-chosen swirl sense and outward ratio) so the
+            // crown rootlets read as a whorl pattern, not one uniform fan.
+            let crown_near = 1.0 - smooth01((p.distance(whorl) - 0.010) / 0.045);
+            let whorl_mix = 0.80 * crown_near;
+            if whorl_mix > 0.0 {
+                let rel = Vec3::new(p.x - whorl.x, 0.0, p.z - whorl.z);
+                let radial = if rel.length_squared() > 1e-10 {
+                    rel.normalize()
+                } else {
+                    Vec3::Z
+                };
+                let swirl = Vec3::new(-radial.z, 0.0, radial.x)
+                    * if h(0x5354, 24, s) < 0.5 { -1.0 } else { 1.0 };
+                let toward = radial * (0.20 + 0.55 * h(0x5354, 25, s));
+                let whorl_dir = (toward + swirl).normalize_or_zero();
+                raw_sweep = raw_sweep * (1.0 - whorl_mix) + whorl_dir * whorl_mix;
+            }
             let sweep = {
                 let projected = raw_sweep - *n * raw_sweep.dot(*n);
                 if projected.length_squared() > 1e-8 {
@@ -285,7 +314,9 @@ impl ScalpStubble {
             // bend and gravity sag.
             let angle = 0.0873 + 0.8727 * h(0x5354, 11, s);
             let dir = (*n * angle.cos() + sweep * angle.sin()).normalize_or_zero();
-            let length = 0.0012 + 0.0048 * h(0x5354, 12, s);
+            // Round-40: 1.2–7.0 mm (was 1.2–6), crown/whorl rootlets biased longer.
+            let lmax = 0.0058 + 0.0012 * crown_near;
+            let length = (0.0012 + (lmax - 0.0012) * h(0x5354, 12, s)).min(0.007);
             let radius = 0.00011 + 0.00039 * h(0x5354, 13, s);
             let segments = 1 + (h(0x5354, 14, s) * 3.999) as u8;
             let bend = 0.16 + 0.40 * h(0x5354, 16, s);

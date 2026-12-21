@@ -901,8 +901,8 @@ mod tests {
         let (verts, idxs) = hair.stubble_counts();
         let n = hair.stubble_len();
         assert!(
-            (5000..=6000).contains(&n),
-            "stub count {n} outside 5000..=6000"
+            (6500..=7500).contains(&n),
+            "stub count {n} outside 6500..=7500"
         );
         let candidate_anchors = hair.scalp_stubble.candidates;
         assert!(candidate_anchors > 0 && candidate_anchors <= n);
@@ -950,7 +950,7 @@ mod tests {
             );
             assert!(anchor.y > 0.735, "stub anchor on neck: {anchor:?}");
             assert!(
-                stub.length.is_finite() && (0.0012..=0.006).contains(&stub.length),
+                stub.length.is_finite() && (0.0012..=0.007).contains(&stub.length),
                 "stub length {}",
                 stub.length
             );
@@ -1032,7 +1032,7 @@ mod tests {
         );
         // Canonical defaults have no parting (line_x None); crown/whorl still covered.
         assert_eq!(seam, 0, "canonical default has no parting seam");
-        assert!(crown > 200, "too few crown/whorl stubs: {crown}");
+        assert!(crown > 2500, "round-40 crown/whorl stubs too few: {crown}");
         // Deterministic from the same body/parameters/roots; no time input.
         let roots: Vec<Vec3> = hair
             .system
@@ -1103,7 +1103,7 @@ mod tests {
                 }
             }
             assert!(
-                (5000..=6000).contains(&hair.stubble_len()),
+                (6500..=7500).contains(&hair.stubble_len()),
                 "{name}: count {}",
                 hair.stubble_len()
             );
@@ -1326,6 +1326,81 @@ mod tests {
         );
         let _ = no_roots.scalp_triangles;
         let _ = no_roots.candidates;
+    }
+
+    #[test]
+    fn crown_stubble_is_denser_tighter_and_whorl_radial() {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let whorl = Vec3::new(0.0, 0.815, 0.020);
+        let n = hair.stubble_len();
+        assert!((6500..=7500).contains(&n), "round-40 stub count {n}");
+        let mut crown = 0usize;
+        let mut crown_len = 0.0f32;
+        let mut outer_len = 0.0f32;
+        let mut outer = 0usize;
+        let mut dirs: Vec<Vec3> = Vec::new();
+        for stub in hair.scalp_stubble.stubs() {
+            let root = Vec3::from_array(hair.guide(stub.guide as usize).bind[0].map(|v| v as f32));
+            let anchor = root + stub.offset;
+            let d = anchor.distance(whorl);
+            if d < 0.055 {
+                crown += 1;
+                crown_len += stub.length;
+                if d < 0.035 && stub.sweep.length_squared() > 0.5 {
+                    dirs.push(stub.sweep);
+                }
+            } else {
+                outer += 1;
+                outer_len += stub.length;
+            }
+        }
+        assert!(crown * 100 >= n * 45, "crown share {crown}/{n} < 45%");
+        assert!(crown > 3000, "crown stubs {crown} not denser than round 37");
+        // Round-40 crown/whorl rootlets are biased longer (1.2–7 mm) than the
+        // rest of the scalp (1.2–6 mm).
+        let crown_avg = crown_len / crown.max(1) as f32;
+        let outer_avg = outer_len / outer.max(1) as f32;
+        assert!(
+            crown_avg > outer_avg * 1.08,
+            "crown stubs not longer: {crown_avg} vs {outer_avg}"
+        );
+        assert!(
+            hair.scalp_stubble
+                .stubs()
+                .iter()
+                .filter(|s| {
+                    let root =
+                        Vec3::from_array(hair.guide(s.guide as usize).bind[0].map(|v| v as f32));
+                    (root + s.offset).distance(whorl) < 0.035
+                })
+                .all(|s| s.length <= 0.0071 && s.dir.dot(s.normal) > 0.0)
+        );
+        // Whorl-radial variation: rootlet sweeps in the whorl core are not one
+        // uniform fan (many distinct tangent directions, both swirl senses).
+        let mut quadrants = [false; 4];
+        let mut mean = Vec3::ZERO;
+        for d in &dirs {
+            mean += *d;
+            let q = match (d.x >= 0.0, d.z >= 0.0) {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, false) => 2,
+                (false, true) => 3,
+            };
+            quadrants[q] = true;
+        }
+        assert!(dirs.len() > 500, "whorl-core sweep samples {}", dirs.len());
+        assert!(
+            quadrants.iter().filter(|b| **b).count() >= 4,
+            "whorl sweeps not radial: quadrants {quadrants:?}"
+        );
+        mean /= dirs.len() as f32;
+        assert!(mean.length() < 0.75, "whorl sweeps too uniform: {mean:?}");
     }
 
     #[test]

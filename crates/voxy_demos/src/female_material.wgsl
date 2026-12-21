@@ -252,6 +252,25 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
     // fallback sample to the painted skin region so a boundary triangle picks
     // up skin tint instead of black iris texels.
     let skin_texel=textureSample(image,image_sampler,clamp(in.uv,vec2<f32>(0.06,0.06),vec2<f32>(0.46,0.94)));
+    // Round-40 scalp root shadow: exposed crown/whorl and centre-parting skin
+    // under dense hair should read as shadowed hair-bearing scalp, not bright
+    // smooth pink. The mask is restricted to the top/back scalp (whorl + top
+    // cap) and a narrow centre-parting band; face/forehead below the hairline,
+    // eyes and brows; other skin is untouched.
+    let scalp_p=in.material_point;
+    let whorl_d=distance(scalp_p,vec3<f32>(0.0,0.815,0.020));
+    let scalp_top=(1.0-smoothstep(0.040,0.105,whorl_d))*smoothstep(0.790,0.804,scalp_p.y);
+    let scalp_cap=smoothstep(0.788,0.806,scalp_p.y)*(1.0-smoothstep(0.068,0.096,scalp_p.z));
+    let scalp_part=(1.0-smoothstep(0.006,0.030,abs(scalp_p.x)))
+        *smoothstep(0.020,0.040,scalp_p.z)*smoothstep(0.756,0.774,scalp_p.y)
+        *(1.0-smoothstep(0.100,0.112,scalp_p.z));
+    let scalp_shadow=clamp(max(scalp_top,max(0.70*scalp_cap,0.85*scalp_part)),0.0,1.0);
+    // Blend toward a fixed shadowed hair-bearing skin tone (linear ~0.24
+    // luma) instead of multiplying: this darkens/desaturates bright pink scalp
+    // while keeping a luminance floor so already-dark contact pixels are not
+    // pushed below the dark-stroke threshold (no black band/cap).
+    let scalp_target=vec3<f32>(0.285,0.23,0.185);
+    let scalp_mix=0.92*scalp_shadow;
     let material_uv=in.uv+vec2<f32>(0.5,0.0);
     let parameters=textureSample(image,image_sampler,material_uv);
     let uv_dx=dpdx(in.uv);
@@ -608,7 +627,7 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         let skin_color=texel.rgb*in.color.rgb
             *(vec3<f32>(1.0)+pigment*vec3<f32>(0.75,-0.35,-0.55));
         let lit = skin_color*diffuse_ratio+vec3<f32>(1.0,0.96,0.92)*highlight*visibility*0.86;
-        return vec4<f32>(lit*in.hair_visibility,1.0);
+        return vec4<f32>(mix(lit*in.hair_visibility,scalp_target,scalp_mix),1.0);
     }
     if all(in.uv==vec2<f32>(0.0)) || skin_metadata {
         // Procedural fallback for untextured skin. Analytic pixel-footprint
@@ -671,11 +690,11 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         let areola_tint=mix(vec3<f32>(1.0),vec3<f32>(0.72,0.49,0.46),coverage);
         let color=texel.rgb*in.color.rgb*pigmentation*areola_tint*(diffuse/max(original,0.2))
             +vec3<f32>(1.0,0.96,0.92)*specular;
-        return vec4<f32>(color*in.hair_visibility,alpha);
+        return vec4<f32>(mix(color*in.hair_visibility,scalp_target,scalp_mix),alpha);
     }
     // Mixed atlas triangles at the temple/hairline reach the ordinary texture
     // path. Their visibility interpolates across the same vertices as the
     // skin; sample clamped skin atlas texels (never iris/padding) so the
     // mixed scalp/face boundary reads as skin rather than a black zigzag.
-    return vec4<f32>(skin_texel.rgb*in.color.rgb*in.hair_visibility,skin_texel.a*in.color.a);
+    return vec4<f32>(mix(skin_texel.rgb*in.color.rgb*in.hair_visibility,scalp_target,scalp_mix),skin_texel.a*in.color.a);
 }

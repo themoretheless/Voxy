@@ -320,8 +320,28 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 39): не достигнут — 0 из 8 критериев
-приёмки.** **Тёмная зигзагообразная «пересекающая лента» у пробора найдена и
+**Статус фотореализма (21 декабря 2026, раунд 40): не достигнут — 0 из 8 критериев
+приёмки.** **Crown/whorl пачки уменьшены (reduced, NOT fixed)**: плотность щетины
+увеличена до **7 000** заглушек (two-scale crown priority +4.6/+2.0, seam weight
+3.4→1.4 чтобы не трогать dark-stroke, whorl-radial sweep, 1.2–7.0 мм
+crown-biased; 3 768 в 55 мм вихря) + **локальная scalp root-shadow tint** в
+`female_material.wgsl` (whorl/top cap + узкая centre-part полоса → смешение кожи
+к тёмному hair-bearing тону (0.285,0.23,0.185) на 0.92·shadow; лицо/лоб/глаза/брови
+не затронуты, close-up MAD 0.21/0.06; contact cap остался 20/96 — не поднимали).
+Результат (v7, `scalp_coverage`: 8 ROI, before decoded v6/→after decoded frames/):
+crown-макро bright-pink **63 428→14 416 px (−77.3%)**, 34.51%→7.84% ROI; sleek-long
+−82.7% (46.03%→7.95%), bubble-ponytail −65.7% (22.56%→7.74%); **проборы —
+умеренно**: chignon-macro-part −15.5% (67.04%→56.65%, luma .4651→.4443), braid
+−19.3%, chignon-crown −21.0%; soft-waves −31.5%, wolf-cut −3.5%, curly −25.7%;
+primary-5 −40.0%, all-8 −34.9%; crown mean luma .3610→.3550 (тёмная тень заменяет
+розовое, pink fraction — основной сигнал). **Dark-stroke non-regression**: primary
+`<0.10` 968→1 035 (+6.9%), `<0.12` 2212→2118, `<0.20` 9592→6999, mean
+.4650→.4448; chignon 813→787, braid 132→179, crown 23→69; longest continuous dark
+run 5→7 px → новой чёрной полосы нет (v5 pre-fix 8085). Вердикт: crown patch
+**reduced not fixed**; остаточная розовость нижней линии роста/лба; stubble
+bounded 7000; без чёрного cap/верёвки. Рубрика **0/8 met**, NOT photorealistic.
+
+**Ранее (21 декабря 2026, раунд 39): не достигнут — 0/8.** **Тёмная зигзагообразная «пересекающая лента» у пробора найдена и
 устранена — это был НЕ волос, а артефакт скин-шейдера**: на границе скальп/лицо
 смешанные UV-треугольники интерполируют uv от процедурного скальпа `(0,0)` к
 границе face-атласа `(~0.28,0.06)`, проходя через прямоугольник радужки
@@ -2529,6 +2549,61 @@ multiple scattering, калибровка по фотоэталонам (см. `
   и −88% total), refs.rs не был в provenance (добавлен, 42 sources), старый
   visibility-floor/мелочи исправлены; повторная проверка — PASS; внешние
   leftover других сессий не входят. Остатки: см. рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 40 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  crown/whorl пачки reduced not fixed): (1) **crown/whorl stubble** (`hair_scalp.rs`
+  0a3a8c4f): STUB_TARGET 5600→**7000**, candidates 16k; two-scale crown priority
+  +4.6/+2.0 (tighter), seam weight 3.4→**1.4** (защита dark-stroke), whorl-radial
+  sweep variation + cluster-size bias (verifier40: формула даёт ≈47.6/47.6/4.8% размеров 1/2/3 у вихря — bias к 1–2, а не 2–3; canonical 1 436/2 996/2 568; unintended inversion задокументирована), length 1.2–7.0 мм crown-biased; 3768 stubs в
+  55 мм вихря (53.8%); (2) **scalp root shadow tint** (`female_material.wgsl`
+  061c1ff5): whorl/top cap + узкая centre-part band → blend кожи к
+  (0.285,0.23,0.185) на 0.92·shadow (темнее/desaturate розовое, не уводя тёмные
+  пиксели ниже порога); лицо/лоб/глаза/брови не тронуты (close-up MAD chignon
+  0.21/255, soft-waves 0.06/255; hair-mask closeup 3.30/2.51 vs non-hair 0.46/
+  0.45); `density.rs` 4c496efd — contact cap остался **20/96** (не поднимали);
+  hair_generator 18f30811, wgsl c5c71dec, female_hair 47d379c4, curves/emit —
+  без изменений; `hair_ribbons.rs` 9f334055 — только тесты; без новых контролов/
+  схемы/пресетов; guide topology не менялась; (3) **результат** (`scalp_coverage`:
+  8 ROI, before=decoded v6 JPEG, after=decoded v7 JPEG; primary pink_bright =
+  R>0.48 & R−G>0.07 & G−B>0.045 & B/R<0.80 & luma>0.40 & G/R<0.88): crown-макро
+  63 428→14 416 (−77.3%), 34.51%→7.84% ROI, mean luma .3610→.3550, broad
+  skin_bright 12.45%→8.48%, dark_hair 36.56%→36.57%, non-pink cover 65.49%→92.16%;
+  sleek-long −82.7% (46.03%→7.95%), bubble-ponytail −65.7% (22.56%→7.74%);
+  проборы умеренно: chignon-macro-part 45 852→38 746 (−15.5%; 67.04%→56.65%,
+  luma .4651→.4443), braid 41 514→33 496 (−19.3%; 64.26%→51.85%, .4567→.4388),
+  chignon-crown −21.0%; soft-waves −31.5%, wolf-cut −3.5%, curly −25.7%;
+  primary-5 170 593→102 300 (−40.0%), all-8 231 908→150 956 (−34.9%);
+  **(4) dark-stroke non-regression**: primary `<0.10` 968→1 035 (+6.9%),
+  `<0.12` 2212→2118, `<0.20` 9592→6999, mean .4650→.4448; chignon 813→787,
+  braid 132→179, crown 23→69; longest continuous dark run **5→7 px** → новой
+  чёрной полосы нет; verdict remains gone/stable (v5 pre-fix 8085); (5) **lookdev
+  v7**: 67 кадров (50 base+15 macro+2 crown), 20 flat A/B, **28 v6 before-кадров**
+  в `v6/` (20 flat + 8 scalp/dark-stroke), `v6-v7-sheet` (одинаковые q91/q83 →
+  JPEG-доменное сравнение источников; post не менялся), 12 depth/CoC карт
+  (6 ключей), 8 boards, 5 sheets; **38.18 MiB (40 030 466 B)**, 42 sources/149
+  outputs, бюджет 37–40; DOF 0/67 hair blurred, mean 1 503 182 px/frame, 560 406
+  non-hair subject px, macro-part 0–149, crown 202 232; bloom 67/67; v6→v7
+  all-flat hair MAD 3.14 (2.51–3.83), luma −0.11%, edge 0.966, HF 0.980; bg MAD
+  0.48; flat→v7 luma +0.66%, edge 1.063, HF 1.059; (6) **рубрика**: **0/8 met**;
+  hairline/parting Partial improved (crown patch reduced not fixed; остаточная
+  розовость нижней линии роста/лба; проборы умеренно; stubble bounded 7000; без
+  чёрного cap/верёвки); strand detail/colour Partial (без изменений: tips-wisps
+  ценой −6–9% coverage; braid/flyaway едва заметны); head/skin/eyes Not met;
+  DOF Partial; shadow Partial; flyaways weak; reference match Not met;
+  (7) **evidence**: gallery перегенерирована (46 пресетов rest+relaxed, PASS,
+  0 флагов, det verified within tolerance, 35.4 MiB, 960×540): минимумы
+  **0.2393/0.2645/0.2393**, пороги 0.22/0.22/0.21, margins
+  +0.0193/+0.0445/+0.0293; provenance хеширует hair_scalp/female_material/
+  hair_ribbons.rs; lookdev v7 — 38.18 MiB (40 030 466 B): 67 кадров + 20 flat
+  A/B + 28 v6 + 12 depth/CoC + 8 boards + 5 sheets, 42 sources/149 outputs,
+  selfcheck OK; тесты: lookdev **872/872** (two-process determinism 20 файлов;
+  scalp_coverage guard пересчитывает 8 ROI из shipped JPEG; dark non-regression/
+  longest-run), Python gallery 41 + presets 14 + constructor 33 OK, `ribbons::`
+  **20/0**, density 2/2, `voxy_demos` lib **331/0/181 ignored**,
+  `ribbon_catalogue_geometry` (46 пресетов) passed; итоговый полный workspace
+  suite — **8512 passed, 0 failed, 453 ignored, 121 binaries**; clippy/fmt/
+  diff-check/boundaries/depgraph/wasm — зелёные; внешние leftover других сессий
+  не входят. Остатки: см. рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во
