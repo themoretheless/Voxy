@@ -261,15 +261,29 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
     let whorl_d=distance(scalp_p,vec3<f32>(0.0,0.815,0.020));
     let scalp_top=(1.0-smoothstep(0.040,0.105,whorl_d))*smoothstep(0.790,0.804,scalp_p.y);
     let scalp_cap=smoothstep(0.788,0.806,scalp_p.y)*(1.0-smoothstep(0.068,0.096,scalp_p.z));
-    let scalp_part=(1.0-smoothstep(0.006,0.030,abs(scalp_p.x)))
+    // Centre-part band widened slightly (|x| 30->45 mm) and deepened; round 40
+    // left the lower-front part and hairline rim pink.
+    let scalp_part=(1.0-smoothstep(0.008,0.045,abs(scalp_p.x)))
         *smoothstep(0.020,0.040,scalp_p.z)*smoothstep(0.756,0.774,scalp_p.y)
         *(1.0-smoothstep(0.100,0.112,scalp_p.z));
-    let scalp_shadow=clamp(max(scalp_top,max(0.70*scalp_cap,0.85*scalp_part)),0.0,1.0);
+    // Round-41 lower-front hairline rim (above the hairline, never forehead)
+    // and temple bands: soft moderate shadow so the circular pink rim reads as
+    // baby-hair/root shadow. The y gates stay on the scalp side of the
+    // hairline; the face/forehead skin below/outside stays untouched.
+    let scalp_front=(1.0-smoothstep(0.060,0.090,abs(scalp_p.x)))
+        *smoothstep(0.072,0.092,scalp_p.z)*(1.0-smoothstep(0.104,0.120,scalp_p.z))
+        *smoothstep(0.770,0.788,scalp_p.y);
+    let scalp_temple=smoothstep(0.066,0.086,abs(scalp_p.x))
+        *(1.0-smoothstep(0.100,0.118,abs(scalp_p.x)))
+        *smoothstep(0.010,0.030,scalp_p.z)*(1.0-smoothstep(0.060,0.085,scalp_p.z))
+        *smoothstep(0.760,0.778,scalp_p.y)*(1.0-smoothstep(0.795,0.815,scalp_p.y));
+    let scalp_shadow=clamp(max(scalp_top,max(0.72*scalp_cap,max(0.78*scalp_part,max(0.52*scalp_front,0.48*scalp_temple)))),0.0,1.0);
     // Blend toward a fixed shadowed hair-bearing skin tone (linear ~0.24
-    // luma) instead of multiplying: this darkens/desaturates bright pink scalp
-    // while keeping a luminance floor so already-dark contact pixels are not
-    // pushed below the dark-stroke threshold (no black band/cap).
-    let scalp_target=vec3<f32>(0.285,0.23,0.185);
+    // luma, slightly desaturated vs round 40) instead of multiplying: this
+    // darkens/desaturates bright pink scalp while keeping a luminance floor so
+    // already-dark contact pixels are not pushed below the dark-stroke
+    // threshold (no black band/cap).
+    let scalp_target=vec3<f32>(0.29,0.245,0.205);
     let scalp_mix=0.92*scalp_shadow;
     let material_uv=in.uv+vec2<f32>(0.5,0.0);
     let parameters=textureSample(image,image_sampler,material_uv);

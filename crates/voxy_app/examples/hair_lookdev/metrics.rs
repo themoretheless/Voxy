@@ -550,7 +550,7 @@ fn sum_field(stats: &serde_json::Value, field: &str) -> u64 {
 }
 
 /// Builds the full `dark_stroke` diagnostics block from before (v5 JPEG) and
-/// after (v6 raw RGBA) ROI stats, including primary-key totals and reductions.
+/// after (decoded JPEG) ROI stats, including primary-key totals and reductions.
 #[expect(
     clippy::too_many_lines,
     reason = "builds the full dark-stroke ROI before/after/reduction document plus primary totals"
@@ -591,8 +591,8 @@ pub(super) fn dark_stroke_doc(
                 "primary": roi.primary,
                 "roi": [roi.x0, roi.y0, roi.x1, roi.y1],
                 "note": roi.note,
-                "before_v6": b,
-                "after_v7": a,
+                "before_v7": b,
+                "after_v8": a,
                 "reduction_pct": rb,
             }),
         );
@@ -634,42 +634,42 @@ pub(super) fn dark_stroke_doc(
     };
     let band_ok = pa_runmax <= (pb_runmax * 3 / 2 + 10).max(60);
     let verdict = if n_primary == 0 {
-        "no v6 before-frames for primary stroke keys in this partial/debug run; diagnostics unavailable".to_owned()
+        "no v7 before-frames for primary stroke keys in this partial/debug run; diagnostics unavailable".to_owned()
     } else if pa[0] <= pb[0] * 115 / 100 {
         format!(
-            "dark-stroke remains gone/stable after the task-213 crown/stubble/scalp-occlusion change: v6->v7 primary-ROI dark<0.10 px {}->{} ({:+.1}% vs v6; v6 is already the post-task-210 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run {}->{} px (short stubble dashes, no new black band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
+            "dark-stroke remains gone/stable after the task-216 cluster-bias/denser-stubble/baby-hair/hairline-shadow change: v7->v8 primary-ROI dark<0.10 px {}->{} ({:+.1}% vs v7; v7 is already the post-task-213 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run {}->{} px (short stubble dashes, no new black band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
             pb[0], pa[0], change10, pb_runmax, pa_runmax, pb[2], pa[2], mean_b, mean_a
         )
     } else if band_ok && pa[0] <= 30 * 8085 / 100 {
         format!(
-            "dark-stroke <0.10 count rose {}->{} ({:+.1}% vs v6) but stays far below the v5 pre-fix baseline 8,085; longest continuous dark run {}->{} px (short; denser stubble/rootlets add dark pixels, NO new continuous black band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
+            "dark-stroke <0.10 count rose {}->{} ({:+.1}% vs v7) but stays far below the v5 pre-fix baseline 8,085; longest continuous dark run {}->{} px (short; denser stubble/rootlets add dark pixels, NO new continuous black band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
             pb[0], pa[0], change10, pb_runmax, pa_runmax, pb[2], pa[2], mean_b, mean_a
         )
     } else if band_ok {
         format!(
-            "dark-stroke <0.10 count rose {}->{} ({:+.1}% vs v6) with short dark runs {}->{} px; inspect: count not far below the v5 pre-fix baseline 8,085; dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
+            "dark-stroke <0.10 count rose {}->{} ({:+.1}% vs v7) with short dark runs {}->{} px; inspect: count not far below the v5 pre-fix baseline 8,085; dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
             pb[0], pa[0], change10, pb_runmax, pa_runmax, pb[2], pa[2], mean_b, mean_a
         )
     } else {
         format!(
-            "dark-stroke REGRESSED: v6->v7 primary-ROI dark<0.10 px {}->{} ({:+.1}%), longest continuous dark run {}->{} px (new continuous band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
+            "dark-stroke REGRESSED: v7->v8 primary-ROI dark<0.10 px {}->{} ({:+.1}%), longest continuous dark run {}->{} px (new continuous band); dark<0.20 {}->{}; mean luma {:.4}->{:.4}",
             pb[0], pa[0], change10, pb_runmax, pa_runmax, pb[2], pa[2], mean_b, mean_a
         )
     };
     serde_json::json!({
         "cause": STROKE_CAUSE,
         "attribution": "the dark zigzag is a body skin/UV/atlas-boundary artifact at the mannequin scalp/hairline (non-hair; contact shading adds on top); the round-39 fix is the body/skin shader iris-branch eye_patch guard + clamped skin_texel fallback (female_material.wgsl) and the contact-absorption cap 20/96 in hair_ribbons/density.rs (task-210), NOT in hair ribbons; any dark-pixel reduction is attributed to that body/skin fix, not to a hair change",
-        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) around the forehead/parting band where the dark crossing seam-root stroke sits; luma = Rec.709 on display-referred sRGB 0..1 (same as region_stats); before = decoded round-39 v6 JPEG frames in v6/, after = decoded round-40 v7 JPEG frames in frames/ (BOTH before and after are JPEG-decoded; no raw-RGBA/JPEG mixed domain); counts are pixels in the ROI below 0.10 / 0.12 / 0.20 luma; reduction_pct = (before-after)/before*100",
+        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) around the forehead/parting band where the dark crossing seam-root stroke sits; luma = Rec.709 on display-referred sRGB 0..1 (same as region_stats); before = decoded round-40 v7 JPEG frames in v7/, after = decoded round-41 v8 JPEG frames in frames/ (BOTH before and after are JPEG-decoded; no raw-RGBA/JPEG mixed domain); counts are pixels in the ROI below 0.10 / 0.12 / 0.20 luma; reduction_pct = (before-after)/before*100",
         "roi_geometry": "chignon-macro-part x560-920,y880-1070 and braid-macro-part x520-900,y860-1030 match the verifier38 macro-part ROI; chignon-crown x740-960,y700-830 is the diagonal seam-line band; soft-waves/wolf-cut/curly macro-part use x518-922,y864-1058 (same normalized lower-left forehead/parting band; their ROI also contains stubble/hair, so secondary, not stroke-specific)",
         "keys": STROKE_ROIS.iter().map(|r| r.key).collect::<Vec<_>>(),
         "primary_keys": STROKE_ROIS.iter().filter(|r| r.primary).map(|r| r.key).collect::<Vec<_>>(),
         "results": results,
-        "context": "v6/ is the round-39 post-task-210 fixed baseline (the dark zigzag was a body skin UV/atlas + iris-branch artifact, not hair; v5->v6 on decoded JPEGs: primary <0.10 8,085->968). v6->v7 is a non-regression check that the round-40 task-213 crown/whorl stubble + scalp occlusion/tint change does not reintroduce the dark zigzag; a large reduction is NOT expected or claimed here. Because denser stubble/rootlets also count as dark<0.10 pixels, the longest continuous horizontal dark run (dark_run_max_px) distinguishes a continuous black band from short stubble dashes; no new black band requires short runs, not only a low count.",
+        "context": "v7/ is the round-40 post-task-213 fixed baseline (the dark zigzag was a body skin UV/atlas + iris-branch artifact, not hair; v5->v6 on decoded JPEGs: primary <0.10 8,085->968). v7->v8 is a non-regression check that the round-41 task-216 cluster-bias fix + denser seam/front stubble + baby-hair wisps + extended hairline shadow do not reintroduce the dark zigzag (v6->v7 was 968->1,035, longest run 7 px); a large reduction is NOT expected or claimed here. Because denser stubble/rootlets also count as dark<0.10 pixels, the longest continuous horizontal dark run (dark_run_max_px) distinguishes a continuous black band from short stubble dashes; no new black band requires short runs, not only a low count.",
         "v5_pre_fix_baseline": {"source": "round-39 v6 evidence / task-211 diagnostics (v5 frames no longer in this tree; numbers preserved in rubric history)", "primary_dark_lt_010": 8085, "primary_dark_lt_012": 10820, "primary_dark_lt_020": 20347},
         "primary_totals": {
             "keys": n_primary,
-            "before_v6": {"pixels": pb_px, "dark_lt_010": pb[0], "dark_lt_012": pb[1], "dark_lt_020": pb[2], "mean_luma": round4(mean_b), "dark_run_max_px": pb_runmax, "dark_runs": pb_runs},
-            "after_v7": {"pixels": pa_px, "dark_lt_010": pa[0], "dark_lt_012": pa[1], "dark_lt_020": pa[2], "mean_luma": round4(mean_a), "dark_run_max_px": pa_runmax, "dark_runs": pa_runs},
+            "before_v7": {"pixels": pb_px, "dark_lt_010": pb[0], "dark_lt_012": pb[1], "dark_lt_020": pb[2], "mean_luma": round4(mean_b), "dark_run_max_px": pb_runmax, "dark_runs": pb_runs},
+            "after_v8": {"pixels": pa_px, "dark_lt_010": pa[0], "dark_lt_012": pa[1], "dark_lt_020": pa[2], "mean_luma": round4(mean_a), "dark_run_max_px": pa_runmax, "dark_runs": pa_runs},
             "reduction_pct": {"dark_lt_010": red10, "dark_lt_012": red12, "dark_lt_020": red20, "mean_luma": if mean_b > 0.0 { serde_json::json!(round4(((mean_b - mean_a) / mean_b) * 100.0)) } else { serde_json::Value::Null }},
         },
         "verdict": verdict,
@@ -705,7 +705,7 @@ pub(super) struct ScalpRoi {
     pub note: &'static str,
 }
 
-pub(super) const SCALP_ROIS: [ScalpRoi; 8] = [
+pub(super) const SCALP_ROIS: [ScalpRoi; 12] = [
     ScalpRoi {
         key: "sleek-long-macro-crown",
         x0: 780,
@@ -786,14 +786,59 @@ pub(super) const SCALP_ROIS: [ScalpRoi; 8] = [
         primary: false,
         note: "normalized lower-left forehead/parting band; ROI also contains stubble/hair (secondary)",
     },
+    ScalpRoi {
+        key: "chignon-macro-hairline",
+        x0: 430,
+        y0: 730,
+        x1: 1280,
+        y1: 1010,
+        group: "hairline",
+        primary: true,
+        note: "new round-41 hairline macro: front hairline + temples + upper forehead (baby hairs / pink band / hairline silhouette)",
+    },
+    ScalpRoi {
+        key: "high-ponytail-macro-hairline",
+        x0: 450,
+        y0: 640,
+        x1: 1300,
+        y1: 980,
+        group: "hairline",
+        primary: true,
+        note: "new round-41 hairline macro: front hairline + temples + upper forehead (baby hairs / pink band / hairline silhouette)",
+    },
+    ScalpRoi {
+        key: "chignon-macro-part-lower",
+        x0: 560,
+        y0: 990,
+        x1: 920,
+        y1: 1070,
+        group: "front-hairline-lower",
+        primary: true,
+        note: "lower front band of the chignon macro-part ROI (lower front hairline / lower part; exposed pink residual)",
+    },
+    ScalpRoi {
+        key: "braid-macro-part-lower",
+        x0: 520,
+        y0: 960,
+        x1: 900,
+        y1: 1030,
+        group: "front-hairline-lower",
+        primary: true,
+        note: "lower front band of the braid macro-part ROI (lower front hairline / lower part; exposed pink residual)",
+    },
 ];
 
 /// Round-40 task-213 context: fill exact fix/claims after the task-213 freeze
 /// report; the diagnostics measure the shipped frames regardless.
-pub(super) const SCALP_TASK_CONTEXT: &str = "Round-40 task-213 fix (3 files; no new controls/schema/presets; hair guide topology unchanged): (1) hair_scalp.rs - STUB_TARGET 5,600->7,000 (budget 6,500-7,500; candidates 12k->16k); crown/whorl priority raised to two-scale +4.6 (whorl d 18-66 mm) + 2.0 core (d<=30 mm); seam weight 3.4->1.4 (hard falloff 0.060->0.055; keeps ~2,480 seam stubs to protect the dark-stroke ROI); clusters bias 2-3 stubs near whorl; whorl-radial variation (inside whorl blend sweep 80% toward hash-chosen radial+swirl); length 1.2-7.0 mm with crown bias; new test crown_stubble_is_denser_tighter_and_whorl_radial. (2) female_material.wgsl - Round-40 scalp root shadow: restricted mask (whorl/top cap y>0.79 + narrow centre-part band |x|<0.03, z 0.02-0.112, y>0.756) blends skin colour toward a fixed shadowed hair-bearing tone (0.285,0.23,0.185) (mix 0.92*shadow) instead of multiplying, so bright pink scalp darkens/desaturates while already-dark contact pixels are not pushed below the dark threshold (no black band); crown shadow 1.0, cap 0.70, part 0.85; face/forehead below hairline, eyes/brows untouched. (3) hair_ribbons.rs - tests only; density.rs unchanged (contact cap 20/96 kept); hair_generator 18f30811/wgsl c5c71dec/female_hair 47d379c4 unchanged. Generator quick frozen A/B (q93, own crown ROIs 840,400-1120,800 / 840,500-1120,900, pink mask R>0.48 & R-G>0.07 & G-B>0.045 & B/R<0.80 & L>0.40 & G/R<0.88): sleek-long crown pink 38.5%->4.4% (-88.5%), luma 0.358->0.358; bubble-ponytail 23.9%->10.4% (-56.3%), luma 0.332->0.325; chignon-macro-part pink 67.0%->56.6% (-15.5%), luma 0.465->0.444; braid 64.3%->51.9% (-19.3%), luma 0.457->0.439; dark-stroke guard chignon <0.10 816->786, braid 133->179 (no rope), crown <0.20 5539->3948, braid <0.20 2827->2151; closeup MAD chignon 0.21 / soft-waves 0.06. Residuals: some pink at lower front hairline; crown/parting still stylised; 0/8. This lookdev block measures the shipped v7 frames with its own documented ROIs/classes (independent of the generator quick ROIs/mask).";
+pub(super) const SCALP_TASK_CONTEXT: &str = "Round-41 task-216 fix (3 files; no new controls/schema/presets; guide topology unchanged): hair_scalp.rs 9d326920 - (1) cluster-bias inversion fixed: near_whorl=1-smooth01((d-35mm)/30mm); cluster_size=1+(near_whorl+h*(2.999-near_whorl)) -> near-whorl d<35mm only sizes 2-3 ([0,~1,110,~1,670] chignon; was 47.6/47.6/4.8% 1/2/3); overall main sizes 1/2/3=606/2,922/4,472; (2) STUB_TARGET 7,000->8,000 (candidates 18k; range 7,600-8,500), seam weight 1.4->1.8 (~3,060 seam stubs), lower-front/temple priority +1.0->+2.4; (3) dedicated baby-hair wisps: separate R2 sampling in hairline/temple band -> 700 baby stubs (456 candidates; clusters 1-2=212/488), length 3.1-8.0mm, radius 0.07-0.20mm, 2-4 segments, bend 0.30-0.75, swept down/outward, lighter pigment x0.72 & exposure 0.50-0.82; hairline/temple band only (no face/ear/sideburn/neck); same stubble mesh/indices/samples. female_material.wgsl 30d8ad53 - Round-41 scalp root-shadow extension: centre-part band widened |x| 30->45mm, deepened (part max 1.0), plus soft lower-front hairline rim (max 0.52; y>=0.770, z 0.072-0.120, |x|<0.09) and temple bands (0.48; |x| 0.066-0.118), crown/cap unchanged; neutral shadow target (0.29,0.245,0.205) at mix 0.92*shadow; face/forehead below hairline, eyes/brows untouched. hair_ribbons.rs a4e68bed - tests (cluster bias; baby_hair_wisps_are_fine_curved_and_hairline_only; count ranges 8,500-9,300 total / 7,600-8,500 main); density.rs unchanged (cap 20/96); hair_generator 18f30811/wgsl c5c71dec/female_hair 47d379c4 unchanged. Generator quick q93 A/B (their ROIs/mask): chignon-macro-part 56.64%->31.33% (-44.7%), luma 0.444->0.439; braid 51.86%->36.48% (-29.6%), luma 0.439->0.438; sleek-long 4.44%->0.19%; bubble-ponytail 10.44%->4.99%; closeups MAD chignon 0.22 / soft-waves 0.06; dark-stroke chignon <0.10 786->929 (<=1.25x787=984), braid 179->177, longest run 9 px, no rope/cap; budget main 8,000+baby 700=8,700 stubs, stubble verts 61,800 of 1,880,232=3.29%. Residuals: lower-front part/hairline still warm/pinkish (reduced, not gone); mean luma roughly flat in parting; pink fraction primary; baby wisps subtle at macro scale; 0/8. This lookdev block measures the shipped v8 frames with its own fixed ROIs/classes (independent of the generator quick ROIs/mask).";
 
-pub(super) fn scalp_roi(key: &str) -> Option<&'static ScalpRoi> {
-    SCALP_ROIS.iter().find(|r| r.key == key)
+/// ROIs computed from one decoded frame: the frame's own scalp ROI plus any
+/// sub-ROI whose key is `<frame key>-lower` (front-hairline/lower-part bands).
+pub(super) fn scalp_rois_for_frame(key: &str) -> Vec<&'static ScalpRoi> {
+    SCALP_ROIS
+        .iter()
+        .filter(|r| r.key == key || r.key.strip_prefix(key).is_some_and(|rest| rest == "-lower"))
+        .collect()
 }
 
 fn sat(r: u8, g: u8, b: u8) -> f32 {
@@ -977,8 +1022,8 @@ fn scalp_totals(
     };
     serde_json::json!({
         "keys": include,
-        "before_v6": {"pixels": bpx as u64, "pink_bright": pb_b, "pink_bright_pct": round4(pbp_b), "skin_bright": sb_b, "skin_bright_pct": round4(sbp_b), "dark_hair": dk_b, "dark_hair_pct": round4(dkp_b), "mean_luma": round4(ml_b), "hair_stubble_cover_pct": round4(100.0 - pbp_b)},
-        "after_v7": {"pixels": apx as u64, "pink_bright": pb_a, "pink_bright_pct": round4(pbp_a), "skin_bright": sb_a, "skin_bright_pct": round4(sbp_a), "dark_hair": dk_a, "dark_hair_pct": round4(dkp_a), "mean_luma": round4(ml_a), "hair_stubble_cover_pct": round4(100.0 - pbp_a)},
+        "before_v7": {"pixels": bpx as u64, "pink_bright": pb_b, "pink_bright_pct": round4(pbp_b), "skin_bright": sb_b, "skin_bright_pct": round4(sbp_b), "dark_hair": dk_b, "dark_hair_pct": round4(dkp_b), "mean_luma": round4(ml_b), "hair_stubble_cover_pct": round4(100.0 - pbp_b)},
+        "after_v8": {"pixels": apx as u64, "pink_bright": pb_a, "pink_bright_pct": round4(pbp_a), "skin_bright": sb_a, "skin_bright_pct": round4(sbp_a), "dark_hair": dk_a, "dark_hair_pct": round4(dkp_a), "mean_luma": round4(ml_a), "hair_stubble_cover_pct": round4(100.0 - pbp_a)},
         "reduction_pct": {
             "pink_bright": pct_red(pb_b as f64, pb_a as f64),
             "pink_bright_pct": pct_red(pbp_b, pbp_a),
@@ -991,8 +1036,8 @@ fn scalp_totals(
     })
 }
 
-/// Builds the full `scalp_coverage` diagnostics block from before (v6 JPEG)
-/// and after (v7 JPEG) ROI stats, with crown-macro / primary / all-ROI totals.
+/// Builds the full `scalp_coverage` diagnostics block from before (v7 JPEG)
+/// and after (v8 JPEG) ROI stats, with crown/hairline/lower/primary/all-ROI totals.
 #[expect(
     clippy::too_many_lines,
     reason = "builds the full crown/parting scalp-coverage before/after/reduction document plus totals and verdict"
@@ -1016,8 +1061,8 @@ pub(super) fn scalp_doc(
                 "group": roi.group,
                 "roi": [roi.x0, roi.y0, roi.x1, roi.y1],
                 "note": roi.note,
-                "before_v6": b,
-                "after_v7": a,
+                "before_v7": b,
+                "after_v8": a,
                 "delta": {
                     "pink_bright": a["pink_bright"].as_u64().unwrap_or(0) as i64 - b["pink_bright"].as_u64().unwrap_or(0) as i64,
                     "pink_bright_pct": round4(f(a, "pink_bright_pct") - f(b, "pink_bright_pct")),
@@ -1037,11 +1082,16 @@ pub(super) fn scalp_doc(
             }),
         );
     }
-    let crown: Vec<&str> = SCALP_ROIS
-        .iter()
-        .filter(|r| r.group == "crown")
-        .map(|r| r.key)
-        .collect();
+    let group = |g: &str| -> Vec<&str> {
+        SCALP_ROIS
+            .iter()
+            .filter(|r| r.group == g)
+            .map(|r| r.key)
+            .collect()
+    };
+    let crown = group("crown");
+    let hairline = group("hairline");
+    let lower = group("front-hairline-lower");
     let primary: Vec<&str> = SCALP_ROIS
         .iter()
         .filter(|r| r.primary)
@@ -1049,87 +1099,90 @@ pub(super) fn scalp_doc(
         .collect();
     let all: Vec<&str> = SCALP_ROIS.iter().map(|r| r.key).collect();
     let crown_tot = scalp_totals(before, after, &crown);
+    let hairline_tot = scalp_totals(before, after, &hairline);
+    let lower_tot = scalp_totals(before, after, &lower);
     let primary_tot = scalp_totals(before, after, &primary);
     let all_tot = scalp_totals(before, after, &all);
-    let red_p = crown_tot["reduction_pct"]["pink_bright"]
-        .as_f64()
-        .unwrap_or(0.0);
-    let red_s = crown_tot["reduction_pct"]["skin_bright"]
-        .as_f64()
-        .unwrap_or(0.0);
-    let cb = &crown_tot["before_v6"];
-    let ca = &crown_tot["after_v7"];
-    let parting_red: Vec<String> = ["chignon-macro-part", "braid-macro-part", "chignon-crown"]
-        .iter()
-        .filter_map(|k| {
-            let r = results.get(*k)?;
-            let red = r["reduction_pct"]["pink_bright"].as_f64()?;
-            Some(format!("{k} {red:+.1}%"))
-        })
-        .collect();
+    let red = |t: &serde_json::Value| -> f64 {
+        t["reduction_pct"]["pink_bright"].as_f64().unwrap_or(0.0)
+    };
+    let g = |t: &serde_json::Value, side: &str, field: &str| -> f64 {
+        t[side][field].as_f64().unwrap_or(0.0)
+    };
+    let kv = |k: &str| -> (f64, f64, f64) {
+        match results.get(k) {
+            Some(r) => (
+                g(r, "before_v7", "pink_bright_pct"),
+                g(r, "after_v8", "pink_bright_pct"),
+                r["reduction_pct"]["pink_bright"].as_f64().unwrap_or(0.0),
+            ),
+            None => (0.0, 0.0, 0.0),
+        }
+    };
+    let (chb, cha, chr) = kv("chignon-macro-part");
+    let (brb, bra, brr) = kv("braid-macro-part");
+    let (ccb, cca, ccr) = kv("chignon-crown");
+    let (clb, cla, clr) = kv("chignon-macro-part-lower");
+    let (blb, bla, blr) = kv("braid-macro-part-lower");
+    let hred = red(&hairline_tot);
+    let hair_note = if hred >= 10.0 {
+        "material drop"
+    } else {
+        "essentially unchanged — did NOT materially drop; the ROI is forehead-dominated and the extended shadow is localised/soft (does not darken the forehead)"
+    };
     let verdict = if before.is_empty() {
-        "no v6 before-frames for scalp ROIs in this partial/debug run; diagnostics unavailable"
+        "no v7 before-frames for scalp ROIs in this partial/debug run; diagnostics unavailable"
             .to_owned()
-    } else if red_p >= 40.0 {
-        format!(
-            "crown-macro bright-pink px {:.0}->{:.0} ({:.1}% lower; task-213 target >=40-60% met on this ROI/class); bright-pink {:.1}%->{:.1}% of ROI; broad bright-skin (luma>=0.55) {:.1}%->{:.1}% ({:+.1}% lower; also catches bright hair highlights); mean luma {:.4}->{:.4}; dark hair/stubble {:.1}%->{:.1}%; cover {:.1}%->{:.1}%. Parting/crown-view pink-bright: {} (modest; residual pink at lower front hairline). All 8 ROIs: {:.0}->{:.0} ({:+.1}%).",
-            cb["pink_bright"].as_f64().unwrap_or(0.0),
-            ca["pink_bright"].as_f64().unwrap_or(0.0),
-            red_p,
-            cb["pink_bright_pct"].as_f64().unwrap_or(0.0),
-            ca["pink_bright_pct"].as_f64().unwrap_or(0.0),
-            cb["skin_bright_pct"].as_f64().unwrap_or(0.0),
-            ca["skin_bright_pct"].as_f64().unwrap_or(0.0),
-            red_s,
-            cb["mean_luma"].as_f64().unwrap_or(0.0),
-            ca["mean_luma"].as_f64().unwrap_or(0.0),
-            cb["dark_hair_pct"].as_f64().unwrap_or(0.0),
-            ca["dark_hair_pct"].as_f64().unwrap_or(0.0),
-            cb["hair_stubble_cover_pct"].as_f64().unwrap_or(0.0),
-            ca["hair_stubble_cover_pct"].as_f64().unwrap_or(0.0),
-            parting_red.join(", "),
-            all_tot["before_v6"]["pink_bright"].as_f64().unwrap_or(0.0),
-            all_tot["after_v7"]["pink_bright"].as_f64().unwrap_or(0.0),
-            all_tot["reduction_pct"]["pink_bright"]
-                .as_f64()
-                .unwrap_or(0.0),
-        )
-    } else if red_p >= 15.0 {
-        format!(
-            "crown-macro bright-pink px {:.0}->{:.0} ({:.1}% lower; partial reduction, target >=40% not met); bright-pink {:.1}%->{:.1}% of ROI; mean luma {:.4}->{:.4}; dark hair/stubble {:.1}%->{:.1}%; parting pink-bright: {}",
-            cb["pink_bright"].as_f64().unwrap_or(0.0),
-            ca["pink_bright"].as_f64().unwrap_or(0.0),
-            red_p,
-            cb["pink_bright_pct"].as_f64().unwrap_or(0.0),
-            ca["pink_bright_pct"].as_f64().unwrap_or(0.0),
-            cb["mean_luma"].as_f64().unwrap_or(0.0),
-            ca["mean_luma"].as_f64().unwrap_or(0.0),
-            cb["dark_hair_pct"].as_f64().unwrap_or(0.0),
-            ca["dark_hair_pct"].as_f64().unwrap_or(0.0),
-            parting_red.join(", "),
-        )
     } else {
         format!(
-            "crown-macro bright-pink px {:.0}->{:.0} ({:.1}% lower; no material reduction); bright-pink {:.1}%->{:.1}% of ROI; mean luma {:.4}->{:.4}",
-            cb["pink_bright"].as_f64().unwrap_or(0.0),
-            ca["pink_bright"].as_f64().unwrap_or(0.0),
-            red_p,
-            cb["pink_bright_pct"].as_f64().unwrap_or(0.0),
-            ca["pink_bright_pct"].as_f64().unwrap_or(0.0),
-            cb["mean_luma"].as_f64().unwrap_or(0.0),
-            ca["mean_luma"].as_f64().unwrap_or(0.0),
+            "crown-macro bright-pink px {:.0}->{:.0} ({:.1}% lower); hairline-macro bright-pink {:.0}->{:.0} ({:.1}% lower; {}; bright-pink {:.1}%->{:.1}% of ROI, mean luma {:.4}->{:.4}, dark hair/stubble {:.1}%->{:.1}%); front-hairline/lower-part: chignon-lower {:.1}%->{:.1}% ({:+.1}%), braid-lower {:.1}%->{:.1}% ({:+.1}%); parting/crown-view: chignon-macro-part {:.1}%->{:.1}% ({:+.1}%), braid-macro-part {:.1}%->{:.1}% ({:+.1}%), chignon-crown {:.1}%->{:.1}% ({:+.1}%); all 12 ROIs {:.0}->{:.0} ({:+.1}%).",
+            g(&crown_tot, "before_v7", "pink_bright"),
+            g(&crown_tot, "after_v8", "pink_bright"),
+            red(&crown_tot),
+            g(&hairline_tot, "before_v7", "pink_bright"),
+            g(&hairline_tot, "after_v8", "pink_bright"),
+            hred,
+            hair_note,
+            g(&hairline_tot, "before_v7", "pink_bright_pct"),
+            g(&hairline_tot, "after_v8", "pink_bright_pct"),
+            g(&hairline_tot, "before_v7", "mean_luma"),
+            g(&hairline_tot, "after_v8", "mean_luma"),
+            g(&hairline_tot, "before_v7", "dark_hair_pct"),
+            g(&hairline_tot, "after_v8", "dark_hair_pct"),
+            clb,
+            cla,
+            clr,
+            blb,
+            bla,
+            blr,
+            chb,
+            cha,
+            chr,
+            brb,
+            bra,
+            brr,
+            ccb,
+            cca,
+            ccr,
+            g(&all_tot, "before_v7", "pink_bright"),
+            g(&all_tot, "after_v8", "pink_bright"),
+            red(&all_tot),
         )
     };
     serde_json::json!({
-        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) over the crown/whorl + parting scalp patches of the head-included crown macros and macro-part views; before = decoded round-39 v6 JPEG in v6/, after = decoded round-40 v7 JPEG in frames/ (both JPEG-decoded, same decoder; no raw/JPEG mixed domain); luma = Rec.709 on display-referred sRGB 0..1",
+        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) over the crown/whorl, parting and front-hairline/temple patches of the head-included crown macros, macro-part views, hairline macros and chignon-crown; before = decoded round-40 v7 JPEG in v7/, after = decoded round-41 v8 JPEG in frames/ (both JPEG-decoded, same decoder; no raw/JPEG mixed domain); luma = Rec.709 on display-referred sRGB 0..1; the 2 hairline-macro before-frames were captured with the round-40 v7 sources + the new macro-hairline camera (camera-only addition, same post/lighting)",
         "classes": "PRIMARY pink_bright (bright-pink/skin): R>0.48 & R-G>0.07 & G-B>0.045 & B/R<0.80 & luma>0.40 & G/R<0.88 (0..1 display-referred) -> bright pink/scalp skin, excludes neutral/brown hair highlights and dark rootlets; sensitivity skin_bright (broad): luma>=0.55 & warm (R-B>=0.06, R>=G) & saturation<=0.45 (also catches bright hair highlights); dark_hair: luma<0.28 -> dark hair/stubble coverage; mid = remainder; hair_stubble_cover_pct = 100 - pink_bright_pct (non-bright-pink rest = hair/stubble/shadow; NOT real follicle coverage)",
-        "target": "task-213: crown bright-pink area materially reduced (target >=40-60% fewer bright skin px in crown ROI), luma drop; parting dark-stroke ROI stays low; no black band; this lookdev block uses its own documented ROIs/classes, independent of the generator quick ROIs/mask",
-        "task_213_context": SCALP_TASK_CONTEXT,
+        "target": "task-216: cluster-bias fix + denser seam/front stubble + baby-hair wisps + extended hairline shadow; chignon/braid macro-part bright-pink target <=~42-45% / <=~40-44%; hairline macro pink drop and visible baby hairs; dark-stroke ROI stays low (<=1.25x v7, longest run sane, no new black band); this lookdev block uses its own documented ROIs/classes, independent of the generator quick ROIs/mask",
+        "task_216_context": SCALP_TASK_CONTEXT,
         "keys": all,
         "crown_keys": crown,
+        "hairline_keys": hairline,
+        "lower_keys": lower,
         "primary_keys": primary,
         "results": results,
         "crown_totals": crown_tot,
+        "hairline_totals": hairline_tot,
+        "lower_totals": lower_tot,
         "primary_totals": primary_tot,
         "all_totals": all_tot,
         "verdict": verdict,

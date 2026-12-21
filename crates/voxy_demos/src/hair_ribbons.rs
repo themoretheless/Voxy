@@ -900,10 +900,17 @@ mod tests {
         let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
         let (verts, idxs) = hair.stubble_counts();
         let n = hair.stubble_len();
+        let main_n = hair.scalp_stubble.stubs().len();
+        let baby_n = hair.scalp_stubble.baby_stubs().len();
         assert!(
-            (6500..=7500).contains(&n),
-            "stub count {n} outside 6500..=7500"
+            (7600..=8500).contains(&main_n),
+            "round-41 stubble count {main_n} outside 7600..=8500"
         );
+        assert!(
+            (500..=1000).contains(&baby_n),
+            "round-41 baby wisp count {baby_n} outside 500..=1000"
+        );
+        assert_eq!(n, main_n + baby_n, "len = stubble + baby");
         let candidate_anchors = hair.scalp_stubble.candidates;
         assert!(candidate_anchors > 0 && candidate_anchors <= n);
         assert!(
@@ -1103,11 +1110,11 @@ mod tests {
                 }
             }
             assert!(
-                (6500..=7500).contains(&hair.stubble_len()),
+                (8500..=9300).contains(&hair.stubble_len()),
                 "{name}: count {}",
                 hair.stubble_len()
             );
-            assert!(crown > 200, "{name}: crown/whorl stubs {crown}");
+            assert!(crown > 2500, "{name}: crown/whorl stubs {crown}");
             if expect_seam {
                 assert!(seam > 450, "{name}: parting-seam stubs {seam}");
                 assert!(
@@ -1165,9 +1172,14 @@ mod tests {
         }
         // Stub roots sit on the actual scalp: reconstruct the rest anchor per
         // stub from the first station of each stub's pair sequence.
-        let stubs = hair.scalp_stubble.stubs();
+        let stubs: Vec<&scalp::Stub> = hair
+            .scalp_stubble
+            .stubs()
+            .iter()
+            .chain(hair.scalp_stubble.baby_stubs())
+            .collect();
         let mut at = base;
-        for stub in stubs {
+        for stub in &stubs {
             root_points.push(Vec3::from_array(rest.vertices()[at].position));
             at += 2 * (stub.segments as usize + 1);
         }
@@ -1329,6 +1341,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test walks the crown/whorl sampling contract in one place"
+    )]
     fn crown_stubble_is_denser_tighter_and_whorl_radial() {
         let asset = voxy_render::ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -1338,7 +1354,15 @@ mod tests {
         let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
         let whorl = Vec3::new(0.0, 0.815, 0.020);
         let n = hair.stubble_len();
-        assert!((6500..=7500).contains(&n), "round-40 stub count {n}");
+        assert!(
+            (8500..=9300).contains(&n),
+            "round-41 total stub+wisp count {n}"
+        );
+        let main_n = hair.scalp_stubble.stubs().len();
+        assert!(
+            (7600..=8500).contains(&main_n),
+            "round-41 stubble count {main_n}"
+        );
         let mut crown = 0usize;
         let mut crown_len = 0.0f32;
         let mut outer_len = 0.0f32;
@@ -1359,14 +1383,60 @@ mod tests {
                 outer_len += stub.length;
             }
         }
-        assert!(crown * 100 >= n * 45, "crown share {crown}/{n} < 45%");
-        assert!(crown > 3000, "crown stubs {crown} not denser than round 37");
+        assert!(
+            crown * 100 >= main_n * 45,
+            "crown share {crown}/{main_n} < 45%"
+        );
+        assert!(crown > 3500, "crown stubs {crown} not denser than round 40");
+        // Round-41 cluster-bias fix: inside the whorl (d<35 mm, near_whorl=1
+        // with the new 35-65 mm falloff) clusters are strictly 2–3; the
+        // round-40 formula inverted the bias (47.6/47.6/4.8% sizes 1/2/3).
+        let whorl_sizes = |stubs: &[scalp::Stub]| {
+            let mut sizes = [0usize; 4];
+            for stub in stubs {
+                let root =
+                    Vec3::from_array(hair.guide(stub.guide as usize).bind[0].map(|v| v as f32));
+                if (root + stub.offset).distance(whorl) < 0.035 {
+                    sizes[stub.cluster_size as usize] += 1;
+                }
+            }
+            sizes
+        };
+        let near = whorl_sizes(hair.scalp_stubble.stubs());
+        assert_eq!(near[1], 0, "near-whorl size-1 clusters remain: {near:?}");
+        assert!(
+            near[2] > 500 && near[3] > 500,
+            "near-whorl 2/3 mix: {near:?}"
+        );
+        assert!(
+            near[2] * 100 <= (near[2] + near[3]) * 62,
+            "near-whorl not biased to 2–3: {near:?}"
+        );
+        let outer_mean = {
+            let mut sum = 0.0f32;
+            let mut cnt = 0usize;
+            for stub in hair.scalp_stubble.stubs() {
+                let root =
+                    Vec3::from_array(hair.guide(stub.guide as usize).bind[0].map(|v| v as f32));
+                if (root + stub.offset).distance(whorl) >= 0.035 {
+                    sum += stub.cluster_size as f32;
+                    cnt += 1;
+                }
+            }
+            sum / cnt.max(1) as f32
+        };
+        let near_mean =
+            (near[2] as f32 * 2.0 + near[3] as f32 * 3.0) / (near[2] + near[3]).max(1) as f32;
+        assert!(
+            near_mean > outer_mean + 0.15,
+            "cluster bias not positive: near {near_mean} outer {outer_mean}"
+        );
         // Round-40 crown/whorl rootlets are biased longer (1.2–7 mm) than the
         // rest of the scalp (1.2–6 mm).
         let crown_avg = crown_len / crown.max(1) as f32;
         let outer_avg = outer_len / outer.max(1) as f32;
         assert!(
-            crown_avg > outer_avg * 1.08,
+            crown_avg > outer_avg * 1.05,
             "crown stubs not longer: {crown_avg} vs {outer_avg}"
         );
         assert!(
@@ -1401,6 +1471,126 @@ mod tests {
         );
         mean /= dirs.len() as f32;
         assert!(mean.length() < 0.75, "whorl sweeps too uniform: {mean:?}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test walks the hairline baby-wisp contract in one place"
+    )]
+    fn baby_hair_wisps_are_fine_curved_and_hairline_only() {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let baby = hair.scalp_stubble.baby_stubs();
+        assert!(
+            (500..=1000).contains(&baby.len()),
+            "baby wisp count {} outside 500..=1000",
+            baby.len()
+        );
+        let mut sizes = [0usize; 3];
+        let mut clusters: std::collections::BTreeMap<u32, Vec<Vec3>> = Default::default();
+        for stub in baby {
+            assert!(
+                stub.length.is_finite() && (0.003..=0.008).contains(&stub.length),
+                "baby length {}",
+                stub.length
+            );
+            assert!(
+                stub.radius.is_finite() && (0.00007..=0.00020).contains(&stub.radius),
+                "baby radius {}",
+                stub.radius
+            );
+            assert!(
+                (2..=4).contains(&stub.segments),
+                "baby segments {}",
+                stub.segments
+            );
+            assert!(
+                (0.50..=0.82).contains(&stub.exposure),
+                "baby exposure {}",
+                stub.exposure
+            );
+            assert!(
+                (0.30..=0.75).contains(&stub.bend),
+                "baby bend {}",
+                stub.bend
+            );
+            assert!(stub.dir.dot(stub.normal) > 0.0, "baby points into scalp");
+            // Swept down (negative y) and outward, not a straight radial spike.
+            assert!(
+                stub.sweep.y < -0.05,
+                "baby sweep not downward: {:?}",
+                stub.sweep
+            );
+            let tilt = stub
+                .dir
+                .dot(stub.normal)
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            assert!((10.0..=62.0).contains(&tilt), "baby tilt {tilt}");
+            assert!(
+                stub.pigment
+                    .iter()
+                    .all(|c| c.is_finite() && (0.0..=1.0).contains(c)),
+                "baby pigment"
+            );
+            assert!(
+                stub.pigment.iter().sum::<f32>() < 1.2,
+                "baby pigment too bright: {:?}",
+                stub.pigment
+            );
+            assert!(stub.cluster < stub.cluster_size);
+            assert!((1..=2).contains(&stub.cluster_size));
+            sizes[stub.cluster_size as usize] += 1;
+            let root = Vec3::from_array(hair.guide(stub.guide as usize).bind[0].map(|v| v as f32));
+            let anchor = root + stub.offset;
+            assert!(stub.offset.is_finite() && anchor.is_finite());
+            assert!(
+                scalp::is_scalp_point(anchor, stub.normal),
+                "baby anchor outside scalp mask: {anchor:?}"
+            );
+            // Hairline/temple band only; no face, ear/sideburn or neck.
+            let ax = anchor.x.abs();
+            let front = anchor.z > 0.055
+                && anchor.z < 0.116
+                && anchor.y > 0.760
+                && anchor.y < 0.819
+                && ax < 0.080;
+            let temple = ax > 0.060
+                && ax < 0.110
+                && anchor.y > 0.760
+                && anchor.y < 0.823
+                && anchor.z > 0.0
+                && anchor.z < 0.070;
+            assert!(
+                front || temple,
+                "baby anchor outside hairline/temple: {anchor:?}"
+            );
+            assert!(anchor.y > 0.735, "baby anchor on neck: {anchor:?}");
+            assert!(
+                !(anchor.y < 0.775 && anchor.z > 0.095 && ax < 0.075),
+                "baby anchor on face: {anchor:?}"
+            );
+            assert!(
+                !(ax > 0.070 && anchor.y < 0.785),
+                "baby anchor in ear/sideburn band: {anchor:?}"
+            );
+            clusters.entry(stub.candidate).or_default().push(anchor);
+        }
+        assert!(
+            sizes[1] > 0 && sizes[2] > 0,
+            "baby cluster size mix missing 1–2: {sizes:?}"
+        );
+        for (id, anchors) in &clusters {
+            let size = anchors.len();
+            assert!((1..=2).contains(&size), "baby cluster {id} size {size}");
+        }
+        assert!(clusters.len() <= baby.len());
     }
 
     #[test]

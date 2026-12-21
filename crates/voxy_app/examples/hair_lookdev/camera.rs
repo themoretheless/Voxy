@@ -27,10 +27,18 @@ pub const MACRO_PRESETS: [&str; 5] = ["braid", "soft-waves", "curly", "chignon",
 pub const CROWN_MACRO_VIEW: &str = "macro-crown";
 pub const CROWN_MACRO_PRESETS: [&str; 2] = ["sleek-long", "bubble-ponytail"];
 
+/// Round-41 hairline macro view (v8): head-included front hairline/temple close-up
+/// (24 deg, ~0.3-0.45 m) for 2 presets (chignon + high-ponytail; hair pulled back so
+/// the front hairline/temple is exposed), exposing baby-hair wisps, the front-hairline
+/// pink band and the hairline silhouette. Not part of the 5x3 macro set; wolf-cut was
+/// dropped to keep the evidence inside the 38-39.5 MiB target.
+pub const HAIRLINE_MACRO_VIEW: &str = "macro-hairline";
+pub const HAIRLINE_MACRO_PRESETS: [&str; 2] = ["chignon", "high-ponytail"];
+
 /// True for the 3 macro views plus the crown macro view (camera choice, macro
 /// frame quality, DOF selection).
 pub fn is_macro_view(view: &str) -> bool {
-    MACRO_VIEWS.contains(&view) || view == CROWN_MACRO_VIEW
+    MACRO_VIEWS.contains(&view) || view == CROWN_MACRO_VIEW || view == HAIRLINE_MACRO_VIEW
 }
 
 /// Whether the look-dev view renders the mannequin body/head (`side`, `crown`,
@@ -41,7 +49,7 @@ pub fn is_macro_view(view: &str) -> bool {
 pub fn includes_body(view: &str) -> bool {
     matches!(
         view,
-        "side" | "crown" | "closeup" | "macro-part" | "macro-crown"
+        "side" | "crown" | "closeup" | "macro-part" | "macro-crown" | "macro-hairline"
     )
 }
 
@@ -59,6 +67,9 @@ pub fn views_for_preset(
     }
     if !views_explicit && CROWN_MACRO_PRESETS.contains(&preset) {
         views.push(CROWN_MACRO_VIEW.to_owned());
+    }
+    if !views_explicit && HAIRLINE_MACRO_PRESETS.contains(&preset) {
+        views.push(HAIRLINE_MACRO_VIEW.to_owned());
     }
     views
 }
@@ -400,6 +411,23 @@ pub fn macro_camera(
                 pts,
             )
         }
+        "macro-hairline" => {
+            // Round-41 hairline macro: head-included front hairline/temple close-up,
+            // 24 deg, ~0.3-0.45 m: framed on the front hairline/upper-forehead/temple
+            // box (front-top of the head), camera front and slightly above-right so the
+            // hairline silhouette, temple baby hairs and front pink band are visible.
+            let mut pts = Vec::new();
+            head_box(&mut pts, 0.088, 0.772, 0.860, 0.040, 0.118);
+            (
+                Vec3::new(0.0, 0.808, 0.078),
+                Vec3::new(0.32, 0.22, 1.0),
+                24.0,
+                1.03,
+                0.26,
+                0.48,
+                pts,
+            )
+        }
         other => return Err(format!("unknown macro view {other}")),
     };
     let (camera, distance) = fit(target, dir, &points, aspect, fov_deg, margin, min_d, max_d);
@@ -503,6 +531,7 @@ pub fn self_test() -> Result<(), String> {
     }
     if !includes_body("macro-part")
         || !includes_body("macro-crown")
+        || !includes_body("macro-hairline")
         || includes_body("macro-braid")
         || includes_body("macro-end")
     {
@@ -561,6 +590,32 @@ pub fn self_test() -> Result<(), String> {
     let clip = vp * Vec3::from_array(crown.target).extend(1.0);
     if clip.w <= 0.0 || (clip.x / clip.w).abs() > 0.03 || (clip.y / clip.w).abs() > 0.03 {
         return Err("macro-crown: target not centred".into());
+    }
+    let hairline = macro_camera("macro-hairline", 16.0 / 9.0, &samples)?;
+    if !hairline.distance_m.is_finite()
+        || hairline.distance_m < 0.24
+        || hairline.distance_m > 0.50
+        || hairline.fov_deg > 25.0
+    {
+        return Err(format!(
+            "macro-hairline: odd camera d={}",
+            hairline.distance_m
+        ));
+    }
+    if hairline.eye[2] < 0.15 || hairline.target[1] < 0.78 || hairline.target[2] < 0.02 {
+        return Err(format!(
+            "macro-hairline: not a front hairline/temple view {:?} ->
+            {:?}",
+            hairline.eye, hairline.target
+        ));
+    }
+    let vp = hairline
+        .camera
+        .view_projection()
+        .map_err(|e| e.to_string())?;
+    let clip = vp * Vec3::from_array(hairline.target).extend(1.0);
+    if clip.w <= 0.0 || (clip.x / clip.w).abs() > 0.03 || (clip.y / clip.w).abs() > 0.03 {
+        return Err("macro-hairline: target not centred".into());
     }
     Ok(())
 }

@@ -9,19 +9,24 @@
 //! they reuse the ribbon shader's MSAA coverage, alpha blend and LOD/paired
 //! upload path without new attributes or controls.
 //!
-//! Round 40 raises the budget to 7,000 stubs with a dedicated stronger,
-//! tighter crown/whorl priority and radial whorl sweep; round 37 had 5,600
+//! Round 41 raises the stubble budget to 8,000 (plus 700 dedicated baby-hair
+//! wisps on the front hairline/temple), with a denser seam/front priority and
+//! radial whorl sweep; round 40 had 7,000, round 37 5,600
 //! clusters with deterministic jitter, wider length/radius/tilt/segment/curl
 //! variation and stronger parting-seam and crown/whorl weighting.
 
 use super::*;
 
-/// Deterministic stub budget (round-40 range 6500–7500; round-37 was 5000–6000).
-pub(crate) const STUB_TARGET: usize = 7000;
-/// Candidate surface points before priority selection (16000 R2 points).
-const STUB_CANDIDATES: usize = 16000;
+/// Deterministic stubble budget (round-41 range 7600–8500; round-40 was 6500–7500).
+pub(crate) const STUB_TARGET: usize = 8000;
+/// Candidate surface points before priority selection (18000 R2 points).
+const STUB_CANDIDATES: usize = 18000;
 /// Maximum stubs generated around one follicle candidate.
 const MAX_CLUSTER: usize = 3;
+/// Round-41 dedicated baby-hair wisp budget (separate from stubble) and
+/// hairline/temple candidate samples.
+pub(crate) const BABY_TARGET: usize = 700;
+const BABY_CANDIDATES: usize = 3000;
 
 /// One rest-space rootlet stub attached to a guide root.
 #[derive(Clone, Copy, Debug)]
@@ -64,12 +69,17 @@ pub(crate) struct Stub {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ScalpStubble {
     stubs: Vec<Stub>,
+    /// Round-41 dedicated baby-hair wisps along the front hairline/temple.
+    baby: Vec<Stub>,
     /// Number of scalp triangles considered (diagnostics/tests).
     #[allow(dead_code)]
     pub(crate) scalp_triangles: usize,
     /// Number of selected follicle candidates before cluster expansion.
     #[allow(dead_code)]
     pub(crate) candidates: usize,
+    /// Number of baby-wisp candidates selected before cluster expansion.
+    #[allow(dead_code)]
+    pub(crate) baby_candidates: usize,
 }
 
 fn smooth01(x: f32) -> f32 {
@@ -184,10 +194,12 @@ impl ScalpStubble {
                 // the smaller hairline/temple band boost.
                 let mut weight = 1.0f32;
                 if let Some(line) = line_x {
+                    // Round-41: denser parting seam (round-40 was 1.4) to
+                    // close the remaining pink band between stubble dashes.
                     let seam = (1.0 - smooth01((p.x - line).abs() / 0.055))
                         * smooth01((p.z - 0.010) / 0.025)
                         * smooth01((p.y - 0.745) / 0.020);
-                    weight += 1.4 * seam;
+                    weight += 1.8 * seam;
                 }
                 let d = p.distance(whorl);
                 // Round-40: stronger, tighter crown/whorl priority at two
@@ -195,8 +207,9 @@ impl ScalpStubble {
                 // was +2.8 with a 20–75 mm falloff.
                 weight += 4.6 * (1.0 - smooth01((d - 0.018) / 0.048));
                 weight += 2.0 * (1.0 - smooth01(d / 0.030));
+                // Round-41: lower-front hairline/temple priority (was +1.0).
                 weight +=
-                    1.0 * smooth01((p.z - 0.030) / 0.040) * (1.0 - smooth01((p.y - 0.76) / 0.03));
+                    2.4 * smooth01((p.z - 0.030) / 0.040) * (1.0 - smooth01((p.y - 0.76) / 0.03));
                 let priority = h(0x5354, 7, k) / weight.max(0.05);
                 candidates.push((p, n, priority, k));
                 taken += 1;
@@ -218,11 +231,15 @@ impl ScalpStubble {
             if clustered.len() >= STUB_TARGET {
                 break;
             }
-            // Round-40: bias follicle clusters towards 2–3 stubs inside the
-            // crown/whorl zone (still 1–3, all sizes remain represented).
-            let near_whorl = 1.0 - smooth01((p.distance(whorl) - 0.015) / 0.050);
+            // Round-41: proper positive offset — verifier40 found the round-40
+            // formula multiplied the roll by (2.999-0.90*near_whorl), which
+            // *reduced* 3-stub clusters near the whorl (47.6/47.6/4.8% sizes
+            // 1/2/3). Now the roll spans [near_whorl, 2.999]: near_whorl=1
+            // gives only sizes 2–3 (50/50); away from the whorl 1–3 remain.
+            let near_whorl = 1.0 - smooth01((p.distance(whorl) - 0.035) / 0.030);
             let cluster_size = (1
-                + (h(0x5354, 21, *k) * (MAX_CLUSTER as f32 - 0.001 - 0.90 * near_whorl)) as u8)
+                + (near_whorl + h(0x5354, 21, *k) * (MAX_CLUSTER as f32 - 0.001 - near_whorl))
+                    as u8)
                 .clamp(1, MAX_CLUSTER as u8);
             let t1 = {
                 let projected = Vec3::X - *n * n.x;
@@ -360,20 +377,175 @@ impl ScalpStubble {
                 cluster_size: *cluster_size,
             });
         }
+        // Round-41 dedicated baby-hair wisps: fine short curved hairs along the
+        // front hairline and temples (3–8 mm, radius 0.07–0.20 mm, clusters 1–2,
+        // swept down/outward, lighter exposure/pigment than stubble). Sampled
+        // from the same scalp triangles with an independent R2 sequence; the
+        // hairline/temple band mask plus `is_scalp_point` excludes face, ears,
+        // sideburn and neck.
+        let mut baby_cands: Vec<(Vec3, Vec3, f32, usize)> = Vec::with_capacity(BABY_CANDIDATES);
+        let baby_scale = BABY_CANDIDATES as f32 / total_area;
+        let mut acc_b = 0.0f32;
+        let mut taken_b = 0usize;
+        let mut serial_b = 0usize;
+        let baby_band = |p: Vec3| -> f32 {
+            let ax = p.x.abs();
+            let front = smooth01((p.z - 0.060) / 0.012)
+                * (1.0 - smooth01((p.z - 0.100) / 0.016))
+                * smooth01((p.y - 0.768) / 0.010)
+                * (1.0 - smooth01((p.y - 0.800) / 0.010))
+                * (1.0 - smooth01((ax - 0.055) / 0.020));
+            let temple = smooth01((ax - 0.068) / 0.010)
+                * (1.0 - smooth01((ax - 0.105) / 0.018))
+                * smooth01((p.z - 0.008) / 0.018)
+                * (1.0 - smooth01((p.z - 0.055) / 0.022))
+                * smooth01((p.y - 0.768) / 0.010)
+                * (1.0 - smooth01((p.y - 0.806) / 0.010));
+            front.max(temple)
+        };
+        for (a, b, c, area) in &tris {
+            acc_b += *area * baby_scale;
+            let upto = (acc_b.floor() as usize).min(BABY_CANDIDATES);
+            while taken_b < upto {
+                let k = taken_b + serial_b + 4099;
+                let u = (0.5 + k as f32 * 0.754_877_7).fract();
+                let v = (0.5 + k as f32 * 0.569_840_3).fract();
+                let r = u.sqrt();
+                let (b0, b1, b2) = (1.0 - r, r * (1.0 - v), r * v);
+                let p = positions[*a] * b0 + positions[*b] * b1 + positions[*c] * b2;
+                let n =
+                    (normals[*a] * b0 + normals[*b] * b1 + normals[*c] * b2).normalize_or_zero();
+                let band = baby_band(p);
+                if !is_scalp_point(p, n) || band < 0.15 {
+                    taken_b += 1;
+                    continue;
+                }
+                let weight = band * (1.0 + 0.5 * h(0x4242, 7, k));
+                baby_cands.push((p, n, h(0x4242, 8, k) / weight.max(0.05), k));
+                taken_b += 1;
+                serial_b += 1;
+            }
+        }
+        baby_cands.sort_by(|x, y| {
+            x.2.partial_cmp(&y.2)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| x.3.cmp(&y.3))
+        });
+        let mut baby: Vec<Stub> = Vec::with_capacity(BABY_TARGET);
+        let mut baby_selected = 0usize;
+        for (p, n, _priority, k) in &baby_cands {
+            if baby.len() >= BABY_TARGET {
+                break;
+            }
+            baby_selected += 1;
+            let frontness =
+                smooth01((p.z - 0.060) / 0.012) * (1.0 - smooth01((p.y - 0.800) / 0.016));
+            let cluster_size = 1 + (h(0x4242, 21, *k) * 1.999) as u8; // 1–2
+            let t1 = {
+                let projected = Vec3::X - *n * n.x;
+                if projected.length_squared() > 1e-8 {
+                    projected.normalize()
+                } else {
+                    (Vec3::Y - *n * n.y).normalize_or_zero()
+                }
+            };
+            let t2 = n.cross(t1).normalize_or_zero();
+            for j in 0..cluster_size {
+                if baby.len() >= BABY_TARGET {
+                    break;
+                }
+                let s = *k * 4 + j as usize + 100_000;
+                let jitter_radius = if j == 0 { 0.0009 } else { 0.0028 };
+                let jitter = t1 * ((h(0x4242, 31, s) - 0.5) * jitter_radius)
+                    + t2 * ((h(0x4242, 32, s) - 0.5) * jitter_radius)
+                    + *n * (0.00004 + 0.00020 * h(0x4242, 33, s));
+                let mut pj = *p + jitter;
+                if !is_scalp_point(pj, *n) {
+                    pj = *p;
+                }
+                let mut guide = 0usize;
+                let mut best = f32::INFINITY;
+                for (g, root) in roots.iter().enumerate() {
+                    let d = root.distance_squared(pj);
+                    if d < best {
+                        best = d;
+                        guide = g;
+                    }
+                }
+                let offset = pj - roots[guide];
+                let side = if pj.x >= 0.0 { 1.0 } else { -1.0 };
+                // Sweep down and outward: front band forward/down/sideways,
+                // temple band sideways/down. Projected onto the tangent plane.
+                let raw_sweep = if frontness > 0.5 {
+                    Vec3::new(side * 0.38, -0.52, 0.48)
+                } else {
+                    Vec3::new(side * 0.86, -0.46, 0.12)
+                };
+                let sweep = {
+                    let projected = raw_sweep - *n * raw_sweep.dot(*n);
+                    if projected.length_squared() > 1e-8 {
+                        projected.normalize()
+                    } else {
+                        (Vec3::X - *n * n.x).normalize_or_zero()
+                    }
+                };
+                let side_dir = sweep.cross(*n).normalize_or_zero();
+                let angle = 0.26 + 0.75 * h(0x4242, 11, s); // 15–58° off normal
+                let dir = (*n * angle.cos() + sweep * angle.sin()).normalize_or_zero();
+                let length = 0.003 + 0.005 * h(0x4242, 12, s); // 3–8 mm
+                let radius = 0.00007 + 0.00013 * h(0x4242, 13, s); // 0.07–0.20 mm
+                let segments = 2 + (h(0x4242, 14, s) * 2.999) as u8; // 2–4
+                let bend = 0.30 + 0.45 * h(0x4242, 16, s);
+                let curl = (h(0x4242, 17, s) - 0.5) * 1.6;
+                let sag = 0.10 + 0.15 * h(0x4242, 18, s);
+                let fibre = (baby.len() * 7 + 3) % crate::hair_parameters::FOLLOWERS_PER_GUIDE;
+                let base = crate::hair_parameters::hair_fibre_color(parameters, guide, fibre, 0.0);
+                let tone = 0.86 + 0.30 * h(0x4242, 15, s);
+                // Lighter baby-hair pigment (×0.72 vs stubble ×0.56).
+                let pigment = [
+                    (base[0] * 0.72 * tone + 0.004).clamp(0.0, 1.0),
+                    (base[1] * 0.72 * tone + 0.003).clamp(0.0, 1.0),
+                    (base[2] * 0.72 * tone + 0.003).clamp(0.0, 1.0),
+                ];
+                // Lighter exposure than stubble (0.50–0.82 vs 0.28–0.62).
+                let exposure = (0.50 + 0.32 * h(0x4242, 19, s)).clamp(0.50, 0.82);
+                baby.push(Stub {
+                    guide: guide as u16,
+                    offset,
+                    normal: *n,
+                    sweep,
+                    side: side_dir,
+                    dir,
+                    length,
+                    radius,
+                    bend,
+                    curl,
+                    sag,
+                    pigment,
+                    exposure,
+                    segments: segments.clamp(2, 4),
+                    candidate: 1_000_000 + *k as u32,
+                    cluster: j,
+                    cluster_size,
+                });
+            }
+        }
         Self {
             stubs,
+            baby,
             scalp_triangles: tris.len(),
             candidates: selected_candidates,
+            baby_candidates: baby_selected,
         }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.stubs.len()
+        self.stubs.len() + self.baby.len()
     }
 
     #[allow(dead_code)]
     pub(crate) fn is_empty(&self) -> bool {
-        self.stubs.is_empty()
+        self.stubs.is_empty() && self.baby.is_empty()
     }
 
     #[allow(dead_code)]
@@ -381,24 +553,35 @@ impl ScalpStubble {
         &self.stubs
     }
 
+    /// Round-41 dedicated baby-hair wisps (front hairline/temple band only).
+    #[allow(dead_code)]
+    pub(crate) fn baby_stubs(&self) -> &[Stub] {
+        &self.baby
+    }
+
     /// Vertex count of the stubble section (`2` per station).
     pub(crate) fn vertex_count(&self) -> usize {
         self.stubs
             .iter()
+            .chain(self.baby.iter())
             .map(|s| 2 * (s.segments as usize + 1))
             .sum()
     }
 
     /// Triangle index count of the stubble section (`6` per segment).
     pub(crate) fn index_count(&self) -> usize {
-        self.stubs.iter().map(|s| 6 * s.segments as usize).sum()
+        self.stubs
+            .iter()
+            .chain(self.baby.iter())
+            .map(|s| 6 * s.segments as usize)
+            .sum()
     }
 
     /// Indices for the stubble section appended after `base` ribbon vertices.
     pub(super) fn indices(&self, base: u32) -> Vec<u32> {
         let mut indices = Vec::with_capacity(self.index_count());
         let mut at = base;
-        for stub in &self.stubs {
+        for stub in self.stubs.iter().chain(self.baby.iter()) {
             let segments = stub.segments as u32;
             for k in 0..segments {
                 let a = at + 2 * k;
@@ -424,7 +607,7 @@ impl ScalpStubble {
     ) -> Vec<SceneRibbonSample> {
         let mut samples = Vec::with_capacity(self.vertex_count() / 2);
         let down = Vec3::new(0.0, -1.0, 0.0);
-        for stub in &self.stubs {
+        for stub in self.stubs.iter().chain(self.baby.iter()) {
             let Some(rod) = rods.get(stub.guide as usize) else {
                 continue;
             };

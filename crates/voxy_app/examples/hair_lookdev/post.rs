@@ -1036,14 +1036,15 @@ pub fn self_test_v2() -> Result<(), String> {
 // No polygon-bokeh / cat-eye aperture shape, no ray-traced lens, no fake
 // foreground occlusion: it is a depth-driven CoC approximation.
 
-/// Frames that get depth/CoC diagnostic maps (base + round-37 macro views).
-pub const DOF_KEYS: [&str; 6] = [
-    "braid-closeup",
-    "braid-macro-braid",
-    "soft-waves-macro-end",
+/// Frames that get depth/CoC diagnostic maps (v8: 5 keys / 10 maps; parting + 2 crown
+/// macros + 2 new hairline macros; the earlier braid-closeup / braid-macro-braid /
+/// soft-waves-macro-end maps were retired to make budget room for the hairline views).
+pub const DOF_KEYS: [&str; 5] = [
     "chignon-macro-part",
     "sleek-long-macro-crown",
     "bubble-ponytail-macro-crown",
+    "chignon-macro-hairline",
+    "high-ponytail-macro-hairline",
 ];
 
 /// Depth-of-field parameters for v3/v4.

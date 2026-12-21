@@ -767,7 +767,7 @@ pub(super) fn compose_reference_board(
 
 /// Before/after sheet: round-35 portrait post (v2) vs round-36 depth-DOF post (v3)
 /// for the same frames (back, closeup) and presets.
-pub(super) fn compose_v6v7_sheet(
+pub(super) fn compose_v7v8_sheet(
     rows: &[ContactRow],
     columns: &[String],
     width: u32,
@@ -795,8 +795,25 @@ pub(super) fn compose_crown_sheet(
         columns,
         width,
         height,
-        "STUDIO LOOK-DEV V6 — CROWN MACRO VIEWS",
+        "STUDIO LOOK-DEV V8 — CROWN MACRO VIEWS",
         "SLEEK-LONG + BUBBLE-PONYTAIL — HEAD-INCLUDED TOP VIEW OF THE CROWN/WHORL PATCHES",
+    )
+}
+
+/// Round-41 hairline macro sheet: 3 presets x 1 view (`macro-hairline`), one row.
+pub(super) fn compose_hairline_sheet(
+    rows: &[ContactRow],
+    columns: &[String],
+    width: u32,
+    height: u32,
+) -> (Vec<u8>, u32, u32) {
+    compose_contact_sheet_labelled(
+        rows,
+        columns,
+        width,
+        height,
+        "STUDIO LOOK-DEV V8 — HAIRLINE MACRO VIEWS",
+        "WOLF-CUT + CHIGNON + HIGH-PONYTAIL — HEAD-INCLUDED FRONT HAIRLINE/TEMPLE CLOSE-UP (BABY HAIRS / PINK BAND / SILHOUETTE)",
     )
 }
 

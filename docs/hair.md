@@ -1,6 +1,6 @@
 # Hair mechanics
 
-> **Photorealism rubric (round 40):** [`hair-photorealism.md`](hair-photorealism.md) —
+> **Photorealism rubric (round 41):** [`hair-photorealism.md`](hair-photorealism.md) —
 > 8-criterion acceptance rubric (currently **0/8 met**, explicitly **not photorealistic**;
 > strand detail is Partial after the round-35 multi-filament shading; round-36 adds
 > scalp/follicle stubble geometry (5,600 clustered rootlets) filling bare parting
@@ -9,7 +9,9 @@
 > "stroke" as a skin-shader iris/atlas UV-boundary artifact, and added crown
 > macro views exposing remaining crown patches; round-40 densifies crown/whorl
 > stubble to 7,000 and adds a localised scalp root-shadow tint — crown pink
-> reduced ~77%, NOT fixed), reference board
+> reduced ~77%, NOT fixed; round-41 fixes whorl cluster bias, adds 700 baby-hair
+> wisps + lower-front hairline shadow, lowers parting/lower-front pink ~30–45%
+> (hairline-macro ROI itself not materially changed)), reference board
 > with licensed Pexels photographs and credits, and descriptive diagnostics without a
 > perceptual score. Round-35 studio v2 added background-only DOF, hair-weighted
 > bloom/halation and generated eyes/complexion; round-36 studio v3 added depth-driven
@@ -18,8 +20,9 @@
 > 6-sub-fibre braid shading, dark-stroke mitigation, flyaway restraint and 4 licensed
 > macro reference boards (post is image-space only). Round 39 fixes the dark stroke
 > at its real root (skin shader / mixed UV boundary, not hair) and added crown macros;
-> round 40 adds 7,000-stub crown/whorl coverage + scalp root-shadow tint and
-> scalp-coverage diagnostics. Studio look-dev frames:
+> round 40 added 7,000-stub crown/whorl coverage + scalp root-shadow tint and
+> scalp-coverage diagnostics; round 41 adds 700 baby-hair wisps, denser seam/front
+> stubble, extended hairline shadow and macro-hairline views. Studio look-dev frames:
 > [`docs/engine-status-2026-12-12/hair/lookdev/`](engine-status-2026-12-12/hair/lookdev/README.md).
 >
 > **Look-dev status (2026-12-21):** the current character hair rendering path uses

@@ -320,8 +320,33 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 40): не достигнут — 0 из 8 критериев
-приёмки.** **Crown/whorl пачки уменьшены (reduced, NOT fixed)**: плотность щетины
+**Статус фотореализма (21 декабря 2026, раунд 41): не достигнут — 0 из 8 критериев
+приёмки.** **Нижняя линия роста/проборы/макушка — дальнейшее снижение, но не
+устранение**: исправлена инверсия whorl cluster-bias (около вихря теперь реально
+2–3-элементные кластеры), STUB_TARGET 7 000→**8 000** + **700 baby-hair wisps**
+(3.1–8.0 мм, r 0.07–0.20 мм, 2–4 сегмента, изогнутые вниз/наружу, светлее ×0.72,
+только полоса линии роста/висков) = **8 700** заглушек (61 800 вершин = 3.29%
+ribbon-вершин); seam weight 1.4→**1.8** (seam-заглушки ~2 650–3 330 в зависимости от порога; точное число не asserted), lower-front/temple
++1.0→**+2.4**; scalp root-shadow расширен: centre-part |x| 8→45 мм (коэф. 0.85→0.78 при x=0, но полоса шире),
+lower-front hairline rim 0.52, temple bands 0.48, target (0.29,0.245,0.205) на
+0.92·shadow. **Честный результат (`scalp_coverage`, 12 ROI, v7/→v8 decoded JPEG):**
+**hairline-макро ROI практически не изменился (306 131→298 879 px, −2.4%; chignon
++0.05%, high-ponytail −4.3%)** — ROI доминирован лбом, а расширенная тень локальна;
+baby wisps присутствуют, но тонки/незаметны на макро-масштабе. Существенные
+снижения — в **lower-front полосах, проборах и макушке**: chignon-lower 60.47%→
+37.28% (−38.3%), braid-lower 58.25%→41.91% (−28.0%), lower total −33.5%;
+chignon-macro-part **56.65%→31.31% (−44.7%)**, braid **51.85%→36.47% (−29.7%)**,
+chignon-crown −29.3%; crown macros 14 416→4 098 (−71.6%): sleek 7.95%→1.53%,
+bubble 7.74%→2.95%; soft-waves −13.8%, wolf-cut −2.1%, curly −46.3%; primary-9
+−13.7%, all-12 −14.7%. **Dark-stroke non-regression**: primary `<0.10` 1 035→1 156
+(+11.7%; 1.117× ≤1.25×; v5 pre-fix 8 085), `<0.20` 6 999→8 760 (+25.2% — плотнее
+щетина/baby dark px), mean .4448→.4418; chignon 787→928 (≤984), braid 179→177,
+crown 69→51; **longest continuous dark run 7→6 px** → новой чёрной полосы нет.
+Лицо/лоб/глаза/брови не тронуты (closeup MAD 0.22/0.06). Рубрика **0/8 met**,
+NOT photorealistic; lower-front hairline всё ещё розоват; crown reduced not fixed;
+0/8.
+
+**Ранее (21 декабря 2026, раунд 40): не достигнут — 0/8.** **Crown/whorl пачки уменьшены (reduced, NOT fixed)**: плотность щетины
 увеличена до **7 000** заглушек (two-scale crown priority +4.6/+2.0, seam weight
 3.4→1.4 чтобы не трогать dark-stroke, whorl-radial sweep, 1.2–7.0 мм
 crown-biased; 3 768 в 55 мм вихря) + **локальная scalp root-shadow tint** в
@@ -2604,6 +2629,70 @@ multiple scattering, калибровка по фотоэталонам (см. `
   suite — **8512 passed, 0 failed, 453 ignored, 121 binaries**; clippy/fmt/
   diff-check/boundaries/depgraph/wasm — зелёные; внешние leftover других сессий
   не входят. Остатки: см. рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 41 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  lower-front/проборы/макушка — снижение, hairline-ROI без материального сдвига):
+  (1) **cluster-bias fix**: `near_whorl=1−smooth01((d−35мм)/30мм)`,
+  `cluster_size=1+(near_whorl+h·(2.999−near_whorl))` → около вихря (d<35)
+  строго 2–3 (chignon [0,~1110,~1670]; было 47.6/47.6/4.8% 1/2/3); overall main
+  606/2922/4472; (2) **stubble**: STUB_TARGET 7 000→**8 000** (18k кандидатов),
+  seam weight 1.4→**1.8** (seam-заглушки ~2 650–3 330 в зависимости от порога; точное число не asserted), lower-front/temple приоритет
+  1.0→**2.4**; **+700 baby-hair wisps** (456 кандидатов; clusters 1–2=212/488;
+  3.1–8.0 мм; r 0.07–0.20 мм; 2–4 сегмента; bent/curled, down/outward; пигмент
+  ×0.72, exposure 0.50–0.82; только hairline/temple band, без лица/ушей/шеи;
+  новый тест) → **8 700** заглушек, stubble-вершины 61 800 = 3.29% от 1 880 232;
+  (3) **scalp root-shadow extended** (`female_material.wgsl` 30d8ad53):
+  centre-part |x| 30→45 мм + lower-front hairline rim 0.52 + temple bands 0.48,
+  target (0.29,0.245,0.205) на 0.92·shadow; crown/cap без изменений; лицо/лоб/
+  глаза/брови не тронуты (closeup MAD chignon 0.22/0.06); `hair_ribbons.rs`
+  a4e68bed — только тесты; density 4c496efd cap 20/96; hair_generator 18f30811,
+  wgsl c5c71dec, female_hair 47d379c4 — без изменений; без новых контролов/
+  схемы/пресетов; (4) **результат** (`scalp_coverage`, 12 ROI: crown 2 + hairline
+  2 + macro-part 5 + chignon-crown + 2 lower-front полосы; before=decoded v7
+  JPEG `v7/`, after=decoded v8 `frames/`): **hairline-макро ROI практически без
+  изменений** — 306 131→298 879 px (−2.4%; chignon 137 412→137 485 +0.05%,
+  high-ponytail 168 719→161 394 −4.3%); bright-pink 58.09%→56.71%; luma
+  .4623→.4599; dark hair/stubble 22.8%→23.1% (baby wisps тонкие); причина: ROI
+  доминирован лбом, тень локальна/мягка; **материальные снижения**: chignon-lower
+  60.47%→37.28% (−38.3%), braid-lower 58.25%→41.91% (−28.0%), lower totals
+  32 911→21 886 (−33.5%), luma .4462→.4380; chignon-macro-part 56.65%→31.31%
+  (−44.7%, luma .4443→.4390), braid 51.85%→36.47% (−29.7%, .4388→.4381),
+  chignon-crown 54.69%→38.68% (−29.3%); crown macros 14 416→4 098 (−71.6%):
+  sleek 7.95%→1.53%, bubble 7.74%→2.95%; soft-waves −13.8%, wolf-cut −2.1%,
+  curly −46.3%; primary-9 441 342→380 905 (−13.7%), all-12 489 998→418 118
+  (−14.7%); (5) **dark-stroke non-regression** (v7→v8): primary `<0.10`
+  1 035→1 156 (+11.7%; 1.117× ≤1.25×; v5 pre-fix 8 085), `<0.12` 2 118→2 379,
+  `<0.20` 6 999→8 760 (+25.2% — плотнее щетина/baby hair), mean .4448→.4418;
+  chignon 787→928 (≤984), braid 179→177, crown 69→51; **longest continuous dark
+  run 7→6 px** → новой чёрной полосы нет; verdict remains gone; (6) **lookdev
+  v8**: 69 кадров (50 base + 15 macro + 2 crown + **2 новых `macro-hairline`**
+  для chignon/high-ponytail, 24°, 0.35 м, head-included; wolf-cut убран ради
+  бюджета), 20 flat A/B, 30 v7 before-кадров в `v7/` (20 flat + 8 diag + 2
+  hairline before), `v7-v8-sheet` (одинаковые q91/q83 → JPEG-доменное сравнение
+  источников, post не менялся), 10 depth/CoC карт (5 ключей; часть retired),
+  8 boards, 6 sheets (вкл. hairline-contact-sheet); **38.44 MiB (40 305 563 B)**,
+  42 sources/152 outputs, бюджет 37–40 (target 38–39.5); DOF 0/69 hair blurred,
+  mean 1.495M px/frame, 560 356 non-hair subject px; hairline 0 non-hair subject
+  blur (лицо/лоб в фокусе); bloom 69/69; v7→v8 all-flat hair MAD 3.15, luma
+  −0.12%, edge .971, HF .985; bg MAD 0.48; (7) **рубрика**: **0/8 met**;
+  hairline/parting Partial (lower-front/проборы/макушка снижены; hairline-ROI
+  без материального сдвига; baby wisps тонкие; lower-front hairline ещё
+  розоват; crown reduced not fixed); strand detail/colour Partial (без
+  изменений: tips/wisps ценой −6–9% coverage; braid/flyaway едва заметны);
+  head/skin/eyes Not met; DOF Partial; shadow Partial; flyaways weak;
+  reference match Not met; (8) **evidence**: gallery перегенерирована (46
+  пресетов rest+relaxed, PASS, 0 флагов, det verified, 35.4 MiB, 960×540):
+  минимумы **0.2378/0.2649/0.2378**, пороги 0.22/0.22/0.21, margins
+  +0.0178/+0.0449/+0.0278; provenance хеширует hair_scalp/female_material/
+  hair_ribbons.rs; lookdev v8 — 38.44 MiB (40 305 563 B): 69 кадров + 20 flat
+  A/B + 30 v7 + 10 depth/CoC + 8 boards + 6 sheets, 42 sources/152 outputs,
+  selfcheck OK; тесты: lookdev **1015/1015** (two-process determinism; 12-ROI
+  sips→BMP JPEG recompute + hairline honest "no material drop" verdict; dark
+  non-regression/band), Python gallery 41 + presets 14 + constructor 33 OK,
+  `ribbons::` **21/0**, density 2/2, `voxy_demos` lib **332/0/181 ignored**,
+  `ribbon_catalogue_geometry` (46 пресетов) passed; итоговый полный workspace
+  suite — см. ниже; clippy/fmt/diff-check/boundaries/depgraph/wasm — зелёные;
+  внешние leftover других сессий не входят. Остатки: см. рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во
