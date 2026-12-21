@@ -320,8 +320,78 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 47): не достигнут — 0 из 8 критериев
-приёмки.** **Flyaway realism: найдена и устранена причина крупных «проволочных»
+**Статус фотореализма (21 декабря 2026, раунд 48): не достигнут — 0 из 8 критериев
+приёмки.** **Translucency / multiple-scattering approximation (только
+`hair_ribbons.wgsl` 49c6956d; +41/−3; геометрия/физика/контролы не менялись; заодно
+stale-комментарий 7→9 directions):** (1) **coloured forward transmission**:
+`pigment·(1,.84,.70)/.8639 × forward_view(key+rim) × across × (.35+.65·loose[tips/
+thin/edge]) × (.25+.75·vis) × 0.42 × fwd_gate`, `fwd_gate=1−.95·smoothstep(.14,.30,
+lit_luma)` — действует только на тёмных/backlit кончиках, fringe, halo/escape
+краях; старый `0.15·transmit·pigment` сохранён; (2) **MS wrap**: `pigment·
+exposure·(.78,.90,1.02) × (.55+.45(1−vis)) × (.55+.45·max(dot(n,rim),0)) ×
+(1−smoothstep(.02,.045,lit_luma)) × 0.48` добавлен в `strand_lit` (pigment-
+filtered, rear-weighted, gated к глубоким теням); ungated промежуточный
+`2ab27974` отвергнут (mean +2.97%, R/B +2.3–3.2%, hairline +1.65%, crown +41%);
+runtime 72-frame **76.0 с (+1.7%)**. **Результат (q93 A/B vs v14):** mean hair
+luma −0.3..+0.4% (flat, ±3%), **p05 +0.0..+0.8%** (чуть выше), p50 ±0.6%,
+p95/p99 ±0.3% (контраст сохранён), **clipping >.90/>.95 = 0.00% везде**; edge/HF
+−1.4..−3.9% на back/detail/end (braid/soft-waves flat); **R/B** chignon-back
++0.6%, detail +1.9%, macro-end +1.5%; curly detail/end +2.3/+2.7%; closeup
++0.3%; **sat** chignon-back +1.2%, detail +2.7%; curly detail/end +5.7/+6.1%;
+rim/tip band R/B +0–1.3% → mild warm backlit, без orange на обычном коричневом/
+closeup. **Guards (threshold-class shifts, НЕ геометрия)**: hairline chignon
+51.95→**52.19** (+0.24 pp), high-pony 43.95→**44.27**, totals 250 646→**252 174**
+(+0.61%); parting 26.63→**27.18** / 30.53→**30.74**; crown 0.10→0.10 / 4.54→
+**4.85**; lower 30.38→**31.21** / 36.95→**37.19**. **Dark improved**: chignon
+`<0.10` 696→**629** run 8, braid 108→**92**; `<0.12` 1372→1269 / 303→293. Face
+box MAD/255 0.000–1.080 (max 17), только тонкие flyaway-полосы над щекой (тот
+же класс, что v14, max меньше). **Look-dev v15**: 69 кадров, 30 v14 before в
+`v14/` + snapshot, `v14-v15-sheet`, 10 depth/CoC карт (5 ключей), 8 boards,
+5 sheets (ab-sheet retired), 44 sources/152 outputs, **39.53 MiB** (metrics
+сжаты в one-line JSON, −1.3 MiB для бюджета), `v13/` removed; **новые
+`translucency_diagnostics`** (52 кадра = 10 back+10 side+10 detail+10 closeup+
+5 macro-braid+5 macro-end+2 hairline; fixed v15 hair mask both decoded JPEGs;
+**HAIR** / **RIM/TIP** (≤24 px от границы) / **CORE** (>24 px) / **COMPOSITE**;
+mean luma, p05/p50/p95/p99, R/B, saturation, warmth, edge/HF, clipping; chignon-
+macro-hairline RLE recompute + composite recompute + rim∪core weighted-mean):
+**HAIR mean luma .27752→.28139 (+1.39%), p05 .13972→.15075 (+.0110)**, p50
+.26899→.2717, p95 .44796→.44867 (+.0007), p99 .49736→.49807; **R/B 1.54147→
+1.55755 (+1.04%), sat .36070→.36539 (+1.30%), warmth .11763→.12195 (+3.67%)**;
+edge/HF ×.962/×.962; **clipping >.90 23→23 px, >.95 22→22 px**; RIM/TIP luma
++.98%, p05 +.0092, p95 +.0006, R/B +.91%, sat +1.81%; CORE luma +1.68%, p05
++.0115, R/B +1.12%, warmth +3.79%; COMPOSITE luma +.40%, R/B +.37%, sat +.53%;
+группы hair: back +1.39% (R/B +1.15, sat +2.13), side +1.34% (+.56/+.23), detail
+**+2.30%** (+1.73/+2.29, warmth +6.7), closeup +.73% (+.56/+.95), macro-braid
++1.42%, macro-end +2.10% (+1.63/+1.89), hairline +1.00%; warmest braid-macro-end
+**+3.29%** / R/B +2.44% / warmth +11.2% / edge ×.919; braid-macro-braid +2.66%;
+chignon-back +.81%. **Честно:** shadow lift чуть больше top-end (p05 +.0110;
+core +1.68%; p95 +.0007) → warm backlit **modest/soft**, не драматическое свечение;
+mild heterogeneous warm lean, без orange на closeup, без clipping/plastic; edge/
+HF −1–4% мягче; только аналитика (no transport/self-shadow/HDRI) → **#4 slightly
+improved, still Partial; 0/8**. **Re-baselines**: fringe — hairline 250 652→
+252 238 (+0.63% rel; 47.56→47.86%; chignon 51.95→52.17, high-pony 43.95→44.32),
+dark-hair 25.67→25.28%, luma +0.3%, edge ×.990/Lap ×.990; **central-face mean MAD
+0.203/255, max 1.53, px>8 .065% mean/.437% max, max diff 16.71** (было 93.29);
+scalp — **threshold-class shift от поднятой тени, НЕ scalp win**: crown
+3 232→**3 613 (+11.8%)**, lower +1.6%, chignon-part +2.6%, braid-part +0.8%,
+curly-part +10.3%, soft-waves-part +3.6%, bubble-crown +12.4%, sleek-crown
++9.7%; mean luma +.0001…+.0013, dark-hair −.04…−.44 pp; all-12 +1.19%; **dark
+improved 841→686 (−18.4%)**, chignon 695→567, braid 108→93, crown 38→26, run
+6→6/2→2/4→4; flyaway proxy re-baseline only (geometry unchanged): ann thin
+22.08→21.32%, large comps 143→131, large px 776 007→678 596 (×.8745), maxext
+804→804, p90 37.18→34.54, hair luma +1.41%, edge ×.964; lighting hair mean
++1.35%, p95 .4550→.4557, p99 .4969→.4976, std ×.971, hi-band edge ×.995, edge/
+HF ×.963/×.961, clip 0→0, composite +.40%; escape cov flat luma +1.6% edge
+×.963; strand cov flat luma +1.3% edge ×.969; wisp 43 155→42 623; all-flat hair
+MAD 3.09 (2.47–3.91), luma +1.07%, edge .938, bg .49; DOF 0/69 hair blurred,
+478 267 non-hair subject px, macro-part 22–1 656, hairline 363–690, crown
+194 290; FLY_FOCUS_KEYS дубль исправлен (`soft-waves-detail`→`braid-detail`);
+stale labels fixed. **Галерея**: 46 пресетов PASS, det verified, 0 флагов,
+**35.2 MiB**, binary 6a9210bf; **minima 0.2260/0.2483/0.2260**; **пороги БЕЗ
+изменений 0.21/0.22/0.20**; margins **+0.0160/+0.0283/+0.0260** (all pass);
+tool 4002e473. Рубрика **0/8 met**, NOT photorealistic.
+
+**Ранее (21 декабря 2026, раунд 47): не достигнут — 0/8.** **Flyaway realism: найдена и устранена причина крупных «проволочных»
 петель + тонкий halo-слой.** Диагноз: петли на chignon-back — **НЕ** ribbon-flyaway
 (`flyaway_count`=0 для chignon/high-pony/braid/soft-waves; только curly 1/guide) и
 **НЕ** escape/wisps (probe: отключение escape → 2.84% px, петли остаются; +wisps
@@ -3516,6 +3586,99 @@ multiple scattering, калибровка по фотоэталонам (см. `
   `soft-waves-detail` в FLY_FOCUS_KEYS (16 entries / 15 unique) — известный
   doc-нит, не влияет на суммы; quick q93 A/B table doc-only. См. рубрику и
   раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 48 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  translucency/MS shader approximation — #4 slightly improved, still Partial):
+  (1) **shader-only** (`hair_ribbons.wgsl` 49c6956d; +41/−3; остальные источники
+  = commit d0e1dbbb7: hair_scalp 1fcb720f, hair_ribbons.rs 4d3f58ad, hair_generator
+  51088a99, hair_generator_tests 1b542720; hair_bsdf 14c575dd, female_hair
+  870297ec, lod 8d68c95d, emit a645e73a, density 449a45f9, female_material
+  e7e3feba, curves e1934616, follower 3a58e7a1; stale comment 7→9 directions):
+  **coloured forward transmission** `pigment·(1,.84,.70)/.8639 × forward_view(key+
+  rim) × across × (.35+.65·loose) × (.25+.75·vis) × 0.42 × fwd_gate`,
+  `fwd_gate=1−.95·smoothstep(.14,.30,lit_luma)`; **MS wrap** `pigment·exposure·
+  (.78,.90,1.02) × (.55+.45(1−vis)) × (.55+.45·max(dot(n,rim),0)) ×
+  (1−smoothstep(.02,.045,lit_luma)) × 0.48`; old `.15·transmit·pigment` сохранён;
+  ungated `2ab27974` отвергнут (mean +2.97%, R/B +2.3–3.2%, hairline +1.65%,
+  crown +41%); runtime 72-frame **76.0 с (+1.7%)**; (2) **A/B q93 vs v14**: mean
+  luma −0.3..+0.4% (flat), p05 +0.0..+0.8%, p50 ±0.6%, p95/p99 ±0.3%,
+  clip >.90/>.95 = 0% везде; edge/HF −1.4..−3.9% back/detail/end (braid/soft-
+  waves flat); R/B chignon-back +0.6%, detail +1.9%, macro-end +1.5%, curly
+  detail/end +2.3/+2.7%, closeup +0.3%; sat chignon-back +1.2%, detail +2.7%,
+  curly detail/end +5.7/+6.1%; rim/tip R/B +0–1.3%; **guards (threshold-class
+  shifts, НЕ геометрия)**: hairline chignon 51.95→**52.19** (+0.24 pp), high-pony
+  43.95→**44.27**, totals 250 646→**252 174** (+0.61%); parting 26.63→**27.18** /
+  30.53→**30.74**; crown 0.10→0.10 / 4.54→**4.85**; lower 30.38→**31.21** /
+  36.95→**37.19**; dark improved chignon `<0.10` 696→**629** run 8, braid 108→
+  **92**; `<0.12` 1372→1269 / 303→293; face box MAD/255 0.000–1.080 (max 17), только
+  тонкие flyaway над щекой; (3) **lookdev v15**: 69 кадров, 20 flat A/B, 30 v14
+  before в `v14/` + snapshot, `v14-v15-sheet`, 10 depth/CoC карт (5 ключей),
+  8 boards, 5 sheets (ab-sheet retired), 44 sources/152 outputs, **39.53 MiB**
+  (metrics сжаты в one-line JSON, −1.3 MiB), `v13/` removed; **translucency_
+  diagnostics** (52 кадра = 10 back+10 side+10 detail+10 closeup+5 macro-braid+
+  5 macro-end+2 hairline; fixed v15 hair mask both JPEGs; HAIR / RIM/TIP ≤24 px /
+  CORE >24 px / COMPOSITE; mean luma, p05/p50/p95/p99, R/B, saturation, warmth,
+  edge/HF, clipping; chignon-macro-hairline RLE recompute + composite recompute
+  + rim∪core weighted-mean): **HAIR mean luma .27752→.28139 (+1.39%), p05
+  .13972→.15075 (+.0110)**, p50 .26899→.2717, p95 .44796→.44867 (+.0007), p99
+  .49736→.49807; **R/B 1.54147→1.55755 (+1.04%), sat .36070→.36539 (+1.30%),
+  warmth .11763→.12195 (+3.67%)**; edge/HF ×.962; **clip >.90 23→23 px, >.95
+  22→22 px**; RIM/TIP luma +.98%, p05 +.0092, p95 +.0006, R/B +.91%, sat +1.81%;
+  CORE luma +1.68%, p05 +.0115, R/B +1.12%, warmth +3.79%; COMPOSITE luma +.40%,
+  R/B +.37%, sat +.53%; группы hair: back +1.39% (R/B +1.15, sat +2.13), side
+  +1.34%, detail **+2.30%** (+1.73/+2.29, warmth +6.7), closeup +.73%, macro-
+  braid +1.42%, macro-end +2.10%, hairline +1.00%; warmest braid-macro-end
+  **+3.29%** / R/B +2.44% / warmth +11.2% / edge ×.919; braid-macro-braid +2.66%;
+  chignon-back +.81%; **честно**: shadow lift чуть больше top-end (p05 +.0110;
+  core +1.68%; p95 +.0007) → warm backlit **modest/soft**; mild warm lean, без
+  orange на closeup, без clipping/plastic; edge/HF −1–4% мягче; аналитика
+  только → **#4 slightly improved, still Partial; 0/8**; (4) **re-baselines**:
+  fringe — hairline 250 652→**252 238** (+0.63% rel; 47.56→47.86%; chignon
+  51.95→52.18, high-pony 43.95→44.31), dark-hair 25.67→25.28%, luma +0.3%, edge
+  ×.990/Lap ×.990; **central-face mean MAD 0.203/255, max 1.53, px>8 .065% mean/
+  .437% max, max diff 16.71** (было 93.29); scalp — **threshold-class shift от
+  поднятой тени, НЕ scalp win**: crown 3 232→**3 613 (+11.8%)**, lower +1.6%,
+  chignon-part +2.6%, braid-part +0.8%, curly-part +10.3%, soft-waves-part
+  +3.6%, bubble-crown +12.4%, sleek-crown +9.7%; mean luma +.0001…+.0013,
+  dark-hair −.04…−.44 pp; all-12 +1.19%; **dark improved 841→686 (−18.4%)**,
+  chignon 695→567, braid 108→93, crown 38→26, run 6→6/2→2/4→4; flyaway proxy
+  re-baseline: ann thin 22.08→21.32%, large comps 143→131, large px 776 007→
+  678 596 (×.8745), maxext 804→804, p90 37.18→34.54, hair luma +1.41%, edge
+  ×.964; lighting hair mean +1.35%, p95 .4550→.4557, p99 .4969→.4976, std
+  ×.971, hi-band edge ×.995, edge/HF ×.963/×.961, clip 0→0, composite +.40%;
+  escape cov flat luma +1.6% edge ×.963; strand cov flat luma +1.3% edge ×.969;
+  wisp 43 155→42 623; all-flat hair MAD 3.09 (2.47–3.91), luma +1.07%, edge
+  .938, bg .49; DOF 0/69 hair blurred, 478 267 non-hair subject px, macro-part
+  22–1 656, hairline 363–690, crown 194 290; FLY_FOCUS_KEYS дубль исправлен
+  (`soft-waves-detail`→`braid-detail`); stale labels fixed; (5) **галерея**:
+  46 пресетов PASS, det verified, 0 флагов, **35.2 MiB**, binary 6a9210bf;
+  **minima 0.2260/0.2483/0.2260**; **пороги БЕЗ изменений 0.21/0.22/0.20**;
+  margins **+0.0160/+0.0283/+0.0260** (all pass); tool 4002e473; (6) **рубрика**:
+  **0/8 met**; **#4 shadow/translucency — slightly improved, still Partial**
+  (coloured forward transmission + MS wrap: p05 поднят, R/B/sat немного выше,
+  dark −18.4%; но только аналитика, нет ray-traced self-shadow/transport/
+  HDRI); #3 flyaways Partial (improved r47); #2 hairline Partial (fringe
+  retained); #7 lighting Partially improved (task-228); strand detail Partial;
+  head/skin/eyes Not met; reference match Not met; (7) **evidence**: lookdev
+  v15 — **39.53 MiB**: 69 кадров + 20 flat A/B + 30 v14 + 10 depth/CoC + 8
+  boards + 5 sheets, 44 sources/152 outputs, selfcheck OK; тесты: lookdev
+  **~10 219** (determinism rerun; translucency 52-frame recompute guard; fringe/
+  flyaway/scalp/dark/wisp/escape/strand/lighting guards), Python gallery 41 +
+  presets 14 + constructor 33 OK, `ribbons::` **27/0**, density 2/2, `voxy_demos`
+  lib **338/0/181 ignored**, `ribbon_catalogue_geometry` (46 пресетов) passed;
+  итоговый полный workspace suite — **8519 passed, 0 failed, 453 ignored,
+  121 binaries**; clippy/fmt/diff-check/boundaries/depgraph/wasm — зелёные;
+  **верификатор раунда 48 — функционально PASS, но были doc/evidence-дефекты**:
+  MS-wrap константы в доках (0.24/0.055) не совпадали с шейдером/рендером
+  (**0.48/0.045**) → docs приведены к коду/бинарнику (0.48/0.045), wgsl-коммент
+  (1,.62,.38)→(1,.84,.70); staging gallery/tool; before_source labels
+  round-46→round-47 (commit d0e1dbbb7); scalp verdict sign inversion (−11.8%
+  для роста) → исправлены знаки в summary/metrics/README/rubric и в
+  metrics.rs; README «Round-46 lookdev…feathered-fringe…round-36…46» →
+  Round-48/halo/…48; rubric Round-47 re-baseline→Round-48, lighting rounds
+  46–48; dark mean luma 0.4295→0.4287; «five stub layers»→six; +18.4%→−18.4%;
+  hairline 52.18/44.31→52.17/44.32; provenance refresh (39.54 MiB после
+  refresh); внешние leftover не входят. Остатки: см. рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

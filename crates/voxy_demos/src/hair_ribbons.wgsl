@@ -75,6 +75,13 @@ const HAIR_STUDIO_AMBIENT_GAIN: f32 = 0.40; // cool top-back + warm bounce
 const HAIR_SCATTER_GAIN: f32 = 0.78; // deeper buried-layer valleys
 const HAIR_VIS_FLOOR: f32 = 0.42; // was 0.46: deeper unlit valleys
 const HAIR_SHADOW_POWER: f32 = 1.22; // >1 deepens low-visibility (occluded) strands only
+// Round-48 translucency & multiple-scattering approximation (analytic only:
+// no ray-traced transport / HDRI / strand self-shadow). Constants in shader.
+const HAIR_FWD_TRANSMIT_GAIN: f32 = 0.42; // coloured forward transmission (key+rim)
+const HAIR_FWD_WARM: vec3<f32> = vec3<f32>(1.0, 0.84, 0.70); // warm pigment filter
+const HAIR_FWD_WARM_LUMA: f32 = 0.8639; // dot(warm, Rec.709): luminance-normalised
+const HAIR_MS_WRAP_GAIN: f32 = 0.48; // deep-shadow multiple-scattering wrap
+const HAIR_MS_WRAP_COLOUR: vec3<f32> = vec3<f32>(0.78, 0.90, 1.02);
 
 fn hair_soft_key_area(
     t: vec3<f32>,
@@ -160,7 +167,7 @@ fn hair_soft_key_area(
  // Two directions across the key source distribute specular energy
  // over different tangent angles. Keep the weights normalized.
  let edge=hair_unit(vec3<f32>(0.32,0.42,0.85));
- // Round-45: integrate the key over an analytic softbox (7 deterministic
+ // Round-45: integrate the key over an analytic softbox (9 deterministic
  // directions at 45 deg in a ~10.8 deg cone around the old 0.83*key+0.17*edge axis),
  // energy-normalised average of hair_shade -> softer, broader key highlights.
  let base=hair_soft_key_area(t,n,v,pigment,exposure,arc,hair_unit(0.83*key+0.17*edge));
@@ -210,7 +217,30 @@ fn hair_soft_key_area(
  let path=sqrt(max(0.0,exposure*visibility));
  let exposed=max(dot(v,edge),0.0)*path;
  let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle)*tip_dim;
- let lit = mix(base,diffuse,0.16*rear+0.43*under)+fill+front_fill+0.15*transmit*pigment;
+ // Round-48: coloured forward transmission through exposed thin fibres —
+ // tips/ends, fringe, halo/escape edges. View-toward-light (key + rim),
+ // tangent-across factor, thin-radius/edge/tip looseness and visibility;
+ // warm pigment-filtered colour (pigment·(1,.84,.70), luminance-normalised),
+ // energy-bounded. Still analytic: no ray-traced transport.
+ let tip_fwd = smoothstep(0.74, 1.0, arc);
+ let radius_px = max(in.radial.x, 0.0001);
+ let thin_px = clamp(1.0 - smoothstep(0.55, 1.60, radius_px), 0.0, 1.0);
+ let loose_edge = smoothstep(0.35, 1.0, abs(in.radial.y) / radius_px);
+ let loose = clamp(max(tip_fwd, max(thin_px, 0.55 * loose_edge)), 0.0, 1.0);
+ let across_key = 1.0 - pow(abs(dot(t, key)), 2.0);
+ let across_rim = 1.0 - pow(abs(dot(t, rim)), 2.0);
+ let forward_view = pow(max(dot(-v, key), 0.0), 2.0) * 0.55 * across_key
+     + pow(max(dot(-v, rim), 0.0), 1.6) * 0.90 * across_rim;
+ // Deep-shadow gating: transmission and MS wrap act on dark/thin strands so
+ // bright parting/crown/lower/front-lit hair keeps its calibrated colour and
+ // the hairline/crown pink thresholds do not shift; backlit ends still glow.
+ let pre_fwd = mix(base,diffuse,0.16*rear+0.43*under)+fill+front_fill+0.15*transmit*pigment;
+ let lit_luma = dot(pre_fwd, vec3<f32>(0.2126,0.7152,0.0722));
+ let fwd_gate = 1.0 - 0.95 * smoothstep(0.14, 0.30, lit_luma);
+ let fwd_transmit = pigment * (HAIR_FWD_WARM / HAIR_FWD_WARM_LUMA)
+     * forward_view * (0.35 + 0.65 * loose)
+     * (0.25 + 0.75 * visibility) * HAIR_FWD_TRANSMIT_GAIN * fwd_gate;
+ let lit = pre_fwd + fwd_transmit;
  // Round-45 studio ambient gradient: cool top/back fill + warm lower bounce,
  // pigment-filtered and visibility-weighted. Small, energy-bounded term so
  // shadowed hair has depth without washing out or raising the mean.
@@ -224,7 +254,15 @@ fn hair_soft_key_area(
  // visibility^HAIR_SHADOW_POWER; exposed strands are untouched. Ambient is
  // visibility-gated so it does not flatten the darkest valleys.
  let shadow_vis=pow(clamp(visibility,0.0,1.0),HAIR_SHADOW_POWER);
- let strand_lit=lit*(HAIR_VIS_FLOOR+(1.0-HAIR_VIS_FLOOR)*shadow_vis)+scatter+studio_ambient;
+ // Round-48 multiple-scattering wrap: a small pigment-filtered, rear-weighted
+ // isotropic lobe gated to deep-shadow lit values, lifting the darkest
+ // strands slightly without washing out highlights or shifting hue orange.
+ let shadow_gate = 1.0 - smoothstep(0.02, 0.045, lit_luma);
+ let rear_wrap = 0.55 + 0.45 * max(dot(n, rim), 0.0);
+ let ms_wrap = pigment * exposure * HAIR_MS_WRAP_COLOUR
+     * (0.55 + 0.45 * (1.0 - visibility))
+     * rear_wrap * shadow_gate * HAIR_MS_WRAP_GAIN;
+ let strand_lit=lit*(HAIR_VIS_FLOOR+(1.0-HAIR_VIS_FLOOR)*shadow_vis)+scatter+studio_ambient+ms_wrap;
  // Root-only follicle stipple: deterministic dark specks in the gaps between
  // rootlets so crown/parting/hairline read as roots/stubble over the scalp
  // rather than a smooth pink patch or a hard seam. Zero outside the root
