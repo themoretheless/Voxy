@@ -4651,8 +4651,8 @@ multiple scattering, калибровка по фотоэталонам (см. `
   + указаны shipped hair-render значения (face 42.1, clip 1,016, wolf 17,811,
   dark 1,059/827/178/run 7); provenance обновлён после всех правок (44/44
   sources); финальные hashes: wgsl b8aa7d13, hair-ribbons da42e758, rubric
-  4693566b, lookdev README 38a02ed6, summary 84e6e283, metrics d909c105,
-  provenance 7d205095, gallery README df7cae07, gallery provenance 6cf75433,
+  4693566b, lookdev README 38a02ed6, summary 13fab3ef, metrics d909c105,
+  provenance a69d0d65, gallery README df7cae07, gallery provenance 6cf75433,
   gallery tool 782a5786, lookdev tool 07107972; внешние leftover не входят.
   Остатки: см. рубрику, отчёт и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
