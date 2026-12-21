@@ -907,6 +907,7 @@ mod tests {
         let main_n = hair.scalp_stubble.stubs().len();
         let baby_n = hair.scalp_stubble.baby_stubs().len();
         let wisp_n = hair.scalp_stubble.wisp_stubs().len();
+        let escape_n = hair.scalp_stubble.escape_stubs().len();
         assert!(
             (7600..=8500).contains(&main_n),
             "round-41 stubble count {main_n} outside 7600..=8500"
@@ -919,8 +920,19 @@ mod tests {
             (1800..=2800).contains(&wisp_n),
             "round-43 long wisp count {wisp_n} outside 1800..=2800"
         );
-        assert_eq!(n, main_n + baby_n + wisp_n, "len = stubble + baby + wisps");
-        assert!((10200..=11500).contains(&n), "total stubble+wisps {n}");
+        assert!(
+            (1200..=1800).contains(&escape_n),
+            "round-44 escape strand count {escape_n} outside 1200..=1800"
+        );
+        assert_eq!(
+            n,
+            main_n + baby_n + wisp_n + escape_n,
+            "len = stubble + baby + wisps + escape"
+        );
+        assert!(
+            (11700..=13100).contains(&n),
+            "total stubble+wisps+escape {n}"
+        );
         let candidate_anchors = hair.scalp_stubble.candidates;
         assert!(candidate_anchors > 0 && candidate_anchors <= main_n);
         assert!(
@@ -1060,10 +1072,17 @@ mod tests {
             .iter()
             .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
             .collect();
+        let rest_guides: Vec<&[[f64; 3]]> = hair
+            .system
+            .rods()
+            .iter()
+            .map(HairRod::rest_positions)
+            .collect();
         let again = scalp::ScalpStubble::sample(
             asset.mesh.vertices(),
             asset.mesh.indices(),
             &roots,
+            &rest_guides,
             &HairParameters::default(),
         );
         assert_eq!(again.len(), n);
@@ -1123,7 +1142,7 @@ mod tests {
                 }
             }
             assert!(
-                (10200..=11500).contains(&hair.stubble_len()),
+                (11700..=13100).contains(&hair.stubble_len()),
                 "{name}: count {}",
                 hair.stubble_len()
             );
@@ -1191,6 +1210,7 @@ mod tests {
             .iter()
             .chain(hair.scalp_stubble.baby_stubs())
             .chain(hair.scalp_stubble.wisp_stubs())
+            .chain(hair.scalp_stubble.escape_stubs())
             .collect();
         let mut at = base;
         for stub in &stubs {
@@ -1199,10 +1219,23 @@ mod tests {
         }
         assert_eq!(at, base + stub_verts);
         let mut on_scalp = 0usize;
+        let guides: Vec<Guide<'_>> = (0..hair.system.rods().len())
+            .map(|i| hair.guide(i))
+            .collect();
+        let scalp = scalp_frame(&guides);
         for (stub, root) in stubs.iter().zip(&root_points) {
             let guide = hair.guide(stub.guide as usize);
             let bind_root = Vec3::from_array(guide.bind[0].map(|v| v as f32));
-            if (*root - (bind_root + stub.offset)).length() < 2e-4 {
+            // Root-anchored stubble/baby/wisps reconstruct from the solved
+            // root; round-44 escape strands reconstruct from the CURRENT
+            // SOLVED guide point at attach_t (they follow the guide length, not
+            // the root). Rest mesh: pose = identity.
+            let anchor_current = if stub.attach_t > 0.0 {
+                scalp::guide_point_at(guide.solved.positions(), stub.attach_t)
+            } else {
+                bind_root
+            };
+            if (*root - (anchor_current + scalp * stub.offset)).length() < 2e-4 {
                 on_scalp += 1;
             }
         }
@@ -1312,7 +1345,7 @@ mod tests {
     #[test]
     fn scalp_stubble_handles_empty_and_degenerate_inputs() {
         let params = HairParameters::default();
-        let empty = scalp::ScalpStubble::sample(&[], &[], &[], &params);
+        let empty = scalp::ScalpStubble::sample(&[], &[], &[], &[], &params);
         assert_eq!(empty.len(), 0);
         assert_eq!(empty.vertex_count(), 0);
         assert_eq!(empty.index_count(), 0);
@@ -1323,20 +1356,25 @@ mod tests {
         )
         .unwrap();
         let body = asset.mesh.vertices();
-        let no_roots = scalp::ScalpStubble::sample(body, asset.mesh.indices(), &[], &params);
+        let no_roots = scalp::ScalpStubble::sample(body, asset.mesh.indices(), &[], &[], &params);
         assert_eq!(no_roots.len(), 0, "no guide roots must produce no stubs");
-        let no_indices = scalp::ScalpStubble::sample(body, &[], &[Vec3::ZERO], &params);
+        let no_indices = scalp::ScalpStubble::sample(body, &[], &[Vec3::ZERO], &[], &params);
         assert_eq!(no_indices.len(), 0, "no triangles must produce no stubs");
         let bad_indices =
-            scalp::ScalpStubble::sample(body, &[0, 1, 999_999], &[Vec3::ZERO], &params);
+            scalp::ScalpStubble::sample(body, &[0, 1, 999_999], &[Vec3::ZERO], &[], &params);
         assert_eq!(
             bad_indices.len(),
             0,
             "out-of-range triangles must be ignored"
         );
         // A tiny valid sample still yields finite, bounded stubs.
-        let small =
-            scalp::ScalpStubble::sample(body, &asset.mesh.indices()[..300], &[Vec3::ZERO], &params);
+        let small = scalp::ScalpStubble::sample(
+            body,
+            &asset.mesh.indices()[..300],
+            &[Vec3::ZERO],
+            &[],
+            &params,
+        );
         assert!(
             small.len() <= 1500,
             "small input stub count {}",
@@ -1369,8 +1407,8 @@ mod tests {
         let whorl = Vec3::new(0.0, 0.815, 0.020);
         let n = hair.stubble_len();
         assert!(
-            (10200..=11500).contains(&n),
-            "round-43 total stubble+baby+wisp count {n}"
+            (11700..=13100).contains(&n),
+            "round-44 total stubble+baby+wisp+escape count {n}"
         );
         let main_n = hair.scalp_stubble.stubs().len();
         assert!(
@@ -1913,10 +1951,17 @@ mod tests {
             .iter()
             .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
             .collect();
+        let rest_guides: Vec<&[[f64; 3]]> = hair
+            .system
+            .rods()
+            .iter()
+            .map(HairRod::rest_positions)
+            .collect();
         let again = scalp::ScalpStubble::sample(
             asset.mesh.vertices(),
             asset.mesh.indices(),
             &roots,
+            &rest_guides,
             &HairParameters::default(),
         );
         assert_eq!(again.wisp_stubs().len(), wisps.len());
@@ -1926,6 +1971,358 @@ mod tests {
             "wisp layer not deterministic"
         );
         assert_eq!(hair.scalp_stubble.wisp_candidates, again.wisp_candidates);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "round-44 escape-strand contract: bands, bounds, guide-follow, masks, moved guide"
+    )]
+    fn escape_strands_are_guide_attached_fine_and_masked() {
+        use super::scalp::{ESCAPE_TARGET, guide_point_at};
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let mut hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let escape = hair.scalp_stubble.escape_stubs();
+        assert_eq!(ESCAPE_TARGET, 1500);
+        assert_eq!(escape.len(), ESCAPE_TARGET, "escape strand count");
+        let (stub_verts, _) = hair.stubble_counts();
+        let base = hair.ribbon_vertex_count(RibbonDetail::Full);
+        let rest = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let guides: Vec<Guide<'_>> = (0..hair.system.rods().len())
+            .map(|i| hair.guide(i))
+            .collect();
+        let scalp = scalp_frame(&guides);
+        let mut band_counts = [0usize; 3];
+        let mut tmin = [f32::INFINITY; 3];
+        let mut tmax = [f32::NEG_INFINITY; 3];
+        let mut lmin = f32::INFINITY;
+        let mut lmax = 0.0f32;
+        let mut rmin = f32::INFINITY;
+        let mut rmax = 0.0f32;
+        let mut emin = f32::INFINITY;
+        let mut emax = 0.0f32;
+        let escape_verts: usize = escape.iter().map(|s| 2 * (s.segments as usize + 1)).sum();
+        let escape_base = base + stub_verts - escape_verts;
+        let mut at = escape_base;
+        let mut eye_hits = 0usize;
+        let mut neck_hits = 0usize;
+        let mut not_root = 0usize;
+        for stub in escape {
+            assert!(
+                (0.25..=0.98).contains(&stub.attach_t),
+                "escape attach_t {} outside 0.25..=0.98",
+                stub.attach_t
+            );
+            assert!((stub.guide as usize) < hair.system.rods().len());
+            let guide = hair.guide(stub.guide as usize);
+            let cat = ((stub.candidate - 3_000_000) / 100_000) as usize;
+            assert!(cat < 3, "escape candidate id {}", stub.candidate);
+            let arc: f32 = guide
+                .bind
+                .windows(2)
+                .map(|w| {
+                    Vec3::from_array(w[0].map(|v| v as f32))
+                        .distance(Vec3::from_array(w[1].map(|v| v as f32)))
+                })
+                .sum();
+            let arc_min = if cat == 0 { 0.04 } else { 0.16 };
+            assert!(
+                arc >= arc_min,
+                "escape anchor on short guide: arc {arc} cat {cat}"
+            );
+            let root_rest = Vec3::from_array(guide.bind[0].map(|v| v as f32));
+            // The mesh interpolates the CURRENT solved guide polyline (which
+            // can differ slightly from rest after settle/contacts), not bind.
+            let guide_point = guide_point_at(guide.solved.positions(), stub.attach_t);
+            let anchor = guide_point + scalp * stub.offset;
+            // Mesh root vertex at this stub's first station matches the SOLVED
+            // GUIDE POINT at attach_t (+ scalp-rotated offset), not the root.
+            let root_vertex = Vec3::from_array(rest.vertices()[at].position);
+            assert!(
+                (root_vertex - anchor).length() < 2e-4,
+                "escape root not at guide point: {:?} vs {:?} (t={})",
+                root_vertex,
+                anchor,
+                stub.attach_t
+            );
+            at += 2 * (stub.segments as usize + 1);
+            if stub.attach_t >= 0.4 {
+                not_root += 1;
+                assert!(
+                    guide_point.distance(root_rest) > 0.015,
+                    "escape t={} barely off the root",
+                    stub.attach_t
+                );
+                assert!(
+                    (anchor - (root_rest + scalp * stub.offset)).length() > 0.01,
+                    "escape anchor still root-attached at t={}",
+                    stub.attach_t
+                );
+            }
+            band_counts[cat] += 1;
+            tmin[cat] = tmin[cat].min(stub.attach_t);
+            tmax[cat] = tmax[cat].max(stub.attach_t);
+            if cat == 0 {
+                assert!(
+                    root_rest.z > 0.045 && root_rest.y > 0.78,
+                    "front/fringe escape on non-front root {root_rest:?}"
+                );
+            }
+            assert!(stub.cluster == 0 && stub.cluster_size == 1);
+            assert!(
+                stub.length.is_finite() && (0.015..=0.045).contains(&stub.length),
+                "escape length {}",
+                stub.length
+            );
+            assert!(
+                stub.radius.is_finite() && (0.00004..=0.00011).contains(&stub.radius),
+                "escape radius {}",
+                stub.radius
+            );
+            assert!(
+                (3..=6).contains(&stub.segments),
+                "escape segments {}",
+                stub.segments
+            );
+            assert!(
+                (0.55..=0.85).contains(&stub.exposure),
+                "escape exposure {}",
+                stub.exposure
+            );
+            let (bend_cap, sag_lo, sag_hi) = if cat == 0 {
+                (0.56, 0.04, 0.12)
+            } else {
+                (0.71, 0.10, 0.26)
+            };
+            assert!(
+                (0.25..=bend_cap).contains(&stub.bend),
+                "escape bend {} cat {cat}",
+                stub.bend
+            );
+            assert!(
+                (-0.8..=0.8).contains(&stub.curl),
+                "escape curl {}",
+                stub.curl
+            );
+            assert!(
+                (sag_lo..=sag_hi).contains(&stub.sag),
+                "escape sag {} cat {cat}",
+                stub.sag
+            );
+            let tilt = stub
+                .dir
+                .dot(stub.normal)
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            assert!((14.0..=56.0).contains(&tilt), "escape tilt {tilt}");
+            assert!(stub.dir.dot(stub.normal) > 0.0);
+            assert!(stub.pigment.iter().sum::<f32>() < 1.2);
+            lmin = lmin.min(stub.length);
+            lmax = lmax.max(stub.length);
+            rmin = rmin.min(stub.radius);
+            rmax = rmax.max(stub.radius);
+            emin = emin.min(stub.exposure);
+            emax = emax.max(stub.exposure);
+            // Rest tip from the same station formula as `samples` (identity
+            // pose): must not enter the eye/nostril or front-neck boxes.
+            let dir = scalp * stub.dir;
+            let sweep = scalp * stub.sweep;
+            let side = scalp * stub.side;
+            let normal = scalp * stub.normal;
+            let l = stub.length;
+            let tip = anchor
+                + dir * l
+                + (sweep * stub.bend + normal * 0.10) * (l * 0.5)
+                + side * (stub.curl * l * 0.22)
+                + Vec3::new(0.0, -1.0, 0.0) * (l * stub.sag);
+            for point in [anchor, tip] {
+                // No eye, nostril or mouth poke. Forehead/hairline fringe above
+                // the brow is allowed (anchors at y~0.80–0.81, z~0.09–0.10).
+                let eye = point.y > 0.780
+                    && point.y < 0.803
+                    && point.z > 0.100
+                    && point.x.abs() > 0.016
+                    && point.x.abs() < 0.056;
+                let nose =
+                    point.y > 0.755 && point.y < 0.787 && point.z > 0.108 && point.x.abs() < 0.030;
+                let mouth =
+                    point.y > 0.735 && point.y < 0.758 && point.z > 0.105 && point.x.abs() < 0.028;
+                if eye || nose || mouth {
+                    eye_hits += 1;
+                }
+                if point.y > 0.700 && point.y < 0.770 && point.z > 0.015 && point.x.abs() < 0.030 {
+                    neck_hits += 1;
+                }
+            }
+        }
+        assert_eq!(
+            at,
+            base + stub_verts,
+            "escape stations cover stubble prefix"
+        );
+        assert_eq!(band_counts, [500, 500, 500], "escape band counts");
+        assert!(tmax[0] - tmin[0] > 0.30, "front t range too narrow");
+        assert!(tmax[1] - tmin[1] > 0.25, "mid t range too narrow");
+        assert!(
+            tmin[0] >= 0.25 && tmax[0] <= 0.75,
+            "front t {:?}..{:?}",
+            tmin[0],
+            tmax[0]
+        );
+        assert!(
+            tmin[1] >= 0.40 && tmax[1] <= 0.80,
+            "mid t {:?}..{:?}",
+            tmin[1],
+            tmax[1]
+        );
+        assert!(
+            tmin[2] >= 0.80 && tmax[2] <= 0.98,
+            "ends t {:?}..{:?}",
+            tmin[2],
+            tmax[2]
+        );
+        assert!(tmax[2] - tmin[2] > 0.10, "ends t range too narrow");
+        assert!(
+            not_root > 1000,
+            "too few non-root escape anchors: {not_root}"
+        );
+        assert!(lmin >= 0.015 && lmax <= 0.045 && lmax - lmin > 0.02);
+        assert!(rmin >= 0.00004 && rmax <= 0.00011 && rmax - rmin > 0.00004);
+        assert!(emin >= 0.55 && emax <= 0.85);
+        assert_eq!(
+            eye_hits, 0,
+            "escape strands in eye/nostril/mouth box: {eye_hits}"
+        );
+        assert_eq!(
+            neck_hits, 0,
+            "escape strands in front-neck box: {neck_hits}"
+        );
+        // Deterministic static seed: resampling is identical.
+        let roots: Vec<Vec3> = hair
+            .system
+            .rods()
+            .iter()
+            .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
+            .collect();
+        let rest_guides: Vec<&[[f64; 3]]> = hair
+            .system
+            .rods()
+            .iter()
+            .map(HairRod::rest_positions)
+            .collect();
+        let again = scalp::ScalpStubble::sample(
+            asset.mesh.vertices(),
+            asset.mesh.indices(),
+            &roots,
+            &rest_guides,
+            &HairParameters::default(),
+        );
+        assert_eq!(
+            format!("{:?}", again.escape_stubs()),
+            format!("{:?}", escape),
+            "escape layer not deterministic"
+        );
+        // Moved-guide test: shift the solved mid/end nodes of the guide carrying
+        // a late escape strand (same root, same pose) via a kinematic checkpoint;
+        // re-emit: the strand root follows the guide point, the root stays put.
+        let (g, t) = escape
+            .iter()
+            .find(|s| s.attach_t > 0.85 && (s.guide as usize) < hair.system.rods().len())
+            .map(|s| (s.guide as usize, s.attach_t))
+            .expect("no late escape strand");
+        let moved_stubs: Vec<(usize, f32, Vec3)> = escape
+            .iter()
+            .filter(|s| s.guide as usize == g && s.attach_t > 0.55)
+            .map(|s| (s.guide as usize, s.attach_t, s.offset))
+            .collect();
+        assert!(moved_stubs.len() >= 2, "too few escape stubs on guide {g}");
+        let root_before = Vec3::from_array(hair.system.rods()[g].positions()[0].map(|v| v as f32));
+        let mut cp = serde_json::to_value(hair.system.kinematic_checkpoint()).unwrap();
+        let delta = [0.035f64, 0.012, -0.022];
+        let positions = cp["rods"][g]["positions"].as_array_mut().unwrap();
+        let count = positions.len();
+        for p in positions.iter_mut().skip(6) {
+            p[0] = (p[0].as_f64().unwrap() + delta[0]).into();
+            p[1] = (p[1].as_f64().unwrap() + delta[1]).into();
+            p[2] = (p[2].as_f64().unwrap() + delta[2]).into();
+        }
+        assert!(count >= 21);
+        let cp: physics::hair::HairSystemCheckpoint = serde_json::from_value(cp).unwrap();
+        hair.system.restore_kinematic_checkpoint(cp).unwrap();
+        let moved_guide = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let _ = (root_before, t);
+        let solved = hair.system.rods()[g].positions();
+        let moved_root = Vec3::from_array(solved[0].map(|v| v as f32));
+        for (stub_index, stub) in escape.iter().enumerate() {
+            if stub.guide as usize != g {
+                continue;
+            }
+            let mut at = escape_base;
+            for prev in &escape[..stub_index] {
+                at += 2 * (prev.segments as usize + 1);
+            }
+            let actual = Vec3::from_array(moved_guide.vertices()[at].position);
+            let expected = guide_point_at(solved, stub.attach_t) + scalp * stub.offset;
+            assert!(
+                (actual - expected).length() < 2e-4,
+                "moved-guide escape strand {stub_index} did not follow guide at t={}: {:?} vs {:?}",
+                stub.attach_t,
+                actual,
+                expected
+            );
+            if moved_stubs.iter().any(|&(_, mt, _)| mt == stub.attach_t) {
+                let old = Vec3::from_array(rest.vertices()[at].position);
+                assert!(
+                    (actual - old).length() > 0.003,
+                    "moved-guide strand {stub_index} did not move (t={})",
+                    stub.attach_t
+                );
+                assert!(
+                    (actual - (moved_root + scalp * stub.offset)).length() > 0.01,
+                    "moved-guide strand {stub_index} stayed root-attached"
+                );
+            }
+        }
+        // Two poses after the guide move: pose transforms guide point + offset.
+        let pose =
+            Mat4::from_rotation_y(0.28) * Mat4::from_translation(Vec3::new(0.03, -0.02, 0.02));
+        let posed = hair.ribbons(pose).unwrap();
+        for (stub_index, stub) in escape.iter().enumerate() {
+            if stub.guide as usize != g || stub.attach_t < 0.6 {
+                continue;
+            }
+            let mut at = escape_base;
+            for prev in &escape[..stub_index] {
+                at += 2 * (prev.segments as usize + 1);
+            }
+            let actual = Vec3::from_array(posed.vertices()[at].position);
+            let expected =
+                pose.transform_point3(guide_point_at(solved, stub.attach_t) + scalp * stub.offset);
+            assert!(
+                (actual - expected).length() < 2e-4,
+                "posed escape strand {stub_index} detached from moved guide"
+            );
+        }
+        // Synthetic moved polyline: same root, different bend -> t>0 point moves
+        // by the guide displacement; t=0 stays at the root.
+        let a: Vec<[f64; 3]> = (0..21).map(|i| [0.0, -0.02 * i as f64, 0.0]).collect();
+        let b: Vec<[f64; 3]> = (0..21)
+            .map(|i| [0.03 * (i as f64 / 20.0).powi(2), -0.02 * i as f64, 0.0])
+            .collect();
+        assert_eq!(guide_point_at(&a, 0.0), guide_point_at(&b, 0.0));
+        let off = Vec3::new(0.001, 0.0, 0.0);
+        let straight = guide_point_at(&a, 0.9) + off;
+        let bent = guide_point_at(&b, 0.9) + off;
+        assert!(
+            bent.distance(straight) > 0.02,
+            "moved guide point did not move"
+        );
+        assert!((bent - guide_point_at(&b, 0.0)).length() > 0.15);
     }
 
     #[test]

@@ -426,10 +426,13 @@ impl FemaleHair {
             .iter()
             .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
             .collect();
+        let rest_guides: Vec<&[[f64; 3]]> =
+            system.rods().iter().map(HairRod::rest_positions).collect();
         let scalp_stubble = ribbons::ScalpStubble::sample(
             body,
             indices,
             &stubble_roots,
+            &rest_guides,
             &HairParameters::default(),
         );
         Ok(Self {
@@ -510,8 +513,19 @@ impl FemaleHair {
                 .iter()
                 .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
                 .collect();
-            hair.scalp_stubble =
-                ribbons::ScalpStubble::sample(body, indices, &stubble_roots, &hair.parameters);
+            let rest_guides: Vec<&[[f64; 3]]> = hair
+                .system
+                .rods()
+                .iter()
+                .map(HairRod::rest_positions)
+                .collect();
+            hair.scalp_stubble = ribbons::ScalpStubble::sample(
+                body,
+                indices,
+                &stubble_roots,
+                &rest_guides,
+                &hair.parameters,
+            );
             return Ok(hair);
         }
         let morph = |p: [f64; 3]| {
@@ -639,8 +653,15 @@ impl FemaleHair {
             .iter()
             .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
             .collect();
-        let scalp_stubble =
-            ribbons::ScalpStubble::sample(body, indices, &stubble_roots, &hair_parameters);
+        let rest_guides: Vec<&[[f64; 3]]> =
+            system.rods().iter().map(HairRod::rest_positions).collect();
+        let scalp_stubble = ribbons::ScalpStubble::sample(
+            body,
+            indices,
+            &stubble_roots,
+            &rest_guides,
+            &hair_parameters,
+        );
         Ok(Self {
             #[cfg(test)]
             skip_mesh_contacts: false,

@@ -35,14 +35,22 @@ pub(crate) const WISP_SEAM: usize = 500;
 pub(crate) const WISP_CROWN: usize = 400;
 const WISP_QUOTAS: [usize; 3] = [WISP_FRONT, WISP_SEAM, WISP_CROWN];
 const WISP_BAND_CANDIDATES: usize = 6000;
+/// Round-44 escape-strand layer: loose strands anchored along the guide
+/// lengths (mid-guide/ends), following the current solved guide point.
+pub(crate) const ESCAPE_TARGET: usize = 1500;
 
 /// One rest-space rootlet stub attached to a guide root.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stub {
     /// Guide whose root anchors the stub in the posed scalp.
     pub guide: u16,
-    /// Rest anchor minus the guide's rest root.
+    /// Rest anchor minus the guide's rest root (root-anchored stubble/baby/
+    /// wisps) or minus the rest guide point at `attach_t` (escape strands).
     pub offset: Vec3,
+    /// Guide arc position of the anchor: 0 for root-anchored stubble/baby/
+    /// wisps; 0.25–0.98 for round-44 escape strands (interpolated on the
+    /// CURRENT solved guide polyline in `samples`).
+    pub attach_t: f32,
     /// Rest-space outward scalp normal.
     pub normal: Vec3,
     /// Rest-space groom/sweep direction in the tangent plane.
@@ -82,6 +90,9 @@ pub(crate) struct ScalpStubble {
     /// Round-43 long-wisp layer: longer, finer escape strands on the front
     /// hairline/temple, parting seam and crown/whorl bands.
     wisps: Vec<Stub>,
+    /// Round-44 escape-strand layer: loose strands anchored along guide
+    /// lengths/ends at `attach_t` in 0.25–0.98.
+    escape: Vec<Stub>,
     /// Number of scalp triangles considered (diagnostics/tests).
     #[allow(dead_code)]
     pub(crate) scalp_triangles: usize,
@@ -117,6 +128,23 @@ pub(crate) fn is_scalp_point(p: Vec3, normal: Vec3) -> bool {
         && normal.dot(outward) > 0.5
 }
 
+/// Round-44: interpolate a guide polyline (rest or current solved positions)
+/// at arc parameter `t` in 0..=1. Same linear interpolation in rest sampling
+/// and in `samples()`; at t=0 this equals the root, so root-anchored stubble
+/// is unchanged. Exposed to tests to prove anchored strands follow a moved
+/// guide point rather than the root.
+pub(super) fn guide_point_at(positions: &[[f64; 3]], t: f32) -> Vec3 {
+    if positions.is_empty() {
+        return Vec3::ZERO;
+    }
+    let u = t.clamp(0.0, 1.0) * (positions.len() - 1) as f32;
+    let i0 = (u.floor() as usize).min(positions.len() - 1);
+    let i1 = (i0 + 1).min(positions.len() - 1);
+    let f = u - i0 as f32;
+    Vec3::from_array(positions[i0].map(|v| v as f32))
+        .lerp(Vec3::from_array(positions[i1].map(|v| v as f32)), f)
+}
+
 impl ScalpStubble {
     /// Sample the stubble layer from the rest body mesh. `roots[i]` is the rest
     /// root of guide `i`; every stub stores the nearest guide and the rest
@@ -128,6 +156,7 @@ impl ScalpStubble {
         body: &[voxy_render::SceneVertex],
         indices: &[u32],
         roots: &[Vec3],
+        rest_guides: &[&[[f64; 3]]],
         parameters: &HairParameters,
     ) -> Self {
         if body.len() < 3 || indices.len() < 3 || roots.is_empty() {
@@ -374,6 +403,7 @@ impl ScalpStubble {
             stubs.push(Stub {
                 guide: guide as u16,
                 offset,
+                attach_t: 0.0,
                 normal: *n,
                 sweep,
                 side: side_dir,
@@ -526,6 +556,7 @@ impl ScalpStubble {
                 baby.push(Stub {
                     guide: guide as u16,
                     offset,
+                    attach_t: 0.0,
                     normal: *n,
                     sweep,
                     side: side_dir,
@@ -724,6 +755,7 @@ impl ScalpStubble {
                     wisps.push(Stub {
                         guide: guide as u16,
                         offset,
+                        attach_t: 0.0,
                         normal: *n,
                         sweep,
                         side: side_dir,
@@ -745,10 +777,154 @@ impl ScalpStubble {
             wisp_candidates[cat] = selected;
         }
         let _ = WISP_TARGET;
+        // Round-44 escape-strand layer: 1,500 loose strands anchored along the
+        // guide LENGTH (not the root): 500 fringe/front at t 0.25–0.75, 500 mid
+        // at t 0.40–0.80, 500 ends at t 0.80–0.98. Only long guides (≥0.16 m)
+        // are used, and "front" requires a front root (z>0.045, y<0.802), so
+        // strands stay on the hair lengths and do not swing into eyes/nostrils.
+        // Anchor = rest guide point at t + small outward/lateral offset;
+        // `samples` interpolates the CURRENT solved guide point at attach_t, so
+        // the strand follows pose/physics (not the rigid root).
+        let mut escape: Vec<Stub> = Vec::with_capacity(ESCAPE_TARGET);
+        let mut eligible: Vec<usize> = Vec::new();
+        let mut front_eligible: Vec<usize> = Vec::new();
+        for (g, pts) in rest_guides.iter().enumerate() {
+            if pts.len() < 2 {
+                continue;
+            }
+            let arc: f32 = pts
+                .windows(2)
+                .map(|w| {
+                    Vec3::from_array(w[0].map(|v| v as f32))
+                        .distance(Vec3::from_array(w[1].map(|v| v as f32)))
+                })
+                .sum();
+            if arc >= 0.16 {
+                eligible.push(g);
+            }
+            // Fringe/front includes the SHORT fringe/temple guides (5 cm):
+            // their t 0.25–0.75 anchors sit at the hairline/temple. Mid/ends
+            // only use long guides (>=0.16 m) further along the hair length.
+            let r = Vec3::from_array(pts[0].map(|v| v as f32));
+            // Hairline/temple roots only: roots further forward (z>=0.095)
+            // are over-face fringe/drape guides and would put wisps in front
+            // of the eyes/nose.
+            if arc >= 0.04 && r.z > 0.045 && r.z < 0.095 && r.y > 0.78 {
+                front_eligible.push(g);
+            }
+        }
+        if !eligible.is_empty() {
+            for i in 0..ESCAPE_TARGET {
+                let cat = i % 3; // 0 fringe/front, 1 mid, 2 ends (500 each)
+                let pool = if cat == 0 && !front_eligible.is_empty() {
+                    &front_eligible
+                } else {
+                    &eligible
+                };
+                let hg = h(0x4553, 31, i);
+                let guide = pool[((hg * pool.len() as f32).floor() as usize) % pool.len()];
+                let pts = rest_guides[guide];
+                let (t_lo, t_hi, len_lo, len_hi, bend_hi) = match cat {
+                    0 => (0.25f32, 0.75f32, 0.015f32, 0.034f32, 0.55f32),
+                    1 => (0.40, 0.80, 0.015, 0.040, 0.66),
+                    _ => (0.80, 0.98, 0.018, 0.045, 0.70),
+                };
+                let t = t_lo + (t_hi - t_lo) * h(0x4553, 12, i);
+                let u = t * (pts.len() - 1) as f32;
+                let i0 = (u.floor() as usize).min(pts.len() - 1);
+                let i1 = (i0 + 1).min(pts.len() - 1);
+                let frac = u - i0 as f32;
+                let pa = Vec3::from_array(pts[i0].map(|v| v as f32));
+                let pb = Vec3::from_array(pts[i1].map(|v| v as f32));
+                let p = pa.lerp(pb, frac);
+                let tangent = (pb - pa).normalize_or_zero();
+                let radial = (p - Vec3::new(0.0, 0.72, 0.055)).normalize_or_zero();
+                let mut out = radial - tangent * radial.dot(tangent);
+                if out.length_squared() < 1e-8 {
+                    out = Vec3::Y - tangent * tangent.y;
+                }
+                let out = out.normalize_or_zero();
+                let lateral = tangent.cross(out).normalize_or_zero();
+                // Fringe/front escapes start a little further outside the guide
+                // surface than mid/end escapes, with a small lateral jitter.
+                let rest_anchor = p
+                    + out * (0.0006 + 0.0026 * h(0x4553, 33, i))
+                    + lateral * ((h(0x4553, 34, i) - 0.5) * 0.004);
+                let offset = rest_anchor - p;
+                // Swept along/away the guide tangent + outward, with a little
+                // gravity bias; a minority sweep back along the lock.
+                let along_sign = if h(0x4553, 35, i) < 0.35 { -1.0 } else { 1.0 };
+                let raw = if cat == 0 {
+                    // Fringe/front: flare outward + slightly up/back, away from
+                    // the eyes/face (not down across the forehead).
+                    tangent * (along_sign * 0.35 * (0.5 + 0.5 * h(0x4553, 36, i)))
+                        + out * (0.75 + 0.35 * h(0x4553, 37, i))
+                        + Vec3::new(0.0, 0.10, -0.12)
+                } else {
+                    tangent * (along_sign * (0.42 + 0.36 * h(0x4553, 36, i)))
+                        + out * (0.34 + 0.36 * h(0x4553, 37, i))
+                        + Vec3::new(0.0, -0.12, 0.0)
+                };
+                let sweep = {
+                    let projected = raw - out * raw.dot(out);
+                    if projected.length_squared() > 1e-8 {
+                        projected.normalize()
+                    } else {
+                        tangent
+                    }
+                };
+                let side_dir = sweep.cross(out).normalize_or_zero();
+                let angle = 0.26 + 0.70 * h(0x4553, 11, i); // 15–55° off normal
+                let dir = (out * angle.cos() + sweep * angle.sin()).normalize_or_zero();
+                let length = len_lo + (len_hi - len_lo) * h(0x4553, 13, i); // 15–45 mm
+                let radius = 0.00004 + 0.00007 * h(0x4553, 15, i); // 0.04–0.11 mm
+                let segments = 3 + (h(0x4553, 14, i) * 3.999) as u8; // 3–6
+                let bend = 0.25 + (bend_hi - 0.25) * h(0x4553, 16, i);
+                let curl = (h(0x4553, 17, i) - 0.5) * 1.6; // ±0.8
+                // Fringe/front wisps stay light on gravity (no forehead/eye
+                // fall); mid/end strands sag more.
+                let sag = if cat == 0 {
+                    0.04 + 0.08 * h(0x4553, 18, i)
+                } else {
+                    0.10 + 0.16 * h(0x4553, 18, i)
+                };
+                let fibre = (i * 7 + 5) % crate::hair_parameters::FOLLOWERS_PER_GUIDE;
+                let base = crate::hair_parameters::hair_fibre_color(parameters, guide, fibre, t);
+                let tone = 0.86 + 0.30 * h(0x4553, 19, i);
+                // Lighter escape-strand pigment (×0.78) and exposure (0.55–0.85).
+                let pigment = [
+                    (base[0] * 0.78 * tone + 0.004).clamp(0.0, 1.0),
+                    (base[1] * 0.78 * tone + 0.003).clamp(0.0, 1.0),
+                    (base[2] * 0.78 * tone + 0.003).clamp(0.0, 1.0),
+                ];
+                let exposure = (0.55 + 0.30 * h(0x4553, 20, i)).clamp(0.55, 0.85);
+                escape.push(Stub {
+                    guide: guide as u16,
+                    offset,
+                    attach_t: t,
+                    normal: out,
+                    sweep,
+                    side: side_dir,
+                    dir,
+                    length,
+                    radius,
+                    bend,
+                    curl,
+                    sag,
+                    pigment,
+                    exposure,
+                    segments: segments.clamp(3, 6),
+                    candidate: 3_000_000 + cat as u32 * 100_000 + i as u32,
+                    cluster: 0,
+                    cluster_size: 1,
+                });
+            }
+        }
         Self {
             stubs,
             baby,
             wisps,
+            escape,
             scalp_triangles: tris.len(),
             candidates: selected_candidates,
             baby_candidates: baby_selected,
@@ -757,12 +933,15 @@ impl ScalpStubble {
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.stubs.len() + self.baby.len() + self.wisps.len()
+        self.stubs.len() + self.baby.len() + self.wisps.len() + self.escape.len()
     }
 
     #[allow(dead_code)]
     pub(crate) fn is_empty(&self) -> bool {
-        self.stubs.is_empty() && self.baby.is_empty() && self.wisps.is_empty()
+        self.stubs.is_empty()
+            && self.baby.is_empty()
+            && self.wisps.is_empty()
+            && self.escape.is_empty()
     }
 
     #[allow(dead_code)]
@@ -782,12 +961,19 @@ impl ScalpStubble {
         &self.wisps
     }
 
+    /// Round-44 escape-strand layer (guide lengths/ends, attach_t 0.25–0.98).
+    #[allow(dead_code)]
+    pub(crate) fn escape_stubs(&self) -> &[Stub] {
+        &self.escape
+    }
+
     /// Vertex count of the stubble section (`2` per station).
     pub(crate) fn vertex_count(&self) -> usize {
         self.stubs
             .iter()
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
+            .chain(self.escape.iter())
             .map(|s| 2 * (s.segments as usize + 1))
             .sum()
     }
@@ -798,6 +984,7 @@ impl ScalpStubble {
             .iter()
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
+            .chain(self.escape.iter())
             .map(|s| 6 * s.segments as usize)
             .sum()
     }
@@ -811,6 +998,7 @@ impl ScalpStubble {
             .iter()
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
+            .chain(self.escape.iter())
         {
             let segments = stub.segments as u32;
             for k in 0..segments {
@@ -842,12 +1030,20 @@ impl ScalpStubble {
             .iter()
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
+            .chain(self.escape.iter())
         {
             let Some(rod) = rods.get(stub.guide as usize) else {
                 continue;
             };
-            let current_root = Vec3::from_array(rod.solved.positions()[0].map(|v| v as f32));
-            let anchor = pose.transform_point3(current_root + scalp * stub.offset);
+            // Root-anchored stubble/baby/wisps use the solved root; round-44
+            // escape strands interpolate the CURRENT solved guide polyline at
+            // `attach_t` so they follow the moving guide, not a rigid root.
+            let base_point = if stub.attach_t > 0.0 {
+                guide_point_at(rod.solved.positions(), stub.attach_t)
+            } else {
+                Vec3::from_array(rod.solved.positions()[0].map(|v| v as f32))
+            };
+            let anchor = pose.transform_point3(base_point + scalp * stub.offset);
             let dir = pose.transform_vector3(scalp * stub.dir).normalize_or_zero();
             let sweep = pose
                 .transform_vector3(scalp * stub.sweep)

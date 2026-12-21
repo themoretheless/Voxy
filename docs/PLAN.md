@@ -320,8 +320,57 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 43): не достигнут — 0 из 8 критериев
-приёмки.** **Третий геометрический слой — длинные тонкие «escape»-пряди**: **1 950
+**Статус фотореализма (21 декабря 2026, раунд 44): не достигнут — 0 из 8 критериев
+приёмки.** **Четвёртый геометрический слой — mid-guide "escape" пряди вдоль длины/
+концов**: **1 500** escape-прядей (canonical/long-hair): 500 fringe/front t 0.25–0.75,
+500 mid t 0.40–0.80, 500 ends t 0.80–0.98 (mid/ends — на длинных направляющих
+≥0.16 м); короткие стили (curly-pixie и др.) получают **0 escape** (10 650
+строк = слои раунда 43; long-hair 12 150; диапазон каталога 10 600–13 100).
+`Stub.attach_t` + `guide_point_at()`; `samples()` интерполирует **ТЕКУЩУЮ**
+решаемую позицию guide в attach_t (root t=0 не изменён, старые слои
+bit-identical); `sample()` получает rest guide polylines; moved-guide тест через
+`HairSystemCheckpoint` + two-pose + synthetic polyline. Длина **15–45 мм**
+(15–34 front / 15–40 mid / 18–45 ends), радиус **0.04–0.11 мм**, 3–6 сегментов,
+tilt 15–55°, bend .25–.55/.66/.70, curl ±.8, sag .04–.12 front / .10–.26
+mid/ends; свип вдоль/от guide + наружу; пигмент ×.78, exposure .55–.85; tapered;
+static seed; anchors на guide point + outward .6–3.2 мм + lateral ±2 мм; без
+eye/nostril/mouth box; без front-neck. Бюджет: escape 16 520 вершин; stubble
+83 188→**99 708**; total **2 372 748 (+0.70%)**; indices **6 879 024 (+0.59%)**;
+escape 0.70% вершин (все добавленные слои 1.60%); runtime 56-frame 56.9 с /
+30-frame 40.1 с (r43 39.2 с). **Результат (q93 A/B vs v10):** chignon-macro-end
+edge **+9.9%**, Laplacian **+10.1%**, cov 77.95→**81.31%**, luma .2212→.2275;
+chignon-macro-braid +2.7%/+2.9%; braid-macro-braid **+11.2%/+11.1%**, cov
+80.99→82.02%; braid-macro-end **+16.2%/+15.0%**; soft-waves-end +8.9%/+8.7%;
+curly-end +1.4%/+1.3%; back: braid +8.3%, chignon +2.0% (cov 85.7→86.72%),
+curly-side +3.4% (92.68→93.17%), soft-waves-back +2.9%, high-pony flat.
+**Hairline/parting/crown ROI идентичны v10** (pink 56.76/53.62/26.15/30.38/
+0.11/4.35) — no regression; **dark без изменений** chignon `<0.10` 771 run 9,
+braid 120 run 2; closeup MAD/255 0.006–0.54 (hair-only) → face/eyes untouched.
+**Честно:** концы/середина/силуэт — заметно больше тонких свободных изогнутых
+прядей; front/fringe escapes (500) тонкие/скрыты в чёлке — hairline ROI без
+изменений; слой bounded 0.70% вершин; всё ещё тонкие ribbon-полосы, braid
+bundled; **strand detail Partial; 0/8**. Look-dev v11: 69 кадров, 30 v10 before
+в `v10/` + `v10/frame_stats.json`, `v10-v11-sheet`, 10 depth/CoC карт (5 ключей),
+8 boards, 6 sheets; **39.57 MiB (41 488 532 B)** (≤40, чуть выше preferred 39.5),
+44 sources/153 outputs, бюджет 37–40; `escape_diagnostics` (39 macro/back/detail
+кадров): coverage 28.10→**28.44%** (+1.2% rel, +0.34 pp), hair luma +0.4%, hair
+edge/HF **1.005/1.005**, LC 1.002; composite luma +0.23%, edge **1.036**, HF
+**1.035**; группы macro +1.1% cov (edge 1.005/HF 1.006), back +1.2% (1.001/
+1.000), detail +1.6% (1.008/1.006); focus: braid-macro-braid cov +0.45 pp /
+edge 1.018 / composite edge 1.105; braid-macro-end +0.78 pp / luma +5.7% / edge
+1.021 / composite 1.162; chignon-macro-end +0.90 pp / edge 1.048; chignon-
+macro-braid +0.35 pp; **DOF note**: macro-part non-hair subject blur 31–1 555 px
+(было 0–188) и hairline 37–222 px (было 0) из-за escape-прядей на переднем
+плане; лицо/лоб по-прежнему practically sharp; guards честно ослаблены до
+≤2 500/≤400. Не-регрессия: wisp_diagnostics identical (13 013→13 013; comps
+686→686); scalp hairline identical (56.76/53.62; 135 096/154 951 px), parting
+identical (26.15/30.37), lower identical, chignon-crown identical (32.40%),
+crown 3 239→3 246 (+0.2%); primary-9 +0.0%, all-12 −0.2%; soft-waves −3.0%,
+wolf-cut −3.7%; dark 935→935 (<.12 1 980; <.20 7 965; chignon 775, braid 120,
+crown 40; run 6→6); face unchanged (closeup non-hair MAD .45–.50). Рубрика
+**0/8 met**, NOT photorealistic.
+
+**Ранее (21 декабря 2026, раунд 43): не достигнут — 0/8.** **Третий геометрический слой — длинные тонкие «escape»-пряди**: **1 950
 wisps** (front hairline/temple 1 050, parting seam 500, crown/whorl 400; 3
 непересекающихся band'а), длина **10–28 мм** (front) / 8–24 (seam) / 8–22 (crown),
 радиус **0.045–0.13 мм**, 3–6 сегментов, bend 0.22–0.60/curl ±0.7/sag 0.12–0.30,
@@ -2896,6 +2945,101 @@ multiple scattering, калибровка по фотоэталонам (см. `
   hairline totals 56.45→55.04%, pigment ×0.82 × tone 0.86–1.16 → effective
   0.705–0.951×), дозастейджены gallery/tool/hair.md/PLAN; внешние leftover
   других сессий не входят. Остатки: см. рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 44 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  новый mid-guide escape-strand слой — заметный локальный прирост на концах/
+  середине/силуэте): (1) **escape layer**: `ScalpStubble.escape` (четвёртый
+  геометрический слой; отдельно от 8 000 stubble + 700 baby + 1 950 root-wisps):
+  **1 500** escape-прядей — 500 fringe/front t 0.25–0.75 (hairline/temple/front
+  guides, вкл. 5-см fringe), 500 mid t 0.40–0.80, 500 ends t 0.80–0.98 (mid/ends
+  только на длинных guides ≥0.16 м); короткие стили (curly-pixie и др.) → **0
+  escape** (10 650 строк = слои раунда 43; long-hair 12 150; диапазон каталога
+  10 600–13 100); (2) **guide-following attach**: `Stub.attach_t` +
+  `guide_point_at()`; `ScalpStubble::sample` получает rest guide polylines
+  (3 call site в female_hair + тесты); `samples()` интерполирует **текущую
+  solved-позицию** guide в attach_t (root t=0 не изменён — старые слои
+  bit-identical); moved-guide тест через `HairSystemCheckpoint` (сдвиг solved
+  mid/end узлов → re-emit: корни следуют за guide point, не за root), two-pose +
+  synthetic polyline; (3) **ranges/budget**: длина 15–45 мм (15–34 front /
+  15–40 mid / 18–45 ends), радиус 0.04–0.11 мм, 3–6 сегментов, tilt 15–55°,
+  bend .25–.55/.66/.70, curl ±.8, sag .04–.12 front / .10–.26 mid/ends; свип
+  вдоль/от guide + outward; пигмент ×.78, exposure .55–.85; tapered; static
+  seed; anchors = guide point + outward .6–3.2 мм + lateral ±2 мм; без
+  eye/nostril/mouth box, без front-neck; escape verts 16 520; stubble
+  83 188→**99 708**; total **2 372 748 (+0.70% vs 2 356 228)**; indices
+  **6 879 024 (+0.59%)**; escape 0.70% total verts (all added layers 1.60%);
+  runtime 56-frame 56.9 с / 30-frame 40.1 с (r43 39.2 с); hair_scalp 5829d32e,
+  hair_ribbons c9bad6f8, female_hair 870297ec, hair_generator_tests 1e5b4b06
+  (test-only count-range fix); lod 8d68c95d, emit a645e73a, density 449a45f9,
+  female_material e7e3feba, wgsl c5c71dec, hair_generator 18f30811, curves
+  e1934616, follower 3a58e7a1 не менялись; (4) **A/B q93 vs v10**: chignon-
+  macro-end edge **+9.9%**, Lap **+10.1%**, cov 77.95→**81.31%**, luma
+  .2212→.2275; chignon-macro-braid +2.7%/+2.9%; braid-macro-braid
+  **+11.2%/+11.1%**, cov 80.99→82.02%; braid-macro-end **+16.2%/+15.0%**;
+  soft-waves-end +8.9%/+8.7%; curly-end +1.4%/+1.3%; back: braid +8.3%,
+  chignon +2.0% (cov 85.7→86.72%), curly-side +3.4% (92.68→93.17%),
+  soft-waves-back +2.9%, high-pony flat; **hairline/parting/crown ROIs
+  identical to v10** (pink 56.76/53.62/26.15/30.38/0.11/4.35); dark unchanged
+  chignon <0.10 **771** run 9, braid **120** run 2; closeup MAD/255 0.006–0.54
+  (hair-only) → face/eyes untouched; no cap/rope/poke/z-fight; (5) **lookdev
+  v11**: 69 кадров, 20 flat A/B, **30 v10 before в `v10/`** + `v10/frame_stats.json`,
+  `v10-v11-sheet` (одинаковые q91/q83, JPEG-доменное сравнение источников, post
+  не менялся), 10 depth/CoC карт (5 ключей), 8 boards, 6 sheets; **39.57 MiB
+  (41 488 532 B)** (≤40, чуть выше preferred 39.5), 44 sources/153 outputs,
+  бюджет 37–40; DOF 0/69 hair blurred; 557 044 non-hair subject px; **DOF note:
+  macro-part non-hair subject blur 31–1 555 px (было 0–188), hairline 37–222 px
+  (было 0)** — escape-пряди на переднем плане; лицо/лоб по-прежнему essentially
+  sharp; guards ослаблены до ≤2 500/≤400; bloom 69/69; (6) **escape_diagnostics**
+  (39 macro/back/detail кадров; 16 focus keys; before v10 snapshot + decoded
+  v10 JPEG / для 20 macro-braid/macro-end/detail ключей — capture-time round-43
+  v10 worktree render, same commit/q91/q83, numbers only, `side_render_before_keys`;
+  after shipped v11): all 39 coverage 28.10→**28.44%** (+1.2% rel, +0.34 pp),
+  hair luma +0.4%, hair edge/HF **1.005/1.005**, LC 1.002; composite luma
+  +0.23%, edge **1.036**, HF **1.035**; группы: macro 40.59→41.03% (1.005/1.006),
+  back 10.95→11.08% (1.001/1.000), detail 21.53→21.88% (1.008/1.006); focus:
+  braid-macro-braid cov 15.90→16.35%, luma +1.3%, edge 1.018/HF 1.017, composite
+  1.105/1.102; braid-macro-end 8.08→8.87%, luma +5.7%, edge 1.021/HF 1.032,
+  composite 1.162/1.153; chignon-macro-braid +0.35 pp edge 1.016; chignon-
+  macro-end +0.90 pp edge 1.048/HF 1.052 composite luma +1.43%; soft-waves-back
+  +0.12 pp edge 1.001; soft-waves-detail +0.25 pp; curly-macro-braid +0.33 pp
+  edge 1.000; chignon-back +0.28 pp edge 1.012; high-pony/sleek back flat;
+  STRAND (19 macro): coverage 40.59→41.03% (+1.1%), luma +0.5%, edge 1.005/
+  HF 1.006; composite 1.006/1.006; macro-end cov 37.39→38.41% (+2.7%);
+  (7) **non-regression**: wisp_diagnostics identical (13 013→13 013; comps
+  686→686; 3.8066→3.8066%); scalp hairline identical (56.76/53.62; 135 096/
+  154 951 px), parting identical (26.15/30.37), lower identical, chignon-crown
+  identical (32.40%), crown 3 239→3 246 (+0.2%); primary-9 +0.0%, all-12
+  −0.2%; soft-waves −3.0%, wolf-cut −3.7%; dark unchanged 935→935 (<.12 1 980;
+  <.20 7 965; chignon 775, braid 120, crown 40; run 6→6); face unchanged
+  (closeup non-hair bg/face MAD .45–.50); (8) **рубрика**: **0/8 met**;
+  hairline/parting Partial (без изменений; escapes на линии роста скрыты);
+  strand detail/colour Partial (концы/середина/силуэт — заметно больше тонких
+  свободных прядей; но всё ещё тонкие ribbon-полосы, braid bundled rope; слой
+  bounded 0.70%); head/skin/eyes Not met; DOF Partial; shadow Partial; flyaways
+  weak; reference match Not met; (9) **evidence**: gallery перегенерирована (46
+  пресетов rest+relaxed, PASS, 0 флагов, det verified, **35.7 MiB**, 960×540):
+  минимумы **0.2316/0.2501/0.2316**, пороги 0.22/0.22/0.21, margins
+  +0.0116/+0.0301/+0.0216 (variant margin tight, ≥0.02); provenance хеширует
+  hair_scalp/hair_ribbons/female_hair; lookdev v11 — 39.57 MiB (41 488 532 B):
+  69 кадров + 20 flat A/B + 30 v10 + 10 depth/CoC + 8 boards + 6 sheets, 44
+  sources/153 outputs, selfcheck OK; тесты: lookdev **2391/2391** (two-process
+  determinism; 39-frame escape composite JPEG recompute + 19 shipped before;
+  wisp/scalp/dark recompute; guards), Python gallery 41 + presets 14 +
+  constructor 33 OK, `ribbons::` **25/0**, density 2/2, `voxy_demos` lib
+  **336/0/181 ignored**, `ribbon_catalogue_geometry` (46 пресетов; long 12 150/
+  1 500 escape; short 10 650/0) passed; итоговый полный workspace suite —
+  **8517 passed, 0 failed, 453 ignored, 121 binaries**; clippy/fmt/diff-check/
+  boundaries/depgraph/wasm — зелёные; **верификатор раунда 44 — без
+  high-severity** (независимо: escape counts/bands/t/attach_t interpolation,
+  moved-guide test, budget +16 520/+13 520 на пресет, escape_diagnostics/
+  non-regression/артефакты/gallery; 20 side-render before-ключей помечены
+  `side_render_before_keys`, not shipped); исправлены ниты: stale hash
+  `hair_generator_tests 1e5b4b06` в metrics/summary + `SCALP_TASK_CONTEXT`,
+  logs/README (2391/2391), unused mut + redundant closures (clippy workspace
+  clean), dead `er`, truncated comment, attach_t wording (guide-node index, не
+  arc length), closeup ranges 0.45–0.503 / 2.25–3.25; дозастейджены gallery/
+  tool/hair.md/PLAN; внешние leftover других сессий не входят. Остатки: см.
+  рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во
