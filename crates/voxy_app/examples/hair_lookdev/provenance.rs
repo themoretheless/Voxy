@@ -10,6 +10,7 @@ use std::process::Command;
 
 pub(super) const LOOKDEV_SOURCES: &[&str] = &[
     "crates/voxy_app/examples/hair_lookdev.rs",
+    "crates/voxy_app/examples/hair_lookdev/args.rs",
     "crates/voxy_app/examples/hair_lookdev/post.rs",
     "crates/voxy_app/examples/hair_lookdev/camera.rs",
     "crates/voxy_app/examples/hair_lookdev/metrics.rs",

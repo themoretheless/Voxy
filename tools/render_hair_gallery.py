@@ -122,15 +122,14 @@ THUMB_WIDTH = 32
 THUMB_HEIGHT = 18
 
 # Distinctness thresholds on 0..255 RGB thumbnail mean absolute difference.
-# Round 36 final evidence (46 presets, ribbon multi-filament/root stubble + dedicated
-# scalp/follicle stubble geometry; re-measured 2026-12-21 04:09): closest pair and
-# closest same-style variant pair is chignon vs low-twist 0.2455 (both low
-# chignon-family updos); closest distinct-style pair is braided-crown vs
-# fishtail-crown 0.2674 (both crown-band braids around the head). The stubble
-# layer fills the previously bare parting centre, moving chignon/low-twist a
-# little closer to each other (round-35: 0.2509; round-34: 0.2815). Floors follow
-# the measured minima with explicit margins: 0.22/0.22/0.22, margins +0.0255 /
-# +0.0474 / +0.0255 (test requires >=0.01 for all/style and >=0.02 for
+# Round 37 final evidence (46 presets, stubble v2 clusters + tamed tips + narrower
+# fringe roots; re-measured 2026-12-21 04:42): closest pair and closest
+# same-style variant pair is chignon vs low-twist 0.2471 (both low chignon-family
+# updos); closest distinct-style pair is braided-crown vs fishtail-crown 0.2665
+# (both crown-band braids around the head). Round-37 stubble v2/tip/fringe polish
+# left the closest pairs close to round 36 (0.2455/0.2674); floors stay at
+# 0.22/0.22/0.22 from the measured minima with explicit margins +0.0271 /
+# +0.0465 / +0.0271 (test requires >=0.01 for all/style and >=0.02 for
 # variants). This is measured and documented, not silent tuning. Earlier rounds
 # (round-28/30) used 0.35/0.35/0.80 before the library added genuinely related
 # styles (crown braids; twist/chignon; wrapped high ponytail). Floors are
@@ -1409,24 +1408,28 @@ def write_readme(
         "of photoreal quality; the sibling `rendering*` evidence carries BSDF calibration only."
     )
     lines.append(
-        "- Residual visual defects in the round-36 ribbon review: round-35 multi-filament breakup "
-        "(2/3/4 sub-fibres with thin gaps, per-filament exposure/tint/tangent/normal jitter, soft "
-        "edges) and rootlet stipple remain, and round-36 adds a dedicated scalp/follicle stubble "
-        "layer (3,400 short dark rootlet stubs sampled on the actual scalp mesh, concentrated on "
-        "the parting seam and crown/whorl, attached to posed guide roots and emitted as tiny "
-        "ribbon strips). The bare parting centre of `chignon`/`bubble-ponytail`/`sleek-long` now "
-        "reads as stippled follicle stubble/short rootlets instead of clean pink scalp. Remaining "
-        "gaps: 3,400 stubs is a bounded rootlet layer, not millions of fibres, so skin still "
-        "shows between stubs and the widest partings remain more open than a real dense hairline; "
-        "crown/whorl stubble is sparse and mostly hidden; dark crown patches remain on `chignon`, "
-        "`bubble-ponytail` and `sleek-long`; some fringe roots are still chunky; flyaways are "
-        "sparse; the staggered/split tips can read as pale, frosted or forked ribbons at the "
-        "ends (`soft-waves-detail`, `curly-detail`) rather than real split ends; thin end hooks "
-        "on some long styles; chunky braid/updo bundles (plaits read as bundled tubes, not "
-        "individually woven strands); the studio look is a simple neutral CC0 mannequin with "
-        "no HDRI, wardrobe, advanced skin shading or depth of field; long flyaway strands on "
-        "`high-ponytail`/`ponytail-wrap` at +0.5/+0.8 s; close-up is a cropped detail view. "
-        "The library is a consistent stylised look, not production-grade realism."
+        "- Residual visual defects in the round-37 ribbon review: round-35 multi-filament "
+        "breakup (2/3/4 sub-fibres with thin gaps, per-filament exposure/tint/tangent/normal "
+        "jitter, soft edges) and rootlet stipple remain; round-36/37 add a dedicated "
+        "scalp/follicle stubble layer — round-37 v2 has 5,600 short dark rootlet stubs sampled "
+        "on the actual scalp mesh in 1–3-stub follicle clusters, length 1.2–6 mm, radius "
+        "0.11–0.5 mm, tilt 5–55°, 1–4 segments with curl/bend/sag, concentrated on the parting "
+        "seam and crown/whorl and attached to posed guide roots as tiny ribbon strips. The bare "
+        "parting centre of `chignon`/`bubble-ponytail`/`sleek-long` now reads as denser, more "
+        "organic follicle stubble instead of clean pink scalp. Round-37 also darkens/tames the "
+        "split tips (trim max ~11.7%, flyaway max ~18.1%, tip width ±19%, tip pigment/exposure "
+        "and shader sheen settled darker) and narrows short-fringe roots (feather 0.26, short "
+        "root-width cap 0.86). Remaining gaps: 5,600 stubs is a bounded rootlet layer, not "
+        "millions of fibres, so skin still shows between stubs and the widest partings remain "
+        "more open than a real dense hairline; crown/whorl stubble is mostly hidden; dark crown "
+        "patches remain on `chignon`, `bubble-ponytail` and `sleek-long`; some fringe roots are "
+        "still chunky; flyaways are sparse; some tips still catch a light edge at grazing "
+        "angles; thin end hooks on some long styles; chunky braid/updo bundles (plaits read as "
+        "bundled tubes, not individually woven strands); the studio look is a simple neutral "
+        "CC0 mannequin with no HDRI, wardrobe, advanced skin shading or depth of field; long "
+        "flyaway strands on `high-ponytail`/`ponytail-wrap` at +0.5/+0.8 s; close-up is a "
+        "cropped detail view. The library is a consistent stylised look, not production-grade "
+        "realism."
     )
     lines.append(
         "- Walk/jog gait motion profiles are implemented and tested in the CLI/tests, but the "
@@ -1619,7 +1622,7 @@ def write_readme(
             "compact for the preset-count/evidence-size budget; all metrics are computed on the "
             "full-resolution frames and `--layout split` stores full-resolution rest frames; "
             "`--rest-sheet-width 960` gives 960x540 sheets (480x270/view) and 1920 restores "
-            "960x540-per-view sheets. The round-36 checked-in evidence uses the compact "
+            "960x540-per-view sheets. The round-37 checked-in evidence uses the compact "
             "960x540/480x270-per-view layout: the sharded harness defaults to 960 and now "
             "forwards `--rest-sheet-width` to every shard and to the determinism sample. Earlier "
             "round-32/33 evidence was 1280x720 because the sample/shard rest-sheet-width was not "
@@ -1683,7 +1686,7 @@ def write_readme(
             f"{provenance.get('rest_sheet_width', 1280) * metrics['height'] // metrics['width']} "
             f"({provenance.get('rest_sheet_width', 1280) // 2}x"
             f"{provenance.get('rest_sheet_width', 1280) * metrics['height'] // metrics['width'] // 2}/view) "
-            "and motion strips are small (1038x566); the checked-in round-36 sheets are compact "
+            "and motion strips are small (1038x566); the checked-in round-37 sheets are compact "
             "960x540/480x270-per-view (earlier 1280-wide sheets came from the harness forwarding "
             "bug now fixed)."
         )
@@ -2206,20 +2209,22 @@ def write_readme(
         "temples; round-35 multi-filament ribbons add 2/3/4 sub-fibre lobes with thin gaps, "
         "per-filament exposure/tint/tangent jitter and soft edges (seed hashes only rest "
         "pigment, so the pattern is identical across poses/frames), plus rootlet lobes, dark "
-        "follicle stipple and a capped additive root-only seam/crown width boost (total root "
-        "width factor capped at 1.0); round-36 scalp/follicle stubble geometry (3,400 short dark "
-        "rootlet stubs sampled on the actual scalp mesh, concentrated at the parting seam and "
-        "crown/whorl, attached to posed guide roots, emitted as tiny ribbon strips through the "
-        "same MSAA/paired-upload path) fills the bare parting centre of "
-        "chignon/bubble-ponytail/sleek-long with stippled rootlets instead of clean pink scalp; "
-        "round-34 root feathering, up to 3 thin flyaway wisps per guide from `flyaways`/`frizz`, "
-        "and staggered split-tip trims/widths remain; colour presets read as gradients/highlights; "
-        "directional self-shadow and AO lower root/inner/back exposure (with the ribbon-only root "
-        "exposure lift). Remaining visual gaps: stubble is sparse (skin still shows between stubs; "
-        "the widest partings are more open than a dense real hairline), crown/whorl stubble is "
-        "mostly hidden, crown patches on chignon/bubble-ponytail/sleek-long, sparse flyaways, "
-        "pale/forked-looking split tips on some loose styles, and `high-ponytail`/`ponytail-wrap` "
-        "long flyaway strands at +0.5/+0.8 s. Known limits are reviewed on the sheets: some front-drape "
+        "follicle stipple and a capped additive root-only seam/crown width boost; round-36/37 "
+        "scalp/follicle stubble geometry (round-37 v2: 5,600 short dark rootlet stubs in 1–3 "
+        "clusters, 1.2–6 mm, 0.11–0.5 mm, 5–55°, 1–4 segments, concentrated at the parting seam "
+        "and crown/whorl, attached to posed guide roots, emitted as tiny ribbon strips through "
+        "the same MSAA/paired-upload path) fills the bare parting centre of "
+        "chignon/bubble-ponytail/sleek-long with denser rootlets; round-37 also darkens/tames "
+        "split tips (tamed trims, ±19% tip width, tip pigment/exposure and sheen settled darker) "
+        "and narrows short-fringe roots (feather 0.26, short root-width cap 0.86); round-34 root "
+        "feathering, up to 3 thin flyaway wisps per guide from `flyaways`/`frizz`, and staggered "
+        "split-tip trims remain; colour presets read as gradients/highlights; directional "
+        "self-shadow and AO lower root/inner/back exposure (with the ribbon-only root exposure "
+        "lift). Remaining visual gaps: stubble is sparse (skin still shows between stubs; the "
+        "widest partings are more open than a dense real hairline), crown/whorl stubble is mostly "
+        "hidden, crown patches on chignon/bubble-ponytail/sleek-long, sparse flyaways, some tips "
+        "still catch a light edge, and `high-ponytail`/`ponytail-wrap` long flyaway strands at "
+        "+0.5/+0.8 s. Known limits are reviewed on the sheets: some front-drape "
         "or fringe styles still place loose strands over the forehead/brow, `high-ponytail` has a "
         "sparser crown/tail than a real ponytail, and `braided-crown`/`fishtail-crown` read as "
         "thick crown bands/plait ridges overall. Long styles no longer clip the bottom edge thanks "
@@ -2238,7 +2243,7 @@ def write_readme(
         "elastic skin solve), and each hair tick is solved against that pose with roots following "
         "the published head matrix (initial guide roots/orientation aligned to the gait t=0 "
         "targets; collider rebased with zero surface velocity; baseline gait t=0, root-drift bound "
-        "0.25 m). However the checked-in round-36 evidence includes only `relaxed`: a 120-tick "
+        "0.25 m). However the checked-in round-37 evidence includes only `relaxed`: a 120-tick "
         "`walk` probe on the default groom admitted (`t=1.0 s`), but the full 46-preset "
         "`relaxed+walk` run exceeded the round timebox (gait hair retries on curly/braided grooms "
         "made it ~3× slower than relaxed), and `jog` at 120 Hz failed at tick 57 (~0.47 s, `hair "

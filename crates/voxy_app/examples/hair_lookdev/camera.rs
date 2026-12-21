@@ -1,20 +1,61 @@
 //! Hair-focused studio camera framing for the look-dev closeups.
 //!
-//! Five views: `back`, `side` and `detail` are hair-only studio frames (the
+//! Five base views: `back`, `side` and `detail` are hair-only studio frames (the
 //! mannequin body/head is hidden so the frame is about the hair itself);
 //! `crown` and `closeup` are tight head/hair views (crown/hairline from above;
 //! 3/4 front close-up) that include the face/hairline so the hairline, skin and
-//! eye limitations are visible honestly. No view frames the full body.
+//! eye limitations are visible honestly. Round 37 (v4) adds three much closer
+//! macro views for five presets: `macro-braid` (plait / strand-body close-up,
+//! hair-only), `macro-end` (strand ends/tips, hair-only) and `macro-part`
+//! (parting/crown/hairline stubble close-up; head included so the scalp skin
+//! under the stubble is visible). No view frames the full body.
 use glam::Vec3;
 use voxy_render::{SceneCamera, SceneProjection};
 
 pub const VIEWS: [&str; 5] = ["back", "side", "crown", "detail", "closeup"];
 
+/// Round-37 macro views (v4): 3 per macro preset, 5 presets = 15 extra frames.
+pub const MACRO_VIEWS: [&str; 3] = ["macro-braid", "macro-end", "macro-part"];
+
+/// Presets that get the three macro views (braid plait, wave/curl strand body
+/// and tips, parting/hairline stubble).
+pub const MACRO_PRESETS: [&str; 5] = ["braid", "soft-waves", "curly", "chignon", "wolf-cut"];
+
 /// Whether the look-dev view renders the mannequin body/head (`side`, `crown`,
-/// `closeup`) or is a hair-only studio frame (`back`, `detail`). `side` needs
-/// the head because the profile hair arc alone leaves a scalp-shaped gap.
+/// `closeup`, `macro-part`) or is a hair-only studio frame (`back`, `detail`,
+/// `macro-braid`, `macro-end`). `side` needs the head because the profile hair
+/// arc alone leaves a scalp-shaped gap; `macro-part` needs the scalp skin
+/// under the stubble. `macro-braid`/`macro-end` stay hair-only.
 pub fn includes_body(view: &str) -> bool {
-    matches!(view, "side" | "crown" | "closeup")
+    matches!(view, "side" | "crown" | "closeup" | "macro-part")
+}
+
+/// Base views plus the three macro views for macro presets unless the caller
+/// passed an explicit `--views` list (debug/determinism runs).
+pub fn views_for_preset(
+    base: &[String],
+    macro_presets: &[String],
+    preset: &str,
+    views_explicit: bool,
+) -> Vec<String> {
+    let mut views = base.to_vec();
+    if !views_explicit && macro_presets.iter().any(|p| p == preset) {
+        views.extend(MACRO_VIEWS.iter().map(|s| (*s).to_owned()));
+    }
+    views
+}
+
+/// Hair point samples with their strand arc (0 root .. 1 tip) from the GPU
+/// surface frames, used by the macro camera fits (tips need the arc).
+pub fn hair_samples(frames: &[voxy_render::FiberSurfaceFrame]) -> Vec<(Vec3, f32)> {
+    frames
+        .iter()
+        .filter_map(|f| {
+            let p = Vec3::from_array([f.position_arc[0], f.position_arc[1], f.position_arc[2]]);
+            let arc = f.position_arc[3];
+            (p.is_finite() && arc.is_finite()).then_some((p, arc.clamp(0.0, 1.0)))
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -33,6 +74,24 @@ fn head_box(points: &mut Vec<Vec3>, half_x: f32, y0: f32, y1: f32, z0: f32, z1: 
                 points.push(Vec3::new(x, y, 0.03 + z));
             }
         }
+    }
+}
+
+/// Midpoint of the axis-aligned bounds of `points` (used by the macro fits so
+/// the framed subset is centred and fully inside the frame with margin).
+fn bounds_center(points: &[Vec3]) -> Vec3 {
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    for p in points {
+        if p.is_finite() {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+    }
+    if lo.x.is_finite() && hi.x.is_finite() {
+        (lo + hi) * 0.5
+    } else {
+        centroid(points)
     }
 }
 
@@ -197,8 +256,133 @@ pub fn look_camera(view: &str, aspect: f32, guides: &[Vec3]) -> Result<LookCamer
     })
 }
 
+/// Round-37 macro camera fits. `macro-braid` frames a ~0.2 m plait/strand-body
+/// region around the mid-strand point cloud; `macro-end` frames the lowest tip
+/// cluster (arc >= 0.90); `macro-part` is a fixed tight top-front crop of the
+/// crown/parting/hairline (head included for the scalp). All use near-identical
+/// 24 deg lens framing so the depth-CoC pass focuses on the hair plane.
+#[expect(
+    clippy::too_many_lines,
+    reason = "three macro framing recipes with arc-subset bounds refit"
+)]
+pub fn macro_camera(
+    view: &str,
+    aspect: f32,
+    samples: &[(Vec3, f32)],
+) -> Result<LookCamera, String> {
+    let valid: Vec<(Vec3, f32)> = samples
+        .iter()
+        .copied()
+        .filter(|(p, a)| p.is_finite() && a.is_finite())
+        .collect();
+    if valid.is_empty() {
+        return Err(format!("no hair samples for macro view {view}"));
+    }
+    let (target, dir, fov_deg, margin, min_d, max_d, points): (
+        Vec3,
+        Vec3,
+        f32,
+        f32,
+        f32,
+        f32,
+        Vec<Vec3>,
+    ) = match view {
+        "macro-braid" => {
+            let mid: Vec<(Vec3, f32)> = valid
+                .iter()
+                .copied()
+                .filter(|(_, a)| (0.28..=0.80).contains(a))
+                .collect();
+            let pool = if mid.len() >= 80 { mid } else { valid.clone() };
+            let all: Vec<Vec3> = pool.iter().map(|(p, _)| *p).collect();
+            let seed = centroid(&all);
+            let mut near: Vec<Vec3> = all
+                .iter()
+                .copied()
+                .filter(|p| p.distance(seed) <= 0.13)
+                .collect();
+            if near.len() < 40 {
+                near = all;
+            }
+            // Refit from the actual framed subset bounds (bbox centre, full
+            // subset inside frame with margin) instead of centroid + tight clamp,
+            // which left chignon cut off and clipped the braid top.
+            let target = bounds_center(&near);
+            (
+                target,
+                Vec3::new(0.30, 0.08, -1.0),
+                24.0,
+                1.18,
+                0.14,
+                1.10,
+                near,
+            )
+        }
+        "macro-end" => {
+            let tips: Vec<(Vec3, f32)> =
+                valid.iter().copied().filter(|(_, a)| *a >= 0.90).collect();
+            let pool: Vec<(Vec3, f32)> = if tips.len() >= 40 {
+                tips
+            } else {
+                valid.iter().copied().filter(|(_, a)| *a >= 0.75).collect()
+            };
+            let y_min = pool.iter().map(|(p, _)| p.y).fold(f32::INFINITY, f32::min);
+            let low: Vec<Vec3> = pool
+                .iter()
+                .filter(|(p, _)| p.y <= y_min + 0.14)
+                .map(|(p, _)| *p)
+                .collect();
+            let seed = centroid(&low);
+            let mut near: Vec<Vec3> = low
+                .iter()
+                .copied()
+                .filter(|p| p.distance(seed) <= 0.12)
+                .collect();
+            if near.len() < 24 {
+                near = low;
+            }
+            let target = bounds_center(&near);
+            (
+                target,
+                Vec3::new(0.36, 0.10, -1.0),
+                24.0,
+                1.18,
+                0.14,
+                1.10,
+                near,
+            )
+        }
+        "macro-part" => {
+            let mut pts = Vec::new();
+            head_box(&mut pts, 0.075, 0.775, 0.885, -0.05, 0.09);
+            (
+                Vec3::new(0.0, 0.82, 0.035),
+                Vec3::new(0.22, 0.84, 0.50),
+                24.0,
+                1.10,
+                0.13,
+                0.30,
+                pts,
+            )
+        }
+        other => return Err(format!("unknown macro view {other}")),
+    };
+    let (camera, distance) = fit(target, dir, &points, aspect, fov_deg, margin, min_d, max_d);
+    Ok(LookCamera {
+        eye: camera.eye.to_array(),
+        target: camera.target.to_array(),
+        distance_m: distance,
+        fov_deg,
+        camera,
+    })
+}
+
 /// Pure self-test: every view yields a finite camera aimed at hair/head only
 /// (target within the head/hair box, eye outside the head, positive distance).
+#[expect(
+    clippy::too_many_lines,
+    reason = "camera framing self-test covers 5 base views + 3 macro views"
+)]
 pub fn self_test() -> Result<(), String> {
     // Synthetic long-hair guide cloud (0.34..0.85 m).
     let mut long = Vec::new();
@@ -264,6 +448,61 @@ pub fn self_test() -> Result<(), String> {
     }
     if look_camera("back", 1.0, &[]).is_ok() {
         return Err("empty guides accepted".into());
+    }
+    // Round-37 macro views: synthetic strand samples with arcs (roots -> tips).
+    let mut samples = Vec::new();
+    for i in 0..600 {
+        let arc = i as f32 / 599.0;
+        let y = 0.36 + 0.49 * arc;
+        for k in 0..4 {
+            let x = 0.02 * (k as f32 - 1.5) + 0.01 * (arc * 9.0).sin();
+            let z = 0.10 - 0.05 * (k as f32) + 0.02 * (arc * 7.0).cos();
+            samples.push((Vec3::new(x, y, z), arc));
+        }
+    }
+    if macro_camera("macro-nope", 1.0, &samples).is_ok() {
+        return Err("unknown macro view accepted".into());
+    }
+    if macro_camera("macro-braid", 1.0, &[]).is_ok() {
+        return Err("empty hair samples accepted".into());
+    }
+    if !includes_body("macro-part") || includes_body("macro-braid") || includes_body("macro-end") {
+        return Err("macro view body inclusion wrong".into());
+    }
+    for view in MACRO_VIEWS {
+        let cam = macro_camera(view, 16.0 / 9.0, &samples)?;
+        if !cam.distance_m.is_finite()
+            || cam.distance_m < 0.09
+            || cam.distance_m > 1.2
+            || cam.fov_deg > 25.0
+        {
+            return Err(format!(
+                "{view}: macro camera not close: d={} fov={}",
+                cam.distance_m, cam.fov_deg
+            ));
+        }
+        for v in cam.eye.iter().chain(cam.target.iter()) {
+            if !v.is_finite() {
+                return Err(format!("{view}: non-finite macro camera"));
+            }
+        }
+        if cam.target[1] < 0.25 || cam.target[1] > 0.95 || cam.target[0].abs() > 0.3 {
+            return Err(format!(
+                "{view}: macro target not hair/head-focused {:?}",
+                cam.target
+            ));
+        }
+        if view == "macro-part" && cam.eye[1] < 0.85 {
+            return Err(format!(
+                "{view}: macro-part eye not above head {:?}",
+                cam.eye
+            ));
+        }
+        let vp = cam.camera.view_projection().map_err(|e| e.to_string())?;
+        let clip = vp * Vec3::from_array(cam.target).extend(1.0);
+        if clip.w <= 0.0 || (clip.x / clip.w).abs() > 0.03 || (clip.y / clip.w).abs() > 0.03 {
+            return Err(format!("{view}: target not centred in macro frame"));
+        }
     }
     Ok(())
 }

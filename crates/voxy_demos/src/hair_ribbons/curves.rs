@@ -216,7 +216,9 @@ pub(super) fn root_width_feather(t: f32, short: bool, baby: bool) -> f32 {
     if baby {
         0.76 + 0.24 * ramp(t / 0.030)
     } else if short {
-        0.36 + 0.64 * ramp(t / 0.060)
+        // Round-37: narrower short-fringe root (was 0.36) so wolf-cut/bob
+        // fringe roots read as fine strands instead of chunky tabs.
+        0.26 + 0.74 * ramp(t / 0.060)
     } else {
         0.28 + 0.72 * ramp(t / 0.055)
     }
@@ -280,19 +282,22 @@ pub(super) fn flyaway_weight(
 /// per follower; flyaway wisps are trimmed more so they read as broken ends.
 pub(super) fn split_tip_trim(guide: usize, fibre: usize, flyaway: f32, short: bool) -> f32 {
     let r = hair_generator::hash_stream(guide as u32, 0x12F, fibre);
+    // Round-37: tame the extreme trim (long was 2.0–17.5%, flyaway up to
+    // 33.25%) while keeping staggered ends and thin flyaway tips.
     let base = if short {
-        0.012 + 0.085 * r
+        0.010 + 0.070 * r
     } else {
-        0.020 + 0.155 * r
+        0.012 + 0.105 * r
     };
-    (base * (1.0 + 0.9 * flyaway)).min(0.34)
+    (base * (1.0 + 0.55 * flyaway)).min(0.22)
 }
 
-/// Per-follower tip width variation (`1 ± 31%` near the tip) so adjacent strips
-/// end in uneven, tapered points instead of a blunt edge.
+/// Per-follower tip width variation (`1 ± 19%` near the tip, was ±31%) so
+/// adjacent strips end in uneven, tapered points instead of a blunt or forked
+/// edge.
 pub(super) fn tip_width_variation(guide: usize, fibre: usize, t: f32) -> f32 {
     let r = hair_generator::hash_stream(guide as u32, 0x131, fibre);
-    1.0 + (r - 0.5) * 0.62 * ramp((t - 0.68) / 0.32)
+    1.0 + (r - 0.5) * 0.38 * ramp((t - 0.68) / 0.32)
 }
 
 /// Shorten the distal part of a strand along its existing curve (root pinned).
@@ -470,6 +475,25 @@ pub(super) fn root_stubble_boost(seam: f32, crown: f32, t: f32, kind: RootKind) 
 /// seam+crown 0.008 + 3.30 -> 1.00, short fringe seam 1.12 + 0.30 -> 1.00.
 /// Strips without a boost keep their base root width unchanged (including
 /// short fringe roots > 1.0). The boost is additive, not a multiplier.
+/// Round-37 short-fringe root-width cap: `(base + boost).min(0.86)` so a
+/// short fringe root cannot exceed 86% of the mid-strand half-width factor
+/// (round-35 allowed up to 1.0 and short roots alone were > 1.1). Long,
+/// gathered and baby strips keep the 1.0 `capped_root_width` rule.
+pub(super) fn short_fringe_root_width(root_width: f32, boost: f32) -> f32 {
+    (root_width + boost).min(0.86)
+}
+
+/// Apply the round-37 short-fringe cap (0.86) or the general round-35 cap
+/// (1.0) after the additive seam/crown boost. Baby and wrap strips are never
+/// short-fringe capped.
+pub(super) fn cap_root_width_for_kind(root_width: f32, boost: f32, short: bool, baby: bool) -> f32 {
+    if short && !baby {
+        short_fringe_root_width(root_width, boost)
+    } else {
+        capped_root_width(root_width, boost)
+    }
+}
+
 pub(super) fn capped_root_width(root_width: f32, boost: f32) -> f32 {
     if boost > 0.0 {
         (root_width + boost).min(1.0)

@@ -1,4 +1,4 @@
-//! Round-36 scalp/follicle stubble geometry.
+//! Round-36/37 scalp/follicle stubble geometry.
 //!
 //! The round-35 shader rootlets/stipple can only paint on ribbon strips, so the
 //! centre of a wide parting or crown stays clean pink scalp where no ribbon
@@ -8,13 +8,19 @@
 //! are attached to the nearest guide root and emitted as tiny ribbon strips so
 //! they reuse the ribbon shader's MSAA coverage, alpha blend and LOD/paired
 //! upload path without new attributes or controls.
+//!
+//! Round 37 raises the budget to 5,600 stubs in small 1–3-stub follicle
+//! clusters with deterministic jitter, wider length/radius/tilt/segment/curl
+//! variation and stronger parting-seam and crown/whorl weighting.
 
 use super::*;
 
-/// Deterministic stub budget (within the 1500–5000 requirement).
-pub(crate) const STUB_TARGET: usize = 3400;
-/// Candidate surface points before priority selection.
-const STUB_CANDIDATES: usize = 9000;
+/// Deterministic stub budget (round-37 range 5000–6000).
+pub(crate) const STUB_TARGET: usize = 5600;
+/// Candidate surface points before priority selection (12000 R2 points).
+const STUB_CANDIDATES: usize = 12000;
+/// Maximum stubs generated around one follicle candidate.
+const MAX_CLUSTER: usize = 3;
 
 /// One rest-space rootlet stub attached to a guide root.
 #[derive(Clone, Copy, Debug)]
@@ -27,13 +33,30 @@ pub(crate) struct Stub {
     pub normal: Vec3,
     /// Rest-space groom/sweep direction in the tangent plane.
     pub sweep: Vec3,
-    /// Rest-space stub direction (normal tilted 10–40° toward sweep).
+    /// Rest-space tangent perpendicular to `sweep` (curl side).
+    pub side: Vec3,
+    /// Rest-space stub direction (normal tilted 5–55° toward sweep).
     pub dir: Vec3,
     pub length: f32,
     pub radius: f32,
+    /// Bending toward the sweep over the arc (0.16–0.56).
+    pub bend: f32,
+    /// Signed sideways curl (about ±0.7 of the bend scale).
+    pub curl: f32,
+    /// Gravity sag over the arc (0.08–0.24).
+    pub sag: f32,
     pub pigment: [f32; 3],
     pub exposure: f32,
     pub segments: u8,
+    /// Deterministic follicle candidate id shared by a cluster (tests).
+    #[allow(dead_code)]
+    pub candidate: u32,
+    /// Index of this stub inside its follicle cluster (tests).
+    #[allow(dead_code)]
+    pub cluster: u8,
+    /// Number of stubs in this follicle cluster (1–3; tests).
+    #[allow(dead_code)]
+    pub cluster_size: u8,
 }
 
 /// Deterministic set of stubble stubs sampled from the body mesh.
@@ -43,7 +66,7 @@ pub(crate) struct ScalpStubble {
     /// Number of scalp triangles considered (diagnostics/tests).
     #[allow(dead_code)]
     pub(crate) scalp_triangles: usize,
-    /// Number of surface candidates before selection (diagnostics/tests).
+    /// Number of selected follicle candidates before cluster expansion.
     #[allow(dead_code)]
     pub(crate) candidates: usize,
 }
@@ -155,37 +178,74 @@ impl ScalpStubble {
                     taken += 1;
                     continue;
                 }
-                // Priority: concentrate stubble on the bare parting seam and
-                // the crown/whorl, with a smaller hairline/temple boost.
+                // Round-37 priority: stronger parting-seam and crown/whorl
+                // weighting (the two spots still sparse after round 36), plus
+                // the smaller hairline/temple band boost.
                 let mut weight = 1.0f32;
                 if let Some(line) = line_x {
-                    let seam = (1.0 - smooth01((p.x - line).abs() / 0.055))
+                    let seam = (1.0 - smooth01((p.x - line).abs() / 0.060))
                         * smooth01((p.z - 0.010) / 0.025)
                         * smooth01((p.y - 0.745) / 0.020);
-                    weight += 2.6 * seam;
+                    weight += 3.4 * seam;
                 }
                 let d = p.distance(whorl);
-                weight += 1.9 * (1.0 - smooth01((d - 0.022) / 0.045));
+                weight += 2.8 * (1.0 - smooth01((d - 0.020) / 0.055));
                 weight +=
-                    0.8 * smooth01((p.z - 0.030) / 0.040) * (1.0 - smooth01((p.y - 0.76) / 0.03));
+                    1.0 * smooth01((p.z - 0.030) / 0.040) * (1.0 - smooth01((p.y - 0.76) / 0.03));
                 let priority = h(0x5354, 7, k) / weight.max(0.05);
                 candidates.push((p, n, priority, k));
                 taken += 1;
                 serial += 1;
             }
         }
-        // Take the requested budget by deterministic priority, then restore
-        // surface order so the mesh is stable and cache-friendly.
+        // Take candidates by deterministic priority and expand each into a
+        // small 1–3-stub follicle cluster with jitter, stopping exactly at the
+        // 5,600 budget. Candidate ids keep the cluster grouping deterministic.
         candidates.sort_by(|x, y| {
             x.2.partial_cmp(&y.2)
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| x.3.cmp(&y.3))
         });
-        candidates.truncate(STUB_TARGET.min(candidates.len()));
-        candidates.sort_by_key(|c| c.3);
+        let mut clustered: Vec<(usize, u8, Vec3, Vec3, u8)> = Vec::with_capacity(STUB_TARGET);
+        let mut selected_candidates = 0usize;
+        for (p, n, _priority, k) in &candidates {
+            if clustered.len() >= STUB_TARGET {
+                break;
+            }
+            let cluster_size = (1 + (h(0x5354, 21, *k) * (MAX_CLUSTER as f32 - 0.001)) as u8)
+                .clamp(1, MAX_CLUSTER as u8);
+            let t1 = {
+                let projected = Vec3::X - *n * n.x;
+                if projected.length_squared() > 1e-8 {
+                    projected.normalize()
+                } else {
+                    (Vec3::Y - *n * n.y).normalize_or_zero()
+                }
+            };
+            let t2 = n.cross(t1).normalize_or_zero();
+            selected_candidates += 1;
+            for j in 0..cluster_size {
+                if clustered.len() >= STUB_TARGET {
+                    break;
+                }
+                let s = k * 4 + j as usize;
+                let radius = if j == 0 { 0.0011 } else { 0.0045 };
+                let jitter = t1 * ((h(0x5354, 31, s) - 0.5) * radius)
+                    + t2 * ((h(0x5354, 32, s) - 0.5) * radius)
+                    + *n * (0.00004 + 0.00034 * h(0x5354, 33, s));
+                let mut pj = *p + jitter;
+                if !is_scalp_point(pj, *n) {
+                    pj = *p;
+                }
+                clustered.push((*k, j, pj, *n, cluster_size));
+            }
+        }
+        // Restore candidate/surface order so the mesh is stable and cache-friendly.
+        clustered.sort_by_key(|c| (c.0, c.1));
 
-        let mut stubs = Vec::with_capacity(candidates.len());
-        for (index, (p, n, _priority, k)) in candidates.iter().enumerate() {
+        let mut stubs = Vec::with_capacity(clustered.len());
+        for (index, (k, j, p, n, cluster_size)) in clustered.iter().enumerate() {
+            let s = *k * 4 + *j as usize;
             // Nearest guide root anchors the stub in the posed scalp.
             let mut guide = 0usize;
             let mut best = f32::INFINITY;
@@ -219,14 +279,21 @@ impl ScalpStubble {
                     (Vec3::X - *n * n.x).normalize_or_zero()
                 }
             };
-            let angle = 0.175 + 0.525 * h(0x5354, 11, *k); // 10–40° off normal
+            let side_dir = sweep.cross(*n).normalize_or_zero();
+            // Round-37 spread: 5–55° off normal (some flatter, some standing),
+            // 1.2–6 mm length, 0.11–0.5 mm radius, 1–4 segments, per-stub curl,
+            // bend and gravity sag.
+            let angle = 0.0873 + 0.8727 * h(0x5354, 11, s);
             let dir = (*n * angle.cos() + sweep * angle.sin()).normalize_or_zero();
-            let length = 0.0015 + 0.0035 * h(0x5354, 12, *k);
-            let radius = 0.00015 + 0.00030 * h(0x5354, 13, *k);
-            let segments = 1 + (h(0x5354, 14, *k) * 2.999) as u8;
+            let length = 0.0012 + 0.0048 * h(0x5354, 12, s);
+            let radius = 0.00011 + 0.00039 * h(0x5354, 13, s);
+            let segments = 1 + (h(0x5354, 14, s) * 3.999) as u8;
+            let bend = 0.16 + 0.40 * h(0x5354, 16, s);
+            let curl = (h(0x5354, 17, s) - 0.5) * 1.4;
+            let sag = 0.08 + 0.16 * h(0x5354, 18, s);
             let fibre = (index * 7 + 3) % crate::hair_parameters::FOLLOWERS_PER_GUIDE;
             let base = crate::hair_parameters::hair_fibre_color(parameters, guide, fibre, 0.0);
-            let tone = 0.86 + 0.26 * h(0x5354, 15, *k);
+            let tone = 0.84 + 0.30 * h(0x5354, 15, s);
             // Dark root/stubble pigment, still derived from the preset colour.
             let pigment = [
                 (base[0] * 0.56 * tone + 0.003).clamp(0.0, 1.0),
@@ -247,18 +314,25 @@ impl ScalpStubble {
                 offset,
                 normal: *n,
                 sweep,
+                side: side_dir,
                 dir,
                 length,
                 radius,
+                bend,
+                curl,
+                sag,
                 pigment,
                 exposure,
-                segments: segments.clamp(1, 3),
+                segments: segments.clamp(1, 4),
+                candidate: *k as u32,
+                cluster: *j,
+                cluster_size: *cluster_size,
             });
         }
         Self {
             stubs,
             scalp_triangles: tris.len(),
-            candidates: candidates.len(),
+            candidates: selected_candidates,
         }
     }
 
@@ -329,12 +403,15 @@ impl ScalpStubble {
             let sweep = pose
                 .transform_vector3(scalp * stub.sweep)
                 .normalize_or_zero();
+            let side_dir = pose
+                .transform_vector3(scalp * stub.side)
+                .normalize_or_zero();
             let normal = pose
                 .transform_vector3(scalp * stub.normal)
                 .normalize_or_zero();
             let n = stub.segments as usize;
-            let mut centres = [Vec3::ZERO; 4];
-            let mut tangents = [Vec3::ZERO; 4];
+            let mut centres = [Vec3::ZERO; 5];
+            let mut tangents = [Vec3::ZERO; 5];
             let len_t = stub.length;
             for (j, (centre, tangent)) in centres
                 .iter_mut()
@@ -344,16 +421,19 @@ impl ScalpStubble {
             {
                 let t = j as f32 / n as f32;
                 let bend = t * t;
-                // Short curve: rise along dir, bend toward the local sweep and
-                // a little world-space gravity, never folding back into skin.
+                // Short curved stub: rise along dir, bend toward the local
+                // sweep, add per-stub sideways curl and a little gravity; never
+                // fold back into the scalp.
                 let p = anchor
                     + dir * (len_t * t)
-                    + (sweep * 0.24 + normal * 0.10) * (len_t * 0.50 * bend)
-                    + down * (len_t * 0.14 * bend);
+                    + (sweep * stub.bend + normal * 0.10) * (len_t * 0.50 * bend)
+                    + side_dir * (stub.curl * len_t * 0.22 * bend)
+                    + down * (len_t * stub.sag * bend);
                 *centre = p;
                 *tangent = (dir * len_t
-                    + (sweep * 0.24 + normal * 0.10) * (len_t * t)
-                    + down * (len_t * 0.28 * t))
+                    + (sweep * stub.bend + normal * 0.10) * (len_t * t)
+                    + side_dir * (stub.curl * len_t * 0.44 * t)
+                    + down * (len_t * stub.sag * 2.0 * t))
                     .normalize_or_zero();
             }
             for j in 0..=n {

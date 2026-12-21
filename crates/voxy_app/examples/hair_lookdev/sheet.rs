@@ -767,7 +767,7 @@ pub(super) fn compose_reference_board(
 
 /// Before/after sheet: round-35 portrait post (v2) vs round-36 depth-DOF post (v3)
 /// for the same frames (back, closeup) and presets.
-pub(super) fn compose_v2v3_sheet(
+pub(super) fn compose_v3v4_sheet(
     rows: &[ContactRow],
     columns: &[String],
     width: u32,
@@ -778,7 +778,24 @@ pub(super) fn compose_v2v3_sheet(
         columns,
         width,
         height,
-        "STUDIO LOOK-DEV V2 -> V3",
-        "ROUND 35 PORTRAIT POST / ROUND 36 DEPTH-DOF POST PAIRS",
+        "STUDIO LOOK-DEV V3 -> V4",
+        "ROUND 36 V3 (TASK-201) / ROUND 37 V4 (TASK-204) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
+    )
+}
+
+/// Round-37 macro contact sheet: 5 macro presets (rows) x 3 macro views.
+pub(super) fn compose_macro_sheet(
+    rows: &[ContactRow],
+    columns: &[String],
+    width: u32,
+    height: u32,
+) -> (Vec<u8>, u32, u32) {
+    compose_contact_sheet_labelled(
+        rows,
+        columns,
+        width,
+        height,
+        "STUDIO LOOK-DEV V4 — MACRO HAIR CLOSEUPS",
+        "5 PRESETS x 3 MACRO VIEWS — HAIR-ONLY PLAIT/STRAND + ENDS, HEAD-INCLUDED PARTING/STUBBLE",
     )
 }

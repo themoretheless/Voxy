@@ -500,6 +500,18 @@ impl MovingGuide<'_> {
             // reduced by this factor.
             let lifted = root_exposure_lift(color.w, t, baby);
             color.w = (lifted * (1. - 0.42 * flyaway)).clamp(0.15, 1.);
+            // Round-37 tip polish: settle the last ~28% of the arc toward a
+            // darker pigment and lower exposure so subpixel/staggered ends do
+            // not read pale/frosted/forked; the staggered trims and width
+            // variation remain.
+            let tip_blend = 0.55 * ramp((t - 0.72) / 0.28);
+            let tip_r = color.x * 0.70 + 0.003;
+            let tip_g = color.y * 0.70 + 0.002;
+            let tip_b = color.z * 0.70 + 0.002;
+            color.x += (tip_r - color.x) * tip_blend;
+            color.y += (tip_g - color.y) * tip_blend;
+            color.z += (tip_b - color.z) * tip_blend;
+            color.w = (color.w * (1. - 0.20 * tip_blend)).clamp(0.15, 1.);
             let tangent = d.try_normalize().unwrap_or(Vec3::Y).to_array();
 
             let radius = self.width(f, target, t)
@@ -630,7 +642,9 @@ impl MovingGuide<'_> {
             (_, _, _, true) => RootKind::Gathered,
             _ => RootKind::Long,
         };
-        let root_width = capped_root_width(root_width, root_stubble_boost(seam, crown, t, kind));
+        // Round-37: short-fringe roots cap at 0.86 (others 1.0) after the boost.
+        let boost = root_stubble_boost(seam, crown, t, kind);
+        let root_width = cap_root_width_for_kind(root_width, boost, short, baby);
         width
             * if baby {
                 0.30

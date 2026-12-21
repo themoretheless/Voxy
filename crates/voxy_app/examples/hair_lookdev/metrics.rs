@@ -327,3 +327,13 @@ pub fn version_compare(
         },
     })
 }
+
+/// Reads a round-36 v3 evidence JPEG as RGBA8 so the flat-view v3 -> v4
+/// comparison is a documented JPEG-domain source-change comparison (the old
+/// raw RGBA does not exist; task-204 changed the ribbon/stubble geometry).
+pub(super) fn read_jpeg_rgba(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let image = image::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .to_rgba8();
+    Ok(image.into_raw())
+}

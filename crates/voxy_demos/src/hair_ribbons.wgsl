@@ -122,8 +122,11 @@ struct Output {
  let s2=secondary+0.66*tilt;
  let sheen = 0.52*exp(-s1*s1/0.027)*(0.45+0.55*max(dot(n,rim),0.0))
      + 0.48*exp(-s2*s2/0.045)*(0.45+0.55*max(dot(n,side),0.0));
+ // Round-37: reduce broad sheen at the very tips so thin ends do not glow
+ // pale/frosted; the strand pigment/exposure blend is applied in emit.
+ let tip_dim=1.0-0.35*smoothstep(0.76,1.0,arc);
  let fill=HAIR_RIM_GAIN*in.params.z*max(dot(rim,v),0.0)
-     * (0.23*pigment+vec3<f32>(0.223,0.197,0.172)*sheen*in.params.z);
+     * (0.23*pigment+vec3<f32>(0.223,0.197,0.172)*sheen*in.params.z)*tip_dim;
  let rear=max(dot(rim,v),0.0);
  let diffuse=pigment*(0.50+0.53*in.params.z)*exposure;
  // Only a fraction of the broad, pigment-filtered scattered light
@@ -145,7 +148,7 @@ struct Output {
  let sparkle=0.45*exp(-angle*angle/0.062) + 0.55*exp(-turn*turn/0.037);
  let path=sqrt(max(0.0,exposure*visibility));
  let exposed=max(dot(v,edge),0.0)*path;
- let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle);
+ let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle)*tip_dim;
  let lit = mix(base,diffuse,0.16*rear+0.43*under)+fill+front_fill+0.15*transmit*pigment;
  let strand_lit=lit*(0.46+0.54*visibility)+scatter;
  // Root-only follicle stipple: deterministic dark specks in the gaps between

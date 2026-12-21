@@ -1492,8 +1492,8 @@ fn ribbon_catalogue_geometry() {
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         let (stub_verts, stub_indices) = hair.stubble_counts();
         assert!(
-            (1500..=5000).contains(&hair.stubble_len()),
-            "{}: scalp stubble count {} outside 1500..=5000",
+            (5000..=6000).contains(&hair.stubble_len()),
+            "{}: scalp stubble count {} outside 5000..=6000",
             path.display(),
             hair.stubble_len()
         );

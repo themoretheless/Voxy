@@ -19,6 +19,7 @@
 //! reference JPEGs to a temporary PNG directory (sips, macOS), runs this
 //! example, writes README/summary and validates provenance.
 
+use args::Args;
 use glam::{Mat4, Vec3};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -34,6 +35,8 @@ use voxy_render::{
     TextureSampling,
 };
 
+#[path = "hair_lookdev/args.rs"]
+mod args;
 #[path = "hair_lookdev/camera.rs"]
 mod camera;
 #[path = "hair_lookdev/metrics.rs"]
@@ -141,110 +144,6 @@ const REFERENCES: [Reference; 4] = [
         note: "MISMATCH: TOP-DOWN NATURAL TEXTURED AFRO CHIGNON IN DAYLIGHT VS SMOOTH LOW CHIGNON IN STUDIO LIGHT; TEXTURE, POSE, LIGHT AND COLOUR DIFFER. NOT A CALIBRATED MATCH.",
     },
 ];
-
-#[derive(Clone, Debug)]
-struct Args {
-    out_dir: PathBuf,
-    presets_dir: PathBuf,
-    references_png_dir: Option<PathBuf>,
-    width: u32,
-    height: u32,
-    samples: u32,
-    jpeg_quality: u8,
-    only: Option<Vec<String>>,
-    views: Vec<String>,
-    flat_views: Vec<String>,
-    self_test: bool,
-    no_references: bool,
-    no_sheets: bool,
-}
-
-impl Args {
-    fn parse() -> Result<Self, String> {
-        let mut args = Self {
-            out_dir: PathBuf::from(DEFAULT_OUT),
-            presets_dir: PathBuf::from("assets/characters/hair-presets"),
-            references_png_dir: None,
-            width: DEFAULT_WIDTH,
-            height: DEFAULT_HEIGHT,
-            samples: 4,
-            jpeg_quality: 94,
-            only: None,
-            views: camera::VIEWS.iter().map(|s| (*s).to_owned()).collect(),
-            flat_views: DEFAULT_FLAT_VIEWS.iter().map(|s| (*s).to_owned()).collect(),
-            self_test: false,
-            no_references: false,
-            no_sheets: false,
-        };
-        let split = |text: String| -> Vec<String> {
-            text.split(',')
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-        let mut it = std::env::args().skip(1);
-        while let Some(arg) = it.next() {
-            let value = |it: &mut std::iter::Skip<std::env::Args>| -> Result<String, String> {
-                it.next().ok_or_else(|| format!("{arg} requires a value"))
-            };
-            match arg.as_str() {
-                "--out-dir" => args.out_dir = PathBuf::from(value(&mut it)?),
-                "--presets-dir" => args.presets_dir = PathBuf::from(value(&mut it)?),
-                "--references-png-dir" => {
-                    args.references_png_dir = Some(PathBuf::from(value(&mut it)?));
-                }
-                "--width" => {
-                    args.width = value(&mut it)?
-                        .parse()
-                        .map_err(|e| format!("--width: {e}"))?;
-                }
-                "--height" => {
-                    args.height = value(&mut it)?
-                        .parse()
-                        .map_err(|e| format!("--height: {e}"))?;
-                }
-                "--samples" => {
-                    args.samples = value(&mut it)?
-                        .parse()
-                        .map_err(|e| format!("--samples: {e}"))?;
-                }
-                "--jpeg-quality" => {
-                    args.jpeg_quality = value(&mut it)?
-                        .parse()
-                        .map_err(|e| format!("--jpeg-quality: {e}"))?;
-                }
-                "--only" => args.only = Some(split(value(&mut it)?)),
-                "--views" => args.views = split(value(&mut it)?),
-                "--flat-views" => args.flat_views = split(value(&mut it)?),
-                "--self-test" => args.self_test = true,
-                "--no-references" => args.no_references = true,
-                "--no-sheets" => args.no_sheets = true,
-                "--help" | "-h" => {
-                    println!(
-                        "hair_lookdev [--out-dir DIR] [--presets-dir DIR] [--only a,b] [--views back,side,crown,detail,closeup] [--flat-views back,closeup] [--width W --height H --samples 4] [--jpeg-quality Q] [--references-png-dir DIR] [--no-references] [--no-sheets] [--self-test]"
-                    );
-                    std::process::exit(0);
-                }
-                other => return Err(format!("unknown argument {other}")),
-            }
-        }
-        if args.width < 64 || args.height < 64 || args.samples == 0 || args.samples > 4 {
-            return Err("invalid resolution or samples".into());
-        }
-        for view in args.views.iter().chain(args.flat_views.iter()) {
-            if !camera::VIEWS.contains(&view.as_str()) {
-                return Err(format!(
-                    "unknown view {view}; valid: {}",
-                    camera::VIEWS.join(",")
-                ));
-            }
-        }
-        if args.views.is_empty() {
-            return Err("no views selected".into());
-        }
-        Ok(args)
-    }
-}
 
 struct Gpu {
     device: wgpu::Device,
@@ -797,7 +696,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let aspect = args.width as f32 / args.height as f32;
     println!(
-        "HAIR LOOKDEV: adapter={} backend={} target={}x{} samples={} presets={} views={} flat_views={} post=studio-v3-depth-dof (v2 round-35 kept for before/after) quality={}",
+        "HAIR LOOKDEV: adapter={} backend={} target={}x{} samples={} presets={} views={} flat_views={} macro_presets={} post=studio-v4-depth-dof (v3 round-36 kept for before/after) quality={}",
         gpu.adapter,
         gpu.backend,
         args.width,
@@ -806,11 +705,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         presets.len(),
         args.views.join(","),
         args.flat_views.join(","),
+        args.macro_presets.join(","),
         args.jpeg_quality
     );
     std::fs::create_dir_all(args.out_dir.join("frames"))?;
     std::fs::create_dir_all(args.out_dir.join("ab-flat"))?;
-    std::fs::create_dir_all(args.out_dir.join("v2"))?;
+    std::fs::create_dir_all(args.out_dir.join("v3"))?;
     std::fs::create_dir_all(args.out_dir.join("dof"))?;
     std::fs::create_dir_all(args.out_dir.join("reference-boards"))?;
     let look = look_config();
@@ -839,35 +739,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         (ab_cell_w * args.height / args.width).max(1) & !1
     };
-    let v2v3_cols: Vec<String> =
+    let v3v4_cols: Vec<String> =
         if args.flat_views.len() == 2 && args.flat_views.iter().all(|v| args.views.contains(v)) {
             vec![
-                format!("v2 {}", args.flat_views[0]),
                 format!("v3 {}", args.flat_views[0]),
-                format!("v2 {}", args.flat_views[1]),
+                format!("v4 {}", args.flat_views[0]),
                 format!("v3 {}", args.flat_views[1]),
+                format!("v4 {}", args.flat_views[1]),
             ]
         } else {
             Vec::new()
         };
-    let v2v3_cell_w = if v2v3_cols.is_empty() {
+    let v3v4_cell_w = if v3v4_cols.is_empty() {
         0
     } else {
-        (CONTACT_WIDTH / v2v3_cols.len() as u32) & !1
+        (CONTACT_WIDTH / v3v4_cols.len() as u32) & !1
     };
-    let v2v3_cell_h = if v2v3_cols.is_empty() {
+    let v3v4_cell_h = if v3v4_cols.is_empty() {
         0
     } else {
-        (v2v3_cell_w * args.height / args.width).max(1) & !1
+        (v3v4_cell_w * args.height / args.width).max(1) & !1
     };
+    let macro_cell_w = (CONTACT_WIDTH / camera::MACRO_VIEWS.len() as u32) & !1;
+    let macro_cell_h = (macro_cell_w * args.height / args.width).max(1) & !1;
     let mut contact_rows: Vec<sheet::ContactRow> = Vec::new();
+    let mut macro_rows: Vec<sheet::ContactRow> = Vec::new();
     let mut ab_rows: Vec<sheet::ContactRow> = Vec::new();
-    let mut v2v3_rows: Vec<sheet::ContactRow> = Vec::new();
+    let mut v3v4_rows: Vec<sheet::ContactRow> = Vec::new();
     let mut frame_metrics: Vec<serde_json::Value> = Vec::new();
     let mut reference_metrics: Vec<serde_json::Value> = Vec::new();
     let mut full_frames: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut configs: Vec<serde_json::Value> = Vec::new();
-    let mut first_render: Option<(String, Vec<u8>, Vec<u8>, Vec<u8>)> = None;
+    let mut first_render: Option<(String, Vec<u8>, Vec<u8>)> = None;
     for (preset_index, preset) in presets.iter().enumerate() {
         let parameters = HairParameters::from_json(&preset.text)
             .map_err(|e| format!("preset {}: {e}", preset.id))?;
@@ -884,6 +787,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if guides.is_empty() {
             return Err(format!("preset {}: no guides", preset.id).into());
         }
+        let samples = camera::hair_samples(&frames);
         // Generated eyes: generated meshes + sclera/iris mip textures with
         // directional studio reflections; offline occlusion trace against the
         // groom/face mesh; legacy globe geometry removed before upload.
@@ -894,11 +798,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mesh = female_eyes::partition_globes(&mesh)?.0;
         let (body, hair) = upload_preset(&gpu, &mesh, &material)?;
         let mut thumbs: Vec<Vec<u8>> = Vec::new();
+        let mut macro_thumbs: Vec<Vec<u8>> = Vec::new();
         let mut ab_thumbs: Vec<Vec<u8>> = Vec::new();
-        let mut v2v3_thumbs: Vec<Vec<u8>> = Vec::new();
+        let mut v3v4_thumbs: Vec<Vec<u8>> = Vec::new();
         let mut cameras: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
-        for view in &args.views {
-            let cam = camera::look_camera(view, aspect, &guides)?;
+        let preset_views = camera::views_for_preset(
+            &args.views,
+            &args.macro_presets,
+            &preset.id,
+            args.views_explicit,
+        );
+        for view in &preset_views {
+            let cam = if camera::MACRO_VIEWS.contains(&view.as_str()) {
+                camera::macro_camera(view, aspect, &samples)?
+            } else {
+                camera::look_camera(view, aspect, &guides)?
+            };
             let frame_started = Instant::now();
             let (normal, hair_only) = gpu.render_view(
                 &body,
@@ -934,14 +849,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 focus_m,
             );
             let studio_rgb = rgba_to_rgb(&studio);
-            let v2_rgb = rgba_to_rgb(&studio_v2);
             let flat_rgb = rgba_to_rgb(&normal);
             let key = format!("{}-{}", preset.id, view);
+            // Round-36 v3 evidence JPEG, if present (flat views only): read for
+            // the JPEG-domain v3 -> v4 source-change comparison and sheet.
+            let mut v3_rgb_for_sheet: Option<Vec<u8>> = None;
             // Depth/CoC diagnostic images for a few representative frames.
-            if matches!(
-                key.as_str(),
-                "braid-back" | "braid-closeup" | "curly-closeup" | "chignon-crown"
-            ) {
+            if post::DOF_KEYS.contains(&key.as_str()) {
                 let depth_rgb = post::depth_image(&depth, args.width, args.height, &doflook);
                 sheet::write_jpeg_rgb(
                     &args.out_dir.join(format!("dof/depth-{key}.jpg")),
@@ -967,12 +881,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 )?;
             }
             let frame_path = args.out_dir.join(format!("frames/{key}.jpg"));
+            // Macro frames are denser (close hair detail + bokeh): q90 vs base q94
+            // keeps the evidence inside the raised 34-40 MiB budget.
+            let frame_quality = if camera::MACRO_VIEWS.contains(&view.as_str()) {
+                args.jpeg_quality.saturating_sub(7)
+            } else {
+                args.jpeg_quality
+            };
             sheet::write_jpeg_rgb(
                 &frame_path,
                 &studio_rgb,
                 args.width,
                 args.height,
-                args.jpeg_quality,
+                frame_quality,
             )?;
             let mut entry = serde_json::json!({
                 "key": key,
@@ -1005,50 +926,53 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     args.height,
                     args.jpeg_quality,
                 )?;
-                let v2_path = args.out_dir.join(format!("v2/{key}.jpg"));
-                sheet::write_jpeg_rgb(
-                    &v2_path,
-                    &v2_rgb,
-                    args.width,
-                    args.height,
-                    args.jpeg_quality,
-                )?;
                 entry["ab_flat"] =
                     metrics::ab_compare(&normal, &studio, args.width, args.height, &hair_mask);
-                entry["v2"] =
-                    metrics::region_stats(&studio_v2, args.width, args.height, &hair_mask);
-                entry["v3_vs_v2"] = metrics::version_compare(
-                    &studio_v2,
-                    &studio,
-                    args.width,
-                    args.height,
-                    &hair_mask,
-                    &background_mask,
-                );
+                let v3_path = args.out_dir.join(format!("v3/{key}.jpg"));
+                if v3_path.is_file() {
+                    let v3_rgba = metrics::read_jpeg_rgba(&v3_path)?;
+                    let v3_rgb = rgba_to_rgb(&v3_rgba);
+                    entry["v3"] =
+                        metrics::region_stats(&v3_rgba, args.width, args.height, &hair_mask);
+                    entry["v4_vs_v3"] = metrics::version_compare(
+                        &v3_rgba,
+                        &studio,
+                        args.width,
+                        args.height,
+                        &hair_mask,
+                        &background_mask,
+                    );
+                    v3_rgb_for_sheet = Some(v3_rgb);
+                }
             }
             entry["whole_frame_studio"] = metrics::image_stats(&studio, args.width, args.height);
             entry["render_ms"] = serde_json::json!(frame_started.elapsed().as_millis());
             frame_metrics.push(entry);
             cameras.insert(view.clone(), serde_json::json!({"eye": cam.eye, "target": cam.target, "distance_m": cam.distance_m, "fov_deg": cam.fov_deg}));
             if first_render.is_none() {
-                first_render = Some((
-                    key.clone(),
-                    studio.clone(),
-                    normal.clone(),
-                    studio_v2.clone(),
-                ));
+                first_render = Some((key.clone(), studio.clone(), normal.clone()));
             }
             if REFERENCES.iter().any(|r| r.key == key) {
                 full_frames.insert(key.clone(), studio_rgb.clone());
             }
             if !args.no_sheets {
-                thumbs.push(sheet::scale_rgb(
-                    &studio_rgb,
-                    args.width,
-                    args.height,
-                    cell_w,
-                    cell_h,
-                ));
+                if camera::MACRO_VIEWS.contains(&view.as_str()) {
+                    macro_thumbs.push(sheet::scale_rgb(
+                        &studio_rgb,
+                        args.width,
+                        args.height,
+                        macro_cell_w,
+                        macro_cell_h,
+                    ));
+                } else {
+                    thumbs.push(sheet::scale_rgb(
+                        &studio_rgb,
+                        args.width,
+                        args.height,
+                        cell_w,
+                        cell_h,
+                    ));
+                }
                 if !ab_cols.is_empty() && ab_cols.iter().any(|c| c.ends_with(view.as_str())) {
                     ab_thumbs.push(sheet::scale_rgb(
                         &flat_rgb,
@@ -1065,20 +989,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         ab_cell_h,
                     ));
                 }
-                if !v2v3_cols.is_empty() && v2v3_cols.iter().any(|c| c.ends_with(view.as_str())) {
-                    v2v3_thumbs.push(sheet::scale_rgb(
-                        &v2_rgb,
+                if !v3v4_cols.is_empty()
+                    && v3v4_cols.iter().any(|c| c.ends_with(view.as_str()))
+                    && let Some(v3_rgb) = &v3_rgb_for_sheet
+                {
+                    v3v4_thumbs.push(sheet::scale_rgb(
+                        v3_rgb,
                         args.width,
                         args.height,
-                        v2v3_cell_w,
-                        v2v3_cell_h,
+                        v3v4_cell_w,
+                        v3v4_cell_h,
                     ));
-                    v2v3_thumbs.push(sheet::scale_rgb(
+                    v3v4_thumbs.push(sheet::scale_rgb(
                         &studio_rgb,
                         args.width,
                         args.height,
-                        v2v3_cell_w,
-                        v2v3_cell_h,
+                        v3v4_cell_w,
+                        v3v4_cell_h,
                     ));
                 }
             }
@@ -1096,16 +1023,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 label: preset.id.clone(),
                 thumbs,
             });
+            if camera::MACRO_PRESETS.contains(&preset.id.as_str())
+                && macro_thumbs.len() == camera::MACRO_VIEWS.len()
+            {
+                macro_rows.push(sheet::ContactRow {
+                    label: preset.id.clone(),
+                    thumbs: macro_thumbs,
+                });
+            }
             if !ab_cols.is_empty() && ab_thumbs.len() == ab_cols.len() {
                 ab_rows.push(sheet::ContactRow {
                     label: preset.id.clone(),
                     thumbs: ab_thumbs,
                 });
             }
-            if !v2v3_cols.is_empty() && v2v3_thumbs.len() == v2v3_cols.len() {
-                v2v3_rows.push(sheet::ContactRow {
+            if !v3v4_cols.is_empty() && v3v4_thumbs.len() == v3v4_cols.len() {
+                v3v4_rows.push(sheet::ContactRow {
                     label: preset.id.clone(),
-                    thumbs: v2v3_thumbs,
+                    thumbs: v3v4_thumbs,
                 });
             }
         }
@@ -1115,6 +1050,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mesh_blake3 = mesh_hasher.finalize().to_hex().to_string();
         configs.push(serde_json::json!({
             "preset": preset.id,
+            "views": preset_views,
             "file_sha256": preset.file_sha256,
             "parameters_sha256": preset.parameters_sha256,
             "guides": guides.len(),
@@ -1133,7 +1069,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Determinism: re-render the first frame at the end of the run and compare
     // against the first capture (both flat and studio post bytes).
     let mut determinism = serde_json::Value::Null;
-    if let Some((key, studio_first, flat_first, v2_first)) = &first_render {
+    if let Some((key, studio_first, flat_first)) = &first_render {
         let (preset_id, view) = key.split_once('-').ok_or("bad key")?;
         let preset = presets
             .iter()
@@ -1154,8 +1090,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             FemaleEyeSurface::new(&gpu.renderer, &gpu.device, &gpu.queue, &eye_frame, true)?;
         eye.update(&gpu.queue, &eye_frame, &mesh)?;
         let mesh = female_eyes::partition_globes(&mesh)?.0;
+        let samples = camera::hair_samples(&frames);
         let (body, hair) = upload_preset(&gpu, &mesh, &material)?;
-        let cam = camera::look_camera(view, aspect, &guides)?;
+        let cam = if camera::MACRO_VIEWS.contains(&view) {
+            camera::macro_camera(view, aspect, &samples)?
+        } else {
+            camera::look_camera(view, aspect, &guides)?
+        };
         let (normal2, hair_only2) = gpu.render_view(
             &body,
             &hair,
@@ -1179,7 +1120,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             &cam.camera,
             camera::includes_body(view).then_some(&eye),
         )?;
-        let (studio3_2, _) = post::apply_depth_dof(
+        let (studio4_2, _) = post::apply_depth_dof(
             &studio_v2_2,
             &depth2,
             args.width,
@@ -1189,21 +1130,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             cam.distance_m,
         );
         let flat_same = normal2 == *flat_first;
-        let v2_same = studio_v2_2 == *v2_first;
-        let studio_same = studio3_2 == *studio_first;
+        let studio_same = studio4_2 == *studio_first;
         determinism = serde_json::json!({
             "frame": key,
             "flat_bytes_identical": flat_same,
-            "v2_bytes_identical": v2_same,
             "studio_bytes_identical": studio_same,
-            "studio_post": "studio-v3-depth-dof",
+            "studio_post": "studio-v4-depth-dof-macros",
             "flat_sha256": provenance::sha256_hex(&normal2),
-            "v2_sha256": provenance::sha256_hex(&studio_v2_2),
-            "studio_sha256": provenance::sha256_hex(&studio3_2),
-            "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat, round-35 v2 post and round-36 v3 depth-DOF post after the warm-up pass",
+            "studio_sha256": provenance::sha256_hex(&studio4_2),
+            "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat and round-37 v4 depth-DOF post after the warm-up pass; the macro views share the same camera fit / depth-CoC code paths and the two-process test covers a macro view",
         });
         eprintln!(
-            "determinism: {key} flat_identical={flat_same} v2_identical={v2_same} studio_v3_identical={studio_same}"
+            "determinism: {key} flat_identical={flat_same} studio_v4_identical={studio_same}"
         );
     }
 
@@ -1220,12 +1158,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             sheet::write_jpeg_rgb(&args.out_dir.join("ab-sheet.jpg"), &rgb, w, h, 92)?;
             eprintln!("A/B sheet {w}x{h}");
         }
-        if !v2v3_rows.is_empty() && v2v3_rows.len() == contact_rows.len() {
-            let cols: Vec<String> = v2v3_cols.iter().map(|c| c.to_uppercase()).collect();
+        if !v3v4_rows.is_empty() && v3v4_rows.len() == contact_rows.len() {
+            let cols: Vec<String> = v3v4_cols.iter().map(|c| c.to_uppercase()).collect();
             let (rgb, w, h) =
-                sheet::compose_v2v3_sheet(&v2v3_rows, &cols, CONTACT_WIDTH, CONTACT_HEIGHT);
-            sheet::write_jpeg_rgb(&args.out_dir.join("v2-v3-sheet.jpg"), &rgb, w, h, 92)?;
-            eprintln!("v2->v3 sheet {w}x{h}");
+                sheet::compose_v3v4_sheet(&v3v4_rows, &cols, CONTACT_WIDTH, CONTACT_HEIGHT);
+            sheet::write_jpeg_rgb(&args.out_dir.join("v3-v4-sheet.jpg"), &rgb, w, h, 92)?;
+            eprintln!("v3->v4 sheet {w}x{h}");
+        }
+        if !macro_rows.is_empty() {
+            let cols: Vec<String> = camera::MACRO_VIEWS
+                .iter()
+                .map(|v| v.to_uppercase())
+                .collect();
+            let (rgb, w, h) =
+                sheet::compose_macro_sheet(&macro_rows, &cols, CONTACT_WIDTH, CONTACT_HEIGHT);
+            sheet::write_jpeg_rgb(
+                &args.out_dir.join("macro-contact-sheet.jpg"),
+                &rgb,
+                w,
+                h,
+                92,
+            )?;
+            eprintln!("macro sheet {w}x{h}");
         }
     }
 
@@ -1293,7 +1247,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let dof_diag = post::dof_diagnostics(args.width, args.height, &look);
-    let dof_proof_v3 = serde_json::json!({
+    let dof_proof_v4 = serde_json::json!({
         "depth_source": "extra 1x Depth32Float pass per view via SceneRenderer::encode (same renderer/geometry/camera/clear/draws), COPY_SRC target + readback; renderer does not retain MSAA depth",
         "focus_plane": "camera target distance = fitted hair/head plane",
         "near_m": doflook.near_m,
@@ -1303,27 +1257,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "falloff": doflook.falloff,
         "blur_sigma_per_coc": doflook.blur_sigma_per_coc,
         "hair_pixels_pinned_coc_zero": true,
-        "hair_detail_proof": "v3_vs_v2: hair-mask edge_energy_ratio, hf_energy_ratio and mean_abs_diff_8bit; hair pixels pinned to CoC 0 and copied byte-for-byte from v2 before JPEG encoding. Shipped q94 JPEGs show only block-edge bleed at hair edges (5.11% of hair-mask px differ, max 11/255, 0 after eroding 8 px); interior identical",
+        "hair_detail_proof": "round-37 v4: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0, edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v3->v4 compares round-36 v3 JPEG evidence (task-201 sources) with round-37 v4 on task-204 sources: JPEG-domain source-change comparison, not a post A/B.",
         "subject_face": "non-hair in-focus face/eyes stay sharp inside the focus deadzone; far/near non-hair pixels defocused by depth CoC",
         "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
     });
     let mut metrics_doc = serde_json::json!({
-        "schema": "voxy.hair.lookdev.metrics.v3",
+        "schema": "voxy.hair.lookdev.metrics.v4",
         "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
         "resolution": [args.width, args.height],
         "msaa": args.samples,
         "jpeg_quality": args.jpeg_quality,
         "views": args.views,
+        "macro_views": camera::MACRO_VIEWS,
+        "macro_presets": args.macro_presets,
+        "views_explicit": args.views_explicit,
         "flat_views": args.flat_views,
         "presets": configs.iter().map(|c| c["preset"].clone()).collect::<Vec<_>>(),
         "post": {
-            "name": "studio-v3-depth-dof",
-            "version": 3,
-            "round": 36,
+            "name": "studio-v4-depth-dof",
+            "version": 4,
+            "round": 37,
             "image_space_only": true,
             "adds_geometry_or_shading": false,
             "adds_detail": false,
-            "description": "v2 chain [flat-grey render -> hair-weighted linear highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop (warm key pool, cool rim falloff, floor/horizon, practical discs) Gaussian-blurred as a background layer -> lens vignette -> deterministic uniform grain] PLUS v3 subject-aware depth-of-field: a separate 1x Depth32Float pass (same renderer/geometry/camera/draws) is read back, linear view depth is reconstructed, a circle of confusion is computed per pixel (focus = camera target distance, deadzone, max CoC 9 px, falloff) and v2 pixels are blended toward a Gaussian-blurred copy by coc/max_coc. Hair-mask pixels are pinned to CoC 0 (byte-identical to v2). No sharpening, cloning, texture synthesis, AI detail, fake pores, ray-traced lens or copied photographs.",
+            "description": "round-37 v4 = round-36 v3 post chain UNCHANGED (no new post parameter): [flat-grey render -> hair-weighted linear highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop (warm key pool, cool rim falloff, floor/horizon, practical discs) Gaussian-blurred as a background layer -> lens vignette -> deterministic uniform grain] PLUS subject-aware depth-of-field: a separate 1x Depth32Float pass (same renderer/geometry/camera/draws) is read back, linear view depth is reconstructed, CoC is computed per pixel (focus = camera target distance, deadzone 0.22, max CoC 9 px, falloff 1.3) and v3 pixels are blended toward a Gaussian-blurred copy by coc/max_coc. Hair-mask pixels are pinned to CoC 0 before JPEG encoding (per-frame dof stats: hair_pixels_blurred = 0). v4 adds 15 macro frames (5 presets x 3 macro views: macro-braid hair-only plait/strand body, macro-end hair-only tips, macro-part head-included parting/crown/hairline stubble) at 24 deg close lens framing; macro views use the same depth-CoC and pin hair sharp. v3/ holds round-36 v3 frames (task-201 sources); v3-v4-sheet compares round-36 v3 JPEG evidence vs round-37 v4 (task-204 sources): a JPEG-domain source-change comparison, not a post A/B. No sharpening, cloning, texture synthesis, AI detail, fake pores, ray-traced lens or copied photographs.",
             "params": {
                 "exposure": look.exposure,
                 "contrast": look.contrast,
@@ -1372,9 +1329,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "tint": look.halation_tint,
             },
             "dof_proof_v2_backdrop_layer": dof_diag,
-            "dof_v3": dof_proof_v3,
-            "v2_round35": {
-                "name": "studio-v2-portrait",
+            "dof_v4": dof_proof_v4,
+            "v3_round36_history": {
+                "name": "studio-v3-depth-dof (round 36; same post parameters, no new v4 knob)",
                 "params": {
                     "exposure": look.exposure,
                     "contrast": look.contrast,
@@ -1385,7 +1342,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "grain_amplitude_8bit": look.grain,
                     "grain_seed": look.seed,
                 },
-                "note": "round-35 portrait post WITHOUT depth DOF, kept unchanged for the 20 flat-view before/after pairs (v2/) and v2-v3-sheet.jpg; v3 = this + depth-CoC DOF",
+                "note": "round-36 post parameters are identical to v4 (no post change in round 37); v3/ holds the round-36 v3 frames on task-201 sources and v3-v4-sheet.jpg compares them with round-37 v4 on task-204 sources (JPEG-domain source-change before/after, not a post A/B). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF 1.000) is recorded in the round-36 history/rubric.",
             },
             "flat_grey_baseline": "untouched render, clear (0.11,0.12,0.14) linear, no post",
         },
@@ -1394,24 +1351,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "complexion": "active: female_complexion::atlas_for_parameters(&face_parameters) (parameter-aware atlas, same as interactive scene)",
             "brows_lashes": "active: FaceFeatures brow/lash geometry is part of mesh_with_hair_ribbons() (already present in round-34 gallery/lookdev; unchanged)",
             "skin": "female_material.wgsl with show_complexion=true, show_skin=false, surface_diffusion_enabled default; static rest-pose mesh path (same family as hair_gallery, plus generated eyes)",
-            "skin_microdetail": "existing parameter-aware complexion atlas already includes pores/makeup layers (FaceParameters defaults skin_pores=1.0, skin_makeup=1.0; atlas_for_parameters adds crease microheight); no new skin/eye material edits this round, no post-space pores/fake texture; generated eyes keep their lid/lining geometry and corneal highlights",
-            "note": "round-34 lookdev used legacy globe material + the static complexion atlas; round-35 wires generated eyes (FemaleEyeSurface) + the parameter-aware atlas into hair_lookdev. Hair-only views (back/detail) do not draw eyes by design; side/crown/closeup do. The v2/ frames are the round-35 portrait post on the current flat render (generated eyes + task-201 ribbons); v3 = v2 + depth-CoC DOF. The actual round-34 evidence used legacy eyes and task-196 ribbons; only round-35+ has generated eyes.",
+            "skin_microdetail": "verified ACTIVE in round 37 (not tint-only): female_material.wgsl (loaded via female_eyes::MATERIAL_SHADER) samples the atlas parameter half at material_uv = uv + (0.5,0): parameters.r = roughness (clamped 0.15..0.9, fed to skin_area_highlight GGX), parameters.g = oil/sebum coverage, parameters.b = microheight (0.5 + height/0.002) sampled by filtered_microheight(±x/±y) and converted to a normal gradient; atlas_for_parameters packs roughness/sebum/microheight in that half from FaceParameters (defaults skin_pores=1.0, skin_makeup=1.0). So pore/microheight/roughness data already reaches the body shader; no new wiring was needed and no material edits or post-space pores were added. Limits: atlas resolution + analytic skin BSDF; skin still reads as a smooth mannequin (criterion 6)",
         },
         "frames": frame_metrics,
         "references": reference_metrics,
         "determinism": determinism,
         "notes": [
             "Objective diagnostics are display-referred statistics (luma 0..1, Rec.709; edge/hf energy in luma units); they are NOT perceptual scores.",
-            "Hair mask comes from a hair-only render vs the flat clear colour; flat->v3 A/B and v2->v3 comparisons are computed on that mask. Background stats use the complement (flat-grey coverage alpha < 0.05).",
-            "v3_vs_v2 hair-mask statistics prove the depth-CoC DOF does not touch hair detail in pre-JPEG raw RGBA: hair-mask edge/HF ratios are exactly 1.000 and hair mean_abs_diff is 0.0 because hair pixels are pinned to CoC 0 and copied byte-for-byte from v2. Shipped q94 JPEGs show only JPEG block-edge bleed at hair edges (5.11% of hair-mask px differ, max 11/255, 0 after eroding 8 px); interior identical. Background/far-subject pixels and near foreground are defocused; background edge/high-frequency ratios describe the blurred backdrop, not an image-quality score.",
+            "Hair mask comes from a hair-only render vs the flat clear colour; flat->v4 A/B and v3->v4 comparisons are computed on that mask. Background stats use the complement (flat-grey coverage alpha < 0.05).",
+            "Round-37 DOF integrity: on every one of the 65 v4 frames hair-mask pixels are pinned to CoC 0 before JPEG encoding and dof.hair_pixels_blurred = 0; depth-CoC only defocuses background / far non-hair subject / near foreground. Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF ratio 1.000) remains history; shipped q94 JPEGs showed only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v3->v4 is NOT a post A/B: round-36 v3 evidence (task-201 sources, JPEG) vs round-37 v4 (task-204 sources, raw) — differences include task-204 stubble/tip/fringe geometry, source pigment and JPEG encoding; v3-v4-sheet.jpg is a JPEG-domain source-change before/after. Background edge/HF ratios describe the blurred backdrop, not an image-quality score.",
+            "Round-37 macros: 15 new frames = 5 presets (braid, soft-waves, curly, chignon, wolf-cut) x 3 macro views. macro-braid = hair-only 24 deg close-up of plait/strand body (mid-strand point cloud region); macro-end = hair-only close-up of the lowest tip cluster (arc >= 0.90); macro-part = head-included 24 deg top-front close-up of the crown/parting/hairline (scalp skin visible under stubble). All are focused by the same depth-CoC (focus = camera target distance) with hair pinned sharp and background heavily defocused. No new post parameter or geometry change in round 37.",
             "Bloom/halation are additive, thresholded, blurred linear-light light-scatter approximations bounded by max_added; they cannot add hair strands or real detail.",
-            "Studio post (v2 + v3 depth-CoC DOF) changes presentation only; it does not change hair geometry, BSDF, AO/self-shadow or physics. The render/lighting rig is unchanged from round 34/35; depth is read from an extra 1x pass, not from a retained renderer target.",
+            "Studio post (v3 chain re-used unchanged in v4: portrait post + depth-CoC DOF) changes presentation only; it does not change hair geometry, BSDF, AO/self-shadow or physics. The render/lighting rig is unchanged from round 34/35; depth is read from an extra 1x pass, not from a retained renderer target. Round-37 changes visible in frames are task-204 source geometry/pigment plus the new macro cameras.",
             "Reference diagnostics are whole-image statistics and are not directly comparable to hair-mask render stats (different framing, face, background, lighting, colour and post).",
         ],
     });
     if first_render.is_some() {
         metrics_doc["first_frame"] =
-            serde_json::json!(first_render.as_ref().map(|(k, _, _, _)| k.clone()));
+            serde_json::json!(first_render.as_ref().map(|(k, _, _)| k.clone()));
     }
     std::fs::write(
         args.out_dir.join("metrics.json"),

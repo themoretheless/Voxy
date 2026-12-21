@@ -778,6 +778,15 @@ mod tests {
         assert_eq!(capped_root_width(0.008, 3.30), 1.0); // seam+crown: 3.308→1.00
         assert_eq!(capped_root_width(1.12, 0.30), 1.0); // short fringe seam: 1.42→1.00
         assert!((capped_root_width(0.62, 2.20) / 0.62 - 1.61).abs() < 0.01);
+        // Round-37 short-fringe cap: (base + boost).min(0.86), including the
+        // base-only short roots that were previously > 1.1.
+        assert_eq!(short_fringe_root_width(1.12, 0.30), 0.86);
+        assert_eq!(short_fringe_root_width(1.42, 0.0), 0.86);
+        assert_eq!(short_fringe_root_width(0.90, 0.0), 0.86);
+        assert_eq!(short_fringe_root_width(0.40, 0.0), 0.40);
+        assert!((short_fringe_root_width(0.40, 0.30) - 0.70).abs() < 1e-6);
+        assert_eq!(short_fringe_root_width(0.62, 2.20), 0.86);
+        assert!(short_fringe_root_width(1.0, 1.0) <= 0.86);
         // Strips without a boost keep their base root width unchanged.
         assert_eq!(capped_root_width(0.62, 0.0), 0.62);
         assert_eq!(capped_root_width(0.008, 0.0), 0.008);
@@ -856,14 +865,19 @@ mod tests {
         let (verts, idxs) = hair.stubble_counts();
         let n = hair.stubble_len();
         assert!(
-            (1500..=5000).contains(&n),
-            "stub count {n} outside 1500..=5000"
+            (5000..=6000).contains(&n),
+            "stub count {n} outside 5000..=6000"
         );
-        assert!(hair.scalp_stubble.candidates >= n);
-        assert!(hair.scalp_stubble.scalp_triangles >= 100);
-        // 2–4 stations per stub => 4–8 vertices per stub; 1–3 segments.
+        let candidate_anchors = hair.scalp_stubble.candidates;
+        assert!(candidate_anchors > 0 && candidate_anchors <= n);
         assert!(
-            verts >= 4 * n && verts <= 8 * n,
+            n <= 3 * candidate_anchors,
+            "clusters exceed 3 stubs: {n}/{candidate_anchors}"
+        );
+        assert!(hair.scalp_stubble.scalp_triangles >= 100);
+        // 2–5 stations per stub => 4–10 vertices per stub; 1–4 segments.
+        assert!(
+            verts >= 4 * n && verts <= 10 * n,
             "stubble verts {verts} for {n} stubs"
         );
         assert_eq!(idxs, 3 * verts - 6 * n, "stubble index/vertex relation");
@@ -873,9 +887,13 @@ mod tests {
         let line_x = hair.parameters.parting.line_x();
         let mut seam = 0usize;
         let mut crown = 0usize;
-        let mut segments = [0usize; 4];
+        let mut segments = [0usize; 5];
+        let mut clusters: std::collections::BTreeMap<u32, Vec<Vec3>> =
+            std::collections::BTreeMap::new();
         for stub in hair.scalp_stubble.stubs() {
-            assert!((1..=3).contains(&stub.segments));
+            assert!((1..=4).contains(&stub.segments));
+            assert!(stub.cluster < stub.cluster_size);
+            assert!((1..=3).contains(&stub.cluster_size));
             segments[stub.segments as usize] += 1;
             let root = Vec3::from_array(guides[stub.guide as usize].bind[0].map(|v| v as f32));
             let anchor = root + stub.offset;
@@ -896,16 +914,21 @@ mod tests {
             );
             assert!(anchor.y > 0.735, "stub anchor on neck: {anchor:?}");
             assert!(
-                (0.0015..=0.005).contains(&stub.length),
+                stub.length.is_finite() && (0.0012..=0.006).contains(&stub.length),
                 "stub length {}",
                 stub.length
             );
             assert!(
-                (0.00015..=0.00045).contains(&stub.radius),
+                stub.radius.is_finite() && (0.00011..=0.0005).contains(&stub.radius),
                 "stub radius {}",
                 stub.radius
             );
             assert!(stub.normal.is_finite() && stub.sweep.is_finite() && stub.dir.is_finite());
+            assert!(stub.side.is_finite() && stub.bend.is_finite() && stub.curl.is_finite());
+            assert!(stub.sag.is_finite());
+            assert!((0.16..=0.56).contains(&stub.bend), "bend {}", stub.bend);
+            assert!((-0.7..=0.7).contains(&stub.curl), "curl {}", stub.curl);
+            assert!((0.08..=0.24).contains(&stub.sag), "sag {}", stub.sag);
             let tilt = stub
                 .dir
                 .dot(stub.normal)
@@ -913,10 +936,11 @@ mod tests {
                 .acos()
                 .to_degrees();
             assert!(
-                (9.5..=40.5).contains(&tilt),
-                "stub tilt {tilt} outside 10–40°"
+                (4.5..=55.5).contains(&tilt),
+                "stub tilt {tilt} outside 5–55°"
             );
             assert!(stub.dir.dot(stub.normal) > 0.0, "stub points into scalp");
+            clusters.entry(stub.candidate).or_default().push(anchor);
             assert!(
                 (0.28..=0.62).contains(&stub.exposure),
                 "exposure {}",
@@ -938,13 +962,41 @@ mod tests {
                 crown += 1;
             }
         }
+        for k in 1..=4 {
+            assert!(segments[k] > 0, "segment mix missing {k}: {segments:?}");
+        }
+        // Follicle clusters: 1–3 stubs share a candidate with small jitter;
+        // every cluster size 1/2/3 occurs and none exceeds 3.
+        let mut cluster_sizes = [0usize; 4];
+        for (id, anchors) in &clusters {
+            let size = anchors.len();
+            assert!((1..=3).contains(&size), "cluster {id} has {size} stubs");
+            cluster_sizes[size] += 1;
+            if size > 1 {
+                let mut spread = 0.0f32;
+                for i in 0..size {
+                    for j in i + 1..size {
+                        spread = spread.max(anchors[i].distance(anchors[j]));
+                    }
+                }
+                assert!(
+                    spread > 1e-5 && spread <= 0.0065,
+                    "cluster {id} jitter spread {spread}"
+                );
+            }
+        }
         assert!(
-            segments[1] > 0 && segments[2] > 0 && segments[3] > 0,
-            "segment mix: {segments:?}"
+            cluster_sizes[1] > 0 && cluster_sizes[2] > 0 && cluster_sizes[3] > 0,
+            "cluster size mix: {cluster_sizes:?}"
+        );
+        assert_eq!(
+            clusters.len(),
+            candidate_anchors,
+            "candidate count vs cluster groups"
         );
         // Canonical defaults have no parting (line_x None); crown/whorl still covered.
         assert_eq!(seam, 0, "canonical default has no parting seam");
-        assert!(crown > 120, "too few crown/whorl stubs: {crown}");
+        assert!(crown > 200, "too few crown/whorl stubs: {crown}");
         // Deterministic from the same body/parameters/roots; no time input.
         let roots: Vec<Vec3> = hair
             .system
@@ -1014,10 +1066,14 @@ mod tests {
                     crown += 1;
                 }
             }
-            assert!((1500..=5000).contains(&hair.stubble_len()), "{name}: count");
-            assert!(crown > 120, "{name}: crown/whorl stubs {crown}");
+            assert!(
+                (5000..=6000).contains(&hair.stubble_len()),
+                "{name}: count {}",
+                hair.stubble_len()
+            );
+            assert!(crown > 200, "{name}: crown/whorl stubs {crown}");
             if expect_seam {
-                assert!(seam > 300, "{name}: parting-seam stubs {seam}");
+                assert!(seam > 450, "{name}: parting-seam stubs {seam}");
                 assert!(
                     closest_part < 0.015,
                     "{name}: no stubble within 15 mm of the part centre (closest {closest_part})"
@@ -1224,7 +1280,7 @@ mod tests {
             "small input stub count {}",
             small.len()
         );
-        assert!(small.vertex_count() <= 8 * small.len());
+        assert!(small.vertex_count() <= 10 * small.len());
         assert_eq!(small.vertex_count() % 2, 0);
         let _ = (
             small.scalp_triangles,
@@ -1297,11 +1353,36 @@ mod tests {
         let mut line: Vec<_> = (0..=20).map(|i| Vec3::Y * i as f32).collect();
         let before = line[20];
         let trim = split_tip_trim(7, 13, 0.0, false);
-        assert!((0.020..=0.18).contains(&trim));
+        assert!(
+            (0.012..=0.12).contains(&trim),
+            "long trim {trim} outside 1.2–12%"
+        );
         assert!(
             split_tip_trim(7, 13, 0.8, false) > trim,
             "flyaway trim should be longer"
         );
+        // Round-37 tamed bounds: short 1.0–8.0%, long 1.2–11.7%, flyaway ×1.55
+        // (max ~18.1%); the 0.22 safety cap is never reached.
+        for (guide, fibre) in [(0usize, 0usize), (3, 7), (41, 23), (90, 59)] {
+            for short in [false, true] {
+                for flyaway in [0.0f32, 0.5, 1.0] {
+                    let trim = split_tip_trim(guide, fibre, flyaway, short);
+                    assert!(trim >= 0.010 && trim <= 0.22, "trim {trim}");
+                    assert!(trim <= if short { 0.081 * 1.56 } else { 0.117 * 1.56 });
+                }
+            }
+        }
+        // Tip width variation is now ±19% (was ±31%) and unity at t <= 0.68.
+        for guide in 0..20usize {
+            for fibre in 0..48usize {
+                assert_eq!(tip_width_variation(guide, fibre, 0.0), 1.0);
+                assert_eq!(tip_width_variation(guide, fibre, 0.68), 1.0);
+                for step in 0..=10 {
+                    let w = tip_width_variation(guide, fibre, 0.68 + 0.32 * step as f32 / 10.0);
+                    assert!((0.81..=1.19).contains(&w), "tip width factor {w}");
+                }
+            }
+        }
         shorten_tip(&mut line, trim);
         assert_eq!(line[0], Vec3::ZERO, "root must stay pinned");
         assert!(line.iter().all(|p| p.is_finite()));

@@ -1036,7 +1036,17 @@ pub fn self_test_v2() -> Result<(), String> {
 // No polygon-bokeh / cat-eye aperture shape, no ray-traced lens, no fake
 // foreground occlusion: it is a depth-driven CoC approximation.
 
-/// Depth-of-field parameters for v3.
+/// Frames that get depth/CoC diagnostic maps (base + round-37 macro views).
+pub const DOF_KEYS: [&str; 6] = [
+    "braid-closeup",
+    "chignon-crown",
+    "braid-macro-braid",
+    "soft-waves-macro-end",
+    "chignon-macro-part",
+    "wolf-cut-macro-part",
+];
+
+/// Depth-of-field parameters for v3/v4.
 #[derive(Clone, Copy, Debug)]
 pub struct DofLook {
     pub near_m: f32,
