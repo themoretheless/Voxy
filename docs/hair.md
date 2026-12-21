@@ -1,6 +1,6 @@
 # Hair mechanics
 
-> **Photorealism rubric (round 44):** [`hair-photorealism.md`](hair-photorealism.md) —
+> **Photorealism rubric (round 45):** [`hair-photorealism.md`](hair-photorealism.md) —
 > 8-criterion acceptance rubric (currently **0/8 met**, explicitly **not photorealistic**;
 > strand detail is Partial after the round-35 multi-filament shading; round-36 adds
 > scalp/follicle stubble geometry (5,600 clustered rootlets) filling bare parting
@@ -16,7 +16,9 @@
 > round-43 adds a real-geometry long-wisp layer (1,950 wisps, 8–28 mm) at
 > hairline/temple/parting/crown — more individual strands, modest pink drop;
 > round-44 adds a mid-guide escape-strand layer (1,500 strands at fringe/mid/
-> ends, follows solved guides) — clearly more loose strands at ends/mid/back),
+> ends, follows solved guides) — clearly more loose strands at ends/mid/back;
+> round-45 adds an analytic soft area-light key + studio ambient in the hair
+> shader — modest highlight softening, still no HDRI/shadow maps/GI),
 > reference board
 > with licensed Pexels photographs and credits, and descriptive diagnostics without a
 > perceptual score. Round-35 studio v2 added background-only DOF, hair-weighted

@@ -59,6 +59,45 @@ struct Output {
  }
  return out;
 }
+// Round-45 tonal realism: analytic soft area-light key + studio ambient.
+// The key is integrated over a 9-point analytic softbox (centre + 8 ring
+// directions at 45 deg in a ~10.8 deg cone (tan 0.19), equal 1/9 weights = energy-normalised
+// average of hair_shade). Still an analytic approximation: no HDRI, no
+// shadow maps, no GI / strand self-shadow; constants live in the shader.
+const HAIR_AREA_KEY_CONE: f32 = 0.190; // tan(10.8 deg) ring half-angle
+const HAIR_AREA_SAMPLES: u32 = 9u;
+const HAIR_AREA_KEY_GAIN: f32 = 1.08; // energy tune vs single-key v11
+const HAIR_SHEEN_W1: f32 = 0.048; // widened rim/side sheen (was 0.027)
+const HAIR_SHEEN_W2: f32 = 0.072; // widened (was 0.045)
+const HAIR_SHEEN_G1: f32 = 0.385; // energy-equivalent peak (was 0.52)
+const HAIR_SHEEN_G2: f32 = 0.375; // energy-equivalent peak (was 0.48)
+const HAIR_STUDIO_AMBIENT_GAIN: f32 = 0.40; // cool top-back + warm bounce
+const HAIR_SCATTER_GAIN: f32 = 0.78; // deeper buried-layer valleys
+const HAIR_VIS_FLOOR: f32 = 0.42; // was 0.46: deeper unlit valleys
+const HAIR_SHADOW_POWER: f32 = 1.22; // >1 deepens low-visibility (occluded) strands only
+
+fn hair_soft_key_area(
+    t: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    pigment: vec3<f32>,
+    exposure: f32,
+    arc: f32,
+    key_center: vec3<f32>,
+) -> vec3<f32> {
+    let u = hair_unit(cross(key_center, vec3<f32>(0.31, 0.57, 0.76)));
+    let w = cross(key_center, u);
+    var total = hair_shade(t, n, key_center, v, pigment, exposure, arc);
+    for (var i: u32 = 1u; i < HAIR_AREA_SAMPLES; i = i + 1u) {
+        let a = f32(i - 1u) * 0.78539816; // 45 deg steps around the cone (8 ring samples)
+        let dir = hair_unit(
+            key_center + (u * cos(a) + w * sin(a)) * HAIR_AREA_KEY_CONE
+        );
+        total += hair_shade(t, n, dir, v, pigment, exposure, arc);
+    }
+    return total * (HAIR_AREA_KEY_GAIN / f32(HAIR_AREA_SAMPLES));
+}
+
 @fragment fn fs_main(in:Output)->@location(0) vec4<f32> {
  let fringe=max(in.fringe,0.0);
  let arc=in.params.x;
@@ -121,7 +160,10 @@ struct Output {
  // Two directions across the key source distribute specular energy
  // over different tangent angles. Keep the weights normalized.
  let edge=hair_unit(vec3<f32>(0.32,0.42,0.85));
- let base=hair_shade(t,n,hair_unit(0.83*key+0.17*edge),v,pigment,exposure,arc);
+ // Round-45: integrate the key over an analytic softbox (7 deterministic
+ // directions at 45 deg in a ~10.8 deg cone around the old 0.83*key+0.17*edge axis),
+ // energy-normalised average of hair_shade -> softer, broader key highlights.
+ let base=hair_soft_key_area(t,n,v,pigment,exposure,arc,hair_unit(0.83*key+0.17*edge));
  // Broad studio fill at the back of the groom. Density attenuates
  // this lobe independently from the frontal key.
  let rim=hair_unit(HAIR_RIM_DIR);
@@ -136,8 +178,11 @@ struct Output {
  let tilt=HAIR_CUTICLE_TILT*(0.94+0.26*cos(87.0*pigment.r+47.0*pigment.b+2.6*arc));
  let s1=longitudinal-tilt;
  let s2=secondary+0.66*tilt;
- let sheen = 0.52*exp(-s1*s1/0.027)*(0.45+0.55*max(dot(n,rim),0.0))
-     + 0.48*exp(-s2*s2/0.045)*(0.45+0.55*max(dot(n,side),0.0));
+ // Round-45: widen and slightly lower the ribbon sheen Gaussians (energy-
+ // equivalent area) so rim/side highlights read as soft studio lobes rather
+ // than hard stripes; structure (rim/fill/tip_dim) is unchanged.
+ let sheen = HAIR_SHEEN_G1*exp(-s1*s1/HAIR_SHEEN_W1)*(0.45+0.55*max(dot(n,rim),0.0))
+     + HAIR_SHEEN_G2*exp(-s2*s2/HAIR_SHEEN_W2)*(0.45+0.55*max(dot(n,side),0.0));
  // Round-37: reduce broad sheen at the very tips so thin ends do not glow
  // pale/frosted; the strand pigment/exposure blend is applied in emit.
  let tip_dim=1.0-0.35*smoothstep(0.76,1.0,arc);
@@ -148,7 +193,7 @@ struct Output {
  // Only a fraction of the broad, pigment-filtered scattered light
  // escapes the dense inner layers. The exposed surface keeps its sheen.
  let visibility = clamp(in.params.z,0.0,1.0);
- let scatter = (1.0-visibility)*exposure*pigment*vec3<f32>(0.27,0.21,0.16);
+ let scatter = (1.0-visibility)*exposure*pigment*vec3<f32>(0.27,0.21,0.16)*HAIR_SCATTER_GAIN;
  // Forward scattering through partially exposed locks, attenuated
  // by buried layers. Project the incident light across the tangent.
  let across = 1.0-pow(abs(dot(t,key)),2.0);
@@ -166,7 +211,20 @@ struct Output {
  let exposed=max(dot(v,edge),0.0)*path;
  let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle)*tip_dim;
  let lit = mix(base,diffuse,0.16*rear+0.43*under)+fill+front_fill+0.15*transmit*pigment;
- let strand_lit=lit*(0.46+0.54*visibility)+scatter;
+ // Round-45 studio ambient gradient: cool top/back fill + warm lower bounce,
+ // pigment-filtered and visibility-weighted. Small, energy-bounded term so
+ // shadowed hair has depth without washing out or raising the mean.
+ let up = clamp(0.5+0.5*n.y,0.0,1.0);
+ let studio_ambient = pigment * exposure
+     * (vec3<f32>(0.075,0.095,0.125)*smoothstep(0.30,0.95,up)
+        + vec3<f32>(0.105,0.070,0.040)*(0.35+0.65*(1.0-up)))
+     * (0.25+0.75*visibility) * HAIR_STUDIO_AMBIENT_GAIN;
+ // Round-45: keep the softer softbox highs balanced by deeper shadowed
+ // strands: low-visibility (occluded) strands are attenuated by
+ // visibility^HAIR_SHADOW_POWER; exposed strands are untouched. Ambient is
+ // visibility-gated so it does not flatten the darkest valleys.
+ let shadow_vis=pow(clamp(visibility,0.0,1.0),HAIR_SHADOW_POWER);
+ let strand_lit=lit*(HAIR_VIS_FLOOR+(1.0-HAIR_VIS_FLOOR)*shadow_vis)+scatter+studio_ambient;
  // Root-only follicle stipple: deterministic dark specks in the gaps between
  // rootlets so crown/parting/hairline read as roots/stubble over the scalp
  // rather than a smooth pink patch or a hard seam. Zero outside the root
