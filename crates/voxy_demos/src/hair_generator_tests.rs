@@ -1562,6 +1562,7 @@ fn ribbon_catalogue_geometry() {
         };
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         let (stub_verts, stub_indices) = hair.stubble_counts();
+        let (fray_verts, fray_indices) = hair.fray_counts(RibbonDetail::Full);
         assert!(
             // 12,550 = 8,000 stubble + 700 baby + 1,950 wisps + 1,000 fringe
             // + 900 halo (short styles without guides >=0.16 m, e.g.
@@ -1573,16 +1574,25 @@ fn ribbon_catalogue_geometry() {
             hair.stubble_len()
         );
         assert!(stub_verts > 0 && stub_indices > 0);
+        // Tip-fray is a hanging-end layer: free-end styles get it, up-dos
+        // (e.g. space-buns) legitimately get none; vertices and indices must
+        // both be zero or both positive.
+        assert_eq!(
+            fray_verts == 0,
+            fray_indices == 0,
+            "{}: fray vertices {fray_verts} vs indices {fray_indices}",
+            path.display()
+        );
         assert_eq!(
             mesh.indices().len(),
-            hair.system.rods().len() * 60 * 40 * 6 + stub_indices,
-            "{}: guide ribbon + stubble index count",
+            hair.system.rods().len() * 60 * 40 * 6 + fray_indices + stub_indices,
+            "{}: guide ribbon + tip-fray + stubble index count",
             path.display()
         );
         assert_eq!(
             mesh.vertices().len(),
-            hair.system.rods().len() * 60 * 82 + stub_verts,
-            "{}: guide ribbon + stubble vertex count",
+            hair.system.rods().len() * 60 * 82 + fray_verts + stub_verts,
+            "{}: guide ribbon + tip-fray + stubble vertex count",
             path.display()
         );
         assert!(

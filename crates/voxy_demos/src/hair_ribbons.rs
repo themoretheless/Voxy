@@ -28,6 +28,8 @@ mod follower;
 mod locks;
 #[path = "hair_ribbons/plait.rs"]
 mod plait;
+#[path = "hair_ribbons/tip_fray.rs"]
+mod tip_fray;
 
 use curves::*;
 pub(crate) use density::Density;
@@ -175,6 +177,18 @@ impl FemaleHair {
             .map(|i| self.guide(i))
             .collect();
         let mut indices = ribbon_indices(&guides, self.layers(), detail, resident);
+        // Round-60: the tip-fray layer sits between the guide ribbons and the
+        // stubble block (Full LOD only). Its vertices follow the resident guide
+        // vertices, so subsets map to resident fray indices only when both
+        // detail and resident are Full; lower-LOD subsets omit the fray layer.
+        let guide_count: usize = guides
+            .iter()
+            .map(|r| resident.span(r) * resident.strips())
+            .sum();
+        if detail == RibbonDetail::Full && resident == RibbonDetail::Full {
+            let segs = tip_fray::segments(&guides, detail);
+            indices.extend(tip_fray::indices(guide_count as u32, &segs));
+        }
         // Round-36: the stubble section follows the resident ribbon vertices
         // (detail-shaped partitions map into the resident allocation).
         let base = self.ribbon_vertex_count(resident) as u32;
@@ -221,10 +235,36 @@ impl FemaleHair {
             );
             (job.join().unwrap(), density)
         });
+        // Round-60 tip-fray / split-end micro-fibres: forked fine fibres at the
+        // last ~8–15% of selected long/main strip tips (Full LOD only; main
+        // class, no wisp flag). They sit between the guide ribbons and stubble.
+        let fray = if detail == RibbonDetail::Full {
+            let src = tip_fray::MeshSource {
+                vertices: &vertices,
+                normals: &normals,
+                coords: &coords,
+            };
+            Some(tip_fray::build(rods, detail, &src))
+        } else {
+            None
+        };
+        let fray_base = count as u32;
+        let fray_verts = fray.as_ref().map_or(0, |f| 2 * f.samples.len());
+        if let Some(f) = &fray {
+            for sample in &f.samples {
+                let [radius, footprint, scatter] = sample.profile;
+                vertices.push(sample.centre);
+                vertices.push(sample.centre);
+                normals.push(sample.tangent);
+                normals.push(sample.tangent);
+                coords.push([-radius, -footprint, scatter]);
+                coords.push(sample.profile);
+            }
+        }
         // Round-36 scalp stubble: append the short rootlet stubs as ordinary
         // ribbon strips after the guide ribbons (same uv=-7 marker, material
         // coordinates, paired vertex layout and MSAA shader path).
-        let base = count as u32;
+        let base = (count + fray_verts) as u32;
         for sample in &stubble {
             let [radius, footprint, scatter] = sample.profile;
             vertices.push(sample.centre);
@@ -235,8 +275,14 @@ impl FemaleHair {
             coords.push(sample.profile);
         }
         let mut indices = indices;
+        if let Some(f) = &fray {
+            indices.extend(tip_fray::indices(fray_base, &f.segments));
+        }
         indices.extend(self.scalp_stubble.indices(base));
-        debug_assert_eq!(vertices.len(), count + self.scalp_stubble.vertex_count());
+        debug_assert_eq!(
+            vertices.len(),
+            count + fray_verts + self.scalp_stubble.vertex_count()
+        );
         debug_assert_eq!(normals.len(), vertices.len());
         debug_assert_eq!(coords.len(), vertices.len());
         let mesh = SceneMesh::new(vertices, indices)?
@@ -255,8 +301,8 @@ impl FemaleHair {
         self.scalp_stubble.samples(rods, pose, scalp)
     }
 
-    /// Number of ribbon-only vertices for `detail` (before the stubble section).
-    fn ribbon_vertex_count(&self, detail: RibbonDetail) -> usize {
+    /// Number of guide-ribbon vertices for `detail` (no fray, no stubble).
+    fn guide_vertex_count(&self, detail: RibbonDetail) -> usize {
         let guides: Vec<_> = (0..self.system.rods().len())
             .map(|i| self.guide(i))
             .collect();
@@ -264,6 +310,24 @@ impl FemaleHair {
             .iter()
             .map(|guide| detail.span(guide) * detail.strips())
             .sum()
+    }
+
+    /// Number of ribbon-only vertices for `detail` (guides + tip-fray layer,
+    /// before the stubble section). Tip-fray exists only at Full LOD.
+    fn ribbon_vertex_count(&self, detail: RibbonDetail) -> usize {
+        let guides: Vec<_> = (0..self.system.rods().len())
+            .map(|i| self.guide(i))
+            .collect();
+        self.guide_vertex_count(detail) + tip_fray::vertex_count(&guides, detail)
+    }
+
+    /// (tip-fray vertex count, index count) for tests/budget checks.
+    #[allow(dead_code)]
+    pub(crate) fn fray_counts(&self, detail: RibbonDetail) -> (usize, usize) {
+        let guides: Vec<_> = (0..self.system.rods().len())
+            .map(|i| self.guide(i))
+            .collect();
+        tip_fray::counts(&guides, detail)
     }
 
     /// (stubble vertex count, stubble index count) for tests/budget checks.
@@ -311,6 +375,13 @@ impl FemaleHair {
             detail,
             Destination::Centres(samples),
         );
+        // Round-60: tip-fray samples follow the guide ribbons (Full LOD only),
+        // then stubble, matching the mesh vertex order for paired transfers.
+        if detail == RibbonDetail::Full {
+            let src = tip_fray::SamplesSource(samples.as_slice());
+            let fray = tip_fray::build(&guides, detail, &src);
+            samples.extend(fray.samples);
+        }
         // Round-36: stubble samples follow the guide ribbons in the same order
         // as the mesh, so the paired GPU transfer and LOD partitions stay valid.
         samples.extend(self.stubble_samples(&guides, Mat4::IDENTITY, scalp_frame(&guides)));
@@ -1710,15 +1781,30 @@ mod tests {
         let guides = hair.system.rods().len();
         let span = 82usize;
         let (stub_verts, stub_indices) = hair.stubble_counts();
+        let (fray_verts, fray_indices) = hair.fray_counts(RibbonDetail::Full);
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         // Round-42 topology: all 60 followers/guide, 60 strips, 40 segments.
+        // Round-60: + the Full-LOD tip-fray micro-fibre layer (guides + fray + stubble).
         assert_eq!(STRIPS, 60);
         assert_eq!(FOLLOWERS, 60);
-        assert_eq!(mesh.vertices().len(), guides * 60 * span + stub_verts);
-        assert_eq!(mesh.vertices().len(), guides * 4920 + stub_verts);
-        assert_eq!(mesh.indices().len(), guides * 60 * 40 * 6 + stub_indices);
-        assert_eq!(mesh.indices().len(), guides * 14_400 + stub_indices);
-        let ribbon_verts = guides * 4920;
+        assert!(fray_verts > 0 && fray_indices > 0, "tip-fray layer missing");
+        assert_eq!(
+            mesh.vertices().len(),
+            guides * 60 * span + fray_verts + stub_verts
+        );
+        assert_eq!(
+            mesh.vertices().len(),
+            guides * 4920 + fray_verts + stub_verts
+        );
+        assert_eq!(
+            mesh.indices().len(),
+            guides * 60 * 40 * 6 + fray_indices + stub_indices
+        );
+        assert_eq!(
+            mesh.indices().len(),
+            guides * 14_400 + fray_indices + stub_indices
+        );
+        let ribbon_verts = guides * 4920 + fray_verts;
         assert_eq!(
             hair.stubble_counts().0 + ribbon_verts,
             mesh.vertices().len()
@@ -2964,19 +3050,21 @@ mod tests {
         let span = 82usize;
         let strips = STRIPS;
         let (stub_verts, stub_indices) = hair.stubble_counts();
+        let (fray_verts, fray_indices) = hair.fray_counts(RibbonDetail::Full);
         assert!(
             stub_verts > 0 && stub_indices > 0,
             "no scalp stubble geometry"
         );
+        assert!(fray_verts > 0 && fray_indices > 0, "no tip-fray geometry");
         assert_eq!(
             mesh.vertices().len(),
-            guides * strips * span + stub_verts,
-            "guide ribbons + stubble vertices"
+            guides * strips * span + fray_verts + stub_verts,
+            "guide ribbons + tip-fray + stubble vertices"
         );
         assert_eq!(
             mesh.indices().len(),
-            guides * strips * 40 * 6 + stub_indices,
-            "guide ribbon + stubble indices"
+            guides * strips * 40 * 6 + fray_indices + stub_indices,
+            "guide ribbon + tip-fray + stubble indices"
         );
         let coords = mesh.explicit_material_coordinates().unwrap();
         let pos: Vec<Vec3> = mesh
@@ -3042,7 +3130,11 @@ mod tests {
         assert!(fly_pos.iter().all(|p| p.is_finite()));
         let fly_guides = fly_hair.system.rods().len();
         let (fly_stub_verts, _) = fly_hair.stubble_counts();
-        assert_eq!(fly_pos.len(), fly_guides * strips * span + fly_stub_verts);
+        let (fly_fray_verts, _) = fly_hair.fray_counts(RibbonDetail::Full);
+        assert_eq!(
+            fly_pos.len(),
+            fly_guides * strips * span + fly_fray_verts + fly_stub_verts
+        );
         let mut selected = 0usize;
         let mut max_fly_reach = 0.0f32;
         for guide in 0..fly_guides.min(60) {
@@ -3082,5 +3174,153 @@ mod tests {
             assert_eq!(v, Vec3::X * (k as f32 * 0.5));
             assert_eq!(t, Vec3::X);
         }
+    }
+}
+
+#[cfg(test)]
+mod r60_tip_fray_tests {
+    use super::*;
+
+    fn default_hair() -> FemaleHair {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap()
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn tip_fray_counts_deterministic_masks_and_finite_lengths() {
+        let hair = default_hair();
+        let (fv, fi) = hair.fray_counts(RibbonDetail::Full);
+        let guides: Vec<_> = (0..hair.system.rods().len())
+            .map(|i| hair.guide(i))
+            .collect();
+        let segs_n = tip_fray::segments(&guides, RibbonDetail::Full).len();
+        println!(
+            "R60 FRAY COUNT default: guides={} forks={} verts={} indices={}",
+            guides.len(),
+            segs_n,
+            fv,
+            fi
+        );
+        assert!(fv > 0 && fi > 0, "no tip-fray geometry");
+        // Bounded light layer: well under the guide-ribbon vertex count.
+        let guide_verts = hair.guide_vertex_count(RibbonDetail::Full);
+        assert!(
+            fv < guide_verts / 10,
+            "tip-fray too heavy: {fv} vs {guide_verts}"
+        );
+        assert_eq!(
+            hair.fray_counts(RibbonDetail::Full),
+            (fv, fi),
+            "fray counts not deterministic"
+        );
+        for detail in [
+            RibbonDetail::Portrait,
+            RibbonDetail::Figure,
+            RibbonDetail::Distant,
+            RibbonDetail::Tiny,
+        ] {
+            assert_eq!(
+                hair.fray_counts(detail),
+                (0, 0),
+                "fray must be Full-LOD only"
+            );
+        }
+        let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let (stub_verts, stub_indices) = hair.stubble_counts();
+        let base = hair.ribbon_vertex_count(RibbonDetail::Full);
+        assert_eq!(mesh.vertices().len(), base + stub_verts);
+        assert_eq!(
+            mesh.vertices().len(),
+            hair.guide_vertex_count(RibbonDetail::Full) + fv + stub_verts
+        );
+        let guide_idx = hair.system.rods().len() * 60 * 40 * 6;
+        assert_eq!(mesh.indices().len(), guide_idx + fi + stub_indices);
+        // Determinism: rebuilding the same pose is identical, including fray data.
+        let again = hair.ribbons(Mat4::IDENTITY).unwrap();
+        assert_eq!(mesh.vertices(), again.vertices());
+        assert_eq!(mesh.indices(), again.indices());
+        // Fray vertices are the block between guides and stubble; Full LOD only.
+        let fray_start = hair.guide_vertex_count(RibbonDetail::Full);
+        let guides: Vec<_> = (0..hair.system.rods().len())
+            .map(|i| hair.guide(i))
+            .collect();
+        let segs = tip_fray::segments(&guides, RibbonDetail::Full);
+        assert_eq!(
+            segs.iter().map(|&n| 2 * (n as usize + 1)).sum::<usize>(),
+            fv
+        );
+        assert_eq!(segs.iter().map(|&n| 6 * n as usize).sum::<usize>(), fi);
+        assert!(
+            segs.len() > 100,
+            "expected many forked micro-fibres, got {}",
+            segs.len()
+        );
+        let coords = mesh.explicit_material_coordinates().unwrap();
+        let mut at = fray_start;
+        let mut fibre_len_max = 0.0f32;
+        for &n in &segs {
+            assert!((2..=4).contains(&n), "fork segment count {n} out of 2..=4");
+            let mut prev = Vec3::from_array(mesh.vertices()[at].position);
+            for k in 0..=n as usize {
+                let a = mesh.vertices()[at + 2 * k];
+                let b = mesh.vertices()[at + 2 * k + 1];
+                assert_eq!(
+                    a.position, b.position,
+                    "paired fray vertices must share a centre"
+                );
+                assert_eq!(a.uv[0], -7.0, "fray must keep the hair uv=-7 marker");
+                assert!(
+                    (0.80..=1.0).contains(&a.uv[1]),
+                    "fray arc must be at the tip"
+                );
+                assert!((coords[at + 2 * k][1].abs() - 1.0).abs() < 1e-5);
+                assert!((coords[at + 2 * k + 1][1].abs() - 1.0).abs() < 1e-5);
+                assert!((0.5..=0.9).contains(&coords[at + 2 * k][2]));
+                assert!(coords[at + 2 * k][0] < 0.0 && coords[at + 2 * k + 1][0] > 0.0);
+                assert!(a.position.iter().all(|v| v.is_finite()));
+                assert!((0.15..=1.0).contains(&a.color[3]));
+                let p = Vec3::from_array(a.position);
+                if k > 0 {
+                    let step = p.distance(prev);
+                    assert!(
+                        step.is_finite() && step > 0.0 && step < 0.06,
+                        "fray station step {step}"
+                    );
+                    fibre_len_max = fibre_len_max
+                        .max(p.distance(Vec3::from_array(mesh.vertices()[at].position)));
+                }
+                prev = p;
+            }
+            at += 2 * (n as usize + 1);
+        }
+        assert_eq!(at, base, "fray walk must end at the stubble block");
+        assert!(
+            fibre_len_max <= 0.12,
+            "fray length {fibre_len_max} exceeds 0.12 m"
+        );
+        assert!(
+            fibre_len_max >= 0.01,
+            "fray length {fibre_len_max} too short"
+        );
+        // Wisp-class mask untouched: fray footprint is 1.0 not 2.0; the stubble
+        // class counts are unchanged by the layer (same scalars as v26).
+        let sb = &hair.scalp_stubble;
+        assert!(!sb.baby_stubs().is_empty() && !sb.wisp_stubs().is_empty());
+    }
+
+    #[test]
+    fn tip_fray_rejects_empty_and_degenerate_guides() {
+        // No rods: plan/counts are empty and build cannot panic.
+        let empty: Vec<Guide<'_>> = Vec::new();
+        assert_eq!(tip_fray::counts(&empty, RibbonDetail::Full), (0, 0));
+        assert_eq!(tip_fray::counts(&empty, RibbonDetail::Portrait), (0, 0));
+        let fray = tip_fray::build(&empty, RibbonDetail::Full, &tip_fray::SamplesSource(&[]));
+        assert!(fray.samples.is_empty() && fray.segments.is_empty());
+        assert!(tip_fray::indices(0, &[]).is_empty());
     }
 }

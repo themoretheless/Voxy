@@ -767,7 +767,7 @@ pub(super) fn compose_reference_board(
 
 /// Before/after sheet: round-35 portrait post (v2) vs round-36 depth-DOF post (v3)
 /// for the same frames (back, closeup) and presets.
-pub(super) fn compose_v25v26_sheet(
+pub(super) fn compose_v26v27_sheet(
     rows: &[ContactRow],
     columns: &[String],
     width: u32,
@@ -778,8 +778,8 @@ pub(super) fn compose_v25v26_sheet(
         columns,
         width,
         height,
-        "STUDIO LOOK-DEV V25 -> V26",
-        "ROUND 58 V25 / ROUND 59 V26 (R58 FINE TRIM: CLOSE MISSES) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
+        "STUDIO LOOK-DEV V26 -> V27",
+        "ROUND 59 V26 / ROUND 60 V27 (SPLIT-END / TIP-FRAY MICRO-FIBRES) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
     )
 }
 

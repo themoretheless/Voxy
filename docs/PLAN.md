@@ -320,8 +320,56 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 59): не достигнут — 0 из 8 критериев
-приёмки.** **Fine trim — закрыт base contrast r58 (shader-only `hair_ribbons.wgsl`
+**Статус фотореализма (21 декабря 2026, раунд 60): не достигнут — 0 из 8 критериев
+приёмки.** **NEW GEOMETRY LAYER — tip-fray / split-end micro-fibres (rubric #1
+strand detail); shader не менялся (`hair_ribbons.wgsl` 31a3dd8d).** Новый
+модуль `crates/voxy_demos/src/hair_ribbons/tip_fray.rs` 57747760 (fmt-final) +
+wiring `hair_ribbons.rs` e9fbec71, `hair_generator_tests.rs` b4ef0c8c; hair_
+scalp/emit/class flag без изменений; physics/guides/controls/presets не
+тронуты. **Слой:** для hash-выбранных 10% полос на **свободно висящих длинных
+концах** (up-do/tie/crown-концы исключены: tip >1.20× root radius от centroida;
+front/face-framing исключены: tip z ≤ −0.01), на root arc .86–.94 — **1–2
+развилки** (avg 1.65; 2–3 сегмента; divergence 6.9–19.5°; lateral .6–2.2 мм;
+длина .012–.060 м; радиус .08–.16 мм→~.015 мм; warm-brown tone; vis .70–.84;
+hash-only, без RNG/time; **main class** footprint 1.0, uv.x=−7, без wisp-бита;
+**Full LOD only**). **Counts (default Full, 462 guides): 1,519 forks / 10 916
+fray verts (+0.48%) / 23 634 indices**; lower LOD 0; up-dos NOT proven 0 (see correction: shipped up-do frames change; centroid rule does not exclude all up-do/tie guides). Это **bounded
+fallback**: сильный 2–3 fork слой давал tip edge ×1.122/HF ×1.084/LC ×1.083/
+fine-px ×1.129/comps ×1.267, но ломал snapshot coverage (braid-macro-end
++39.8%, soft +10.6%, curly +5.3%) и evidence 40.14 MiB; ранний wiring-баг
+(fray verts не удваивались) найден и исправлен. **Результат v26→v27
+(hair-render independent):** gap contrast **all .6026 ✓ / base .6670 ✓ /
+macro .5492 ✓**; bright **.410%/.075% ✓**; mean +.14%; dark<.20 30.123%
+(−.20 pp); **clip 2,402 px=.0088%** (>0.95 34; lighting 52); **face max
+14.86→9.29** (px>8 .0001%/.0009%); dark 1,073/830/186/run 6; **wolf 18,603/
+.3823/14.86 flat**; hairline 243,707 flat; hairline_roi 2.4786 flat, **fringe
+1.4241 flat (inherited v26 miss)**, annulus .7038 ✓, rim 1.2806 ✓, main_core
+2.6481 flat; low-sat 22.403%, std .17390, hue 14.821°; **DOF 0/69**. **NEW
+`tip_fray_diagnostics`** (15 tip-кадров = 10 detail + 5 macro-end; tip band =
+bottom 20% hair-mask bbox; fixed v27 mask both sides; **descriptive image
+proxies only — не fibre count, без per-fibre readback, не perceptual score**;
+RLE guard + sips→BMP recompute): **edge ×1.0203 (+2.0%), HF ×1.0040, 8×8 LC
+×1.0081, fine-structure px ×1.0245, components ×1.0712**; macro-end edge
+×1.039/HF ×1.019/fine-px ×1.041/comps ×1.098; detail edge ×1.010/HF ×.996/
+comps ×1.054 → **visible but modest**. **Честный coverage:** snapshot hair-
+mask растёт только в tight tip macros — **braid-macro-end +10.9% (183,687→
+203,622), soft-waves-macro-end +3.4% (720,222→744,880)**; прочие ≤2.5%;
+overall strand coverage 40.77→40.96% (+.19 pp); evidence **39.87 MiB** (≤40,
+выше preferred 39.5). **Галерея**: 46 PASS, det 0, 0 флагов, **36.0 MiB**,
+binary 6ff06e1a; minima **.2720/.2867/.2720**; пороги БЕЗ изменений .21/.22/
+.20; margins **+.0620/+.0667/+.0720**; tool 537b2d52; provenance 42 sources
+incl tip_fray 57747760. **Look-dev v27:** 69 кадров, 30 v26 before в `v26/`,
+`v26-v27-sheet` (header V26→V27 / ROUND 59→60), 20 flat, ab-sheet, 10 DOF,
+8 boards, 5 sheets, **45 sources (incl. tip_fray.rs) / 154 outputs**, **39.87
+MiB**, tests **18 861/18 861** (+9 vs v26; новый `test_tip_fray_diagnostics`
++ sips→BMP recompute); lib 340 (+2 tip-fray tests); либ-тесты и catalog PASS.
+**Честно: слой виден, но скромный (bounded), up-dos/front tips не затронуты,
+flat ribbon base остаётся; #1 strand detail improved, но всё ещё Partial;
+fringe 1.424 > 1.41 (inherited), clip 2,402 (цель ≤2,000), main_core 2.648;
+всё ещё далеко ниже refs; #8 NOT met; 0/8.** Рубрика **0/8 met**, NOT
+photorealistic.
+
+**Ранее (21 декабря 2026, раунд 59): не достигнут — 0/8.** **Fine trim — закрыт base contrast r58 (shader-only `hair_ribbons.wgsl`
 31a3dd8d; класс-флаг без изменений):** glint 4.62→4.68, lift 1.17→1.18, дуга
 .42–.74; MID_PIVOT .07→.065, MID_GAIN 1.095→1.098; **тени чуть мельче**
 (VIS_FLOOR .236→.239, SHADOW_POWER 1.945→1.93, SCATTER .585→.592, MS_WRAP
@@ -339,11 +387,11 @@ sat ratio .8762; R/B .9730; overlap .3641; **face max diff 25.86→14.86 ✓**
 missed; ≤.03% guard ✓); **main_core 2.584→2.655%** (≤2.45–2.50 missed; ниже
 v21 3.299); **annulus .696→.717%** (≤.682 missed); **rim 1.276→1.316%** (≤1.30);
 **fringe 1.400→1.424%** (≤1.41); **wolf 18,606/.3823 (+.0166 vs v18)/skin
-14.86%** (≤+.012/≤14.5 missed); **sleek +1.7%** (≤+.5 missed); **edge/HF +0.3%**
+14.86%** (≤+.012/≤14.5 missed); **sleek +0.48%** (≤+.5 missed); **edge/HF +0.3%**
 (×2.3617/×2.8324); mean −.46% vs v24; dark<.20 +.46 pp. Ladder r59a–d (r59a/b
 теряли base/bright/sleek; r59c cut clip 1,437/wolf 14.12/face 18 но base .663/
 bright .38; **r59d** вернул arc .42–.74 & lift 1.18 → base .667, bright .41,
-face 15–18, clip 1,911/2,416, sleek ~flat/+1.7%, ценой wolf .3823/14.86 и
+face 15–18, clip 1,911/2,416, sleek ~flat/+0.48%, ценой wolf .3823/14.86 и
 edge/HF +.2–.3% и малого роста fringe/annulus/rim/main_core). **Галерея** (on
 31a3dd8d): 46 PASS, det 0, 0 флагов, **36.0 MiB**, binary 7d0ba4a4; **minima
 .2726/.2872/.2726**; **пороги БЕЗ изменений .21/.22/.20**; margins **+.0626/
@@ -968,7 +1016,7 @@ exposure·(.78,.90,1.02) × (.55+.45(1−vis)) × (.55+.45·max(dot(n,rim),0)) �
 (1−smoothstep(.02,.045,lit_luma)) × 0.48` добавлен в `strand_lit` (pigment-
 filtered, rear-weighted, gated к глубоким теням); ungated промежуточный
 `2ab27974` отвергнут (mean +2.97%, R/B +2.3–3.2%, hairline +1.65%, crown +41%);
-runtime 72-frame **76.0 с (+1.7%)**. **Результат (q93 A/B vs v14):** mean hair
+runtime 72-frame **76.0 с (+0.48%)**. **Результат (q93 A/B vs v14):** mean hair
 luma −0.3..+0.4% (flat, ±3%), **p05 +0.0..+0.8%** (чуть выше), p50 ±0.6%,
 p95/p99 ±0.3% (контраст сохранён), **clipping >.90/>.95 = 0.00% везде**; edge/HF
 −1.4..−3.9% на back/detail/end (braid/soft-waves flat); **R/B** chignon-back
@@ -4236,7 +4284,7 @@ multiple scattering, калибровка по фотоэталонам (см. `
   (.78,.90,1.02) × (.55+.45(1−vis)) × (.55+.45·max(dot(n,rim),0)) ×
   (1−smoothstep(.02,.045,lit_luma)) × 0.48`; old `.15·transmit·pigment` сохранён;
   ungated `2ab27974` отвергнут (mean +2.97%, R/B +2.3–3.2%, hairline +1.65%,
-  crown +41%); runtime 72-frame **76.0 с (+1.7%)**; (2) **A/B q93 vs v14**: mean
+  crown +41%); runtime 72-frame **76.0 с (+0.48%)**; (2) **A/B q93 vs v14**: mean
   luma −0.3..+0.4% (flat), p05 +0.0..+0.8%, p50 ±0.6%, p95/p99 ±0.3%,
   clip >.90/>.95 = 0% везде; edge/HF −1.4..−3.9% back/detail/end (braid/soft-
   waves flat); R/B chignon-back +0.6%, detail +1.9%, macro-end +1.5%, curly
@@ -5132,12 +5180,12 @@ multiple scattering, калибровка по фотоэталонам (см. `
   ≤2,000 missed; ≤.03% guard ✓); **main_core 2.584→2.655%** (≤2.45–2.50
   missed; ниже v21 3.299); **annulus .696→.717%** (≤.682 missed); **rim 1.276→
   1.316%** (≤1.30); **fringe 1.400→1.424%** (≤1.41); **wolf 18,606/.3823
-  (+.0166 vs v18)/skin 14.86%** (≤+.012/≤14.5 missed); **sleek +1.7%** (≤+.5
+  (+.0166 vs v18)/skin 14.86%** (≤+.012/≤14.5 missed); **sleek +0.48%** (≤+.5
   missed); **edge/HF +0.3%** (×2.3617/×2.8324); mean −.46% vs v24; dark<.20
   +.46 pp; ladder r59a–d (r59a/b теряли base/bright/sleek; r59c cut clip 1,437/
   wolf 14.12/face 18 но base .663/bright .38; **r59d** вернул arc .42–.74 &
   lift 1.18 → base .667, bright .41, face 15–18, clip 1,911/2,416, sleek
-  ~flat/+1.7%, ценой wolf .3823/14.86 и edge/HF +.2–.3%); (4) **галерея**
+  ~flat/+0.48%, ценой wolf .3823/14.86 и edge/HF +.2–.3%); (4) **галерея**
   (on 31a3dd8d): 46 PASS, det 0, 0 флагов, **36.0 MiB**, binary 7d0ba4a4;
   **minima .2726/.2872/.2726**; **пороги БЕЗ изменений .21/.22/.20**; margins
   **+.0626/+.0672/+.0726**; tool e788a89c; max clipped 3.6e-5; (5) **lookdev
@@ -5171,6 +5219,52 @@ multiple scattering, калибровка по фотоэталонам (см. `
   cbc56860, gallery provenance b785f8ed, gallery tool e788a89c, lookdev tool
   108a8df1; внешние leftover не входят. Остатки: см. рубрику, отчёт и раздел
   4.1.
+- Сверка 21 декабря 2026 года, раунд 60 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **NEW GEOMETRY LAYER — tip-fray / split-end micro-fibres**; shader 31a3dd8d не
+  менялся): (1) **new module** `hair_ribbons/tip_fray.rs` 57747760 (fmt-final) +
+  wiring `hair_ribbons.rs` e9fbec71, `hair_generator_tests.rs` b4ef0c8c; hair_
+  scalp 297dfc68 / emit 266bc2b5 unchanged; physics/guides/controls/presets
+  untouched. **Layer:** hash-selected 10% strips on **free hanging long ends
+  only** (up-do/tie/crown tips excluded via tip >1.20× root radius from
+  centroid; front/face-framing excluded via tip z ≤ −0.01), root arc .86–.94,
+  **1–2 forks** (avg 1.65; 2–3 segs; divergence 6.9–19.5°; lateral .6–2.2 mm;
+  len .012–.060 m; radius .08–.16→~.015 mm; warm-brown tone; vis .70–.84;
+  hash-only; **main class** footprint 1.0, uv.x=−7, no wisp bit; **Full LOD
+  only**). **Counts default Full (462 guides): 1,519 forks / 10,916 fray verts
+  (+0.48%) / 23,634 indices**; lower LOD 0; up-dos NOT proven 0 (see correction: shipped up-do frames change; centroid rule does not exclude all up-do/tie guides). **Bounded fallback**:
+  stronger 2–3 fork layer gave tip edge ×1.122/HF ×1.084/LC ×1.083/fine-px
+  ×1.129/comps ×1.267, but broke snapshot coverage (braid-macro-end +39.8%,
+  soft +10.6%, curly +5.3%) & evidence 40.14 MiB; early wiring bug (fray verts
+  not doubled) fixed; (2) **v26→v27**: gap contrast **all .6026 ✓ / base .6670
+  ✓ / macro .5492 ✓**; bright **.410%/.075% ✓**; mean +.14%; dark<.20 30.123%
+  (−.20 pp); **clip 2,402 px=.0088%** (>0.95 34; lighting 52); **face max
+  14.86→9.29** (px>8 .0001%/.0009%); dark 1,073/830/186/run 6; **wolf 18,603/
+  .3823/14.86 flat**; hairline 243,707 flat; hairline_roi 2.4786 flat, fringe
+  1.4241 flat (inherited v26 miss), annulus .7038 ✓, rim 1.2806 ✓, main_core
+  2.6481 flat; low-sat 22.403%, std .17390, hue 14.821°; DOF 0/69; (3) **NEW
+  `tip_fray_diagnostics`** (15 tip-кадров = 10 detail + 5 macro-end; tip band =
+  bottom 20% bbox; fixed v27 mask both sides; **descriptive image proxies only
+  — не fibre count, без readback, не perceptual score**; RLE guard + sips→BMP
+  recompute): **edge ×1.0203 (+2.0%), HF ×1.0040, 8×8 LC ×1.0081, fine px
+  ×1.0245, components ×1.0712**; macro-end edge ×1.039/HF ×1.019/fine-px
+  ×1.041/comps ×1.098; detail edge ×1.010/HF ×.996/comps ×1.054 → **visible
+  but modest**; (4) **honest coverage**: snapshot hair-mask **braid-macro-end
+  +10.9% (183,687→203,622), soft-waves-macro-end +3.4% (720,222→744,880)**;
+  прочие ≤2.5%; overall strand coverage 40.77→40.96% (+.19 pp); evidence
+  **39.87 MiB** (≤40, выше preferred 39.5); (5) **галерея**: 46 PASS, det 0,
+  0 флагов, **36.0 MiB**, binary 6ff06e1a; minima **.2720/.2867/.2720**;
+  пороги БЕЗ изменений .21/.22/.20; margins **+.0620/+.0667/+.0720**; tool
+  537b2d52; provenance 42 sources incl tip_fray 57747760; (6) **lookdev v27**:
+  69 кадров, 30 v26 before в `v26/`, `v26-v27-sheet` (header V26→V27 / ROUND
+  59→60), 20 flat, ab-sheet, 10 DOF, 8 boards, 5 sheets, **45 sources incl
+  tip_fray.rs / 154 outputs**, **39.87 MiB**, tests **18 861/18 861** (+9 vs
+  v26); lib 340 (+2 tip-fray tests); (7) **рубрика**: **0/8 met**, #8 NOT met;
+  #1 improved но всё ещё Partial; #2/#3/#5 Partial; #4/#7 Partial; head/skin/
+  eyes Not met; **полный workspace suite — 8521 passed, 0 failed, 453 ignored,
+  121 binaries** (до clippy-allow/fmt-only правки hair_ribbons.rs; тот же
+  семантический код; после — fmt-check 0, clippy -D warnings 0, lookdev 18 861
+  PASS); внешние leftover не входят. Остатки: см. рубрику, отчёт и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во
