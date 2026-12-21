@@ -1,6 +1,6 @@
 # Hair mechanics
 
-> **Photorealism rubric (round 41):** [`hair-photorealism.md`](hair-photorealism.md) —
+> **Photorealism rubric (round 42):** [`hair-photorealism.md`](hair-photorealism.md) —
 > 8-criterion acceptance rubric (currently **0/8 met**, explicitly **not photorealistic**;
 > strand detail is Partial after the round-35 multi-filament shading; round-36 adds
 > scalp/follicle stubble geometry (5,600 clustered rootlets) filling bare parting
@@ -11,7 +11,9 @@
 > stubble to 7,000 and adds a localised scalp root-shadow tint — crown pink
 > reduced ~77%, NOT fixed; round-41 fixes whorl cluster bias, adds 700 baby-hair
 > wisps + lower-front hairline shadow, lowers parting/lower-front pink ~30–45%
-> (hairline-macro ROI itself not materially changed)), reference board
+> (hairline-macro ROI itself not materially changed); round-42 raises ribbons to
+> 60 thinner strips/guide (all 60 followers) — strand-detail gain modest/subtle),
+> reference board
 > with licensed Pexels photographs and credits, and descriptive diagnostics without a
 > perceptual score. Round-35 studio v2 added background-only DOF, hair-weighted
 > bloom/halation and generated eyes/complexion; round-36 studio v3 added depth-driven

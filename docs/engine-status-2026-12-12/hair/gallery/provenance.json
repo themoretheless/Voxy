@@ -1,14 +1,14 @@
 {
-  "generated_at": "2026-12-21T07:35:50+04:00",
+  "generated_at": "2026-12-21T08:11:11+04:00",
   "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
-  "base_commit": "abf8e00c2ad8c4efaa41af024890301843b72666",
+  "base_commit": "7e69730413361b15050f3ff493315ed11b6e3820",
   "working_tree": {
     "dirty": true,
-    "status_lines": 729,
-    "status_sha256": "a27e406065ef0fc3d0f13dc6d07515dc8f300332d37ebdceb70c0a618b27878f"
+    "status_lines": 740,
+    "status_sha256": "cd927e44ee56385f857764f701711fcdc75652f3ec54b09d408538bf20ce3cdc"
   },
   "binary": "target/release/examples/hair_gallery",
-  "binary_sha256": "7fdbb2cb621028df6ecd0cbae16606add7b90857e1de90a076838ffc767ebf9c",
+  "binary_sha256": "795bd2e3fa2db3265d70ec837807b4b32caee80ebf89018295af98218a062085",
   "build_command": "cargo build --locked --release -p voxy_app --example hair_gallery",
   "render_command": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_gallery --presets-dir /Users/themoretheless/Documents/Sources/voxy/assets/characters/hair-presets --out-dir ... --width 1920 --height 1080 --samples 4 --views front,side,back,close-up --layout sheet --rest-sheet-width 960 --mode both --dynamics-mode motion --motion-start 1.8 --motion-duration 1.0 --motion-phases 0.2,0.5,0.8,1.0 --motion-profile relaxed --motion-image-profiles relaxed --labels /Users/themoretheless/Documents/Sources/voxy/tools/hair-constructor/preset-labels.json",
   "presets_dir": "assets/characters/hair-presets",
@@ -62,7 +62,7 @@
   },
   "schema_sha256": "582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a",
   "labels_sha256": "f0ff3494aab01e02ced3f40bc4e31bcac5d62d9bbb4c39a9034c6f2a8fb58f87",
-  "tool_sha256": "d88ff29fec19b5e50080fc74c7e7f337390a3dd811a13924a76cef997b843742",
+  "tool_sha256": "6844bb944eb3b62c3fc783cdd90effd2d46794b15f5f5abb3feb449ea4022f30",
   "source_sha256": {
     "crates/voxy_demos/src/hair_generator.rs": "18f30811b14a03056d6b550e1f7f858654aecff3eadcd652e24ad648307814bb",
     "crates/voxy_demos/src/hair_generator_tied.rs": "8f90f89b6b83e528d6a5336d28216313e90f71f2539c1b6e7998f29ddd058773",
@@ -76,14 +76,14 @@
     "crates/voxy_demos/src/female_rig.rs": "4eb067779a7dbdf666af90a2589a3277d0fc06b6a1b3a8474bb31cebc0b02032",
     "crates/voxy_demos/src/female_hair_material.wgsl": "739aa5336f6fb8306a68f9e6debb7f1de2fdb135db394115569abf59fa212bc3",
     "crates/voxy_demos/src/female_hair_material_tangent.wgsl": "c84f19a8f2515946755a4c8751f2af0608f127e2a15551c521a6d444c07137b5",
-    "crates/voxy_demos/src/female_material.wgsl": "30d8ad53d3eae6ad1239a81f45a9c68ba7eda22543c9e8cd7fa1ffdcc54afbaf",
-    "crates/voxy_demos/src/hair_ribbons.rs": "ce2030b4c05a0bff861178b6217066695ad4c354668007c6dba63b739cc38e09",
+    "crates/voxy_demos/src/female_material.wgsl": "e7e3feba3600aca8eb07858ff66b71638d828ec151e664ba30a0deaff4d5e56e",
+    "crates/voxy_demos/src/hair_ribbons.rs": "52a17eb624128f2cab3e06d6a94fb79a5f8f0559a80de651cb607bfeacba4417",
     "crates/voxy_demos/src/hair_scalp.rs": "9d326920bd499859bed89abf198b9a1507a49c219091a1d29cd137f58b1c631f",
     "crates/voxy_demos/src/hair_ribbons.wgsl": "c5c71dec72636eda2c6114994e4b875d8e896813354cad2da4fd865e57c6facd",
-    "crates/voxy_demos/src/hair_ribbon_lod.rs": "9d30434370419612d6fccbaf2d16180fbdc28474a26d95fa620975731a074ed6",
+    "crates/voxy_demos/src/hair_ribbon_lod.rs": "8d68c95d11df82a78389c93f59c5c93e5220cb81665d19ec0b9bf0650bb85b75",
     "crates/voxy_demos/src/hair_ribbons/curves.rs": "e1934616c4a3f6d731f4a45ed5323c0ca28fe04273f3ce98bdbd2b1b88332305",
-    "crates/voxy_demos/src/hair_ribbons/density.rs": "4c496efde7d6a7c709af0666c1ae3a5dc99126de3dd49905f74376b1de5867f1",
-    "crates/voxy_demos/src/hair_ribbons/emit.rs": "f1a8c8f1e2be950d5879dd95724e24ba13bc955a40fe5f2c2cba54c35979cc2f",
+    "crates/voxy_demos/src/hair_ribbons/density.rs": "449a45f94d2a3318966bd41ec556e0917d520dbcc7bb18594a17961cf8178a10",
+    "crates/voxy_demos/src/hair_ribbons/emit.rs": "a645e73a2097fe0dbf41ea85ceefc150efd9a0dd9940fabc0415cf7455f4697e",
     "crates/voxy_demos/src/hair_ribbons/follower.rs": "3a58e7a15f5f284c9bec18f3dfd721893abb9c238ab2b346ee9b50058c9fcb96",
     "crates/voxy_demos/src/hair_ribbons/locks.rs": "2751be37794ff57c3390b1209881a1cdf70227ad3156731583e1a5aa0d48ee70",
     "crates/voxy_demos/src/hair_ribbons/plait.rs": "4fd5e9c0ad2d4a29dfb42cb8b29312a04027a38bc0270ba62e0c768fab24d38c",
@@ -102,7 +102,7 @@
     "crates/voxy_app/examples/hair_gallery/outputs.rs": "b2fefeeb156c5fceb1581b3f1210b3b55271f3b8cfd841de9a24adcad85bd0c8",
     "crates/voxy_app/examples/hair_gallery/util.rs": "bc2005d4496910aedf06f1dd1ca42b12fef9ec4f211797cb908c6b25482d5533",
     "crates/voxy_app/examples/hair_gallery/tests.rs": "96e720f1694b4b92e585e3b13247d75a7dadfb67103a72a0f6056c14946f1a23",
-    "tools/render_hair_gallery.py": "d88ff29fec19b5e50080fc74c7e7f337390a3dd811a13924a76cef997b843742",
+    "tools/render_hair_gallery.py": "6844bb944eb3b62c3fc783cdd90effd2d46794b15f5f5abb3feb449ea4022f30",
     "tools/hair_gallery_compare.py": "bb9048855b13872f09d374785dbcf6f1e5234e767fd4ae9fe3a29088955a6bd4",
     "tools/render_hair_gallery_sharded.py": "ee8000683b14df5fbea2648ef268decff13309af04ea7ad905e3e34ae39f1b66"
   },
@@ -168,8 +168,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 17842.6,
-        "avg_step_ms": 148.69,
+        "settle_ms": 18254.4,
+        "avg_step_ms": 152.12,
         "admitted": true,
         "phases": 4
       },
@@ -177,8 +177,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 19985.7,
-        "avg_step_ms": 166.55,
+        "settle_ms": 19743.2,
+        "avg_step_ms": 164.53,
         "admitted": true,
         "phases": 4
       },
@@ -186,8 +186,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 19833.7,
-        "avg_step_ms": 165.28,
+        "settle_ms": 21892.0,
+        "avg_step_ms": 182.43,
         "admitted": true,
         "phases": 4
       },
@@ -195,8 +195,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 17881.9,
-        "avg_step_ms": 149.02,
+        "settle_ms": 19411.5,
+        "avg_step_ms": 161.76,
         "admitted": true,
         "phases": 4
       },
@@ -204,8 +204,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 16552.6,
-        "avg_step_ms": 137.94,
+        "settle_ms": 17603.7,
+        "avg_step_ms": 146.7,
         "admitted": true,
         "phases": 4
       },
@@ -213,8 +213,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 19209.0,
-        "avg_step_ms": 160.07,
+        "settle_ms": 19241.5,
+        "avg_step_ms": 160.35,
         "admitted": true,
         "phases": 4
       },
@@ -222,8 +222,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 27392.9,
-        "avg_step_ms": 228.27,
+        "settle_ms": 27312.1,
+        "avg_step_ms": 227.6,
         "admitted": true,
         "phases": 4
       },
@@ -231,8 +231,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 26261.1,
-        "avg_step_ms": 218.84,
+        "settle_ms": 24703.0,
+        "avg_step_ms": 205.86,
         "admitted": true,
         "phases": 4
       },
@@ -240,8 +240,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 13661.6,
-        "avg_step_ms": 113.85,
+        "settle_ms": 11036.3,
+        "avg_step_ms": 91.97,
         "admitted": true,
         "phases": 4
       },
@@ -249,8 +249,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 16463.3,
-        "avg_step_ms": 137.19,
+        "settle_ms": 12840.2,
+        "avg_step_ms": 107.0,
         "admitted": true,
         "phases": 4
       },
@@ -258,8 +258,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 15117.2,
-        "avg_step_ms": 125.98,
+        "settle_ms": 14958.6,
+        "avg_step_ms": 124.66,
         "admitted": true,
         "phases": 4
       },
@@ -267,8 +267,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 11070.9,
-        "avg_step_ms": 92.26,
+        "settle_ms": 11569.7,
+        "avg_step_ms": 96.41,
         "admitted": true,
         "phases": 4
       },
@@ -276,8 +276,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 18442.7,
-        "avg_step_ms": 153.69,
+        "settle_ms": 18783.3,
+        "avg_step_ms": 156.53,
         "admitted": true,
         "phases": 4
       },
@@ -285,8 +285,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 23938.0,
-        "avg_step_ms": 199.48,
+        "settle_ms": 23620.3,
+        "avg_step_ms": 196.84,
         "admitted": true,
         "phases": 4
       },
@@ -294,8 +294,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 18334.6,
-        "avg_step_ms": 152.79,
+        "settle_ms": 20807.6,
+        "avg_step_ms": 173.4,
         "admitted": true,
         "phases": 4
       },
@@ -303,8 +303,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 18238.9,
-        "avg_step_ms": 151.99,
+        "settle_ms": 20748.3,
+        "avg_step_ms": 172.9,
         "admitted": true,
         "phases": 4
       },
@@ -312,8 +312,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 16544.4,
-        "avg_step_ms": 137.87,
+        "settle_ms": 17893.7,
+        "avg_step_ms": 149.11,
         "admitted": true,
         "phases": 4
       },
@@ -321,8 +321,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 22679.0,
-        "avg_step_ms": 188.99,
+        "settle_ms": 22256.7,
+        "avg_step_ms": 185.47,
         "admitted": true,
         "phases": 4
       },
@@ -330,8 +330,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 34791.2,
-        "avg_step_ms": 289.93,
+        "settle_ms": 34297.0,
+        "avg_step_ms": 285.81,
         "admitted": true,
         "phases": 4
       },
@@ -339,8 +339,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 15038.1,
-        "avg_step_ms": 125.32,
+        "settle_ms": 14913.8,
+        "avg_step_ms": 124.28,
         "admitted": true,
         "phases": 4
       },
@@ -348,8 +348,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 13748.9,
-        "avg_step_ms": 114.57,
+        "settle_ms": 13407.8,
+        "avg_step_ms": 111.73,
         "admitted": true,
         "phases": 4
       },
@@ -357,8 +357,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 29536.7,
-        "avg_step_ms": 246.14,
+        "settle_ms": 28717.9,
+        "avg_step_ms": 239.32,
         "admitted": true,
         "phases": 4
       },
@@ -366,8 +366,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 25139.5,
-        "avg_step_ms": 209.5,
+        "settle_ms": 25214.0,
+        "avg_step_ms": 210.12,
         "admitted": true,
         "phases": 4
       },
@@ -375,8 +375,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 41890.8,
-        "avg_step_ms": 349.09,
+        "settle_ms": 43477.6,
+        "avg_step_ms": 362.31,
         "admitted": true,
         "phases": 4
       },
@@ -384,8 +384,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 23780.4,
-        "avg_step_ms": 198.17,
+        "settle_ms": 25483.1,
+        "avg_step_ms": 212.36,
         "admitted": true,
         "phases": 4
       },
@@ -393,8 +393,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 15880.7,
-        "avg_step_ms": 132.34,
+        "settle_ms": 18809.0,
+        "avg_step_ms": 156.74,
         "admitted": true,
         "phases": 4
       },
@@ -402,8 +402,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 20887.6,
-        "avg_step_ms": 174.06,
+        "settle_ms": 20914.4,
+        "avg_step_ms": 174.29,
         "admitted": true,
         "phases": 4
       },
@@ -411,8 +411,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 25538.9,
-        "avg_step_ms": 212.82,
+        "settle_ms": 24304.4,
+        "avg_step_ms": 202.54,
         "admitted": true,
         "phases": 4
       },
@@ -420,8 +420,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 19504.1,
-        "avg_step_ms": 162.53,
+        "settle_ms": 16728.1,
+        "avg_step_ms": 139.4,
         "admitted": true,
         "phases": 4
       },
@@ -429,8 +429,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 11149.7,
-        "avg_step_ms": 92.91,
+        "settle_ms": 9312.9,
+        "avg_step_ms": 77.61,
         "admitted": true,
         "phases": 4
       },
@@ -438,8 +438,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 12478.8,
-        "avg_step_ms": 103.99,
+        "settle_ms": 12894.3,
+        "avg_step_ms": 107.45,
         "admitted": true,
         "phases": 4
       },
@@ -447,8 +447,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 14019.0,
-        "avg_step_ms": 116.83,
+        "settle_ms": 15395.1,
+        "avg_step_ms": 128.29,
         "admitted": true,
         "phases": 4
       },
@@ -456,8 +456,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 16686.8,
-        "avg_step_ms": 139.06,
+        "settle_ms": 17611.2,
+        "avg_step_ms": 146.76,
         "admitted": true,
         "phases": 4
       },
@@ -465,8 +465,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 16508.8,
-        "avg_step_ms": 137.57,
+        "settle_ms": 16846.0,
+        "avg_step_ms": 140.38,
         "admitted": true,
         "phases": 4
       },
@@ -474,8 +474,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 17630.3,
-        "avg_step_ms": 146.92,
+        "settle_ms": 19446.7,
+        "avg_step_ms": 162.06,
         "admitted": true,
         "phases": 4
       },
@@ -483,8 +483,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 18496.1,
-        "avg_step_ms": 154.13,
+        "settle_ms": 19537.4,
+        "avg_step_ms": 162.81,
         "admitted": true,
         "phases": 4
       },
@@ -492,8 +492,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 14985.3,
-        "avg_step_ms": 124.88,
+        "settle_ms": 16304.3,
+        "avg_step_ms": 135.87,
         "admitted": true,
         "phases": 4
       },
@@ -501,8 +501,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 15527.7,
-        "avg_step_ms": 129.4,
+        "settle_ms": 17340.5,
+        "avg_step_ms": 144.5,
         "admitted": true,
         "phases": 4
       },
@@ -510,8 +510,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 16811.7,
-        "avg_step_ms": 140.1,
+        "settle_ms": 15416.0,
+        "avg_step_ms": 128.47,
         "admitted": true,
         "phases": 4
       },
@@ -519,8 +519,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 23174.8,
-        "avg_step_ms": 193.12,
+        "settle_ms": 21371.3,
+        "avg_step_ms": 178.09,
         "admitted": true,
         "phases": 4
       },
@@ -528,8 +528,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 17520.1,
-        "avg_step_ms": 146.0,
+        "settle_ms": 16839.1,
+        "avg_step_ms": 140.33,
         "admitted": true,
         "phases": 4
       },
@@ -537,8 +537,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 14597.6,
-        "avg_step_ms": 121.65,
+        "settle_ms": 13676.5,
+        "avg_step_ms": 113.97,
         "admitted": true,
         "phases": 4
       },
@@ -546,8 +546,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 13772.2,
-        "avg_step_ms": 114.77,
+        "settle_ms": 13530.0,
+        "avg_step_ms": 112.75,
         "admitted": true,
         "phases": 4
       },
@@ -555,8 +555,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 14370.9,
-        "avg_step_ms": 119.76,
+        "settle_ms": 10837.6,
+        "avg_step_ms": 90.31,
         "admitted": true,
         "phases": 4
       },
@@ -564,8 +564,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 6078.6,
-        "avg_step_ms": 50.66,
+        "settle_ms": 7345.0,
+        "avg_step_ms": 61.21,
         "admitted": true,
         "phases": 4
       },
@@ -573,8 +573,8 @@
         "ticks": 120,
         "start_s": 1.8,
         "simulated_s": 1.0,
-        "settle_ms": 6873.1,
-        "avg_step_ms": 57.28,
+        "settle_ms": 5870.2,
+        "avg_step_ms": 48.92,
         "admitted": true,
         "phases": 4
       }
@@ -611,12 +611,12 @@
     "within_gpu_pixel_tolerance": 6,
     "json_tolerated": 0,
     "pixels_compared": 3525048,
-    "differing_pixels": 4908,
+    "differing_pixels": 4881,
     "max_channel_delta": 2,
     "metrics_identical": false,
     "metrics_within_tolerance": true,
-    "metrics_numeric_diffs": 19,
-    "metrics_max_numeric_delta": 0.00012,
+    "metrics_numeric_diffs": 26,
+    "metrics_max_numeric_delta": 0.00014,
     "thumbnails_identical": true,
     "thumbnails_within_tolerance": true,
     "tolerance": {
@@ -648,121 +648,127 @@
         "file": "metrics.json",
         "within_tolerance": true,
         "numeric_identical": false,
-        "numeric_diffs": 19,
-        "max_numeric_delta": 0.00012,
+        "numeric_diffs": 26,
+        "max_numeric_delta": 0.00014,
         "details": [
           {
-            "path": "presets[0].motions.relaxed.phases[0].views.back.luminance.p99",
-            "first": 0.1304,
-            "second": 0.13041,
-            "delta": 1e-05
+            "path": "presets[0].motions.relaxed.phases[0].views.close-up.luminance.p99",
+            "first": 0.39328,
+            "second": 0.39314,
+            "delta": 0.00014
           },
           {
             "path": "presets[0].motions.relaxed.phases[0].views.front.luminance.p50",
-            "first": 0.12513,
-            "second": 0.12512,
+            "first": 0.12498,
+            "second": 0.12492,
+            "delta": 6e-05
+          },
+          {
+            "path": "presets[0].motions.relaxed.phases[1].views.front.luminance.p50",
+            "first": 0.12412,
+            "second": 0.12413,
             "delta": 1e-05
           },
           {
-            "path": "presets[0].motions.relaxed.phases[1].views.close-up.luminance.p50",
-            "first": 0.09094,
-            "second": 0.09092,
+            "path": "presets[0].motions.relaxed.phases[1].views.side.luminance.p90",
+            "first": 0.10516,
+            "second": 0.10518,
             "delta": 2e-05
           },
           {
-            "path": "presets[0].motions.relaxed.phases[1].views.side.luminance.p99",
-            "first": 0.19643,
-            "second": 0.19633,
-            "delta": 0.0001
-          },
-          {
-            "path": "presets[0].motions.relaxed.phases[2].views.close-up.luminance.mean",
-            "first": 0.14069,
-            "second": 0.14068,
+            "path": "presets[0].motions.relaxed.phases[2].views.side.luminance.p90",
+            "first": 0.10401,
+            "second": 0.10402,
             "delta": 1e-05
           },
           {
-            "path": "presets[0].motions.relaxed.phases[3].views.back.luminance.p99",
-            "first": 0.13055,
-            "second": 0.13057,
+            "path": "presets[0].motions.relaxed.phases[3].views.close-up.luminance.p90",
+            "first": 0.33517,
+            "second": 0.33519,
             "delta": 2e-05
-          },
-          {
-            "path": "presets[0].motions.relaxed.phases[3].views.front.luminance.p50",
-            "first": 0.12477,
-            "second": 0.12481,
-            "delta": 4e-05
           },
           {
             "path": "presets[1].motions.relaxed.phases[0].views.front.luminance.mean",
-            "first": 0.25922,
-            "second": 0.25921,
+            "first": 0.25888,
+            "second": 0.25887,
             "delta": 1e-05
           },
           {
-            "path": "presets[2].motions.relaxed.phases[0].views.front.luminance.p50",
-            "first": 0.09736,
-            "second": 0.09735,
-            "delta": 1e-05
+            "path": "presets[1].motions.relaxed.phases[1].views.front.luminance.p10",
+            "first": 0.07115,
+            "second": 0.07117,
+            "delta": 2e-05
           },
           {
-            "path": "presets[2].motions.relaxed.phases[1].views.front.luminance.p90",
-            "first": 0.32643,
-            "second": 0.32648,
+            "path": "presets[1].motions.relaxed.phases[1].views.side.luminance.p90",
+            "first": 0.11543,
+            "second": 0.11541,
+            "delta": 2e-05
+          },
+          {
+            "path": "presets[1].motions.relaxed.phases[2].views.front.luminance.p50",
+            "first": 0.2824,
+            "second": 0.28245,
             "delta": 5e-05
+          },
+          {
+            "path": "presets[1].motions.relaxed.phases[3].views.close-up.luminance.p50",
+            "first": 0.21513,
+            "second": 0.21509,
+            "delta": 4e-05
+          },
+          {
+            "path": "presets[1].motions.relaxed.phases[3].views.front.luminance.p50",
+            "first": 0.28211,
+            "second": 0.28198,
+            "delta": 0.00013
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[0].views.side.luminance.p50",
+            "first": 0.06313,
+            "second": 0.06312,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[1].views.close-up.luminance.p50",
+            "first": 0.09512,
+            "second": 0.09513,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[1].views.front.luminance.mean",
+            "first": 0.14271,
+            "second": 0.14272,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[1].views.side.luminance.p10",
+            "first": 0.03219,
+            "second": 0.03218,
+            "delta": 1e-05
           },
           {
             "path": "presets[2].motions.relaxed.phases[2].views.back.luminance.p99",
-            "first": 0.14956,
-            "second": 0.14953,
+            "first": 0.15311,
+            "second": 0.15308,
             "delta": 3e-05
           },
           {
-            "path": "presets[2].motions.relaxed.phases[3].views.front.luminance.p90",
-            "first": 0.33358,
-            "second": 0.33369,
-            "delta": 0.00011
+            "path": "presets[2].motions.relaxed.phases[3].views.back.luminance.p90",
+            "first": 0.08585,
+            "second": 0.08584,
+            "delta": 1e-05
           },
           {
             "path": "presets[3].motions.relaxed.phases[0].views.front.luminance.p50",
-            "first": 0.2207,
-            "second": 0.22073,
-            "delta": 3e-05
-          },
-          {
-            "path": "presets[3].motions.relaxed.phases[0].views.side.luminance.p99",
-            "first": 0.21507,
-            "second": 0.21495,
-            "delta": 0.00012
-          },
-          {
-            "path": "presets[3].motions.relaxed.phases[3].views.close-up.luminance.p50",
-            "first": 0.18339,
-            "second": 0.18344,
-            "delta": 5e-05
-          },
-          {
-            "path": "presets[4].motions.relaxed.phases[3].views.front.luminance.mean",
-            "first": 0.25763,
-            "second": 0.25764,
+            "first": 0.22077,
+            "second": 0.22078,
             "delta": 1e-05
           },
           {
-            "path": "presets[5].motions.relaxed.phases[1].views.back.luminance.p50",
-            "first": 0.05801,
-            "second": 0.05802,
-            "delta": 1e-05
-          },
-          {
-            "path": "presets[5].motions.relaxed.phases[1].views.front.luminance.p90",
-            "first": 0.21938,
-            "second": 0.21948,
-            "delta": 0.0001
-          },
-          {
-            "path": "presets[5].motions.relaxed.phases[3].views.front.luminance.p90",
-            "first": 0.23744,
-            "second": 0.23743,
+            "path": "presets[3].motions.relaxed.phases[2].views.front.luminance.mean",
+            "first": 0.20596,
+            "second": 0.20595,
             "delta": 1e-05
           }
         ],
@@ -789,7 +795,7 @@
         "file": "motion/relaxed/strips/braid.png",
         "within_tolerance": true,
         "pixels_compared": 587508,
-        "differing_pixels": 1223,
+        "differing_pixels": 1224,
         "max_channel_delta": 1,
         "allowed_differing_pixels": 11750,
         "status": "within_gpu_pixel_tolerance"
@@ -798,7 +804,7 @@
         "file": "motion/relaxed/strips/curly.png",
         "within_tolerance": true,
         "pixels_compared": 587508,
-        "differing_pixels": 607,
+        "differing_pixels": 593,
         "max_channel_delta": 1,
         "allowed_differing_pixels": 11750,
         "status": "within_gpu_pixel_tolerance"
@@ -807,7 +813,7 @@
         "file": "motion/relaxed/strips/french-braid.png",
         "within_tolerance": true,
         "pixels_compared": 587508,
-        "differing_pixels": 448,
+        "differing_pixels": 437,
         "max_channel_delta": 1,
         "allowed_differing_pixels": 11750,
         "status": "within_gpu_pixel_tolerance"
@@ -816,7 +822,7 @@
         "file": "motion/relaxed/strips/high-ponytail.png",
         "within_tolerance": true,
         "pixels_compared": 587508,
-        "differing_pixels": 566,
+        "differing_pixels": 572,
         "max_channel_delta": 1,
         "allowed_differing_pixels": 11750,
         "status": "within_gpu_pixel_tolerance"
@@ -825,7 +831,7 @@
         "file": "motion/relaxed/strips/long-layers.png",
         "within_tolerance": true,
         "pixels_compared": 587508,
-        "differing_pixels": 172,
+        "differing_pixels": 163,
         "max_channel_delta": 1,
         "allowed_differing_pixels": 11750,
         "status": "within_gpu_pixel_tolerance"
@@ -863,9 +869,9 @@
     ],
     "mismatches": []
   },
-  "contact_sheet_blake3": "be2cbada56e2dee80d181f90b7ab1d5cbb5fff86693b319609e6e3e037c283c1",
+  "contact_sheet_blake3": "f4fdcab221dd9b50599c5b678d853994d1b8434799c65771f9d46ecf7d33b5f6",
   "motion_contact_sheet_blake3": {
-    "relaxed": "dab51f8b72c9ff1b978253764b0c5a4ac48ae5ddd0d2c207c4965ea017b4fa90"
+    "relaxed": "28fe05ac6c787863ed712f0d3bb9aa95ee8cd757a7189505f17ce4036c1a140f"
   },
   "parallel_generation": {
     "harness": "tools/render_hair_gallery_sharded.py",

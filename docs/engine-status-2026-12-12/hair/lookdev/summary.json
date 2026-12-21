@@ -1,6 +1,6 @@
 {
- "schema": "voxy.hair.lookdev.summary.v8",
- "generated_utc": "2026-12-21T03:53:35Z",
+ "schema": "voxy.hair.lookdev.summary.v9",
+ "generated_utc": "2026-12-21T04:25:10Z",
  "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
  "resolution": [
   1920,
@@ -77,78 +77,78 @@
  "hairline_frames": 2,
  "extra_frames": 19,
  "ab_flat_pairs": 20,
- "v7_frames": 20,
- "v7_diag_frames": 10,
- "v7_v8_pairs": 20,
+ "v8_frames": 20,
+ "v8_diag_frames": 10,
+ "v8_v9_pairs": 20,
  "reference_boards": 8,
  "base_reference_boards": 4,
  "macro_reference_boards": 4,
- "total_bytes": 40307881,
- "total_mib": 38.44,
+ "total_bytes": 40380428,
+ "total_mib": 38.51,
  "size_budget_mib": [
   37.0,
   40.0
  ],
- "size_budget_note": "raised from 30-36 (round 36) to 34-40 (round 37), 36-40 (round 38), 37-40 (round 39); still 37-40 MiB for round 41: 69 frames (50 base + 15 macro + 2 crown + 2 hairline macro), 30 v7-before frames (20 flat + 8 scalp/dark-stroke diagnostic + 2 hairline before), 10 depth/CoC maps (5 keys), 8 boards, 6 sheets; task-217 target <= ~40 MiB, prefer 38-39.5",
+ "size_budget_note": "raised from 30-36 (round 36) to 34-40 (round 37), 36-40 (round 38), 37-40 (round 39); still 37-40 MiB for round 41: 69 frames (50 base + 15 macro + 2 crown + 2 hairline macro), 30 v8-before frames (20 flat + 8 scalp/dark-stroke diagnostic + 2 hairline before), 10 depth/CoC maps (5 keys), 8 boards, 6 sheets; task-220 target <= ~40 MiB, prefer 38-39.5",
  "post_versions": {
   "flat_grey": "untouched render; clear (0.11,0.12,0.14) linear; no post",
-  "v7_round40_evidence": "round-40 v7 frames on task-213 sources kept in v7/ (20 flat + 8 scalp/dark-stroke diagnostic frames + 2 hairline-macro before-frames captured with the round-40 v7 sources + the new macro-hairline camera = camera-only addition, same post/lighting) for the JPEG-domain v7->v8 source-change comparison and scalp/hairline/dark-stroke before/after; same post parameters as v8",
-  "v8_round41": "frames/ = round-36 v3 post chain unchanged (portrait post + depth-CoC DOF) on task-216 frozen sources (cluster-bias fix + denser seam/front stubble + baby-hair wisps + extended hairline shadow; task-213 scalp root-shadow/two-scale crown + task-210 body-skin UV/iris-branch fixes retained; hair guide topology unchanged per task-216) + 15 macro frames + 2 crown macro frames + 2 NEW hairline macro frames (chignon, high-ponytail) + extended scalp_coverage (12 fixed ROIs incl hairline + front-hairline/lower-part) + dark_stroke non-regression; round-38/39/40 source polish unchanged from corrected notes"
+  "v8_round40_evidence": "round-41 v8 frames on task-216 sources kept in v8/ (20 flat + 8 scalp/dark-stroke diagnostic frames + 2 hairline-macro before-frames captured with the round-41 v8 sources + the new macro-hairline camera = camera-only addition, same post/lighting) for the JPEG-domain v8->v9 source-change comparison and scalp/hairline/dark-stroke before/after; same post parameters as v9",
+  "v9_round41": "frames/ = round-36 v3 post chain unchanged (portrait post + depth-CoC DOF) on task-219 frozen sources (cluster-bias fix + denser seam/front stubble + baby-hair wisps + extended hairline shadow; task-216 scalp root-shadow/two-scale crown + task-213 body-skin UV/iris-branch fixes retained; hair guide topology unchanged per task-219) + 15 macro frames + 2 crown macro frames + 2 NEW hairline macro frames (chignon, high-ponytail) + extended scalp_coverage (12 fixed ROIs incl hairline + front-hairline/lower-part) + dark_stroke non-regression; round-39/39/40 source polish unchanged from corrected notes"
  },
  "aggregate": {
-  "studio_mean_luma": 0.2756,
-  "studio_edge_energy": 0.04573,
-  "studio_hf_energy": 0.03197,
-  "studio_local_contrast_8x8": 0.05109,
-  "ab_mean_luma_delta_pct": 0.65,
-  "ab_edge_energy_ratio": 1.0627,
-  "ab_hf_energy_ratio": 1.0593,
-  "ab_note": "flat -> v8 (portrait post + depth-CoC DOF) on the hair mask over the 20 flat views; presentation only, no geometry/shading/detail added",
-  "v7_v8_note": "round-40 v7 evidence JPEG (task-213 sources, q91 base/q83 macro) vs round-41 v8 JPEG (task-216 sources, same q91 base/q83 macro) on the 20 flat views: a JPEG-domain SOURCE-CHANGE comparison (task-216 crown/whorl stubble + scalp occlusion/tint changes; same quality settings), NOT a post A/B (post parameters are identical in v7 and v8). Positive deltas are not quality scores.",
-  "v7_v8_hair_mean_luma_delta_pct": -0.1167,
-  "v7_v8_hair_edge_energy_ratio": 0.9707,
-  "v7_v8_hair_hf_energy_ratio": 0.9849,
-  "v7_v8_hair_mean_abs_diff_8bit": 3.151,
-  "v7_v8_hair_mean_abs_diff_8bit_range": [
-   2.479,
-   3.825
+  "studio_mean_luma": 0.2776,
+  "studio_edge_energy": 0.04551,
+  "studio_hf_energy": 0.03177,
+  "studio_local_contrast_8x8": 0.05017,
+  "ab_mean_luma_delta_pct": 0.508,
+  "ab_edge_energy_ratio": 1.0662,
+  "ab_hf_energy_ratio": 1.0634,
+  "ab_note": "flat -> v9 (portrait post + depth-CoC DOF) on the hair mask over the 20 flat views; presentation only, no geometry/shading/detail added",
+  "v8_v9_note": "round-41 v8 evidence JPEG (task-216 sources, q91 base/q83 macro) vs round-42 v9 JPEG (task-219 sources, same q91 base/q83 macro) on the 20 flat views: a JPEG-domain SOURCE-CHANGE comparison (task-219 crown/whorl stubble + scalp occlusion/tint changes; same quality settings), NOT a post A/B (post parameters are identical in v8 and v9). Positive deltas are not quality scores.",
+  "v8_v9_hair_mean_luma_delta_pct": 0.8417,
+  "v8_v9_hair_edge_energy_ratio": 0.9662,
+  "v8_v9_hair_hf_energy_ratio": 0.9789,
+  "v8_v9_hair_mean_abs_diff_8bit": 7.409,
+  "v8_v9_hair_mean_abs_diff_8bit_range": [
+   5.895,
+   12.661
   ],
-  "v7_v8_background_mean_abs_diff_8bit": 0.475,
-  "v7_v8_background_edge_energy_ratio": 1.9431,
-  "v7_v8_background_hf_energy_ratio": 1.6025,
-  "v7_mean_luma": 0.3232,
-  "v7_edge_energy": 0.03977,
-  "v7_hf_energy": 0.02753,
-  "macro_studio_mean_luma": 0.2635,
-  "macro_studio_edge_energy": 0.04822,
-  "macro_studio_hf_energy": 0.03316,
-  "macro_hair_pixels_mean": 833680,
-  "crown_studio_mean_luma": 0.2826,
-  "crown_studio_edge_energy": 0.0646,
-  "crown_hair_pixels_mean": 415888,
+  "v8_v9_background_mean_abs_diff_8bit": 0.488,
+  "v8_v9_background_edge_energy_ratio": 1.9123,
+  "v8_v9_background_hf_energy_ratio": 1.6047,
+  "v8_mean_luma": 0.3228,
+  "v8_edge_energy": 0.03978,
+  "v8_hf_energy": 0.02755,
+  "macro_studio_mean_luma": 0.265,
+  "macro_studio_edge_energy": 0.04814,
+  "macro_studio_hf_energy": 0.03303,
+  "macro_hair_pixels_mean": 838388,
+  "crown_studio_mean_luma": 0.2843,
+  "crown_studio_edge_energy": 0.06453,
+  "crown_hair_pixels_mean": 418338,
   "crown_camera_distance_m_range": [
    0.65,
    0.65
   ],
-  "crown_non_hair_subject_pixels_blurred_total": 202232,
+  "crown_non_hair_subject_pixels_blurred_total": 201399,
   "macro_part_non_hair_subject_pixels_blurred_range": [
    0,
-   149
+   189
   ],
   "macro_camera_distance_m_range": [
    0.271,
    0.721
   ],
   "macro_fov_deg": 24.0,
-  "bloom_highlight_pixels_sum": 5046811,
-  "bloom_highlight_pixels_frames_with_any": 69,
-  "bloom_added_mean_8bit_mean": 0.8239,
-  "bloom_added_max_8bit_max": 42.62,
+  "bloom_highlight_pixels_sum": 5081459,
+  "bloom_highlight_pixels_frames_with_any": 67,
+  "bloom_added_mean_8bit_mean": 0.8245,
+  "bloom_added_max_8bit_max": 42.621,
   "dof_frames_with_depth": 69,
   "dof_hair_pixels_blurred_total": 0,
-  "dof_pixels_blurred_mean": 1494940.5,
-  "dof_background_pixels_blurred_total": 102590538,
-  "dof_non_hair_subject_pixels_blurred_total": 560356,
+  "dof_pixels_blurred_mean": 1491984.2,
+  "dof_background_pixels_blurred_total": 102379860,
+  "dof_non_hair_subject_pixels_blurred_total": 567049,
   "dof_focus_m_range": [
    0.24,
    1.614
@@ -156,7 +156,16 @@
   "dof_depth_min_m_min": 0.183,
   "dof_hair_protection_note": "every frame (69/69) has dof.hair_pixels_blurred = 0: hair-mask pixels are pinned to CoC 0 before JPEG encoding; depth-CoC only defocuses background, far non-hair subject and near foreground. DOF caveat: hair-only macros (macro-braid/macro-end) blur only the empty clear-colour gradient (no real backdrop); macro-part, macro-crown and base head/backdrop views have a real backdrop; macro-part non-hair subject blur is 0-149 px (head/scalp essentially sharp); macro-crown is head-included top view (far head rim defocused); macro-hairline is head-included front hairline/temple: real backdrop defocused (1.1-1.3 M px), face/forehead in focus (non-hair subject blur 0 px). Round-36 raw-RGBA v2->v3 proof: hair mean_abs_diff 0.0, edge/HF ratio 1.000; shipped q94 JPEGs then showed only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px).",
   "dark_stroke_primary_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_lt_010": 1075,
+    "dark_lt_012": 2177,
+    "dark_lt_020": 7715,
+    "dark_run_max_px": 6,
+    "dark_runs": 888,
+    "mean_luma": 0.4404,
+    "pixels": 161600
+   },
+   "before_v8": {
     "dark_lt_010": 1156,
     "dark_lt_012": 2379,
     "dark_lt_020": 8760,
@@ -165,26 +174,28 @@
     "mean_luma": 0.4418,
     "pixels": 161600
    },
-   "before_v7": {
-    "dark_lt_010": 1035,
-    "dark_lt_012": 2118,
-    "dark_lt_020": 6999,
-    "dark_run_max_px": 7,
-    "dark_runs": 863,
-    "mean_luma": 0.4448,
-    "pixels": 161600
-   },
    "keys": 3,
    "reduction_pct": {
-    "dark_lt_010": -11.6908,
-    "dark_lt_012": -12.3229,
-    "dark_lt_020": -25.1607,
-    "mean_luma": 0.6731
+    "dark_lt_010": 7.0069,
+    "dark_lt_012": 8.491,
+    "dark_lt_020": 11.9292,
+    "mean_luma": 0.3225
    }
   },
-  "dark_stroke_verdict": "dark-stroke remains gone/stable after the task-216 cluster-bias/denser-stubble/baby-hair/hairline-shadow change: v7->v8 primary-ROI dark<0.10 px 1035->1156 (+11.7% vs v7; v7 is already the post-task-213 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run 7->6 px (short stubble dashes, no new black band); dark<0.20 6999->8760; mean luma 0.4448->0.4418",
+  "dark_stroke_verdict": "dark-stroke remains gone/stable after the task-219 60-strips/guide thinner-ribbon change: v8->v9 primary-ROI dark<0.10 px 1156->1075 (-7.0% vs v8; v8 is already the post-task-216 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run 6->6 px (short stubble dashes, no new black band); dark<0.20 8760->7715; mean luma 0.4418->0.4404",
   "scalp_crown_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 67096,
+    "dark_hair_pct": 36.5049,
+    "hair_stubble_cover_pct": 98.0305,
+    "mean_luma": 0.356,
+    "pink_bright": 3620,
+    "pink_bright_pct": 1.9695,
+    "pixels": 183800,
+    "skin_bright": 18595,
+    "skin_bright_pct": 10.117
+   },
+   "before_v8": {
     "dark_hair": 67966,
     "dark_hair_pct": 36.9782,
     "hair_stubble_cover_pct": 97.7704,
@@ -195,33 +206,33 @@
     "skin_bright": 19699,
     "skin_bright_pct": 10.7176
    },
-   "before_v7": {
-    "dark_hair": 67222,
-    "dark_hair_pct": 36.5734,
-    "hair_stubble_cover_pct": 92.1567,
-    "mean_luma": 0.355,
-    "pink_bright": 14416,
-    "pink_bright_pct": 7.8433,
-    "pixels": 183800,
-    "skin_bright": 15569,
-    "skin_bright_pct": 8.4706
-   },
    "keys": [
     "sleek-long-macro-crown",
     "bubble-ponytail-macro-crown"
    ],
    "reduction_pct": {
-    "dark_hair": -1.1068,
-    "hair_stubble_cover_pct": -6.0915,
-    "mean_luma": 0.0141,
-    "pink_bright": 71.5733,
-    "pink_bright_pct": 71.5733,
-    "skin_bright": -26.5271,
-    "skin_bright_pct": -26.5271
+    "dark_hair": 1.2801,
+    "hair_stubble_cover_pct": -0.266,
+    "mean_luma": -0.2958,
+    "pink_bright": 11.6642,
+    "pink_bright_pct": 11.6642,
+    "skin_bright": 5.6043,
+    "skin_bright_pct": 5.6043
    }
   },
   "scalp_hairline_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 121424,
+    "dark_hair_pct": 23.0406,
+    "hair_stubble_cover_pct": 43.5491,
+    "mean_luma": 0.4588,
+    "pink_bright": 297496,
+    "pink_bright_pct": 56.4509,
+    "pixels": 527000,
+    "skin_bright": 224156,
+    "skin_bright_pct": 42.5343
+   },
+   "before_v8": {
     "dark_hair": 121674,
     "dark_hair_pct": 23.088,
     "hair_stubble_cover_pct": 43.2867,
@@ -232,33 +243,33 @@
     "skin_bright": 229274,
     "skin_bright_pct": 43.5055
    },
-   "before_v7": {
-    "dark_hair": 119913,
-    "dark_hair_pct": 22.7539,
-    "hair_stubble_cover_pct": 41.9106,
-    "mean_luma": 0.4623,
-    "pink_bright": 306131,
-    "pink_bright_pct": 58.0894,
-    "pixels": 527000,
-    "skin_bright": 233215,
-    "skin_bright_pct": 44.2533
-   },
    "keys": [
     "chignon-macro-hairline",
     "high-ponytail-macro-hairline"
    ],
    "reduction_pct": {
-    "dark_hair": -1.4686,
-    "hair_stubble_cover_pct": -3.2834,
-    "mean_luma": 0.5192,
-    "pink_bright": 2.3689,
-    "pink_bright_pct": 2.3689,
-    "skin_bright": 1.6899,
-    "skin_bright_pct": 1.6899
+    "dark_hair": 0.2055,
+    "hair_stubble_cover_pct": -0.6063,
+    "mean_luma": 0.2392,
+    "pink_bright": 0.4627,
+    "pink_bright_pct": 0.4627,
+    "skin_bright": 2.2323,
+    "skin_bright_pct": 2.2323
    }
   },
   "scalp_lower_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 7313,
+    "dark_hair_pct": 13.2004,
+    "hair_stubble_cover_pct": 64.1155,
+    "mean_luma": 0.4366,
+    "pink_bright": 19880,
+    "pink_bright_pct": 35.8845,
+    "pixels": 55400,
+    "skin_bright": 10231,
+    "skin_bright_pct": 18.4675
+   },
+   "before_v8": {
     "dark_hair": 7785,
     "dark_hair_pct": 14.0523,
     "hair_stubble_cover_pct": 60.4946,
@@ -269,33 +280,33 @@
     "skin_bright": 12323,
     "skin_bright_pct": 22.2437
    },
-   "before_v7": {
-    "dark_hair": 6394,
-    "dark_hair_pct": 11.5415,
-    "hair_stubble_cover_pct": 40.5939,
-    "mean_luma": 0.4462,
-    "pink_bright": 32911,
-    "pink_bright_pct": 59.4061,
-    "pixels": 55400,
-    "skin_bright": 6831,
-    "skin_bright_pct": 12.3303
-   },
    "keys": [
     "chignon-macro-part-lower",
     "braid-macro-part-lower"
    ],
    "reduction_pct": {
-    "dark_hair": -21.7548,
-    "hair_stubble_cover_pct": -49.024,
-    "mean_luma": 1.8379,
-    "pink_bright": 33.4994,
-    "pink_bright_pct": 33.4994,
-    "skin_bright": -80.3982,
-    "skin_bright_pct": -80.3982
+    "dark_hair": 6.0629,
+    "hair_stubble_cover_pct": -5.9856,
+    "mean_luma": 0.3083,
+    "pink_bright": 9.1657,
+    "pink_bright_pct": 9.1657,
+    "skin_bright": 16.9764,
+    "skin_bright_pct": 16.9764
    }
   },
   "scalp_primary_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 216235,
+    "dark_hair_pct": 23.3062,
+    "hair_stubble_cover_pct": 60.1283,
+    "mean_luma": 0.4257,
+    "pink_bright": 369930,
+    "pink_bright_pct": 39.8717,
+    "pixels": 927800,
+    "skin_bright": 288917,
+    "skin_bright_pct": 31.14
+   },
+   "before_v8": {
     "dark_hair": 218825,
     "dark_hair_pct": 23.5854,
     "hair_stubble_cover_pct": 58.9454,
@@ -305,17 +316,6 @@
     "pixels": 927800,
     "skin_bright": 301943,
     "skin_bright_pct": 32.544
-   },
-   "before_v7": {
-    "dark_hair": 212532,
-    "dark_hair_pct": 22.9071,
-    "hair_stubble_cover_pct": 52.4313,
-    "mean_luma": 0.43,
-    "pink_bright": 441342,
-    "pink_bright_pct": 47.5687,
-    "pixels": 927800,
-    "skin_bright": 283533,
-    "skin_bright_pct": 30.5597
    },
    "keys": [
     "sleek-long-macro-crown",
@@ -329,17 +329,28 @@
     "braid-macro-part-lower"
    ],
    "reduction_pct": {
-    "dark_hair": -2.961,
-    "hair_stubble_cover_pct": -12.4239,
-    "mean_luma": 0.7727,
-    "pink_bright": 13.6939,
-    "pink_bright_pct": 13.6939,
-    "skin_bright": -6.4931,
-    "skin_bright_pct": -6.4931
+    "dark_hair": 1.1836,
+    "hair_stubble_cover_pct": -2.0068,
+    "mean_luma": 0.2136,
+    "pink_bright": 2.8813,
+    "pink_bright_pct": 2.8813,
+    "skin_bright": 4.3141,
+    "skin_bright_pct": 4.3141
    }
   },
   "scalp_all_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 317261,
+    "dark_hair_pct": 27.2812,
+    "hair_stubble_cover_pct": 65.2752,
+    "mean_luma": 0.4001,
+    "pink_bright": 403824,
+    "pink_bright_pct": 34.7248,
+    "pixels": 1162928,
+    "skin_bright": 300470,
+    "skin_bright_pct": 25.8374
+   },
+   "before_v8": {
     "dark_hair": 320665,
     "dark_hair_pct": 27.5739,
     "hair_stubble_cover_pct": 64.0461,
@@ -349,17 +360,6 @@
     "pixels": 1162928,
     "skin_bright": 315995,
     "skin_bright_pct": 27.1724
-   },
-   "before_v7": {
-    "dark_hair": 314219,
-    "dark_hair_pct": 27.0196,
-    "hair_stubble_cover_pct": 57.8651,
-    "mean_luma": 0.4035,
-    "pink_bright": 489998,
-    "pink_bright_pct": 42.1349,
-    "pixels": 1162928,
-    "skin_bright": 292264,
-    "skin_bright_pct": 25.1317
    },
    "keys": [
     "sleek-long-macro-crown",
@@ -376,21 +376,44 @@
     "braid-macro-part-lower"
    ],
    "reduction_pct": {
-    "dark_hair": -2.0514,
-    "hair_stubble_cover_pct": -10.6816,
-    "mean_luma": 0.5576,
-    "pink_bright": 14.6694,
-    "pink_bright_pct": 14.6694,
-    "skin_bright": -8.1197,
-    "skin_bright_pct": -8.1197
+    "dark_hair": 1.0615,
+    "hair_stubble_cover_pct": -1.9191,
+    "mean_luma": 0.2825,
+    "pink_bright": 3.4187,
+    "pink_bright_pct": 3.4187,
+    "skin_bright": 4.9131,
+    "skin_bright_pct": 4.9131
    }
   },
-  "scalp_verdict": "crown-macro bright-pink px 14416->4098 (71.6% lower); hairline-macro bright-pink 306131->298879 (2.4% lower; essentially unchanged \u2014 did NOT materially drop; the ROI is forehead-dominated and the extended shadow is localised/soft (does not darken the forehead); bright-pink 58.1%->56.7% of ROI, mean luma 0.4623->0.4599, dark hair/stubble 22.8%->23.1%); front-hairline/lower-part: chignon-lower 60.5%->37.3% (+38.3%), braid-lower 58.2%->41.9% (+28.0%); parting/crown-view: chignon-macro-part 56.6%->31.3% (+44.7%), braid-macro-part 51.9%->36.5% (+29.7%), chignon-crown 54.7%->38.7% (+29.3%); all 12 ROIs 489998->418118 (+14.7%)."
+  "scalp_verdict": "crown-macro bright-pink px 4098->3620 (11.7% lower); hairline-macro bright-pink 298879->297496 (0.5% lower; essentially unchanged \u2014 did NOT materially drop; the ROI is forehead-dominated and the extended shadow is localised/soft (does not darken the forehead); bright-pink 56.7%->56.5% of ROI, mean luma 0.4599->0.4588, dark hair/stubble 23.1%->23.0%); front-hairline/lower-part: chignon-lower 37.3%->32.4% (+13.1%), braid-lower 41.9%->39.7% (+5.4%); parting/crown-view: chignon-macro-part 31.3%->27.2% (+13.0%), braid-macro-part 36.5%->32.7% (+10.3%), chignon-crown 38.7%->32.0% (+17.2%); all 12 ROIs 418118->403824 (+3.4%).",
+  "strand_hair_coverage_pct": {
+   "after_v9": 40.4315,
+   "before_v8": 40.2045,
+   "delta_pct": 0.5648,
+   "delta_pp": 0.2271
+  },
+  "strand_hair": {
+   "edge_energy_ratio_mean": 0.9984,
+   "hf_energy_ratio_mean": 0.9963,
+   "local_contrast_ratio_mean": 0.9846,
+   "mean_luma_after_v9": 0.265,
+   "mean_luma_before_v8": 0.2635,
+   "mean_luma_delta_pct": 0.5873
+  },
+  "strand_composite": {
+   "edge_energy_ratio_mean": 0.9996,
+   "frames": 9,
+   "hf_energy_ratio_mean": 0.9989,
+   "mean_luma_after_v9": 0.2588,
+   "mean_luma_before_v8": 0.2585,
+   "mean_luma_delta_pct": 0.1031
+  },
+  "strand_verdict": "v8\u2192v9 over 19 macro frames: hair-mask coverage mean 40.20%\u219240.43% (+0.6% relative, +0.23 pp); hair-mask mean luma +0.6%, edge-energy ratio 0.998, HF ratio 0.996, 8x8 local-contrast ratio 0.985; composite whole-frame (9 keys with shipped v8 JPEGs): mean luma +0.1%, edge ratio 1.000, HF ratio 0.999. Per-view coverage: macro-braid 36.23%\u219236.35% (+0.3%); macro-crown 20.06%\u219220.17% (+0.6%); macro-end 37.02%\u219237.39% (+1.0%); macro-hairline 36.56%\u219236.70% (+0.4%); macro-part 56.88%\u219257.15% (+0.5%). Coverage counts hair-mask pixels only (hair-only render vs flat clear colour); it is a coverage proxy, not a strand count. Higher edge/HF is not a quality score \u2014 it reflects more/denser thinner strip boundaries plus grain."
  },
  "dark_stroke": {
   "attribution": "the dark zigzag is a body skin/UV/atlas-boundary artifact at the mannequin scalp/hairline (non-hair; contact shading adds on top); the round-39 fix is the body/skin shader iris-branch eye_patch guard + clamped skin_texel fallback (female_material.wgsl) and the contact-absorption cap 20/96 in hair_ribbons/density.rs (task-210), NOT in hair ribbons; any dark-pixel reduction is attributed to that body/skin fix, not to a hair change",
   "cause": "NOT hair. Root cause (task-210 A/B, confirmed): the dark zigzag is the SKIN SHADER's iris branch + atlas sampling on mixed scalp/face UV-boundary triangles. With ALL ribbons+stubble hidden (R39_HIDE=all) the raw body still shows the pure-black angular band; UV interpolation between procedural scalp verts (uv 0,0) and face-atlas boundary verts (e.g. uv~0.28,0.06) sweeps through the iris/eye UV rectangle (u0.1-0.3, v0.004-0.044), so the shader took the eye/iris branch and sampled dark iris texels; contact shading added on top (disabling shade_face alone dropped ROI <0.10: chignon 4367->2834 (-35%), braid 2778->1135 (-59%), band persists). The old hair cross-seam generator block was irrelevant for chignon (byte-identical when disabled) and worsened braid. Round-39 FIX (2 files, no hair geometry change): (1) female_material.wgsl - flat eye_patch vertex output (1 only when the VERTEX uv is in eye range); eye branch now requires eye_patch>0.5; clamped skin_texel fallback (uv 0.06-0.46 / 0.06-0.94) for the mixed boundary branch so boundary triangles sample forehead skin tint, never iris/padding. (2) hair_ribbons/density.rs - contact absorption helper capped at 20/96 loss units: packed hair_visibility = 1 - loss/128, so new floor = 1 - 20/128 = 0.84375. Previously dense seam-root contact could push loss to the top of the 96-unit range -> old hair_visibility >= 1 - 96/128 = 0.25 (the earlier ~0.06 quote was the unreachable 1 - 120/128 clamp value and was wrong). Attribution: body skin UV/atlas boundary + eye-branch fix + contact cap, NOT hair geometry.",
-  "context": "v7/ is the round-40 post-task-213 fixed baseline (the dark zigzag was a body skin UV/atlas + iris-branch artifact, not hair; v5->v6 on decoded JPEGs: primary <0.10 8,085->968). v7->v8 is a non-regression check that the round-41 task-216 cluster-bias fix + denser seam/front stubble + baby-hair wisps + extended hairline shadow do not reintroduce the dark zigzag (v6->v7 was 968->1,035, longest run 7 px); a large reduction is NOT expected or claimed here. Because denser stubble/rootlets also count as dark<0.10 pixels, the longest continuous horizontal dark run (dark_run_max_px) distinguishes a continuous black band from short stubble dashes; no new black band requires short runs, not only a low count.",
+  "context": "v8/ is the round-41 post-task-216 fixed baseline (the dark zigzag was a body skin UV/atlas + iris-branch artifact, not hair; v5->v6 on decoded JPEGs: primary <0.10 8,085->968; v6->v7 968->1,035; v7->v8 1,035->1,156, longest run 7->6 px). v8->v9 is a non-regression check that the round-42 task-219 60-strips/guide thinner-ribbon change (hair guide topology unchanged; stubble/baby-hair/root-shadow unchanged) does not reintroduce the dark zigzag; a large reduction is NOT expected or claimed here. Because denser stubble/rootlets and thinner strips also count as dark<0.10 pixels, the longest continuous horizontal dark run (dark_run_max_px) distinguishes a continuous black band from short stubble dashes; no new black band requires short runs, not only a low count.",
   "keys": [
    "chignon-macro-part",
    "braid-macro-part",
@@ -399,14 +422,23 @@
    "wolf-cut-macro-part",
    "curly-macro-part"
   ],
-  "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) around the forehead/parting band where the dark crossing seam-root stroke sits; luma = Rec.709 on display-referred sRGB 0..1 (same as region_stats); before = decoded round-40 v7 JPEG frames in v7/, after = decoded round-41 v8 JPEG frames in frames/ (BOTH before and after are JPEG-decoded; no raw-RGBA/JPEG mixed domain); counts are pixels in the ROI below 0.10 / 0.12 / 0.20 luma; reduction_pct = (before-after)/before*100",
+  "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) around the forehead/parting band where the dark crossing seam-root stroke sits; luma = Rec.709 on display-referred sRGB 0..1 (same as region_stats); before = decoded round-41 v8 JPEG frames in v8/, after = decoded round-42 v9 JPEG frames in frames/ (BOTH before and after are JPEG-decoded; no raw-RGBA/JPEG mixed domain); counts are pixels in the ROI below 0.10 / 0.12 / 0.20 luma; reduction_pct = (before-after)/before*100",
   "primary_keys": [
    "chignon-macro-part",
    "braid-macro-part",
    "chignon-crown"
   ],
   "primary_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_lt_010": 1075,
+    "dark_lt_012": 2177,
+    "dark_lt_020": 7715,
+    "dark_run_max_px": 6,
+    "dark_runs": 888,
+    "mean_luma": 0.4404,
+    "pixels": 161600
+   },
+   "before_v8": {
     "dark_lt_010": 1156,
     "dark_lt_012": 2379,
     "dark_lt_020": 8760,
@@ -415,26 +447,35 @@
     "mean_luma": 0.4418,
     "pixels": 161600
    },
-   "before_v7": {
-    "dark_lt_010": 1035,
-    "dark_lt_012": 2118,
-    "dark_lt_020": 6999,
-    "dark_run_max_px": 7,
-    "dark_runs": 863,
-    "mean_luma": 0.4448,
-    "pixels": 161600
-   },
    "keys": 3,
    "reduction_pct": {
-    "dark_lt_010": -11.6908,
-    "dark_lt_012": -12.3229,
-    "dark_lt_020": -25.1607,
-    "mean_luma": 0.6731
+    "dark_lt_010": 7.0069,
+    "dark_lt_012": 8.491,
+    "dark_lt_020": 11.9292,
+    "mean_luma": 0.3225
    }
   },
   "results": {
    "braid-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_lt_010": 133,
+     "dark_lt_012": 334,
+     "dark_lt_020": 1887,
+     "dark_run_max_px": 3,
+     "dark_run_mean_px": 1.064,
+     "dark_runs": 125,
+     "luma_sum": 28294.318,
+     "mean_luma": 0.438,
+     "min_luma": 0.0545,
+     "pixels": 64600,
+     "roi_px": [
+      520,
+      860,
+      900,
+      1030
+     ]
+    },
+    "before_v8": {
      "dark_lt_010": 177,
      "dark_lt_012": 459,
      "dark_lt_020": 2571,
@@ -452,31 +493,13 @@
       1030
      ]
     },
-    "before_v7": {
-     "dark_lt_010": 179,
-     "dark_lt_012": 447,
-     "dark_lt_020": 2152,
-     "dark_run_max_px": 2,
-     "dark_run_mean_px": 1.078,
-     "dark_runs": 166,
-     "luma_sum": 28346.016,
-     "mean_luma": 0.4388,
-     "min_luma": 0.0343,
-     "pixels": 64600,
-     "roi_px": [
-      520,
-      860,
-      900,
-      1030
-     ]
-    },
     "note": "verifier38 macro-part ROI: forehead/parting band containing the crossing seam-root stroke",
     "primary": true,
     "reduction_pct": {
-     "dark_lt_010": 1.1173,
-     "dark_lt_012": -2.6846,
-     "dark_lt_020": -19.4703,
-     "mean_luma": 0.1595
+     "dark_lt_010": 24.8588,
+     "dark_lt_012": 27.2331,
+     "dark_lt_020": 26.6044,
+     "mean_luma": 0.0228
     },
     "roi": [
      520,
@@ -486,7 +509,25 @@
     ]
    },
    "chignon-crown": {
-    "after_v8": {
+    "after_v9": {
+     "dark_lt_010": 55,
+     "dark_lt_012": 192,
+     "dark_lt_020": 1045,
+     "dark_run_max_px": 4,
+     "dark_run_mean_px": 1.17,
+     "dark_runs": 47,
+     "luma_sum": 12979.912,
+     "mean_luma": 0.4538,
+     "min_luma": 0.0551,
+     "pixels": 28600,
+     "roi_px": [
+      740,
+      700,
+      960,
+      830
+     ]
+    },
+    "before_v8": {
      "dark_lt_010": 51,
      "dark_lt_012": 195,
      "dark_lt_020": 1123,
@@ -504,31 +545,13 @@
       830
      ]
     },
-    "before_v7": {
-     "dark_lt_010": 69,
-     "dark_lt_012": 218,
-     "dark_lt_020": 901,
-     "dark_run_max_px": 2,
-     "dark_run_mean_px": 1.131,
-     "dark_runs": 61,
-     "luma_sum": 13148.689,
-     "mean_luma": 0.4597,
-     "min_luma": 0.0553,
-     "pixels": 28600,
-     "roi_px": [
-      740,
-      700,
-      960,
-      830
-     ]
-    },
     "note": "diagonal seam-line band in the crown view where the dark seam-root polyline sits",
     "primary": true,
     "reduction_pct": {
-     "dark_lt_010": 26.087,
-     "dark_lt_012": 10.5505,
-     "dark_lt_020": -24.6393,
-     "mean_luma": 0.5656
+     "dark_lt_010": -7.8431,
+     "dark_lt_012": 1.5385,
+     "dark_lt_020": 6.9457,
+     "mean_luma": 0.7219
     },
     "roi": [
      740,
@@ -538,7 +561,25 @@
     ]
    },
    "chignon-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_lt_010": 887,
+     "dark_lt_012": 1651,
+     "dark_lt_020": 4783,
+     "dark_run_max_px": 6,
+     "dark_run_mean_px": 1.239,
+     "dark_runs": 716,
+     "luma_sum": 29893.787,
+     "mean_luma": 0.437,
+     "min_luma": 0.0092,
+     "pixels": 68400,
+     "roi_px": [
+      560,
+      880,
+      920,
+      1070
+     ]
+    },
+    "before_v8": {
      "dark_lt_010": 928,
      "dark_lt_012": 1725,
      "dark_lt_020": 5066,
@@ -556,31 +597,13 @@
       1070
      ]
     },
-    "before_v7": {
-     "dark_lt_010": 787,
-     "dark_lt_012": 1453,
-     "dark_lt_020": 3946,
-     "dark_run_max_px": 7,
-     "dark_run_mean_px": 1.237,
-     "dark_runs": 636,
-     "luma_sum": 30387.357,
-     "mean_luma": 0.4443,
-     "min_luma": 0.0153,
-     "pixels": 68400,
-     "roi_px": [
-      560,
-      880,
-      920,
-      1070
-     ]
-    },
     "note": "verifier38 macro-part ROI: forehead/parting band containing the crossing seam-root stroke",
     "primary": true,
     "reduction_pct": {
-     "dark_lt_010": -17.9161,
-     "dark_lt_012": -18.7199,
-     "dark_lt_020": -28.3832,
-     "mean_luma": 1.1929
+     "dark_lt_010": 4.4181,
+     "dark_lt_012": 4.2899,
+     "dark_lt_020": 5.5863,
+     "mean_luma": 0.4556
     },
     "roi": [
      560,
@@ -590,7 +613,25 @@
     ]
    },
    "curly-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_lt_010": 152,
+     "dark_lt_012": 452,
+     "dark_lt_020": 14669,
+     "dark_run_max_px": 3,
+     "dark_run_mean_px": 1.109,
+     "dark_runs": 137,
+     "luma_sum": 26051.787,
+     "mean_luma": 0.3324,
+     "min_luma": 0.0324,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "before_v8": {
      "dark_lt_010": 180,
      "dark_lt_012": 561,
      "dark_lt_020": 14865,
@@ -608,31 +649,13 @@
       1058
      ]
     },
-    "before_v7": {
-     "dark_lt_010": 164,
-     "dark_lt_012": 485,
-     "dark_lt_020": 14642,
-     "dark_run_max_px": 3,
-     "dark_run_mean_px": 1.065,
-     "dark_runs": 154,
-     "luma_sum": 26294.483,
-     "mean_luma": 0.3355,
-     "min_luma": 0.0433,
-     "pixels": 78376,
-     "roi_px": [
-      518,
-      864,
-      922,
-      1058
-     ]
-    },
     "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
     "primary": false,
     "reduction_pct": {
-     "dark_lt_010": -9.7561,
-     "dark_lt_012": -15.6701,
-     "dark_lt_020": -1.523,
-     "mean_luma": -0.2385
+     "dark_lt_010": 15.5556,
+     "dark_lt_012": 19.4296,
+     "dark_lt_020": 1.3185,
+     "mean_luma": 1.1597
     },
     "roi": [
      518,
@@ -642,7 +665,25 @@
     ]
    },
    "soft-waves-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_lt_010": 46,
+     "dark_lt_012": 151,
+     "dark_lt_020": 11328,
+     "dark_run_max_px": 2,
+     "dark_run_mean_px": 1.045,
+     "dark_runs": 44,
+     "luma_sum": 23365.487,
+     "mean_luma": 0.2981,
+     "min_luma": 0.0559,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "before_v8": {
      "dark_lt_010": 58,
      "dark_lt_012": 181,
      "dark_lt_020": 11661,
@@ -660,31 +701,13 @@
       1058
      ]
     },
-    "before_v7": {
-     "dark_lt_010": 36,
-     "dark_lt_012": 168,
-     "dark_lt_020": 11797,
-     "dark_run_max_px": 1,
-     "dark_run_mean_px": 1.0,
-     "dark_runs": 36,
-     "luma_sum": 23322.205,
-     "mean_luma": 0.2976,
-     "min_luma": 0.0654,
-     "pixels": 78376,
-     "roi_px": [
-      518,
-      864,
-      922,
-      1058
-     ]
-    },
     "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
     "primary": false,
     "reduction_pct": {
-     "dark_lt_010": -61.1111,
-     "dark_lt_012": -7.7381,
-     "dark_lt_020": 1.1528,
-     "mean_luma": -0.7392
+     "dark_lt_010": 20.6897,
+     "dark_lt_012": 16.5746,
+     "dark_lt_020": 2.8557,
+     "mean_luma": 0.567
     },
     "roi": [
      518,
@@ -694,7 +717,25 @@
     ]
    },
    "wolf-cut-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_lt_010": 25,
+     "dark_lt_012": 59,
+     "dark_lt_020": 1429,
+     "dark_run_max_px": 2,
+     "dark_run_mean_px": 1.136,
+     "dark_runs": 22,
+     "luma_sum": 26587.32,
+     "mean_luma": 0.3392,
+     "min_luma": 0.0433,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "before_v8": {
      "dark_lt_010": 18,
      "dark_lt_012": 55,
      "dark_lt_020": 1562,
@@ -712,31 +753,13 @@
       1058
      ]
     },
-    "before_v7": {
-     "dark_lt_010": 12,
-     "dark_lt_012": 28,
-     "dark_lt_020": 1460,
-     "dark_run_max_px": 1,
-     "dark_run_mean_px": 1.0,
-     "dark_runs": 12,
-     "luma_sum": 26580.45,
-     "mean_luma": 0.3391,
-     "min_luma": 0.055,
-     "pixels": 78376,
-     "roi_px": [
-      518,
-      864,
-      922,
-      1058
-     ]
-    },
     "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
     "primary": false,
     "reduction_pct": {
-     "dark_lt_010": -50.0,
-     "dark_lt_012": -96.4286,
-     "dark_lt_020": -6.9863,
-     "mean_luma": 0.0295
+     "dark_lt_010": -38.8889,
+     "dark_lt_012": -7.2727,
+     "dark_lt_020": 8.5147,
+     "mean_luma": -0.059
     },
     "roi": [
      518,
@@ -753,11 +776,22 @@
    "primary_dark_lt_020": 20347,
    "source": "round-39 v6 evidence / task-211 diagnostics (v5 frames no longer in this tree; numbers preserved in rubric history)"
   },
-  "verdict": "dark-stroke remains gone/stable after the task-216 cluster-bias/denser-stubble/baby-hair/hairline-shadow change: v7->v8 primary-ROI dark<0.10 px 1035->1156 (+11.7% vs v7; v7 is already the post-task-213 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run 7->6 px (short stubble dashes, no new black band); dark<0.20 6999->8760; mean luma 0.4448->0.4418"
+  "verdict": "dark-stroke remains gone/stable after the task-219 60-strips/guide thinner-ribbon change: v8->v9 primary-ROI dark<0.10 px 1156->1075 (-7.0% vs v8; v8 is already the post-task-216 fixed baseline, far below the v5 pre-fix baseline 8,085); longest continuous dark run 6->6 px (short stubble dashes, no new black band); dark<0.20 8760->7715; mean luma 0.4418->0.4404"
  },
  "scalp_coverage": {
   "all_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 317261,
+    "dark_hair_pct": 27.2812,
+    "hair_stubble_cover_pct": 65.2752,
+    "mean_luma": 0.4001,
+    "pink_bright": 403824,
+    "pink_bright_pct": 34.7248,
+    "pixels": 1162928,
+    "skin_bright": 300470,
+    "skin_bright_pct": 25.8374
+   },
+   "before_v8": {
     "dark_hair": 320665,
     "dark_hair_pct": 27.5739,
     "hair_stubble_cover_pct": 64.0461,
@@ -767,17 +801,6 @@
     "pixels": 1162928,
     "skin_bright": 315995,
     "skin_bright_pct": 27.1724
-   },
-   "before_v7": {
-    "dark_hair": 314219,
-    "dark_hair_pct": 27.0196,
-    "hair_stubble_cover_pct": 57.8651,
-    "mean_luma": 0.4035,
-    "pink_bright": 489998,
-    "pink_bright_pct": 42.1349,
-    "pixels": 1162928,
-    "skin_bright": 292264,
-    "skin_bright_pct": 25.1317
    },
    "keys": [
     "sleek-long-macro-crown",
@@ -794,13 +817,13 @@
     "braid-macro-part-lower"
    ],
    "reduction_pct": {
-    "dark_hair": -2.0514,
-    "hair_stubble_cover_pct": -10.6816,
-    "mean_luma": 0.5576,
-    "pink_bright": 14.6694,
-    "pink_bright_pct": 14.6694,
-    "skin_bright": -8.1197,
-    "skin_bright_pct": -8.1197
+    "dark_hair": 1.0615,
+    "hair_stubble_cover_pct": -1.9191,
+    "mean_luma": 0.2825,
+    "pink_bright": 3.4187,
+    "pink_bright_pct": 3.4187,
+    "skin_bright": 4.9131,
+    "skin_bright_pct": 4.9131
    }
   },
   "classes": "PRIMARY pink_bright (bright-pink/skin): R>0.48 & R-G>0.07 & G-B>0.045 & B/R<0.80 & luma>0.40 & G/R<0.88 (0..1 display-referred) -> bright pink/scalp skin, excludes neutral/brown hair highlights and dark rootlets; sensitivity skin_bright (broad): luma>=0.55 & warm (R-B>=0.06, R>=G) & saturation<=0.45 (also catches bright hair highlights); dark_hair: luma<0.28 -> dark hair/stubble coverage; mid = remainder; hair_stubble_cover_pct = 100 - pink_bright_pct (non-bright-pink rest = hair/stubble/shadow; NOT real follicle coverage)",
@@ -809,7 +832,18 @@
    "bubble-ponytail-macro-crown"
   ],
   "crown_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 67096,
+    "dark_hair_pct": 36.5049,
+    "hair_stubble_cover_pct": 98.0305,
+    "mean_luma": 0.356,
+    "pink_bright": 3620,
+    "pink_bright_pct": 1.9695,
+    "pixels": 183800,
+    "skin_bright": 18595,
+    "skin_bright_pct": 10.117
+   },
+   "before_v8": {
     "dark_hair": 67966,
     "dark_hair_pct": 36.9782,
     "hair_stubble_cover_pct": 97.7704,
@@ -820,29 +854,18 @@
     "skin_bright": 19699,
     "skin_bright_pct": 10.7176
    },
-   "before_v7": {
-    "dark_hair": 67222,
-    "dark_hair_pct": 36.5734,
-    "hair_stubble_cover_pct": 92.1567,
-    "mean_luma": 0.355,
-    "pink_bright": 14416,
-    "pink_bright_pct": 7.8433,
-    "pixels": 183800,
-    "skin_bright": 15569,
-    "skin_bright_pct": 8.4706
-   },
    "keys": [
     "sleek-long-macro-crown",
     "bubble-ponytail-macro-crown"
    ],
    "reduction_pct": {
-    "dark_hair": -1.1068,
-    "hair_stubble_cover_pct": -6.0915,
-    "mean_luma": 0.0141,
-    "pink_bright": 71.5733,
-    "pink_bright_pct": 71.5733,
-    "skin_bright": -26.5271,
-    "skin_bright_pct": -26.5271
+    "dark_hair": 1.2801,
+    "hair_stubble_cover_pct": -0.266,
+    "mean_luma": -0.2958,
+    "pink_bright": 11.6642,
+    "pink_bright_pct": 11.6642,
+    "skin_bright": 5.6043,
+    "skin_bright_pct": 5.6043
    }
   },
   "hairline_keys": [
@@ -850,7 +873,18 @@
    "high-ponytail-macro-hairline"
   ],
   "hairline_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 121424,
+    "dark_hair_pct": 23.0406,
+    "hair_stubble_cover_pct": 43.5491,
+    "mean_luma": 0.4588,
+    "pink_bright": 297496,
+    "pink_bright_pct": 56.4509,
+    "pixels": 527000,
+    "skin_bright": 224156,
+    "skin_bright_pct": 42.5343
+   },
+   "before_v8": {
     "dark_hair": 121674,
     "dark_hair_pct": 23.088,
     "hair_stubble_cover_pct": 43.2867,
@@ -861,29 +895,18 @@
     "skin_bright": 229274,
     "skin_bright_pct": 43.5055
    },
-   "before_v7": {
-    "dark_hair": 119913,
-    "dark_hair_pct": 22.7539,
-    "hair_stubble_cover_pct": 41.9106,
-    "mean_luma": 0.4623,
-    "pink_bright": 306131,
-    "pink_bright_pct": 58.0894,
-    "pixels": 527000,
-    "skin_bright": 233215,
-    "skin_bright_pct": 44.2533
-   },
    "keys": [
     "chignon-macro-hairline",
     "high-ponytail-macro-hairline"
    ],
    "reduction_pct": {
-    "dark_hair": -1.4686,
-    "hair_stubble_cover_pct": -3.2834,
-    "mean_luma": 0.5192,
-    "pink_bright": 2.3689,
-    "pink_bright_pct": 2.3689,
-    "skin_bright": 1.6899,
-    "skin_bright_pct": 1.6899
+    "dark_hair": 0.2055,
+    "hair_stubble_cover_pct": -0.6063,
+    "mean_luma": 0.2392,
+    "pink_bright": 0.4627,
+    "pink_bright_pct": 0.4627,
+    "skin_bright": 2.2323,
+    "skin_bright_pct": 2.2323
    }
   },
   "keys": [
@@ -905,7 +928,18 @@
    "braid-macro-part-lower"
   ],
   "lower_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 7313,
+    "dark_hair_pct": 13.2004,
+    "hair_stubble_cover_pct": 64.1155,
+    "mean_luma": 0.4366,
+    "pink_bright": 19880,
+    "pink_bright_pct": 35.8845,
+    "pixels": 55400,
+    "skin_bright": 10231,
+    "skin_bright_pct": 18.4675
+   },
+   "before_v8": {
     "dark_hair": 7785,
     "dark_hair_pct": 14.0523,
     "hair_stubble_cover_pct": 60.4946,
@@ -916,32 +950,21 @@
     "skin_bright": 12323,
     "skin_bright_pct": 22.2437
    },
-   "before_v7": {
-    "dark_hair": 6394,
-    "dark_hair_pct": 11.5415,
-    "hair_stubble_cover_pct": 40.5939,
-    "mean_luma": 0.4462,
-    "pink_bright": 32911,
-    "pink_bright_pct": 59.4061,
-    "pixels": 55400,
-    "skin_bright": 6831,
-    "skin_bright_pct": 12.3303
-   },
    "keys": [
     "chignon-macro-part-lower",
     "braid-macro-part-lower"
    ],
    "reduction_pct": {
-    "dark_hair": -21.7548,
-    "hair_stubble_cover_pct": -49.024,
-    "mean_luma": 1.8379,
-    "pink_bright": 33.4994,
-    "pink_bright_pct": 33.4994,
-    "skin_bright": -80.3982,
-    "skin_bright_pct": -80.3982
+    "dark_hair": 6.0629,
+    "hair_stubble_cover_pct": -5.9856,
+    "mean_luma": 0.3083,
+    "pink_bright": 9.1657,
+    "pink_bright_pct": 9.1657,
+    "skin_bright": 16.9764,
+    "skin_bright_pct": 16.9764
    }
   },
-  "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) over the crown/whorl, parting and front-hairline/temple patches of the head-included crown macros, macro-part views, hairline macros and chignon-crown; before = decoded round-40 v7 JPEG in v7/, after = decoded round-41 v8 JPEG in frames/ (both JPEG-decoded, same decoder; no raw/JPEG mixed domain); luma = Rec.709 on display-referred sRGB 0..1; the 2 hairline-macro before-frames were captured with the round-40 v7 sources + the new macro-hairline camera (camera-only addition, same post/lighting)",
+  "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) over the crown/whorl, parting and front-hairline/temple patches of the head-included crown macros, macro-part views, hairline macros and chignon-crown; before = decoded round-41 v8 JPEG in v8/, after = decoded round-42 v9 JPEG in frames/ (both JPEG-decoded, same decoder; no raw/JPEG mixed domain); luma = Rec.709 on display-referred sRGB 0..1; the 2 hairline-macro before-frames are v8 frames (round-41 evidence; originally captured with round-40 v7 sources + the new macro-hairline camera \u2014 camera-only addition, same post/lighting)",
   "primary_keys": [
    "sleek-long-macro-crown",
    "bubble-ponytail-macro-crown",
@@ -954,7 +977,18 @@
    "braid-macro-part-lower"
   ],
   "primary_totals": {
-   "after_v8": {
+   "after_v9": {
+    "dark_hair": 216235,
+    "dark_hair_pct": 23.3062,
+    "hair_stubble_cover_pct": 60.1283,
+    "mean_luma": 0.4257,
+    "pink_bright": 369930,
+    "pink_bright_pct": 39.8717,
+    "pixels": 927800,
+    "skin_bright": 288917,
+    "skin_bright_pct": 31.14
+   },
+   "before_v8": {
     "dark_hair": 218825,
     "dark_hair_pct": 23.5854,
     "hair_stubble_cover_pct": 58.9454,
@@ -964,17 +998,6 @@
     "pixels": 927800,
     "skin_bright": 301943,
     "skin_bright_pct": 32.544
-   },
-   "before_v7": {
-    "dark_hair": 212532,
-    "dark_hair_pct": 22.9071,
-    "hair_stubble_cover_pct": 52.4313,
-    "mean_luma": 0.43,
-    "pink_bright": 441342,
-    "pink_bright_pct": 47.5687,
-    "pixels": 927800,
-    "skin_bright": 283533,
-    "skin_bright_pct": 30.5597
    },
    "keys": [
     "sleek-long-macro-crown",
@@ -988,18 +1011,40 @@
     "braid-macro-part-lower"
    ],
    "reduction_pct": {
-    "dark_hair": -2.961,
-    "hair_stubble_cover_pct": -12.4239,
-    "mean_luma": 0.7727,
-    "pink_bright": 13.6939,
-    "pink_bright_pct": 13.6939,
-    "skin_bright": -6.4931,
-    "skin_bright_pct": -6.4931
+    "dark_hair": 1.1836,
+    "hair_stubble_cover_pct": -2.0068,
+    "mean_luma": 0.2136,
+    "pink_bright": 2.8813,
+    "pink_bright_pct": 2.8813,
+    "skin_bright": 4.3141,
+    "skin_bright_pct": 4.3141
    }
   },
   "results": {
    "braid-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 6181,
+     "dark_hair_pct": 9.57,
+     "hair_stubble_cover_pct": 67.27000000000001,
+     "luma_p50": 0.4606,
+     "luma_p90": 0.5601,
+     "mean_luma": 0.438,
+     "mean_r_minus_b": 0.1208,
+     "mean_saturation": 0.2573,
+     "mid": 37275,
+     "pink_bright": 21144,
+     "pink_bright_pct": 32.73,
+     "pixels": 64600,
+     "roi_px": [
+      520,
+      860,
+      900,
+      1030
+     ],
+     "skin_bright": 9265,
+     "skin_bright_pct": 14.34
+    },
+    "before_v8": {
      "dark_hair": 7092,
      "dark_hair_pct": 10.98,
      "hair_stubble_cover_pct": 63.53,
@@ -1021,46 +1066,24 @@
      "skin_bright": 11160,
      "skin_bright_pct": 17.28
     },
-    "before_v7": {
-     "dark_hair": 6488,
-     "dark_hair_pct": 10.04,
-     "hair_stubble_cover_pct": 48.15,
-     "luma_p50": 0.4665,
-     "luma_p90": 0.5567,
-     "mean_luma": 0.4388,
-     "mean_r_minus_b": 0.1289,
-     "mean_saturation": 0.2717,
-     "mid": 24616,
-     "pink_bright": 33496,
-     "pink_bright_pct": 51.85,
-     "pixels": 64600,
-     "roi_px": [
-      520,
-      860,
-      900,
-      1030
-     ],
-     "skin_bright": 8231,
-     "skin_bright_pct": 12.74
-    },
     "delta": {
-     "dark_hair_pct": 0.94,
-     "mean_luma": -0.0007,
-     "pink_bright": -9936,
-     "pink_bright_pct": -15.38,
-     "skin_bright": 2929
+     "dark_hair_pct": -1.41,
+     "mean_luma": -0.0001,
+     "pink_bright": -2416,
+     "pink_bright_pct": -3.74,
+     "skin_bright": -1895
     },
     "group": "parting",
     "note": "macro-part forehead/parting band (same ROI as dark_stroke)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": -9.3095,
-     "hair_stubble_cover_pct": -31.9418,
-     "mean_luma": 0.1595,
-     "pink_bright": 29.6632,
-     "pink_bright_pct": 29.6625,
-     "skin_bright": -35.585,
-     "skin_bright_pct": -35.6358
+     "dark_hair": 12.8455,
+     "hair_stubble_cover_pct": -5.887,
+     "mean_luma": 0.0228,
+     "pink_bright": 10.2547,
+     "pink_bright_pct": 10.255,
+     "skin_bright": 16.9803,
+     "skin_bright_pct": 17.0139
     },
     "roi": [
      520,
@@ -1070,7 +1093,29 @@
     ]
    },
    "braid-macro-part-lower": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 2247,
+     "dark_hair_pct": 8.45,
+     "hair_stubble_cover_pct": 60.33,
+     "luma_p50": 0.4704,
+     "luma_p90": 0.5609,
+     "mean_luma": 0.4454,
+     "mean_r_minus_b": 0.1236,
+     "mean_saturation": 0.2586,
+     "mid": 13801,
+     "pink_bright": 10552,
+     "pink_bright_pct": 39.67,
+     "pixels": 26600,
+     "roi_px": [
+      520,
+      960,
+      900,
+      1030
+     ],
+     "skin_bright": 4060,
+     "skin_bright_pct": 15.26
+    },
+    "before_v8": {
      "dark_hair": 2652,
      "dark_hair_pct": 9.97,
      "hair_stubble_cover_pct": 58.09,
@@ -1092,46 +1137,24 @@
      "skin_bright": 5045,
      "skin_bright_pct": 18.97
     },
-    "before_v7": {
-     "dark_hair": 2319,
-     "dark_hair_pct": 8.72,
-     "hair_stubble_cover_pct": 41.75,
-     "luma_p50": 0.4816,
-     "luma_p90": 0.557,
-     "mean_luma": 0.4487,
-     "mean_r_minus_b": 0.1321,
-     "mean_saturation": 0.272,
-     "mid": 8786,
-     "pink_bright": 15495,
-     "pink_bright_pct": 58.25,
-     "pixels": 26600,
-     "roi_px": [
-      520,
-      960,
-      900,
-      1030
-     ],
-     "skin_bright": 3746,
-     "skin_bright_pct": 14.08
-    },
     "delta": {
-     "dark_hair_pct": 1.25,
-     "mean_luma": -0.0028,
-     "pink_bright": -4346,
-     "pink_bright_pct": -16.34,
-     "skin_bright": 1299
+     "dark_hair_pct": -1.52,
+     "mean_luma": -0.0005,
+     "pink_bright": -597,
+     "pink_bright_pct": -2.24,
+     "skin_bright": -985
     },
     "group": "front-hairline-lower",
     "note": "lower front band of the braid macro-part ROI (lower front hairline / lower part; exposed pink residual)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": -14.3596,
-     "hair_stubble_cover_pct": -39.1377,
-     "mean_luma": 0.624,
-     "pink_bright": 28.0478,
-     "pink_bright_pct": 28.0515,
-     "skin_bright": -34.677,
-     "skin_bright_pct": -34.7301
+     "dark_hair": 15.2715,
+     "hair_stubble_cover_pct": -3.8561,
+     "mean_luma": 0.1121,
+     "pink_bright": 5.3547,
+     "pink_bright_pct": 5.3448,
+     "skin_bright": 19.5243,
+     "skin_bright_pct": 19.5572
     },
     "roi": [
      520,
@@ -1141,7 +1164,29 @@
     ]
    },
    "bubble-ponytail-macro-crown": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 46974,
+     "dark_hair_pct": 52.08,
+     "hair_stubble_cover_pct": 97.25,
+     "luma_p50": 0.271,
+     "luma_p90": 0.5299,
+     "mean_luma": 0.3164,
+     "mean_r_minus_b": 0.114,
+     "mean_saturation": 0.3404,
+     "mid": 40744,
+     "pink_bright": 2482,
+     "pink_bright_pct": 2.75,
+     "pixels": 90200,
+     "roi_px": [
+      800,
+      440,
+      1020,
+      850
+     ],
+     "skin_bright": 6417,
+     "skin_bright_pct": 7.11
+    },
+    "before_v8": {
      "dark_hair": 47286,
      "dark_hair_pct": 52.42,
      "hair_stubble_cover_pct": 97.05,
@@ -1163,46 +1208,24 @@
      "skin_bright": 6811,
      "skin_bright_pct": 7.55
     },
-    "before_v7": {
-     "dark_hair": 47181,
-     "dark_hair_pct": 52.31,
-     "hair_stubble_cover_pct": 92.26,
-     "luma_p50": 0.2702,
-     "luma_p90": 0.5256,
-     "mean_luma": 0.3145,
-     "mean_r_minus_b": 0.1183,
-     "mean_saturation": 0.3505,
-     "mid": 36040,
-     "pink_bright": 6979,
-     "pink_bright_pct": 7.74,
-     "pixels": 90200,
-     "roi_px": [
-      800,
-      440,
-      1020,
-      850
-     ],
-     "skin_bright": 5137,
-     "skin_bright_pct": 5.7
-    },
     "delta": {
-     "dark_hair_pct": 0.11,
-     "mean_luma": 0.0011,
-     "pink_bright": -4314,
-     "pink_bright_pct": -4.79,
-     "skin_bright": 1674
+     "dark_hair_pct": -0.34,
+     "mean_luma": 0.0008,
+     "pink_bright": -183,
+     "pink_bright_pct": -0.2,
+     "skin_bright": -394
     },
     "group": "crown",
     "note": "crown-macro central parting/crown band below the bun (hair/scalp only; excludes shoulders/backdrop)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": -0.2225,
-     "hair_stubble_cover_pct": -5.1918,
-     "mean_luma": -0.3498,
-     "pink_bright": 61.814,
-     "pink_bright_pct": 61.8863,
-     "skin_bright": -32.5871,
-     "skin_bright_pct": -32.4561
+     "dark_hair": 0.6598,
+     "hair_stubble_cover_pct": -0.2061,
+     "mean_luma": -0.2535,
+     "pink_bright": 6.8668,
+     "pink_bright_pct": 6.7797,
+     "skin_bright": 5.7848,
+     "skin_bright_pct": 5.8278
     },
     "roi": [
      800,
@@ -1212,7 +1235,29 @@
     ]
    },
    "chignon-crown": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 3182,
+     "dark_hair_pct": 11.13,
+     "hair_stubble_cover_pct": 67.97999999999999,
+     "luma_p50": 0.4802,
+     "luma_p90": 0.5836,
+     "mean_luma": 0.4538,
+     "mean_r_minus_b": 0.127,
+     "mean_saturation": 0.2648,
+     "mid": 16259,
+     "pink_bright": 9159,
+     "pink_bright_pct": 32.02,
+     "pixels": 28600,
+     "roi_px": [
+      740,
+      700,
+      960,
+      830
+     ],
+     "skin_bright": 8691,
+     "skin_bright_pct": 30.39
+    },
+    "before_v8": {
      "dark_hair": 3229,
      "dark_hair_pct": 11.29,
      "hair_stubble_cover_pct": 61.32,
@@ -1234,46 +1279,24 @@
      "skin_bright": 9333,
      "skin_bright_pct": 32.63
     },
-    "before_v7": {
-     "dark_hair": 2908,
-     "dark_hair_pct": 10.17,
-     "hair_stubble_cover_pct": 45.31,
-     "luma_p50": 0.4931,
-     "luma_p90": 0.5763,
-     "mean_luma": 0.4597,
-     "mean_r_minus_b": 0.1398,
-     "mean_saturation": 0.2821,
-     "mid": 10050,
-     "pink_bright": 15642,
-     "pink_bright_pct": 54.69,
-     "pixels": 28600,
-     "roi_px": [
-      740,
-      700,
-      960,
-      830
-     ],
-     "skin_bright": 9439,
-     "skin_bright_pct": 33.0
-    },
     "delta": {
-     "dark_hair_pct": 1.12,
-     "mean_luma": -0.0026,
-     "pink_bright": -4579,
-     "pink_bright_pct": -16.01,
-     "skin_bright": -106
+     "dark_hair_pct": -0.16,
+     "mean_luma": -0.0033,
+     "pink_bright": -1904,
+     "pink_bright_pct": -6.66,
+     "skin_bright": -642
     },
     "group": "crown-parting-view",
     "note": "base crown view: parting/crown seam band (same ROI as dark_stroke)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": -11.0385,
-     "hair_stubble_cover_pct": -35.3344,
-     "mean_luma": 0.5656,
-     "pink_bright": 29.2738,
-     "pink_bright_pct": 29.2741,
-     "skin_bright": 1.123,
-     "skin_bright_pct": 1.1212
+     "dark_hair": 1.4556,
+     "hair_stubble_cover_pct": -10.8611,
+     "mean_luma": 0.7219,
+     "pink_bright": 17.2105,
+     "pink_bright_pct": 17.2182,
+     "skin_bright": 6.8788,
+     "skin_bright_pct": 6.8648
     },
     "roi": [
      740,
@@ -1283,7 +1306,29 @@
     ]
    },
    "chignon-macro-hairline": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 53952,
+     "dark_hair_pct": 22.67,
+     "hair_stubble_cover_pct": 42.32,
+     "luma_p50": 0.4964,
+     "luma_p90": 0.6711,
+     "mean_luma": 0.4665,
+     "mean_r_minus_b": 0.1905,
+     "mean_saturation": 0.3556,
+     "mid": 46775,
+     "pink_bright": 137273,
+     "pink_bright_pct": 57.68,
+     "pixels": 238000,
+     "roi_px": [
+      430,
+      730,
+      1280,
+      1010
+     ],
+     "skin_bright": 106022,
+     "skin_bright_pct": 44.55
+    },
+    "before_v8": {
      "dark_hair": 53932,
      "dark_hair_pct": 22.66,
      "hair_stubble_cover_pct": 42.23,
@@ -1305,46 +1350,24 @@
      "skin_bright": 108002,
      "skin_bright_pct": 45.38
     },
-    "before_v7": {
-     "dark_hair": 53983,
-     "dark_hair_pct": 22.68,
-     "hair_stubble_cover_pct": 42.26,
-     "luma_p50": 0.5039,
-     "luma_p90": 0.6694,
-     "mean_luma": 0.4678,
-     "mean_r_minus_b": 0.1914,
-     "mean_saturation": 0.3564,
-     "mid": 46605,
-     "pink_bright": 137412,
-     "pink_bright_pct": 57.74,
-     "pixels": 238000,
-     "roi_px": [
-      430,
-      730,
-      1280,
-      1010
-     ],
-     "skin_bright": 108075,
-     "skin_bright_pct": 45.41
-    },
     "delta": {
-     "dark_hair_pct": -0.02,
-     "mean_luma": 0.0,
-     "pink_bright": 73,
-     "pink_bright_pct": 0.03,
-     "skin_bright": -73
+     "dark_hair_pct": 0.01,
+     "mean_luma": -0.0013,
+     "pink_bright": -212,
+     "pink_bright_pct": -0.09,
+     "skin_bright": -1980
     },
     "group": "hairline",
     "note": "new round-41 hairline macro: front hairline + temples + upper forehead (baby hairs / pink band / hairline silhouette)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": 0.0945,
-     "hair_stubble_cover_pct": 0.071,
-     "mean_luma": 0.0,
-     "pink_bright": -0.0531,
-     "pink_bright_pct": -0.052,
-     "skin_bright": 0.0675,
-     "skin_bright_pct": 0.0661
+     "dark_hair": -0.0371,
+     "hair_stubble_cover_pct": -0.2131,
+     "mean_luma": 0.2779,
+     "pink_bright": 0.1542,
+     "pink_bright_pct": 0.1558,
+     "skin_bright": 1.8333,
+     "skin_bright_pct": 1.829
     },
     "roi": [
      430,
@@ -1354,7 +1377,29 @@
     ]
    },
    "chignon-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 11039,
+     "dark_hair_pct": 16.14,
+     "hair_stubble_cover_pct": 72.76,
+     "luma_p50": 0.4825,
+     "luma_p90": 0.5654,
+     "mean_luma": 0.437,
+     "mean_r_minus_b": 0.122,
+     "mean_saturation": 0.2721,
+     "mid": 38730,
+     "pink_bright": 18631,
+     "pink_bright_pct": 27.24,
+     "pixels": 68400,
+     "roi_px": [
+      560,
+      880,
+      920,
+      1070
+     ],
+     "skin_bright": 17979,
+     "skin_bright_pct": 26.29
+    },
+    "before_v8": {
      "dark_hair": 11079,
      "dark_hair_pct": 16.2,
      "hair_stubble_cover_pct": 68.69,
@@ -1376,46 +1421,24 @@
      "skin_bright": 20154,
      "skin_bright_pct": 29.46
     },
-    "before_v7": {
-     "dark_hair": 9607,
-     "dark_hair_pct": 14.05,
-     "hair_stubble_cover_pct": 43.35,
-     "luma_p50": 0.5007,
-     "luma_p90": 0.5567,
-     "mean_luma": 0.4443,
-     "mean_r_minus_b": 0.1332,
-     "mean_saturation": 0.2856,
-     "mid": 20047,
-     "pink_bright": 38746,
-     "pink_bright_pct": 56.65,
-     "pixels": 68400,
-     "roi_px": [
-      560,
-      880,
-      920,
-      1070
-     ],
-     "skin_bright": 10248,
-     "skin_bright_pct": 14.98
-    },
     "delta": {
-     "dark_hair_pct": 2.15,
-     "mean_luma": -0.0053,
-     "pink_bright": -17327,
-     "pink_bright_pct": -25.34,
-     "skin_bright": 9906
+     "dark_hair_pct": -0.06,
+     "mean_luma": -0.002,
+     "pink_bright": -2788,
+     "pink_bright_pct": -4.07,
+     "skin_bright": -2175
     },
     "group": "parting",
     "note": "macro-part forehead/parting band (same ROI as dark_stroke)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": -15.3222,
-     "hair_stubble_cover_pct": -58.4544,
-     "mean_luma": 1.1929,
-     "pink_bright": 44.7195,
-     "pink_bright_pct": 44.7308,
-     "skin_bright": -96.6628,
-     "skin_bright_pct": -96.6622
+     "dark_hair": 0.361,
+     "hair_stubble_cover_pct": -5.9252,
+     "mean_luma": 0.4556,
+     "pink_bright": 13.0165,
+     "pink_bright_pct": 12.999,
+     "skin_bright": 10.7919,
+     "skin_bright_pct": 10.7604
     },
     "roi": [
      560,
@@ -1425,7 +1448,29 @@
     ]
    },
    "chignon-macro-part-lower": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 5066,
+     "dark_hair_pct": 17.59,
+     "hair_stubble_cover_pct": 67.61,
+     "luma_p50": 0.464,
+     "luma_p90": 0.5609,
+     "mean_luma": 0.4278,
+     "mean_r_minus_b": 0.1228,
+     "mean_saturation": 0.278,
+     "mid": 14406,
+     "pink_bright": 9328,
+     "pink_bright_pct": 32.39,
+     "pixels": 28800,
+     "roi_px": [
+      560,
+      990,
+      920,
+      1070
+     ],
+     "skin_bright": 6171,
+     "skin_bright_pct": 21.43
+    },
+    "before_v8": {
      "dark_hair": 5133,
      "dark_hair_pct": 17.82,
      "hair_stubble_cover_pct": 62.72,
@@ -1447,46 +1492,24 @@
      "skin_bright": 7278,
      "skin_bright_pct": 25.27
     },
-    "before_v7": {
-     "dark_hair": 4075,
-     "dark_hair_pct": 14.15,
-     "hair_stubble_cover_pct": 39.53,
-     "luma_p50": 0.4979,
-     "luma_p90": 0.5522,
-     "mean_luma": 0.4436,
-     "mean_r_minus_b": 0.1343,
-     "mean_saturation": 0.2862,
-     "mid": 7309,
-     "pink_bright": 17416,
-     "pink_bright_pct": 60.47,
-     "pixels": 28800,
-     "roi_px": [
-      560,
-      990,
-      920,
-      1070
-     ],
-     "skin_bright": 3085,
-     "skin_bright_pct": 10.71
-    },
     "delta": {
-     "dark_hair_pct": 3.67,
-     "mean_luma": -0.0136,
-     "pink_bright": -6679,
-     "pink_bright_pct": -23.19,
-     "skin_bright": 4193
+     "dark_hair_pct": -0.23,
+     "mean_luma": -0.0022,
+     "pink_bright": -1409,
+     "pink_bright_pct": -4.89,
+     "skin_bright": -1107
     },
     "group": "front-hairline-lower",
     "note": "lower front band of the chignon macro-part ROI (lower front hairline / lower part; exposed pink residual)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": -25.9632,
-     "hair_stubble_cover_pct": -58.6643,
-     "mean_luma": 3.0658,
-     "pink_bright": 38.3498,
-     "pink_bright_pct": 38.3496,
-     "skin_bright": -135.9157,
-     "skin_bright_pct": -135.9477
+     "dark_hair": 1.3053,
+     "hair_stubble_cover_pct": -7.7966,
+     "mean_luma": 0.5116,
+     "pink_bright": 13.1228,
+     "pink_bright_pct": 13.117,
+     "skin_bright": 15.2102,
+     "skin_bright_pct": 15.1959
     },
     "roi": [
      560,
@@ -1496,7 +1519,29 @@
     ]
    },
    "curly-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 36900,
+     "dark_hair_pct": 47.08,
+     "hair_stubble_cover_pct": 88.84,
+     "luma_p50": 0.2943,
+     "luma_p90": 0.5508,
+     "mean_luma": 0.3324,
+     "mean_r_minus_b": 0.1333,
+     "mean_saturation": 0.3724,
+     "mid": 32730,
+     "pink_bright": 8746,
+     "pink_bright_pct": 11.16,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ],
+     "skin_bright": 7877,
+     "skin_bright_pct": 10.05
+    },
+    "before_v8": {
      "dark_hair": 36702,
      "dark_hair_pct": 46.83,
      "hair_stubble_cover_pct": 85.76,
@@ -1518,46 +1563,24 @@
      "skin_bright": 9364,
      "skin_bright_pct": 11.95
     },
-    "before_v7": {
-     "dark_hair": 36388,
-     "dark_hair_pct": 46.43,
-     "hair_stubble_cover_pct": 73.47,
-     "luma_p50": 0.299,
-     "luma_p90": 0.5452,
-     "mean_luma": 0.3355,
-     "mean_r_minus_b": 0.1393,
-     "mean_saturation": 0.3824,
-     "mid": 21197,
-     "pink_bright": 20791,
-     "pink_bright_pct": 26.53,
-     "pixels": 78376,
-     "roi_px": [
-      518,
-      864,
-      922,
-      1058
-     ],
-     "skin_bright": 4825,
-     "skin_bright_pct": 6.16
-    },
     "delta": {
-     "dark_hair_pct": 0.4,
-     "mean_luma": 0.0008,
-     "pink_bright": -9627,
-     "pink_bright_pct": -12.29,
-     "skin_bright": 4539
+     "dark_hair_pct": 0.25,
+     "mean_luma": -0.0039,
+     "pink_bright": -2418,
+     "pink_bright_pct": -3.08,
+     "skin_bright": -1487
     },
     "group": "parting",
     "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair (secondary)",
     "primary": false,
     "reduction_pct": {
-     "dark_hair": -0.8629,
-     "hair_stubble_cover_pct": -16.7279,
-     "mean_luma": -0.2385,
-     "pink_bright": 46.3037,
-     "pink_bright_pct": 46.3249,
-     "skin_bright": -94.0725,
-     "skin_bright_pct": -93.9935
+     "dark_hair": -0.5395,
+     "hair_stubble_cover_pct": -3.5914,
+     "mean_luma": 1.1597,
+     "pink_bright": 21.6589,
+     "pink_bright_pct": 21.6292,
+     "skin_bright": 15.88,
+     "skin_bright_pct": 15.8996
     },
     "roi": [
      518,
@@ -1567,7 +1590,29 @@
     ]
    },
    "high-ponytail-macro-hairline": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 67472,
+     "dark_hair_pct": 23.35,
+     "hair_stubble_cover_pct": 44.56,
+     "luma_p50": 0.4914,
+     "luma_p90": 0.6579,
+     "mean_luma": 0.451,
+     "mean_r_minus_b": 0.165,
+     "mean_saturation": 0.3144,
+     "mid": 61305,
+     "pink_bright": 160223,
+     "pink_bright_pct": 55.44,
+     "pixels": 289000,
+     "roi_px": [
+      450,
+      640,
+      1300,
+      980
+     ],
+     "skin_bright": 118134,
+     "skin_bright_pct": 40.88
+    },
+    "before_v8": {
      "dark_hair": 67742,
      "dark_hair_pct": 23.44,
      "hair_stubble_cover_pct": 44.15,
@@ -1589,46 +1634,24 @@
      "skin_bright": 121272,
      "skin_bright_pct": 41.96
     },
-    "before_v7": {
-     "dark_hair": 65930,
-     "dark_hair_pct": 22.81,
-     "hair_stubble_cover_pct": 41.62,
-     "luma_p50": 0.5078,
-     "luma_p90": 0.6562,
-     "mean_luma": 0.4567,
-     "mean_r_minus_b": 0.171,
-     "mean_saturation": 0.3225,
-     "mid": 54351,
-     "pink_bright": 168719,
-     "pink_bright_pct": 58.38,
-     "pixels": 289000,
-     "roi_px": [
-      450,
-      640,
-      1300,
-      980
-     ],
-     "skin_bright": 125140,
-     "skin_bright_pct": 43.3
-    },
     "delta": {
-     "dark_hair_pct": 0.63,
-     "mean_luma": -0.0048,
-     "pink_bright": -7325,
-     "pink_bright_pct": -2.53,
-     "skin_bright": -3868
+     "dark_hair_pct": -0.09,
+     "mean_luma": -0.0009,
+     "pink_bright": -1171,
+     "pink_bright_pct": -0.41,
+     "skin_bright": -3138
     },
     "group": "hairline",
     "note": "new round-41 hairline macro: front hairline + temples + upper forehead (baby hairs / pink band / hairline silhouette)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": -2.7484,
-     "hair_stubble_cover_pct": -6.0788,
-     "mean_luma": 1.051,
-     "pink_bright": 4.3415,
-     "pink_bright_pct": 4.3337,
-     "skin_bright": 3.0909,
-     "skin_bright_pct": 3.0947
+     "dark_hair": 0.3986,
+     "hair_stubble_cover_pct": -0.9287,
+     "mean_luma": 0.1992,
+     "pink_bright": 0.7256,
+     "pink_bright_pct": 0.7341,
+     "skin_bright": 2.5876,
+     "skin_bright_pct": 2.5739
     },
     "roi": [
      450,
@@ -1638,7 +1661,29 @@
     ]
    },
    "sleek-long-macro-crown": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 20122,
+     "dark_hair_pct": 21.5,
+     "hair_stubble_cover_pct": 98.78,
+     "luma_p50": 0.4032,
+     "luma_p90": 0.5612,
+     "mean_luma": 0.3956,
+     "mean_r_minus_b": 0.0927,
+     "mean_saturation": 0.2315,
+     "mid": 72340,
+     "pink_bright": 1138,
+     "pink_bright_pct": 1.22,
+     "pixels": 93600,
+     "roi_px": [
+      780,
+      480,
+      1040,
+      840
+     ],
+     "skin_bright": 12178,
+     "skin_bright_pct": 13.01
+    },
+    "before_v8": {
      "dark_hair": 20680,
      "dark_hair_pct": 22.09,
      "hair_stubble_cover_pct": 98.47,
@@ -1660,46 +1705,24 @@
      "skin_bright": 12888,
      "skin_bright_pct": 13.77
     },
-    "before_v7": {
-     "dark_hair": 20041,
-     "dark_hair_pct": 21.41,
-     "hair_stubble_cover_pct": 92.05,
-     "luma_p50": 0.408,
-     "luma_p90": 0.5531,
-     "mean_luma": 0.3955,
-     "mean_r_minus_b": 0.1037,
-     "mean_saturation": 0.2536,
-     "mid": 66122,
-     "pink_bright": 7437,
-     "pink_bright_pct": 7.95,
-     "pixels": 93600,
-     "roi_px": [
-      780,
-      480,
-      1040,
-      840
-     ],
-     "skin_bright": 10432,
-     "skin_bright_pct": 11.15
-    },
     "delta": {
-     "dark_hair_pct": 0.68,
-     "mean_luma": -0.0012,
-     "pink_bright": -6004,
-     "pink_bright_pct": -6.42,
-     "skin_bright": 2456
+     "dark_hair_pct": -0.59,
+     "mean_luma": 0.0013,
+     "pink_bright": -295,
+     "pink_bright_pct": -0.31,
+     "skin_bright": -710
     },
     "group": "crown",
     "note": "crown-macro central crown/whorl + parting scalp patch (hair/scalp only; excludes arms/backdrop)",
     "primary": true,
     "reduction_pct": {
-     "dark_hair": -3.1885,
-     "hair_stubble_cover_pct": -6.9745,
-     "mean_luma": 0.3034,
-     "pink_bright": 80.7315,
-     "pink_bright_pct": 80.7547,
-     "skin_bright": -23.5429,
-     "skin_bright_pct": -23.4978
+     "dark_hair": 2.6983,
+     "hair_stubble_cover_pct": -0.3148,
+     "mean_luma": -0.3297,
+     "pink_bright": 20.5862,
+     "pink_bright_pct": 20.2614,
+     "skin_bright": 5.509,
+     "skin_bright_pct": 5.5192
     },
     "roi": [
      780,
@@ -1709,7 +1732,29 @@
     ]
    },
    "soft-waves-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 40886,
+     "dark_hair_pct": 52.17,
+     "hair_stubble_cover_pct": 89.35,
+     "luma_p50": 0.2744,
+     "luma_p90": 0.4528,
+     "mean_luma": 0.2981,
+     "mean_r_minus_b": 0.1346,
+     "mean_saturation": 0.394,
+     "mid": 29146,
+     "pink_bright": 8344,
+     "pink_bright_pct": 10.65,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ],
+     "skin_bright": 1306,
+     "skin_bright_pct": 1.67
+    },
+    "before_v8": {
      "dark_hair": 41002,
      "dark_hair_pct": 52.31,
      "hair_stubble_cover_pct": 88.39,
@@ -1731,46 +1776,24 @@
      "skin_bright": 1988,
      "skin_bright_pct": 2.54
     },
-    "before_v7": {
-     "dark_hair": 41264,
-     "dark_hair_pct": 52.65,
-     "hair_stubble_cover_pct": 86.53,
-     "luma_p50": 0.2735,
-     "luma_p90": 0.455,
-     "mean_luma": 0.2976,
-     "mean_r_minus_b": 0.1391,
-     "mean_saturation": 0.4045,
-     "mid": 26558,
-     "pink_bright": 10554,
-     "pink_bright_pct": 13.47,
-     "pixels": 78376,
-     "roi_px": [
-      518,
-      864,
-      922,
-      1058
-     ],
-     "skin_bright": 1391,
-     "skin_bright_pct": 1.77
-    },
     "delta": {
-     "dark_hair_pct": -0.34,
-     "mean_luma": 0.0022,
-     "pink_bright": -1455,
-     "pink_bright_pct": -1.86,
-     "skin_bright": 597
+     "dark_hair_pct": -0.14,
+     "mean_luma": -0.0017,
+     "pink_bright": -755,
+     "pink_bright_pct": -0.96,
+     "skin_bright": -682
     },
     "group": "parting",
     "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair (secondary)",
     "primary": false,
     "reduction_pct": {
-     "dark_hair": 0.6349,
-     "hair_stubble_cover_pct": -2.1495,
-     "mean_luma": -0.7392,
-     "pink_bright": 13.7862,
-     "pink_bright_pct": 13.8085,
-     "skin_bright": -42.9188,
-     "skin_bright_pct": -43.5028
+     "dark_hair": 0.2829,
+     "hair_stubble_cover_pct": -1.0861,
+     "mean_luma": 0.567,
+     "pink_bright": 8.2976,
+     "pink_bright_pct": 8.2687,
+     "skin_bright": 34.3058,
+     "skin_bright_pct": 34.252
     },
     "roi": [
      518,
@@ -1780,7 +1803,29 @@
     ]
    },
    "wolf-cut-macro-part": {
-    "after_v8": {
+    "after_v9": {
+     "dark_hair": 23240,
+     "dark_hair_pct": 29.65,
+     "hair_stubble_cover_pct": 78.56,
+     "luma_p50": 0.316,
+     "luma_p90": 0.4801,
+     "mean_luma": 0.3392,
+     "mean_r_minus_b": 0.1721,
+     "mean_saturation": 0.4204,
+     "mid": 38332,
+     "pink_bright": 16804,
+     "pink_bright_pct": 21.44,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ],
+     "skin_bright": 2370,
+     "skin_bright_pct": 3.02
+    },
+    "before_v8": {
      "dark_hair": 24136,
      "dark_hair_pct": 30.8,
      "hair_stubble_cover_pct": 78.37,
@@ -1802,46 +1847,24 @@
      "skin_bright": 2700,
      "skin_bright_pct": 3.44
     },
-    "before_v7": {
-     "dark_hair": 24035,
-     "dark_hair_pct": 30.67,
-     "hair_stubble_cover_pct": 77.91,
-     "luma_p50": 0.3143,
-     "luma_p90": 0.4841,
-     "mean_luma": 0.3391,
-     "mean_r_minus_b": 0.1728,
-     "mean_saturation": 0.4221,
-     "mid": 37030,
-     "pink_bright": 17311,
-     "pink_bright_pct": 22.09,
-     "pixels": 78376,
-     "roi_px": [
-      518,
-      864,
-      922,
-      1058
-     ],
-     "skin_bright": 2515,
-     "skin_bright_pct": 3.21
-    },
     "delta": {
-     "dark_hair_pct": 0.13,
-     "mean_luma": -0.0001,
-     "pink_bright": -361,
-     "pink_bright_pct": -0.46,
-     "skin_bright": 185
+     "dark_hair_pct": -1.15,
+     "mean_luma": 0.0002,
+     "pink_bright": -146,
+     "pink_bright_pct": -0.19,
+     "skin_bright": -330
     },
     "group": "parting",
     "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair (secondary)",
     "primary": false,
     "reduction_pct": {
-     "dark_hair": -0.4202,
-     "hair_stubble_cover_pct": -0.5904,
-     "mean_luma": 0.0295,
-     "pink_bright": 2.0854,
-     "pink_bright_pct": 2.0824,
-     "skin_bright": -7.3559,
-     "skin_bright_pct": -7.1651
+     "dark_hair": 3.7123,
+     "hair_stubble_cover_pct": -0.2424,
+     "mean_luma": -0.059,
+     "pink_bright": 0.8614,
+     "pink_bright_pct": 0.8784,
+     "skin_bright": 12.2222,
+     "skin_bright_pct": 12.2093
     },
     "roi": [
      518,
@@ -1851,18 +1874,852 @@
     ]
    }
   },
-  "target": "task-216: cluster-bias fix + denser seam/front stubble + baby-hair wisps + extended hairline shadow; chignon/braid macro-part bright-pink target <=~42-45% / <=~40-44%; hairline macro pink drop and visible baby hairs; dark-stroke ROI stays low (<=1.25x v7, longest run sane, no new black band); this lookdev block uses its own documented ROIs/classes, independent of the generator quick ROIs/mask",
-  "task_216_context": "Round-41 task-216 fix (3 files; no new controls/schema/presets; guide topology unchanged): hair_scalp.rs 9d326920 - (1) cluster-bias inversion fixed: near_whorl=1-smooth01((d-35mm)/30mm); cluster_size=1+(near_whorl+h*(2.999-near_whorl)) -> near-whorl d<35mm only sizes 2-3 ([0,~1,110,~1,670] chignon; was 47.6/47.6/4.8% 1/2/3); overall main sizes 1/2/3=606/2,922/4,472; (2) STUB_TARGET 7,000->8,000 (candidates 18k; range 7,600-8,500), seam weight 1.4->1.8 (~3,060 seam stubs), lower-front/temple priority +1.0->+2.4; (3) dedicated baby-hair wisps: separate R2 sampling in hairline/temple band -> 700 baby stubs (456 candidates; clusters 1-2=212/488), length 3.1-8.0mm, radius 0.07-0.20mm, 2-4 segments, bend 0.30-0.75, swept down/outward, lighter pigment x0.72 & exposure 0.50-0.82; hairline/temple band only (no face/ear/sideburn/neck); same stubble mesh/indices/samples. female_material.wgsl 30d8ad53 - Round-41 scalp root-shadow extension: centre-part band widened |x| 30->45mm, deepened (part max 1.0), plus soft lower-front hairline rim (max 0.52; y>=0.770, z 0.072-0.120, |x|<0.09) and temple bands (0.48; |x| 0.066-0.118), crown/cap unchanged; neutral shadow target (0.29,0.245,0.205) at mix 0.92*shadow; face/forehead below hairline, eyes/brows untouched. hair_ribbons.rs a4e68bed - tests (cluster bias; baby_hair_wisps_are_fine_curved_and_hairline_only; count ranges 8,500-9,300 total / 7,600-8,500 main); density.rs unchanged (cap 20/96); hair_generator 18f30811/wgsl c5c71dec/female_hair 47d379c4 unchanged. Generator quick q93 A/B (their ROIs/mask): chignon-macro-part 56.64%->31.33% (-44.7%), luma 0.444->0.439; braid 51.86%->36.48% (-29.6%), luma 0.439->0.438; sleek-long 4.44%->0.19%; bubble-ponytail 10.44%->4.99%; closeups MAD chignon 0.22 / soft-waves 0.06; dark-stroke chignon <0.10 786->929 (<=1.25x787=984), braid 179->177, longest run 9 px, no rope/cap; budget main 8,000+baby 700=8,700 stubs, stubble verts 61,800 of 1,880,232=3.29%. Residuals: lower-front part/hairline still warm/pinkish (reduced, not gone); mean luma roughly flat in parting; pink fraction primary; baby wisps subtle at macro scale; 0/8. This lookdev block measures the shipped v8 frames with its own fixed ROIs/classes (independent of the generator quick ROIs/mask).",
-  "verdict": "crown-macro bright-pink px 14416->4098 (71.6% lower); hairline-macro bright-pink 306131->298879 (2.4% lower; essentially unchanged \u2014 did NOT materially drop; the ROI is forehead-dominated and the extended shadow is localised/soft (does not darken the forehead); bright-pink 58.1%->56.7% of ROI, mean luma 0.4623->0.4599, dark hair/stubble 22.8%->23.1%); front-hairline/lower-part: chignon-lower 60.5%->37.3% (+38.3%), braid-lower 58.2%->41.9% (+28.0%); parting/crown-view: chignon-macro-part 56.6%->31.3% (+44.7%), braid-macro-part 51.9%->36.5% (+29.7%), chignon-crown 54.7%->38.7% (+29.3%); all 12 ROIs 489998->418118 (+14.7%)."
+  "target": "task-219: 60 strips/guide, thinner ribbons (0.82-0.88 width/coverage), opacity/exposure tuned; guide topology/stubble/baby-hair/root-shadow unchanged; scalp_coverage non-regression (pink should not regress; ideally improves with denser coverage), chignon/braid macro-part bright-pink <=~45% / <=~44% or v8 baseline; hairline/lower-part bands non-regression; dark-stroke ROI stays low (<=1.25x v8, longest run sane, no new black band); this lookdev block uses its own documented ROIs/classes, independent of the generator quick ROIs/mask",
+  "task_219_context": "Round-42 task-219 change (hair_ribbons.rs f70bcc1b, hair_ribbon_lod.rs c6392e6b, hair_ribbons/emit.rs a645e73a, hair_ribbons/density.rs 449a45f9, female_material.wgsl e7e3feba, hair_generator_tests.rs f7495c19; no new controls/schema/presets; guide topology/curves/follower/wgsl/hair_scalp/stubble unchanged): (1) STRIPS 48->60, all 60 followers/guide sampled at Full (follower=(slot+guide)%60); width factor FOLLOWERS/strips 1.25->1.0 times STRAND_WIDTH=1.06 -> each strip 0.848x old width (target 0.84-0.88), total strip width 1.06x old (60*1.06 vs 48*1.25=60) so parting/crown coverage stays comparable; canonical default 462 guides -> ribbon verts 2,273,040 (462*4,920; +25.0%) + stubble 61,800 = 2,334,840 total (+24.2%); indices 6,652,800+133,200=6,786,000 (+24.4%); runtime same (13.7->13.8s 1-view quick; 30-frame 39.3s). (2) hair_ribbon_lod.rs: LOD strips 60/30/15/5/3 with explicit nested slot sets (Full 0..59; Portrait even; Figure x4; Distant x12; Tiny {0,24,48}); root sampling exactly 8 strips/guide at levels >=8 via root_strip(); Tiny gain 8/5. (3) hair_ribbons/emit.rs: 60-strip emission. (4) density.rs: contact cap 20/96 unchanged. (5) female_material.wgsl: shadow slightly strengthened to offset thinner-strip parting coverage: part 0.78->0.84, front 0.52->0.56, temple 0.48->0.52, cap 0.72->0.76 (masks/targets unchanged; face/forehead untouched). Generator quick q93 A/B vs v8 (same cameras/ROIs): bright-pink chignon-macro-part 31.33->27.25% (-13.0%), braid 36.48->32.73% (-10.3%); crowns sleek 0.19->0.16%, bubble 4.99->4.34%; dark-stroke chignon <0.10 929->886 (0.95x; longest run 9->8 px), braid 177->133 (0.75x; run 3 px), <0.20 5068->4782 / 2569->1887; no rope/cap; mean luma unchanged (braid-macro-braid 0.216->0.216, soft-waves 0.258->0.259, curly 0.223->0.225); hair coverage (luma>0.16) +0.3-1.2pp; Laplacian +0.4-1.4%; closeups MAD 0.003-0.009 (face/eyes untouched). Visual: braid/curly/chignon macro show more fine longitudinal striations; effect modest/not dramatic; still ribbon strips not true fibres; braid still bundled; 0/8. This lookdev block measures the shipped v9 frames with its own fixed ROIs/classes and adds strand_density (hair-mask coverage/hair stats + composite JPEG stats), independent of generator quick ROIs/mask.",
+  "verdict": "crown-macro bright-pink px 4098->3620 (11.7% lower); hairline-macro bright-pink 298879->297496 (0.5% lower; essentially unchanged \u2014 did NOT materially drop; the ROI is forehead-dominated and the extended shadow is localised/soft (does not darken the forehead); bright-pink 56.7%->56.5% of ROI, mean luma 0.4599->0.4588, dark hair/stubble 23.1%->23.0%); front-hairline/lower-part: chignon-lower 37.3%->32.4% (+13.1%), braid-lower 41.9%->39.7% (+5.4%); parting/crown-view: chignon-macro-part 31.3%->27.2% (+13.0%), braid-macro-part 36.5%->32.7% (+10.3%), chignon-crown 38.7%->32.0% (+17.2%); all 12 ROIs 418118->403824 (+3.4%)."
  },
- "dof_proof_v8": {
+ "strand_density": {
+  "composite_keys": [
+   "braid-macro-part",
+   "soft-waves-macro-part",
+   "curly-macro-part",
+   "chignon-macro-part",
+   "wolf-cut-macro-part",
+   "sleek-long-macro-crown",
+   "bubble-ponytail-macro-crown",
+   "chignon-macro-hairline",
+   "high-ponytail-macro-hairline"
+  ],
+  "keys": [
+   "braid-macro-braid",
+   "soft-waves-macro-braid",
+   "curly-macro-braid",
+   "chignon-macro-braid",
+   "wolf-cut-macro-braid",
+   "braid-macro-end",
+   "soft-waves-macro-end",
+   "curly-macro-end",
+   "chignon-macro-end",
+   "wolf-cut-macro-end",
+   "braid-macro-part",
+   "soft-waves-macro-part",
+   "curly-macro-part",
+   "chignon-macro-part",
+   "wolf-cut-macro-part",
+   "sleek-long-macro-crown",
+   "bubble-ponytail-macro-crown",
+   "chignon-macro-hairline",
+   "high-ponytail-macro-hairline"
+  ],
+  "method": "v8\u2192v9 strand-density / coverage diagnostics for the 19 macro frames (5 macro-braid + 5 macro-end + 5 macro-part + 2 crown + 2 hairline). hair_coverage_pct = hair-mask pixels / (width*height) * 100; before = v8 frame_stats snapshot (`v8/frame_stats.json`, copied from the committed round-41 metrics: hair_pixels + raw-render hair-mask region stats), after = v9 hair-mask counts + raw-render hair-mask region stats. hair = hair-mask region stats (Rec.709 luma, edge energy = mean |\u0394luma| over right/down neighbours, HF energy = mean |luma \u2212 3x3 mean|, 8x8 local contrast) on the RAW render, same domain for both. composite = whole-frame `image_stats` on the decoded JPEG (before = v8/<key>.jpg, after = frames/<key>.jpg) for the 10 macro/diag keys whose v8 before-frames are kept (5 macro-part + 2 crown + 2 hairline + chignon-crown); includes backdrop/face, descriptive only. No perceptual score.",
+  "missing_before_keys": [],
+  "results": {
+   "braid-macro-braid": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.0364,
+      "hf_energy": 0.02473,
+      "local_contrast_8x8": 0.03825,
+      "mean_luma": 0.2121
+     },
+     "before_v8": {
+      "edge_energy": 0.03675,
+      "hf_energy": 0.025,
+      "local_contrast_8x8": 0.03931,
+      "mean_luma": 0.21
+     },
+     "edge_energy_ratio": 0.9905,
+     "hf_energy_ratio": 0.9892,
+     "local_contrast_ratio": 0.973,
+     "mean_luma_delta_pct": 1.0
+    },
+    "hair_coverage_pct": {
+     "after_v9": 15.8763,
+     "before_v8": 15.7937,
+     "delta_pct": 0.5231,
+     "delta_pp": 0.0826
+    },
+    "key": "braid-macro-braid",
+    "preset": "braid",
+    "view": "macro-braid"
+   },
+   "braid-macro-end": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.03597,
+      "hf_energy": 0.02574,
+      "local_contrast_8x8": 0.03872,
+      "mean_luma": 0.2042
+     },
+     "before_v8": {
+      "edge_energy": 0.03651,
+      "hf_energy": 0.02622,
+      "local_contrast_8x8": 0.04013,
+      "mean_luma": 0.2013
+     },
+     "edge_energy_ratio": 0.9852,
+     "hf_energy_ratio": 0.9817,
+     "local_contrast_ratio": 0.9649,
+     "mean_luma_delta_pct": 1.4406
+    },
+    "hair_coverage_pct": {
+     "after_v9": 8.0828,
+     "before_v8": 8.1483,
+     "delta_pct": -0.8043,
+     "delta_pp": -0.0655
+    },
+    "key": "braid-macro-end",
+    "preset": "braid",
+    "view": "macro-end"
+   },
+   "braid-macro-part": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.03567,
+      "hf_energy": 0.02446,
+      "local_contrast_8x8": 0.03783,
+      "mean_luma": 0.242
+     },
+     "before_v8": {
+      "edge_energy": 0.03586,
+      "hf_energy": 0.02463,
+      "local_contrast_8x8": 0.03869,
+      "mean_luma": 0.2414
+     },
+     "edge_energy_ratio": 0.9947,
+     "hf_energy_ratio": 0.9931,
+     "local_contrast_ratio": 0.9778,
+     "mean_luma_delta_pct": 0.2486
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.06535,
+      "hf_energy": 0.04602,
+      "local_contrast_8x8": 0.0702,
+      "mean_luma": 0.2582
+     },
+     "before_v8": {
+      "edge_energy": 0.06597,
+      "hf_energy": 0.04662,
+      "local_contrast_8x8": 0.07196,
+      "mean_luma": 0.255
+     },
+     "edge_energy_ratio": 0.9906,
+     "hf_energy_ratio": 0.9871,
+     "local_contrast_ratio": 0.9755,
+     "mean_luma_delta_pct": 1.2549
+    },
+    "hair_coverage_pct": {
+     "after_v9": 48.5632,
+     "before_v8": 48.1375,
+     "delta_pct": 0.8844,
+     "delta_pp": 0.4257
+    },
+    "key": "braid-macro-part",
+    "preset": "braid",
+    "view": "macro-part"
+   },
+   "bubble-ponytail-macro-crown": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.01682,
+      "hf_energy": 0.01136,
+      "local_contrast_8x8": 0.0192,
+      "mean_luma": 0.2672
+     },
+     "before_v8": {
+      "edge_energy": 0.01682,
+      "hf_energy": 0.01135,
+      "local_contrast_8x8": 0.01932,
+      "mean_luma": 0.2671
+     },
+     "edge_energy_ratio": 1.0,
+     "hf_energy_ratio": 1.0009,
+     "local_contrast_ratio": 0.9938,
+     "mean_luma_delta_pct": 0.0374
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.07027,
+      "hf_energy": 0.04822,
+      "local_contrast_8x8": 0.07373,
+      "mean_luma": 0.3219
+     },
+     "before_v8": {
+      "edge_energy": 0.07061,
+      "hf_energy": 0.04853,
+      "local_contrast_8x8": 0.07458,
+      "mean_luma": 0.3209
+     },
+     "edge_energy_ratio": 0.9952,
+     "hf_energy_ratio": 0.9936,
+     "local_contrast_ratio": 0.9886,
+     "mean_luma_delta_pct": 0.3116
+    },
+    "hair_coverage_pct": {
+     "after_v9": 20.4905,
+     "before_v8": 20.3919,
+     "delta_pct": 0.4834,
+     "delta_pp": 0.0986
+    },
+    "key": "bubble-ponytail-macro-crown",
+    "preset": "bubble-ponytail",
+    "view": "macro-crown"
+   },
+   "chignon-macro-braid": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.04807,
+      "hf_energy": 0.03194,
+      "local_contrast_8x8": 0.05571,
+      "mean_luma": 0.2949
+     },
+     "before_v8": {
+      "edge_energy": 0.04786,
+      "hf_energy": 0.03179,
+      "local_contrast_8x8": 0.05611,
+      "mean_luma": 0.2938
+     },
+     "edge_energy_ratio": 1.0044,
+     "hf_energy_ratio": 1.0047,
+     "local_contrast_ratio": 0.9929,
+     "mean_luma_delta_pct": 0.3744
+    },
+    "hair_coverage_pct": {
+     "after_v9": 35.8248,
+     "before_v8": 35.5852,
+     "delta_pct": 0.6733,
+     "delta_pp": 0.2396
+    },
+    "key": "chignon-macro-braid",
+    "preset": "chignon",
+    "view": "macro-braid"
+   },
+   "chignon-macro-end": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.04005,
+      "hf_energy": 0.02688,
+      "local_contrast_8x8": 0.05034,
+      "mean_luma": 0.2475
+     },
+     "before_v8": {
+      "edge_energy": 0.03947,
+      "hf_energy": 0.02664,
+      "local_contrast_8x8": 0.0493,
+      "mean_luma": 0.2459
+     },
+     "edge_energy_ratio": 1.0147,
+     "hf_energy_ratio": 1.009,
+     "local_contrast_ratio": 1.0211,
+     "mean_luma_delta_pct": 0.6507
+    },
+    "hair_coverage_pct": {
+     "after_v9": 51.4531,
+     "before_v8": 50.9441,
+     "delta_pct": 0.9992,
+     "delta_pp": 0.509
+    },
+    "key": "chignon-macro-end",
+    "preset": "chignon",
+    "view": "macro-end"
+   },
+   "chignon-macro-hairline": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.01934,
+      "hf_energy": 0.01312,
+      "local_contrast_8x8": 0.02201,
+      "mean_luma": 0.2773
+     },
+     "before_v8": {
+      "edge_energy": 0.01941,
+      "hf_energy": 0.01318,
+      "local_contrast_8x8": 0.02225,
+      "mean_luma": 0.2773
+     },
+     "edge_energy_ratio": 0.9964,
+     "hf_energy_ratio": 0.9954,
+     "local_contrast_ratio": 0.9892,
+     "mean_luma_delta_pct": 0.0
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.04478,
+      "hf_energy": 0.03062,
+      "local_contrast_8x8": 0.05125,
+      "mean_luma": 0.3316
+     },
+     "before_v8": {
+      "edge_energy": 0.04482,
+      "hf_energy": 0.03072,
+      "local_contrast_8x8": 0.05179,
+      "mean_luma": 0.3316
+     },
+     "edge_energy_ratio": 0.9991,
+     "hf_energy_ratio": 0.9967,
+     "local_contrast_ratio": 0.9896,
+     "mean_luma_delta_pct": 0.0
+    },
+    "hair_coverage_pct": {
+     "after_v9": 40.7254,
+     "before_v8": 40.6888,
+     "delta_pct": 0.0898,
+     "delta_pp": 0.0366
+    },
+    "key": "chignon-macro-hairline",
+    "preset": "chignon",
+    "view": "macro-hairline"
+   },
+   "chignon-macro-part": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.02948,
+      "hf_energy": 0.01996,
+      "local_contrast_8x8": 0.03457,
+      "mean_luma": 0.2489
+     },
+     "before_v8": {
+      "edge_energy": 0.0297,
+      "hf_energy": 0.02016,
+      "local_contrast_8x8": 0.03498,
+      "mean_luma": 0.2487
+     },
+     "edge_energy_ratio": 0.9926,
+     "hf_energy_ratio": 0.9901,
+     "local_contrast_ratio": 0.9883,
+     "mean_luma_delta_pct": 0.0804
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.04408,
+      "hf_energy": 0.03034,
+      "local_contrast_8x8": 0.05123,
+      "mean_luma": 0.2565
+     },
+     "before_v8": {
+      "edge_energy": 0.04453,
+      "hf_energy": 0.03076,
+      "local_contrast_8x8": 0.05189,
+      "mean_luma": 0.2555
+     },
+     "edge_energy_ratio": 0.9899,
+     "hf_energy_ratio": 0.9863,
+     "local_contrast_ratio": 0.9873,
+     "mean_luma_delta_pct": 0.3914
+    },
+    "hair_coverage_pct": {
+     "after_v9": 61.8668,
+     "before_v8": 61.6618,
+     "delta_pct": 0.3325,
+     "delta_pp": 0.2051
+    },
+    "key": "chignon-macro-part",
+    "preset": "chignon",
+    "view": "macro-part"
+   },
+   "curly-macro-braid": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.04152,
+      "hf_energy": 0.02834,
+      "local_contrast_8x8": 0.04471,
+      "mean_luma": 0.2261
+     },
+     "before_v8": {
+      "edge_energy": 0.04138,
+      "hf_energy": 0.02827,
+      "local_contrast_8x8": 0.0455,
+      "mean_luma": 0.2241
+     },
+     "edge_energy_ratio": 1.0034,
+     "hf_energy_ratio": 1.0025,
+     "local_contrast_ratio": 0.9826,
+     "mean_luma_delta_pct": 0.8925
+    },
+    "hair_coverage_pct": {
+     "after_v9": 43.0968,
+     "before_v8": 43.0325,
+     "delta_pct": 0.1495,
+     "delta_pp": 0.0643
+    },
+    "key": "curly-macro-braid",
+    "preset": "curly",
+    "view": "macro-braid"
+   },
+   "curly-macro-end": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.04407,
+      "hf_energy": 0.02987,
+      "local_contrast_8x8": 0.04748,
+      "mean_luma": 0.2091
+     },
+     "before_v8": {
+      "edge_energy": 0.0438,
+      "hf_energy": 0.02972,
+      "local_contrast_8x8": 0.04798,
+      "mean_luma": 0.2069
+     },
+     "edge_energy_ratio": 1.0062,
+     "hf_energy_ratio": 1.005,
+     "local_contrast_ratio": 0.9896,
+     "mean_luma_delta_pct": 1.0633
+    },
+    "hair_coverage_pct": {
+     "after_v9": 51.0844,
+     "before_v8": 50.667,
+     "delta_pct": 0.8238,
+     "delta_pp": 0.4174
+    },
+    "key": "curly-macro-end",
+    "preset": "curly",
+    "view": "macro-end"
+   },
+   "curly-macro-part": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.03534,
+      "hf_energy": 0.02436,
+      "local_contrast_8x8": 0.0424,
+      "mean_luma": 0.2612
+     },
+     "before_v8": {
+      "edge_energy": 0.03551,
+      "hf_energy": 0.02449,
+      "local_contrast_8x8": 0.04325,
+      "mean_luma": 0.2614
+     },
+     "edge_energy_ratio": 0.9952,
+     "hf_energy_ratio": 0.9947,
+     "local_contrast_ratio": 0.9803,
+     "mean_luma_delta_pct": -0.0765
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.05197,
+      "hf_energy": 0.037,
+      "local_contrast_8x8": 0.06458,
+      "mean_luma": 0.2765
+     },
+     "before_v8": {
+      "edge_energy": 0.05212,
+      "hf_energy": 0.03725,
+      "local_contrast_8x8": 0.06598,
+      "mean_luma": 0.2763
+     },
+     "edge_energy_ratio": 0.9971,
+     "hf_energy_ratio": 0.9933,
+     "local_contrast_ratio": 0.9788,
+     "mean_luma_delta_pct": 0.0724
+    },
+    "hair_coverage_pct": {
+     "after_v9": 61.7439,
+     "before_v8": 61.4483,
+     "delta_pct": 0.4811,
+     "delta_pp": 0.2956
+    },
+    "key": "curly-macro-part",
+    "preset": "curly",
+    "view": "macro-part"
+   },
+   "high-ponytail-macro-hairline": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.02296,
+      "hf_energy": 0.01537,
+      "local_contrast_8x8": 0.02378,
+      "mean_luma": 0.2636
+     },
+     "before_v8": {
+      "edge_energy": 0.0231,
+      "hf_energy": 0.01548,
+      "local_contrast_8x8": 0.0241,
+      "mean_luma": 0.2637
+     },
+     "edge_energy_ratio": 0.9939,
+     "hf_energy_ratio": 0.9929,
+     "local_contrast_ratio": 0.9867,
+     "mean_luma_delta_pct": -0.0379
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.06396,
+      "hf_energy": 0.04336,
+      "local_contrast_8x8": 0.06598,
+      "mean_luma": 0.3026
+     },
+     "before_v8": {
+      "edge_energy": 0.06465,
+      "hf_energy": 0.04397,
+      "local_contrast_8x8": 0.06735,
+      "mean_luma": 0.3014
+     },
+     "edge_energy_ratio": 0.9893,
+     "hf_energy_ratio": 0.9861,
+     "local_contrast_ratio": 0.9797,
+     "mean_luma_delta_pct": 0.3981
+    },
+    "hair_coverage_pct": {
+     "after_v9": 32.6737,
+     "before_v8": 32.4292,
+     "delta_pct": 0.754,
+     "delta_pp": 0.2445
+    },
+    "key": "high-ponytail-macro-hairline",
+    "preset": "high-ponytail",
+    "view": "macro-hairline"
+   },
+   "sleek-long-macro-crown": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.01408,
+      "hf_energy": 0.00943,
+      "local_contrast_8x8": 0.01685,
+      "mean_luma": 0.2502
+     },
+     "before_v8": {
+      "edge_energy": 0.01399,
+      "hf_energy": 0.00935,
+      "local_contrast_8x8": 0.01709,
+      "mean_luma": 0.2501
+     },
+     "edge_energy_ratio": 1.0064,
+     "hf_energy_ratio": 1.0086,
+     "local_contrast_ratio": 0.986,
+     "mean_luma_delta_pct": 0.04
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.05879,
+      "hf_energy": 0.04035,
+      "local_contrast_8x8": 0.06642,
+      "mean_luma": 0.2466
+     },
+     "before_v8": {
+      "edge_energy": 0.05859,
+      "hf_energy": 0.04023,
+      "local_contrast_8x8": 0.06787,
+      "mean_luma": 0.2443
+     },
+     "edge_energy_ratio": 1.0034,
+     "hf_energy_ratio": 1.003,
+     "local_contrast_ratio": 0.9786,
+     "mean_luma_delta_pct": 0.9415
+    },
+    "hair_coverage_pct": {
+     "after_v9": 19.8584,
+     "before_v8": 19.7207,
+     "delta_pct": 0.6982,
+     "delta_pp": 0.1377
+    },
+    "key": "sleek-long-macro-crown",
+    "preset": "sleek-long",
+    "view": "macro-crown"
+   },
+   "soft-waves-macro-braid": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.03514,
+      "hf_energy": 0.02499,
+      "local_contrast_8x8": 0.03945,
+      "mean_luma": 0.2579
+     },
+     "before_v8": {
+      "edge_energy": 0.03516,
+      "hf_energy": 0.0251,
+      "local_contrast_8x8": 0.04043,
+      "mean_luma": 0.2563
+     },
+     "edge_energy_ratio": 0.9994,
+     "hf_energy_ratio": 0.9956,
+     "local_contrast_ratio": 0.9758,
+     "mean_luma_delta_pct": 0.6243
+    },
+    "hair_coverage_pct": {
+     "after_v9": 48.3713,
+     "before_v8": 48.3262,
+     "delta_pct": 0.0933,
+     "delta_pp": 0.0451
+    },
+    "key": "soft-waves-macro-braid",
+    "preset": "soft-waves",
+    "view": "macro-braid"
+   },
+   "soft-waves-macro-end": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.03984,
+      "hf_energy": 0.02746,
+      "local_contrast_8x8": 0.03815,
+      "mean_luma": 0.2407
+     },
+     "before_v8": {
+      "edge_energy": 0.04103,
+      "hf_energy": 0.02834,
+      "local_contrast_8x8": 0.03982,
+      "mean_luma": 0.2368
+     },
+     "edge_energy_ratio": 0.971,
+     "hf_energy_ratio": 0.9689,
+     "local_contrast_ratio": 0.9581,
+     "mean_luma_delta_pct": 1.647
+    },
+    "hair_coverage_pct": {
+     "after_v9": 33.1849,
+     "before_v8": 32.634,
+     "delta_pct": 1.6883,
+     "delta_pp": 0.551
+    },
+    "key": "soft-waves-macro-end",
+    "preset": "soft-waves",
+    "view": "macro-end"
+   },
+   "soft-waves-macro-part": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.03654,
+      "hf_energy": 0.02479,
+      "local_contrast_8x8": 0.03963,
+      "mean_luma": 0.2509
+     },
+     "before_v8": {
+      "edge_energy": 0.03638,
+      "hf_energy": 0.02469,
+      "local_contrast_8x8": 0.04001,
+      "mean_luma": 0.2502
+     },
+     "edge_energy_ratio": 1.0044,
+     "hf_energy_ratio": 1.0041,
+     "local_contrast_ratio": 0.9905,
+     "mean_luma_delta_pct": 0.2798
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.0624,
+      "hf_energy": 0.04355,
+      "local_contrast_8x8": 0.07055,
+      "mean_luma": 0.2776
+     },
+     "before_v8": {
+      "edge_energy": 0.06213,
+      "hf_energy": 0.0435,
+      "local_contrast_8x8": 0.07154,
+      "mean_luma": 0.277
+     },
+     "edge_energy_ratio": 1.0043,
+     "hf_energy_ratio": 1.0011,
+     "local_contrast_ratio": 0.9862,
+     "mean_luma_delta_pct": 0.2166
+    },
+    "hair_coverage_pct": {
+     "after_v9": 53.4618,
+     "before_v8": 53.2588,
+     "delta_pct": 0.3811,
+     "delta_pp": 0.203
+    },
+    "key": "soft-waves-macro-part",
+    "preset": "soft-waves",
+    "view": "macro-part"
+   },
+   "wolf-cut-macro-braid": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.0447,
+      "hf_energy": 0.02952,
+      "local_contrast_8x8": 0.05143,
+      "mean_luma": 0.2987
+     },
+     "before_v8": {
+      "edge_energy": 0.04432,
+      "hf_energy": 0.02921,
+      "local_contrast_8x8": 0.05213,
+      "mean_luma": 0.298
+     },
+     "edge_energy_ratio": 1.0086,
+     "hf_energy_ratio": 1.0106,
+     "local_contrast_ratio": 0.9866,
+     "mean_luma_delta_pct": 0.2349
+    },
+    "hair_coverage_pct": {
+     "after_v9": 38.5837,
+     "before_v8": 38.4241,
+     "delta_pct": 0.4153,
+     "delta_pp": 0.1596
+    },
+    "key": "wolf-cut-macro-braid",
+    "preset": "wolf-cut",
+    "view": "macro-braid"
+   },
+   "wolf-cut-macro-end": {
+    "composite": null,
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.04079,
+      "hf_energy": 0.02698,
+      "local_contrast_8x8": 0.04611,
+      "mean_luma": 0.2734
+     },
+     "before_v8": {
+      "edge_energy": 0.04039,
+      "hf_energy": 0.02665,
+      "local_contrast_8x8": 0.04651,
+      "mean_luma": 0.2723
+     },
+     "edge_energy_ratio": 1.0099,
+     "hf_energy_ratio": 1.0124,
+     "local_contrast_ratio": 0.9914,
+     "mean_luma_delta_pct": 0.404
+    },
+    "hair_coverage_pct": {
+     "after_v9": 43.1229,
+     "before_v8": 42.7235,
+     "delta_pct": 0.935,
+     "delta_pp": 0.3995
+    },
+    "key": "wolf-cut-macro-end",
+    "preset": "wolf-cut",
+    "view": "macro-end"
+   },
+   "wolf-cut-macro-part": {
+    "composite": {
+     "after_v9": {
+      "edge_energy": 0.02933,
+      "hf_energy": 0.01972,
+      "local_contrast_8x8": 0.03499,
+      "mean_luma": 0.2679
+     },
+     "before_v8": {
+      "edge_energy": 0.02896,
+      "hf_energy": 0.01952,
+      "local_contrast_8x8": 0.03453,
+      "mean_luma": 0.2669
+     },
+     "edge_energy_ratio": 1.0128,
+     "hf_energy_ratio": 1.0102,
+     "local_contrast_ratio": 1.0133,
+     "mean_luma_delta_pct": 0.3747
+    },
+    "hair": {
+     "after_v9": {
+      "edge_energy": 0.04645,
+      "hf_energy": 0.03158,
+      "local_contrast_8x8": 0.05572,
+      "mean_luma": 0.299
+     },
+     "before_v8": {
+      "edge_energy": 0.0461,
+      "hf_energy": 0.03147,
+      "local_contrast_8x8": 0.05532,
+      "mean_luma": 0.2983
+     },
+     "edge_energy_ratio": 1.0076,
+     "hf_energy_ratio": 1.0035,
+     "local_contrast_ratio": 1.0072,
+     "mean_luma_delta_pct": 0.2347
+    },
+    "hair_coverage_pct": {
+     "after_v9": 60.1345,
+     "before_v8": 59.8691,
+     "delta_pct": 0.4434,
+     "delta_pp": 0.2654
+    },
+    "key": "wolf-cut-macro-part",
+    "preset": "wolf-cut",
+    "view": "macro-part"
+   }
+  },
+  "totals": {
+   "by_view": {
+    "macro-braid": {
+     "frames": 5,
+     "hair_coverage_pct": {
+      "after_v9": 36.3506,
+      "before_v8": 36.2323,
+      "delta_pct": 0.3263,
+      "delta_pp": 0.1182
+     }
+    },
+    "macro-crown": {
+     "frames": 2,
+     "hair_coverage_pct": {
+      "after_v9": 20.1745,
+      "before_v8": 20.0563,
+      "delta_pct": 0.589,
+      "delta_pp": 0.1181
+     }
+    },
+    "macro-end": {
+     "frames": 5,
+     "hair_coverage_pct": {
+      "after_v9": 37.3856,
+      "before_v8": 37.0234,
+      "delta_pct": 0.9785,
+      "delta_pp": 0.3623
+     }
+    },
+    "macro-hairline": {
+     "frames": 2,
+     "hair_coverage_pct": {
+      "after_v9": 36.6995,
+      "before_v8": 36.559,
+      "delta_pct": 0.3844,
+      "delta_pp": 0.1405
+     }
+    },
+    "macro-part": {
+     "frames": 5,
+     "hair_coverage_pct": {
+      "after_v9": 57.154,
+      "before_v8": 56.8751,
+      "delta_pct": 0.4905,
+      "delta_pp": 0.279
+     }
+    }
+   },
+   "composite": {
+    "edge_energy_ratio_mean": 0.9996,
+    "frames": 9,
+    "hf_energy_ratio_mean": 0.9989,
+    "mean_luma_after_v9": 0.2588,
+    "mean_luma_before_v8": 0.2585,
+    "mean_luma_delta_pct": 0.1031
+   },
+   "hair": {
+    "edge_energy_ratio_mean": 0.9984,
+    "hf_energy_ratio_mean": 0.9963,
+    "local_contrast_ratio_mean": 0.9846,
+    "mean_luma_after_v9": 0.265,
+    "mean_luma_before_v8": 0.2635,
+    "mean_luma_delta_pct": 0.5873
+   },
+   "hair_coverage_pct_mean": {
+    "after_v9": 40.4315,
+    "before_v8": 40.2045,
+    "delta_pct": 0.5648,
+    "delta_pp": 0.2271
+   },
+   "macro_frames": 19
+  },
+  "verdict": "v8\u2192v9 over 19 macro frames: hair-mask coverage mean 40.20%\u219240.43% (+0.6% relative, +0.23 pp); hair-mask mean luma +0.6%, edge-energy ratio 0.998, HF ratio 0.996, 8x8 local-contrast ratio 0.985; composite whole-frame (9 keys with shipped v8 JPEGs): mean luma +0.1%, edge ratio 1.000, HF ratio 0.999. Per-view coverage: macro-braid 36.23%\u219236.35% (+0.3%); macro-crown 20.06%\u219220.17% (+0.6%); macro-end 37.02%\u219237.39% (+1.0%); macro-hairline 36.56%\u219236.70% (+0.4%); macro-part 56.88%\u219257.15% (+0.5%). Coverage counts hair-mask pixels only (hair-only render vs flat clear colour); it is a coverage proxy, not a strand count. Higher edge/HF is not a quality score \u2014 it reflects more/denser thinner strip boundaries plus grain."
+ },
+ "dof_proof_v9": {
   "blur_sigma_per_coc": 0.44999998807907104,
   "deadzone_rel": 0.2199999988079071,
   "depth_source": "extra 1x Depth32Float pass per view via SceneRenderer::encode (same renderer/geometry/camera/clear/draws), COPY_SRC target + readback; renderer does not retain MSAA depth",
   "falloff": 1.2999999523162842,
   "far_m": 10.0,
   "focus_plane": "camera target distance = fitted hair/head plane",
-  "hair_detail_proof": "round-41 v8: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0 edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v7->v8 compares round-40 v7 JPEG evidence (task-213 sources, q91 base/q83 macro) with round-41 v8 (task-216 sources, q91 base/q83 macro): same JPEG quality settings, JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI before/after diagnostics are in `dark_stroke` (v7/ vs v8; v7 is the post-task-213 fixed baseline, so this checks non-regression), and the extended `scalp_coverage` ROI diagnostics (crown + hairline macros + front-hairline/lower-part + parting; 12 fixed ROIs) are in `scalp_coverage` (v7/ hairline before-frames captured with the round-40 v7 sources + the new macro-hairline camera; v8/ frames decoded JPEGs).",
+  "hair_detail_proof": "round-42 v9: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0 edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v8->v9 compares round-41 v8 JPEG evidence (task-216 sources, q91 base/q83 macro) with round-42 v9 (task-219 sources, q91 base/q83 macro): same JPEG quality settings, JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI before/after diagnostics are in `dark_stroke` (v8/ vs v9; v8 is the post-task-216 fixed baseline, so this checks non-regression), and the extended `scalp_coverage` ROI diagnostics (crown + hairline macros + front-hairline/lower-part + parting; 12 fixed ROIs) are in `scalp_coverage` (v8/ hairline before-frames captured with the round-41 v8 sources + the new macro-hairline camera; v9/ frames decoded JPEGs).",
   "hair_pixels_pinned_coc_zero": true,
   "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
   "max_coc_px": 9.0,
@@ -1907,11 +2764,11 @@
    ],
    "frames": 8,
    "macro_frames": 3,
-   "hair_pixels_mean": 337037,
-   "studio_mean_luma": 0.256,
-   "studio_edge_energy": 0.04606,
-   "studio_hf_energy": 0.03248,
-   "studio_local_contrast_8x8": 0.04947
+   "hair_pixels_mean": 339089,
+   "studio_mean_luma": 0.2594,
+   "studio_edge_energy": 0.04573,
+   "studio_hf_energy": 0.0322,
+   "studio_local_contrast_8x8": 0.04838
   },
   "soft-waves": {
    "views": [
@@ -1926,11 +2783,11 @@
    ],
    "frames": 8,
    "macro_frames": 3,
-   "hair_pixels_mean": 627620,
-   "studio_mean_luma": 0.2822,
-   "studio_edge_energy": 0.04459,
-   "studio_hf_energy": 0.0313,
-   "studio_local_contrast_8x8": 0.04889
+   "hair_pixels_mean": 630517,
+   "studio_mean_luma": 0.284,
+   "studio_edge_energy": 0.04427,
+   "studio_hf_energy": 0.03102,
+   "studio_local_contrast_8x8": 0.04782
   },
   "high-ponytail": {
    "views": [
@@ -1943,11 +2800,11 @@
    ],
    "frames": 6,
    "macro_frames": 1,
-   "hair_pixels_mean": 317456,
-   "studio_mean_luma": 0.2823,
-   "studio_edge_energy": 0.04981,
-   "studio_hf_energy": 0.03459,
-   "studio_local_contrast_8x8": 0.05124
+   "hair_pixels_mean": 319444,
+   "studio_mean_luma": 0.2848,
+   "studio_edge_energy": 0.04917,
+   "studio_hf_energy": 0.03406,
+   "studio_local_contrast_8x8": 0.05008
   },
   "bubble-ponytail": {
    "views": [
@@ -1960,11 +2817,11 @@
    ],
    "frames": 6,
    "macro_frames": 1,
-   "hair_pixels_mean": 318207,
-   "studio_mean_luma": 0.2865,
-   "studio_edge_energy": 0.04946,
-   "studio_hf_energy": 0.03437,
-   "studio_local_contrast_8x8": 0.05342
+   "hair_pixels_mean": 320415,
+   "studio_mean_luma": 0.2878,
+   "studio_edge_energy": 0.04891,
+   "studio_hf_energy": 0.034,
+   "studio_local_contrast_8x8": 0.0524
   },
   "wolf-cut": {
    "views": [
@@ -1979,11 +2836,11 @@
    ],
    "frames": 8,
    "macro_frames": 3,
-   "hair_pixels_mean": 687846,
-   "studio_mean_luma": 0.3124,
-   "studio_edge_energy": 0.04515,
-   "studio_hf_energy": 0.03021,
-   "studio_local_contrast_8x8": 0.05258
+   "hair_pixels_mean": 691427,
+   "studio_mean_luma": 0.3136,
+   "studio_edge_energy": 0.04526,
+   "studio_hf_energy": 0.03034,
+   "studio_local_contrast_8x8": 0.05185
   },
   "chignon": {
    "views": [
@@ -1999,11 +2856,11 @@
    ],
    "frames": 9,
    "macro_frames": 4,
-   "hair_pixels_mean": 727300,
-   "studio_mean_luma": 0.2872,
-   "studio_edge_energy": 0.04295,
-   "studio_hf_energy": 0.02915,
-   "studio_local_contrast_8x8": 0.05043
+   "hair_pixels_mean": 731812,
+   "studio_mean_luma": 0.2882,
+   "studio_edge_energy": 0.04306,
+   "studio_hf_energy": 0.02917,
+   "studio_local_contrast_8x8": 0.05022
   },
   "bob": {
    "views": [
@@ -2015,11 +2872,11 @@
    ],
    "frames": 5,
    "macro_frames": 0,
-   "hair_pixels_mean": 552356,
-   "studio_mean_luma": 0.2487,
-   "studio_edge_energy": 0.04584,
-   "studio_hf_energy": 0.03437,
-   "studio_local_contrast_8x8": 0.05406
+   "hair_pixels_mean": 554719,
+   "studio_mean_luma": 0.2502,
+   "studio_edge_energy": 0.04577,
+   "studio_hf_energy": 0.03417,
+   "studio_local_contrast_8x8": 0.05295
   },
   "sleek-long": {
    "views": [
@@ -2032,11 +2889,11 @@
    ],
    "frames": 6,
    "macro_frames": 1,
-   "hair_pixels_mean": 455230,
-   "studio_mean_luma": 0.2304,
-   "studio_edge_energy": 0.04049,
-   "studio_hf_energy": 0.0302,
-   "studio_local_contrast_8x8": 0.0504
+   "hair_pixels_mean": 457671,
+   "studio_mean_luma": 0.2337,
+   "studio_edge_energy": 0.04091,
+   "studio_hf_energy": 0.03043,
+   "studio_local_contrast_8x8": 0.04978
   },
   "curly": {
    "views": [
@@ -2051,11 +2908,11 @@
    ],
    "frames": 8,
    "macro_frames": 3,
-   "hair_pixels_mean": 747410,
-   "studio_mean_luma": 0.2649,
-   "studio_edge_energy": 0.04646,
-   "studio_hf_energy": 0.03205,
-   "studio_local_contrast_8x8": 0.05254
+   "hair_pixels_mean": 750567,
+   "studio_mean_luma": 0.2665,
+   "studio_edge_energy": 0.04616,
+   "studio_hf_energy": 0.03181,
+   "studio_local_contrast_8x8": 0.0513
   },
   "ponytail-wrap": {
    "views": [
@@ -2067,21 +2924,21 @@
    ],
    "frames": 5,
    "macro_frames": 0,
-   "hair_pixels_mean": 255034,
-   "studio_mean_luma": 0.2943,
-   "studio_edge_energy": 0.04861,
-   "studio_hf_energy": 0.03367,
-   "studio_local_contrast_8x8": 0.04853
+   "hair_pixels_mean": 256400,
+   "studio_mean_luma": 0.2971,
+   "studio_edge_energy": 0.04773,
+   "studio_hf_energy": 0.03299,
+   "studio_local_contrast_8x8": 0.04728
   }
  },
  "determinism": {
   "flat_bytes_identical": true,
-  "flat_sha256": "df07fdc02d918951dacfe085c1cc1073c7389acddb9a1daf1fb9b9a9442131b9",
+  "flat_sha256": "c9ed05ca76fe50dee2b7f8de0fd3b977a7b8ac3e8ed3d737b87913adbf6604f7",
   "frame": "braid-back",
-  "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat and round-41 v8 depth-DOF post after the warm-up pass; the macro views share the same camera fit / depth-CoC code paths and the two-process test covers a macro view",
+  "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat and round-42 v9 depth-DOF post after the warm-up pass; the macro views share the same camera fit / depth-CoC code paths and the two-process test covers a macro view",
   "studio_bytes_identical": true,
-  "studio_post": "studio-v8-depth-dof-macros",
-  "studio_sha256": "e06d630b58191b0866ee2d80af1d9cb0027a5ca919eeb2952690e581a3f24352"
+  "studio_post": "studio-v9-depth-dof-macros",
+  "studio_sha256": "478199d5d5c15dc6804b5f1f7dd50c8adb49cc617df16de129db25f32f1c8c90"
  },
  "references": [
   {
@@ -2178,7 +3035,7 @@
    "strength": 0.4000000059604645,
    "threshold": 0.14000000059604645
   },
-  "description": "round-41 v8 = round-36 v3 post chain UNCHANGED (no new post parameter): [flat-grey render -> hair-weighted linear highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop (warm key pool, cool rim falloff, floor/horizon, practical discs) Gaussian-blurred as a background layer -> lens vignette -> deterministic uniform grain] PLUS subject-aware depth-of-field: a separate 1x Depth32Float pass (same renderer/geometry/camera/draws) is read back, linear view depth is reconstructed, CoC is computed per pixel (focus = camera target distance, deadzone 0.22, max CoC 9 px, falloff 1.3) and v7 pixels are blended toward a Gaussian-blurred copy by coc/max_coc. Hair-mask pixels are pinned to CoC 0 before JPEG encoding (per-frame dof stats: hair_pixels_blurred = 0). 15 macro frames (5 presets x 3 macro views: macro-braid hair-only plait/strand body, macro-end hair-only tips, macro-part head-included parting/crown/hairline stubble; bbox-refit 24 deg cameras) PLUS round-39 crown macro frames (macro-crown head-included top view of the crown/whorl for sleek-long and bubble-ponytail, 2 frames) PLUS NEW round-41 hairline macro frames: macro-hairline head-included front hairline/temple close-up (24 deg, ~0.35 m) for chignon and high-ponytail (2 frames) exposing baby-hair wisps, front-hairline pink band and hairline silhouette. Round-41 changes are SOURCE-ONLY (task-216: cluster-bias fix + denser seam/front stubble + baby-hair wisps + extended hairline shadow; post and lighting unchanged; task-213 scalp root-shadow/two-scale crown and task-210 body-skin UV/iris-branch fixes retained). Diagnostics: `dark_stroke` (v7/ vs v8 ROI non-regression of the fixed dark zigzag: luma <0.10/<0.12/<0.20 px, mean luma, longest continuous dark run, reduction %) and extended `scalp_coverage` (12 fixed ROIs: 2 crown macros + 2 hairline macros + 5 macro-part + chignon-crown + 2 front-hairline/lower-part bands; bright-pink/skin px & %, mean luma, dark hair/stubble coverage %, cover %, v7/ vs v8 decoded JPEGs, reduction %). v7/ holds round-40 v7 frames (task-213 sources, q91 base/q83 macro; 20 flat + 8 scalp/dark-stroke diagnostic + 2 hairline-macro before-frames captured with the round-40 v7 sources + the new macro-hairline camera = camera-only addition); v7-v8-sheet compares round-40 v7 vs round-41 v8 (task-216 sources, same q91 base/q83 macro) - same JPEG quality settings, JPEG-domain source-change, not a post A/B. No sharpening, cloning, texture synthesis, AI detail, fake pores, ray-traced lens or copied photographs.",
+  "description": "round-42 v9 = round-36 v3 post chain UNCHANGED (no new post parameter): [flat-grey render -> hair-weighted linear highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop (warm key pool, cool rim falloff, floor/horizon, practical discs) Gaussian-blurred as a background layer -> lens vignette -> deterministic uniform grain] PLUS subject-aware depth-of-field: a separate 1x Depth32Float pass (same renderer/geometry/camera/draws) is read back, linear view depth is reconstructed, CoC is computed per pixel (focus = camera target distance, deadzone 0.22, max CoC 9 px, falloff 1.3) and v8 pixels are blended toward a Gaussian-blurred copy by coc/max_coc. Hair-mask pixels are pinned to CoC 0 before JPEG encoding (per-frame dof stats: hair_pixels_blurred = 0). 15 macro frames (5 presets x 3 macro views: macro-braid hair-only plait/strand body, macro-end hair-only tips, macro-part head-included parting/crown/hairline stubble; bbox-refit 24 deg cameras) PLUS round-40 crown macro frames (macro-crown head-included top view of the crown/whorl for sleek-long and bubble-ponytail, 2 frames) PLUS NEW round-42 hairline macro frames: macro-hairline head-included front hairline/temple close-up (24 deg, ~0.35 m) for chignon and high-ponytail (2 frames) exposing baby-hair wisps, front-hairline pink band and hairline silhouette. Round-41 changes are SOURCE-ONLY (task-219: cluster-bias fix + denser seam/front stubble + baby-hair wisps + extended hairline shadow; post and lighting unchanged; task-216 scalp root-shadow/two-scale crown and task-213 body-skin UV/iris-branch fixes retained). Diagnostics: `dark_stroke` (v8/ vs v9 ROI non-regression of the fixed dark zigzag: luma <0.10/<0.12/<0.20 px, mean luma, longest continuous dark run, reduction %) and extended `scalp_coverage` (12 fixed ROIs: 2 crown macros + 2 hairline macros + 5 macro-part + chignon-crown + 2 front-hairline/lower-part bands; bright-pink/skin px & %, mean luma, dark hair/stubble coverage %, cover %, v8/ vs v9 decoded JPEGs, reduction %). v8/ holds round-41 v8 frames (task-216 sources, q91 base/q83 macro; 20 flat + 8 scalp/dark-stroke diagnostic + 2 hairline-macro before-frames captured with the round-41 v8 sources + the new macro-hairline camera = camera-only addition); v8-v9-sheet compares round-41 v8 vs round-42 v9 (task-219 sources, same q91 base/q83 macro) - same JPEG quality settings, JPEG-domain source-change, not a post A/B. No sharpening, cloning, texture synthesis, AI detail, fake pores, ray-traced lens or copied photographs.",
   "dof": {
    "note": "v3 is subject-aware only in the sense of depth-driven CoC on an image-space post after the render: far background and out-of-focus near/far non-hair pixels are defocused; the hair/focal plane is pinned sharp and is byte-identical to v2 (proved in v3_vs_v2 hair mean_abs_diff / edge / HF); non-hair in-focus face/eyes stay sharp (CoC 0 inside the focus deadzone). It is NOT ray-traced lens bokeh, has no aperture shape/cat-eye, no fake foreground occlusion, no depth-buffer change to the render; the renderer still does not retain its MSAA depth.",
    "v2_backdrop_layer": "round-35 background layer: procedural backdrop + floor + practical discs, Gaussian sigma 7 px at half-resolution then upsampled; applied to background pixels only",
@@ -2201,14 +3058,14 @@
    },
    "subject_blur_sigma_px": 0.0
   },
-  "dof_v8": {
+  "dof_v9": {
    "blur_sigma_per_coc": 0.44999998807907104,
    "deadzone_rel": 0.2199999988079071,
    "depth_source": "extra 1x Depth32Float pass per view via SceneRenderer::encode (same renderer/geometry/camera/clear/draws), COPY_SRC target + readback; renderer does not retain MSAA depth",
    "falloff": 1.2999999523162842,
    "far_m": 10.0,
    "focus_plane": "camera target distance = fitted hair/head plane",
-   "hair_detail_proof": "round-41 v8: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0 edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v7->v8 compares round-40 v7 JPEG evidence (task-213 sources, q91 base/q83 macro) with round-41 v8 (task-216 sources, q91 base/q83 macro): same JPEG quality settings, JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI before/after diagnostics are in `dark_stroke` (v7/ vs v8; v7 is the post-task-213 fixed baseline, so this checks non-regression), and the extended `scalp_coverage` ROI diagnostics (crown + hairline macros + front-hairline/lower-part + parting; 12 fixed ROIs) are in `scalp_coverage` (v7/ hairline before-frames captured with the round-40 v7 sources + the new macro-hairline camera; v8/ frames decoded JPEGs).",
+   "hair_detail_proof": "round-42 v9: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0 edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v8->v9 compares round-41 v8 JPEG evidence (task-216 sources, q91 base/q83 macro) with round-42 v9 (task-219 sources, q91 base/q83 macro): same JPEG quality settings, JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI before/after diagnostics are in `dark_stroke` (v8/ vs v9; v8 is the post-task-216 fixed baseline, so this checks non-regression), and the extended `scalp_coverage` ROI diagnostics (crown + hairline macros + front-hairline/lower-part + parting; 12 fixed ROIs) are in `scalp_coverage` (v8/ hairline before-frames captured with the round-41 v8 sources + the new macro-hairline camera; v9/ frames decoded JPEGs).",
    "hair_pixels_pinned_coc_zero": true,
    "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
    "max_coc_px": 9.0,
@@ -2229,7 +3086,7 @@
    ]
   },
   "image_space_only": true,
-  "name": "studio-v8-depth-dof",
+  "name": "studio-v9-depth-dof",
   "params": {
    "balance": [
     1.0199999809265137,
@@ -2262,9 +3119,9 @@
    "vignette": 0.27000001072883606
   },
   "round": 40,
-  "v7_round40_history": {
-   "name": "studio-v7-depth-dof (round 40; same post parameters as round 36-39; no new v8 post knob)",
-   "note": "round-36/37/38/39/40/41 post parameters are identical (no post change since round 36); v7/ holds the round-40 v7 frames on task-213 sources and v7-v8-sheet.jpg compares them with round-41 v8 on task-216 sources (JPEG-domain source-change before/after, not a post A/B; v7 and v8 both q91 base/q83 macro - same quality settings). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF 1.000) is recorded in the round-36 history/rubric.",
+  "v8_round40_history": {
+   "name": "studio-v8-depth-dof (round 40; same post parameters as round 36-39; no new v9 post knob)",
+   "note": "round-36/37/38/39/40/41 post parameters are identical (no post change since round 36); v8/ holds the round-41 v8 frames on task-216 sources and v8-v9-sheet.jpg compares them with round-42 v9 on task-219 sources (JPEG-domain source-change before/after, not a post A/B; v8 and v9 both q91 base/q83 macro - same quality settings). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF 1.000) is recorded in the round-36 history/rubric.",
    "params": {
     "balance": [
      1.0199999809265137,
@@ -2288,5 +3145,5 @@
   "evidence_matches_current_tree": true,
   "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only; the snapshot may go stale after concurrent edits (use --refresh-only)"
  },
- "honesty": "docs/hair-photorealism.md; studio v8 post (incl. depth-CoC DOF) does not change geometry/physics and is not photorealism evidence; v8=round-36 post unchanged + task-216 cluster-bias fix/denser seam+front stubble/baby-hair wisps/extended hairline shadow + task-213/task-210 fixes retained + scalp_coverage diagnostics (crown/parting/hairline pink reduced, not fixed)"
+ "honesty": "docs/hair-photorealism.md; studio v9 post (incl. depth-CoC DOF) does not change geometry/physics and is not photorealism evidence; v9=round-36 post unchanged + task-219 cluster-bias fix/denser seam+front stubble/baby-hair wisps/extended hairline shadow + task-216/task-213 fixes retained + scalp_coverage diagnostics (crown/parting/hairline pink reduced, not fixed)"
 }

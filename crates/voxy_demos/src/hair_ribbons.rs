@@ -7,7 +7,11 @@ use voxy_render::{SceneError, SceneMesh, SceneRibbonSample};
 mod lod;
 pub(crate) use lod::{RibbonBounds, RibbonDetail, ribbon_bounds};
 
-const STRIPS: usize = 48;
+/// Round-42: all 60 followers per guide are sampled (was 48 of 60). The
+/// width function's FOLLOWERS/strips compensation keeps total strip width
+/// conserved while each strip is thinner (0.848× the old 48-strip width); see
+/// `emit::width` / `STRAND_WIDTH`.
+const STRIPS: usize = 60;
 
 #[path = "hair_scalp.rs"]
 mod scalp;
@@ -1594,11 +1598,96 @@ mod tests {
     }
 
     #[test]
+    fn ribbon_strip_density_is_sixty_and_width_is_tuned() {
+        use crate::hair_parameters::FOLLOWERS_PER_GUIDE as FOLLOWERS;
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let guides = hair.system.rods().len();
+        let span = 82usize;
+        let (stub_verts, stub_indices) = hair.stubble_counts();
+        let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
+        // Round-42 topology: all 60 followers/guide, 60 strips, 40 segments.
+        assert_eq!(STRIPS, 60);
+        assert_eq!(FOLLOWERS, 60);
+        assert_eq!(mesh.vertices().len(), guides * 60 * span + stub_verts);
+        assert_eq!(mesh.vertices().len(), guides * 4920 + stub_verts);
+        assert_eq!(mesh.indices().len(), guides * 60 * 40 * 6 + stub_indices);
+        assert_eq!(mesh.indices().len(), guides * 14_400 + stub_indices);
+        let ribbon_verts = guides * 4920;
+        assert_eq!(
+            hair.stubble_counts().0 + ribbon_verts,
+            mesh.vertices().len()
+        );
+        // Width tuning: 1.06 * 60/60 = 0.848× the old 48-strip strip width;
+        // total strip width is 60·1.06 = 1.06× the old 48·1.25 = 60.
+        let new_w = emit::STRAND_WIDTH * FOLLOWERS as f32 / 60.0;
+        let old_w = FOLLOWERS as f32 / 48.0;
+        let ratio = new_w / old_w;
+        assert!(
+            (0.84..=0.88).contains(&ratio),
+            "strip width ratio {ratio} outside 0.84–0.88"
+        );
+        assert!((ratio - 0.848).abs() < 1e-4);
+        let total_ratio = 60.0 * new_w / (48.0 * old_w);
+        assert!((total_ratio - 1.06).abs() < 1e-4);
+        // Nested LOD tables (all divide 60; explicit; see ribbon_ribbon_lod).
+        let levels = [
+            RibbonDetail::Full,
+            RibbonDetail::Portrait,
+            RibbonDetail::Figure,
+            RibbonDetail::Distant,
+            RibbonDetail::Tiny,
+        ];
+        let strips: Vec<usize> = levels.iter().map(|d| d.strips()).collect();
+        assert_eq!(strips, vec![60, 30, 15, 5, 3]);
+        // Every Full-detail guide samples all 60 distinct followers.
+        for guide in [0usize, 7, 123, guides - 1] {
+            let mut f: Vec<usize> = (0..60)
+                .map(|s| RibbonDetail::Full.follower(guide, s))
+                .collect();
+            f.sort_unstable();
+            assert_eq!(f, (0..60).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn relative_width_is_the_float_ratio_of_strip_counts() {
+        let levels = [
+            RibbonDetail::Full,
+            RibbonDetail::Portrait,
+            RibbonDetail::Figure,
+            RibbonDetail::Distant,
+            RibbonDetail::Tiny,
+        ];
+        for &resident in &levels {
+            for &detail in &levels {
+                if detail < resident {
+                    continue;
+                }
+                let expected = resident.strips() as f32 / detail.strips() as f32;
+                let actual = detail.relative_width(resident);
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "{detail:?} over {resident:?}: {actual} != {expected}"
+                );
+            }
+        }
+        // The only non-exact strip pair: Distant(5) -> Tiny(3) must be 5/3.
+        assert!(
+            (RibbonDetail::Tiny.relative_width(RibbonDetail::Distant) - 5.0 / 3.0).abs() < 1e-6
+        );
+    }
+
+    #[test]
     fn flyaway_weights_are_disabled_at_zero_and_bounded() {
         use crate::hair_parameters::HairParameters;
         let neutral = HairParameters::default();
         for guide in 0..40 {
-            for strip in 0..48 {
+            for strip in 0..STRIPS {
                 assert_eq!(flyaway_weight(&neutral, guide, strip, false, false), 0.0);
             }
         }
@@ -1609,7 +1698,7 @@ mod tests {
         let mut total = 0usize;
         for guide in 0..80 {
             let mut per_guide = 0usize;
-            for strip in 0..48 {
+            for strip in 0..STRIPS {
                 let w = flyaway_weight(&active, guide, strip, false, false);
                 assert!(w.is_finite() && (0.0..=1.0).contains(&w));
                 assert_eq!(w, flyaway_weight(&active, guide, strip, false, false));
@@ -1640,7 +1729,7 @@ mod tests {
         assert_eq!(flyaway_count(&gentle), 0);
         let mut gentle_count = 0usize;
         for guide in 0..80 {
-            for strip in 0..48 {
+            for strip in 0..STRIPS {
                 if flyaway_weight(&gentle, guide, strip, false, false) > 0.0 {
                     gentle_count += 1;
                 }
@@ -1730,7 +1819,7 @@ mod tests {
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         let guides = hair.system.rods().len();
         let span = 82usize;
-        let strips = 48usize;
+        let strips = STRIPS;
         let (stub_verts, stub_indices) = hair.stubble_counts();
         assert!(
             stub_verts > 0 && stub_indices > 0,

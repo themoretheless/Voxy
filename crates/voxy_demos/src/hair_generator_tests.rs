@@ -1500,13 +1500,13 @@ fn ribbon_catalogue_geometry() {
         assert!(stub_verts > 0 && stub_indices > 0);
         assert_eq!(
             mesh.indices().len(),
-            hair.system.rods().len() * 48 * 40 * 6 + stub_indices,
+            hair.system.rods().len() * 60 * 40 * 6 + stub_indices,
             "{}: guide ribbon + stubble index count",
             path.display()
         );
         assert_eq!(
             mesh.vertices().len(),
-            hair.system.rods().len() * 48 * 82 + stub_verts,
+            hair.system.rods().len() * 60 * 82 + stub_verts,
             "{}: guide ribbon + stubble vertex count",
             path.display()
         );

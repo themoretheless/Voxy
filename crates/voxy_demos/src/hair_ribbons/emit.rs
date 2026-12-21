@@ -1,6 +1,12 @@
 //! Transport cached offsets through the current rod directors, shade and
 //! emit ribbons. The cache never replaces sampling the current light volume.
 use super::*;
+
+/// Round-42 strip width tuning: with STRIPS=60 the FOLLOWERS/strips factor is
+/// 1.0, so each strip is 0.80× the round-41 48-strip width. 1.06 makes it
+/// **0.848×** the old strip (inside the 0.84–0.88 target) while total strip
+/// width rises 6% (60·1.06 = 63.6 vs 48·1.25 = 60).
+pub(super) const STRAND_WIDTH: f32 = 1.06;
 use follower::{Cut, Fibre, Knot, Style};
 use std::sync::OnceLock;
 
@@ -704,6 +710,12 @@ impl MovingGuide<'_> {
             }
             * gauge
             * root_width
+            // Round-42: with STRIPS=60 the FOLLOWERS/strips factor drops from
+            // 1.25 to 1.0, so each strip is 0.80x the round-41 width. This
+            // 1.06 factor makes it 0.848x the old strip (inside the intended
+            // 0.84–0.88) and raises total strip width by 6% (60x1.06 vs
+            // 48x1.25=60) so the parting/crown coverage does not thin out.
+            * STRAND_WIDTH
             * (FOLLOWERS as f32 / detail.strips() as f32)
             * (1. - 0.54 * t)
             * (1. - 0.84 * ((t - 0.88) / 0.12).clamp(0., 1.))

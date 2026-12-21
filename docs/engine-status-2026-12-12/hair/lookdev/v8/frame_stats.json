@@ -1,0 +1,905 @@
+{
+ "schema": "voxy.hair.lookdev.v8_frame_stats.v1",
+ "source": "round-41 v8 lookdev metrics.json (committed); snapshot saved before v9 rerun for v8->v9 hair-mask coverage / hair-stat before values",
+ "width": 1920,
+ "height": 1080,
+ "frames": [
+  {
+   "key": "braid-back",
+   "preset": "braid",
+   "view": "back",
+   "hair_pixels": 86143,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2316,
+    "edge_energy": 0.03854,
+    "hf_energy": 0.02638,
+    "local_contrast_8x8": 0.0408
+   }
+  },
+  {
+   "key": "braid-side",
+   "preset": "braid",
+   "view": "side",
+   "hair_pixels": 240583,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2047,
+    "edge_energy": 0.0476,
+    "hf_energy": 0.03502,
+    "local_contrast_8x8": 0.05065
+   }
+  },
+  {
+   "key": "braid-crown",
+   "preset": "braid",
+   "view": "crown",
+   "hair_pixels": 453420,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2859,
+    "edge_energy": 0.06975,
+    "hf_energy": 0.04906,
+    "local_contrast_8x8": 0.07192
+   }
+  },
+  {
+   "key": "braid-detail",
+   "preset": "braid",
+   "view": "detail",
+   "hair_pixels": 138798,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2197,
+    "edge_energy": 0.0379,
+    "hf_energy": 0.0258,
+    "local_contrast_8x8": 0.0395
+   }
+  },
+  {
+   "key": "braid-closeup",
+   "preset": "braid",
+   "view": "closeup",
+   "hair_pixels": 282710,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.4394,
+    "edge_energy": 0.03543,
+    "hf_energy": 0.02572,
+    "local_contrast_8x8": 0.04146
+   }
+  },
+  {
+   "key": "braid-macro-braid",
+   "preset": "braid",
+   "view": "macro-braid",
+   "hair_pixels": 327498,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.21,
+    "edge_energy": 0.03675,
+    "hf_energy": 0.025,
+    "local_contrast_8x8": 0.03931
+   }
+  },
+  {
+   "key": "braid-macro-end",
+   "preset": "braid",
+   "view": "macro-end",
+   "hair_pixels": 168963,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2013,
+    "edge_energy": 0.03651,
+    "hf_energy": 0.02622,
+    "local_contrast_8x8": 0.04013
+   }
+  },
+  {
+   "key": "braid-macro-part",
+   "preset": "braid",
+   "view": "macro-part",
+   "hair_pixels": 998179,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.255,
+    "edge_energy": 0.06597,
+    "hf_energy": 0.04662,
+    "local_contrast_8x8": 0.07196
+   }
+  },
+  {
+   "key": "soft-waves-back",
+   "preset": "soft-waves",
+   "view": "back",
+   "hair_pixels": 168587,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2718,
+    "edge_energy": 0.03597,
+    "hf_energy": 0.02489,
+    "local_contrast_8x8": 0.03669
+   }
+  },
+  {
+   "key": "soft-waves-side",
+   "preset": "soft-waves",
+   "view": "side",
+   "hair_pixels": 472751,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2517,
+    "edge_energy": 0.04468,
+    "hf_energy": 0.03247,
+    "local_contrast_8x8": 0.04966
+   }
+  },
+  {
+   "key": "soft-waves-crown",
+   "preset": "soft-waves",
+   "view": "crown",
+   "hair_pixels": 584703,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2953,
+    "edge_energy": 0.066,
+    "hf_energy": 0.04584,
+    "local_contrast_8x8": 0.07258
+   }
+  },
+  {
+   "key": "soft-waves-detail",
+   "preset": "soft-waves",
+   "view": "detail",
+   "hair_pixels": 445948,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.264,
+    "edge_energy": 0.03566,
+    "hf_energy": 0.02477,
+    "local_contrast_8x8": 0.03691
+   }
+  },
+  {
+   "key": "soft-waves-closeup",
+   "preset": "soft-waves",
+   "view": "closeup",
+   "hair_pixels": 565808,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.4044,
+    "edge_energy": 0.03607,
+    "hf_energy": 0.02553,
+    "local_contrast_8x8": 0.04352
+   }
+  },
+  {
+   "key": "soft-waves-macro-braid",
+   "preset": "soft-waves",
+   "view": "macro-braid",
+   "hair_pixels": 1002093,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2563,
+    "edge_energy": 0.03516,
+    "hf_energy": 0.0251,
+    "local_contrast_8x8": 0.04043
+   }
+  },
+  {
+   "key": "soft-waves-macro-end",
+   "preset": "soft-waves",
+   "view": "macro-end",
+   "hair_pixels": 676698,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2368,
+    "edge_energy": 0.04103,
+    "hf_energy": 0.02834,
+    "local_contrast_8x8": 0.03982
+   }
+  },
+  {
+   "key": "soft-waves-macro-part",
+   "preset": "soft-waves",
+   "view": "macro-part",
+   "hair_pixels": 1104374,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.277,
+    "edge_energy": 0.06213,
+    "hf_energy": 0.0435,
+    "local_contrast_8x8": 0.07154
+   }
+  },
+  {
+   "key": "high-ponytail-back",
+   "preset": "high-ponytail",
+   "view": "back",
+   "hair_pixels": 78620,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2411,
+    "edge_energy": 0.03978,
+    "hf_energy": 0.02876,
+    "local_contrast_8x8": 0.04063
+   }
+  },
+  {
+   "key": "high-ponytail-side",
+   "preset": "high-ponytail",
+   "view": "side",
+   "hair_pixels": 254005,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2364,
+    "edge_energy": 0.04866,
+    "hf_energy": 0.03299,
+    "local_contrast_8x8": 0.04844
+   }
+  },
+  {
+   "key": "high-ponytail-crown",
+   "preset": "high-ponytail",
+   "view": "crown",
+   "hair_pixels": 464947,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2657,
+    "edge_energy": 0.07037,
+    "hf_energy": 0.04878,
+    "local_contrast_8x8": 0.07216
+   }
+  },
+  {
+   "key": "high-ponytail-detail",
+   "preset": "high-ponytail",
+   "view": "detail",
+   "hair_pixels": 156062,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2317,
+    "edge_energy": 0.03777,
+    "hf_energy": 0.02764,
+    "local_contrast_8x8": 0.03843
+   }
+  },
+  {
+   "key": "high-ponytail-closeup",
+   "preset": "high-ponytail",
+   "view": "closeup",
+   "hair_pixels": 278647,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.4174,
+    "edge_energy": 0.03764,
+    "hf_energy": 0.02538,
+    "local_contrast_8x8": 0.04041
+   }
+  },
+  {
+   "key": "high-ponytail-macro-hairline",
+   "preset": "high-ponytail",
+   "view": "macro-hairline",
+   "hair_pixels": 672452,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.3014,
+    "edge_energy": 0.06465,
+    "hf_energy": 0.04397,
+    "local_contrast_8x8": 0.06735
+   }
+  },
+  {
+   "key": "bubble-ponytail-back",
+   "preset": "bubble-ponytail",
+   "view": "back",
+   "hair_pixels": 106819,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2332,
+    "edge_energy": 0.04067,
+    "hf_energy": 0.02941,
+    "local_contrast_8x8": 0.0443
+   }
+  },
+  {
+   "key": "bubble-ponytail-side",
+   "preset": "bubble-ponytail",
+   "view": "side",
+   "hair_pixels": 270050,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2493,
+    "edge_energy": 0.04833,
+    "hf_energy": 0.03315,
+    "local_contrast_8x8": 0.05028
+   }
+  },
+  {
+   "key": "bubble-ponytail-crown",
+   "preset": "bubble-ponytail",
+   "view": "crown",
+   "hair_pixels": 568329,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2961,
+    "edge_energy": 0.0663,
+    "hf_energy": 0.04539,
+    "local_contrast_8x8": 0.0714
+   }
+  },
+  {
+   "key": "bubble-ponytail-detail",
+   "preset": "bubble-ponytail",
+   "view": "detail",
+   "hair_pixels": 232595,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2105,
+    "edge_energy": 0.03841,
+    "hf_energy": 0.02812,
+    "local_contrast_8x8": 0.04359
+   }
+  },
+  {
+   "key": "bubble-ponytail-closeup",
+   "preset": "bubble-ponytail",
+   "view": "closeup",
+   "hair_pixels": 308603,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.4088,
+    "edge_energy": 0.03244,
+    "hf_energy": 0.02161,
+    "local_contrast_8x8": 0.03636
+   }
+  },
+  {
+   "key": "bubble-ponytail-macro-crown",
+   "preset": "bubble-ponytail",
+   "view": "macro-crown",
+   "hair_pixels": 422847,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.3209,
+    "edge_energy": 0.07061,
+    "hf_energy": 0.04853,
+    "local_contrast_8x8": 0.07458
+   }
+  },
+  {
+   "key": "wolf-cut-back",
+   "preset": "wolf-cut",
+   "view": "back",
+   "hair_pixels": 230177,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.3026,
+    "edge_energy": 0.04579,
+    "hf_energy": 0.03039,
+    "local_contrast_8x8": 0.04949
+   }
+  },
+  {
+   "key": "wolf-cut-side",
+   "preset": "wolf-cut",
+   "view": "side",
+   "hair_pixels": 502165,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.3174,
+    "edge_energy": 0.0511,
+    "hf_energy": 0.03486,
+    "local_contrast_8x8": 0.0595
+   }
+  },
+  {
+   "key": "wolf-cut-crown",
+   "preset": "wolf-cut",
+   "view": "crown",
+   "hair_pixels": 637880,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.3172,
+    "edge_energy": 0.05287,
+    "hf_energy": 0.03564,
+    "local_contrast_8x8": 0.06279
+   }
+  },
+  {
+   "key": "wolf-cut-detail",
+   "preset": "wolf-cut",
+   "view": "detail",
+   "hair_pixels": 587882,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2857,
+    "edge_energy": 0.04233,
+    "hf_energy": 0.02801,
+    "local_contrast_8x8": 0.0475
+   }
+  },
+  {
+   "key": "wolf-cut-closeup",
+   "preset": "wolf-cut",
+   "view": "closeup",
+   "hair_pixels": 620546,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.4078,
+    "edge_energy": 0.03829,
+    "hf_energy": 0.02545,
+    "local_contrast_8x8": 0.04737
+   }
+  },
+  {
+   "key": "wolf-cut-macro-braid",
+   "preset": "wolf-cut",
+   "view": "macro-braid",
+   "hair_pixels": 796762,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.298,
+    "edge_energy": 0.04432,
+    "hf_energy": 0.02921,
+    "local_contrast_8x8": 0.05213
+   }
+  },
+  {
+   "key": "wolf-cut-macro-end",
+   "preset": "wolf-cut",
+   "view": "macro-end",
+   "hair_pixels": 885914,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2723,
+    "edge_energy": 0.04039,
+    "hf_energy": 0.02665,
+    "local_contrast_8x8": 0.04651
+   }
+  },
+  {
+   "key": "wolf-cut-macro-part",
+   "preset": "wolf-cut",
+   "view": "macro-part",
+   "hair_pixels": 1241445,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2983,
+    "edge_energy": 0.0461,
+    "hf_energy": 0.03147,
+    "local_contrast_8x8": 0.05532
+   }
+  },
+  {
+   "key": "chignon-back",
+   "preset": "chignon",
+   "view": "back",
+   "hair_pixels": 628948,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2972,
+    "edge_energy": 0.05159,
+    "hf_energy": 0.03432,
+    "local_contrast_8x8": 0.05961
+   }
+  },
+  {
+   "key": "chignon-side",
+   "preset": "chignon",
+   "view": "side",
+   "hair_pixels": 282365,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2429,
+    "edge_energy": 0.04146,
+    "hf_energy": 0.02868,
+    "local_contrast_8x8": 0.04525
+   }
+  },
+  {
+   "key": "chignon-crown",
+   "preset": "chignon",
+   "view": "crown",
+   "hair_pixels": 591181,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2726,
+    "edge_energy": 0.04912,
+    "hf_energy": 0.03368,
+    "local_contrast_8x8": 0.05614
+   }
+  },
+  {
+   "key": "chignon-detail",
+   "preset": "chignon",
+   "view": "detail",
+   "hair_pixels": 812600,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2266,
+    "edge_energy": 0.03656,
+    "hf_energy": 0.0247,
+    "local_contrast_8x8": 0.04578
+   }
+  },
+  {
+   "key": "chignon-closeup",
+   "preset": "chignon",
+   "view": "closeup",
+   "hair_pixels": 313991,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.4189,
+    "edge_energy": 0.03115,
+    "hf_energy": 0.02105,
+    "local_contrast_8x8": 0.03801
+   }
+  },
+  {
+   "key": "chignon-macro-braid",
+   "preset": "chignon",
+   "view": "macro-braid",
+   "hair_pixels": 737895,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2938,
+    "edge_energy": 0.04786,
+    "hf_energy": 0.03179,
+    "local_contrast_8x8": 0.05611
+   }
+  },
+  {
+   "key": "chignon-macro-end",
+   "preset": "chignon",
+   "view": "macro-end",
+   "hair_pixels": 1056376,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2459,
+    "edge_energy": 0.03947,
+    "hf_energy": 0.02664,
+    "local_contrast_8x8": 0.0493
+   }
+  },
+  {
+   "key": "chignon-macro-part",
+   "preset": "chignon",
+   "view": "macro-part",
+   "hair_pixels": 1278619,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2555,
+    "edge_energy": 0.04453,
+    "hf_energy": 0.03076,
+    "local_contrast_8x8": 0.05189
+   }
+  },
+  {
+   "key": "chignon-macro-hairline",
+   "preset": "chignon",
+   "view": "macro-hairline",
+   "hair_pixels": 843723,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.3316,
+    "edge_energy": 0.04482,
+    "hf_energy": 0.03072,
+    "local_contrast_8x8": 0.05179
+   }
+  },
+  {
+   "key": "bob-back",
+   "preset": "bob",
+   "view": "back",
+   "hair_pixels": 305686,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2237,
+    "edge_energy": 0.04446,
+    "hf_energy": 0.0332,
+    "local_contrast_8x8": 0.04898
+   }
+  },
+  {
+   "key": "bob-side",
+   "preset": "bob",
+   "view": "side",
+   "hair_pixels": 508598,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2229,
+    "edge_energy": 0.05098,
+    "hf_energy": 0.03837,
+    "local_contrast_8x8": 0.05941
+   }
+  },
+  {
+   "key": "bob-crown",
+   "preset": "bob",
+   "view": "crown",
+   "hair_pixels": 607323,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2295,
+    "edge_energy": 0.0564,
+    "hf_energy": 0.04083,
+    "local_contrast_8x8": 0.06591
+   }
+  },
+  {
+   "key": "bob-detail",
+   "preset": "bob",
+   "view": "detail",
+   "hair_pixels": 779790,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2041,
+    "edge_energy": 0.0397,
+    "hf_energy": 0.0312,
+    "local_contrast_8x8": 0.04837
+   }
+  },
+  {
+   "key": "bob-closeup",
+   "preset": "bob",
+   "view": "closeup",
+   "hair_pixels": 560382,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.3632,
+    "edge_energy": 0.03767,
+    "hf_energy": 0.02824,
+    "local_contrast_8x8": 0.04764
+   }
+  },
+  {
+   "key": "sleek-long-back",
+   "preset": "sleek-long",
+   "view": "back",
+   "hair_pixels": 213917,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2004,
+    "edge_energy": 0.0331,
+    "hf_energy": 0.02646,
+    "local_contrast_8x8": 0.04048
+   }
+  },
+  {
+   "key": "sleek-long-side",
+   "preset": "sleek-long",
+   "view": "side",
+   "hair_pixels": 493000,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.1828,
+    "edge_energy": 0.03165,
+    "hf_energy": 0.02489,
+    "local_contrast_8x8": 0.0423
+   }
+  },
+  {
+   "key": "sleek-long-crown",
+   "preset": "sleek-long",
+   "view": "crown",
+   "hair_pixels": 543937,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2758,
+    "edge_energy": 0.05822,
+    "hf_energy": 0.04094,
+    "local_contrast_8x8": 0.06977
+   }
+  },
+  {
+   "key": "sleek-long-detail",
+   "preset": "sleek-long",
+   "view": "detail",
+   "hair_pixels": 556226,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.1797,
+    "edge_energy": 0.02875,
+    "hf_energy": 0.02368,
+    "local_contrast_8x8": 0.03745
+   }
+  },
+  {
+   "key": "sleek-long-closeup",
+   "preset": "sleek-long",
+   "view": "closeup",
+   "hair_pixels": 515372,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2992,
+    "edge_energy": 0.03261,
+    "hf_energy": 0.02502,
+    "local_contrast_8x8": 0.04452
+   }
+  },
+  {
+   "key": "sleek-long-macro-crown",
+   "preset": "sleek-long",
+   "view": "macro-crown",
+   "hair_pixels": 408929,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2443,
+    "edge_energy": 0.05859,
+    "hf_energy": 0.04023,
+    "local_contrast_8x8": 0.06787
+   }
+  },
+  {
+   "key": "curly-back",
+   "preset": "curly",
+   "view": "back",
+   "hair_pixels": 353404,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2366,
+    "edge_energy": 0.04141,
+    "hf_energy": 0.02809,
+    "local_contrast_8x8": 0.04269
+   }
+  },
+  {
+   "key": "curly-side",
+   "preset": "curly",
+   "view": "side",
+   "hair_pixels": 554936,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2868,
+    "edge_energy": 0.05424,
+    "hf_energy": 0.03702,
+    "local_contrast_8x8": 0.05945
+   }
+  },
+  {
+   "key": "curly-crown",
+   "preset": "curly",
+   "view": "crown",
+   "hair_pixels": 674354,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2872,
+    "edge_energy": 0.05647,
+    "hf_energy": 0.04004,
+    "local_contrast_8x8": 0.06701
+   }
+  },
+  {
+   "key": "curly-detail",
+   "preset": "curly",
+   "view": "detail",
+   "hair_pixels": 553557,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2241,
+    "edge_energy": 0.04222,
+    "hf_energy": 0.02878,
+    "local_contrast_8x8": 0.04468
+   }
+  },
+  {
+   "key": "curly-closeup",
+   "preset": "curly",
+   "view": "closeup",
+   "hair_pixels": 625883,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.377,
+    "edge_energy": 0.04005,
+    "hf_energy": 0.02725,
+    "local_contrast_8x8": 0.04701
+   }
+  },
+  {
+   "key": "curly-macro-braid",
+   "preset": "curly",
+   "view": "macro-braid",
+   "hair_pixels": 892322,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2241,
+    "edge_energy": 0.04138,
+    "hf_energy": 0.02827,
+    "local_contrast_8x8": 0.0455
+   }
+  },
+  {
+   "key": "curly-macro-end",
+   "preset": "curly",
+   "view": "macro-end",
+   "hair_pixels": 1050631,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2069,
+    "edge_energy": 0.0438,
+    "hf_energy": 0.02972,
+    "local_contrast_8x8": 0.04798
+   }
+  },
+  {
+   "key": "curly-macro-part",
+   "preset": "curly",
+   "view": "macro-part",
+   "hair_pixels": 1274191,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2763,
+    "edge_energy": 0.05212,
+    "hf_energy": 0.03725,
+    "local_contrast_8x8": 0.06598
+   }
+  },
+  {
+   "key": "ponytail-wrap-back",
+   "preset": "ponytail-wrap",
+   "view": "back",
+   "hair_pixels": 87599,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2527,
+    "edge_energy": 0.04071,
+    "hf_energy": 0.02897,
+    "local_contrast_8x8": 0.04038
+   }
+  },
+  {
+   "key": "ponytail-wrap-side",
+   "preset": "ponytail-wrap",
+   "view": "side",
+   "hair_pixels": 260998,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2585,
+    "edge_energy": 0.05144,
+    "hf_energy": 0.03485,
+    "local_contrast_8x8": 0.04982
+   }
+  },
+  {
+   "key": "ponytail-wrap-crown",
+   "preset": "ponytail-wrap",
+   "view": "crown",
+   "hair_pixels": 463767,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.2883,
+    "edge_energy": 0.07536,
+    "hf_energy": 0.05181,
+    "local_contrast_8x8": 0.0745
+   }
+  },
+  {
+   "key": "ponytail-wrap-detail",
+   "preset": "ponytail-wrap",
+   "view": "detail",
+   "hair_pixels": 178686,
+   "hair_only_render": true,
+   "studio": {
+    "mean_luma": 0.2437,
+    "edge_energy": 0.03802,
+    "hf_energy": 0.02733,
+    "local_contrast_8x8": 0.03776
+   }
+  },
+  {
+   "key": "ponytail-wrap-closeup",
+   "preset": "ponytail-wrap",
+   "view": "closeup",
+   "hair_pixels": 284121,
+   "hair_only_render": false,
+   "studio": {
+    "mean_luma": 0.4283,
+    "edge_energy": 0.0375,
+    "hf_energy": 0.02538,
+    "local_contrast_8x8": 0.04018
+   }
+  }
+ ]
+}

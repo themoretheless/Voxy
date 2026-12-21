@@ -277,7 +277,7 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         *(1.0-smoothstep(0.100,0.118,abs(scalp_p.x)))
         *smoothstep(0.010,0.030,scalp_p.z)*(1.0-smoothstep(0.060,0.085,scalp_p.z))
         *smoothstep(0.760,0.778,scalp_p.y)*(1.0-smoothstep(0.795,0.815,scalp_p.y));
-    let scalp_shadow=clamp(max(scalp_top,max(0.72*scalp_cap,max(0.78*scalp_part,max(0.52*scalp_front,0.48*scalp_temple)))),0.0,1.0);
+    let scalp_shadow=clamp(max(scalp_top,max(0.76*scalp_cap,max(0.84*scalp_part,max(0.56*scalp_front,0.52*scalp_temple)))),0.0,1.0);
     // Blend toward a fixed shadowed hair-bearing skin tone (linear ~0.24
     // luma, slightly desaturated vs round 40) instead of multiplying: this
     // darkens/desaturates bright pink scalp while keeping a luminance floor so

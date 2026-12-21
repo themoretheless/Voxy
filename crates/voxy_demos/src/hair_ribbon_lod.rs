@@ -48,24 +48,40 @@ impl RibbonDetail {
     }
 
     pub(super) fn strips(self) -> usize {
-        STRIPS >> self as usize
+        // Round-42: Full samples all 60 followers; nested LOD strip counts
+        // 60/30/15/5/3 with explicit nested slot sets (below) so 60 (a
+        // non-power-of-two) still nests exactly (the old >> levels gave 7 at
+        // Distant, which does not divide 60).
+        [60, 30, 15, 5, 3][self as usize]
     }
 
     pub(crate) fn relative_width(self, resident: Self) -> f32 {
         debug_assert!(self >= resident);
-        (resident.strips() / self.strips()) as f32
+        // Round-42 fix (verifier42): float division, not integer truncation.
+        // Distant(5) -> Tiny(3) must be 5/3 = 1.6667, not 1.0 (which would
+        // under-width a Tiny subset of a Distant-resident mesh by 0.6x).
+        resident.strips() as f32 / self.strips() as f32
     }
 
-    pub(super) fn slot(self, guide: usize, strip: usize) -> usize {
-        // Rotate the subset across guides. An even stride on every guide
-        // would systematically miss some pigment and clump families.
-        let step = STRIPS / self.strips();
-        strip * step + guide % step
+    pub(super) fn slot(self, _guide: usize, strip: usize) -> usize {
+        // Round-42 nested slot sets: full 0..60; portrait even; figure
+        // multiples of 4; distant multiples of 12; tiny {0,24,48} (⊂ distant).
+        // The per-guide rotation lives in `follower` (+guide mod 60), so the
+        // sets stay nested for every guide while different guides still
+        // sample different follower families.
+        match self {
+            Self::Full => strip,
+            Self::Portrait => strip * 2,
+            Self::Figure => strip * 4,
+            Self::Distant => strip * 12,
+            Self::Tiny => [0, 24, 48][strip.min(2)],
+        }
     }
 
     pub(super) fn follower(self, guide: usize, strip: usize) -> usize {
-        let sample = self.slot(guide, strip);
-        (sample * FOLLOWERS / STRIPS + guide) % FOLLOWERS
+        // With STRIPS == FOLLOWERS == 60, Full maps strip→follower bijectively
+        // (all 60 followers/guide sampled); rotation by guide varies families.
+        (self.slot(guide, strip) + guide) % FOLLOWERS
     }
 
     // At a distance the original knots suffice. Always emit both ends and
@@ -83,9 +99,22 @@ impl RibbonDetail {
         (steps / self.stride() + 1) * 2
     }
 
+    /// Number of root strips sampled per guide and the per-strip gain that
+    /// keeps the total root density weight equal to 8 strips: exactly 8 strips
+    /// for Full/Portrait/Figure (60/30/15), all 5 Distant strips with gain 8/5
+    /// (Distant samples 5, not 10), and all 3 Tiny strips with gain 8/3.
+    /// Round-42: exact-8 selection works for 60 strips (step 7 would have
+    /// sampled 8–9 strips per guide).
     pub(super) fn root_sampling(self) -> (usize, f32) {
-        let step = (self.strips() / 8).max(1);
-        (step, 8. / (self.strips() / step) as f32)
+        let count = self.strips().min(8);
+        (count, 8. / count as f32)
+    }
+
+    /// Deterministic root-strip index `k` (0..count) for `guide`, rotating the
+    /// even stride across guides: covers `count` distinct strips of the level.
+    pub(super) fn root_strip(self, guide: usize, k: usize) -> usize {
+        let (count, _) = self.root_sampling();
+        (guide % count + k * self.strips() / count) % self.strips()
     }
 }
 
@@ -169,6 +198,12 @@ mod tests {
             let mut previous = (0..STRIPS)
                 .map(|s| (s * FOLLOWERS / STRIPS + i) % FOLLOWERS)
                 .collect::<Vec<_>>();
+            assert_eq!(previous.len(), FOLLOWERS, "all 60 followers sampled");
+            let mut full = (0..RibbonDetail::Full.strips())
+                .map(|s| RibbonDetail::Full.follower(i, s))
+                .collect::<Vec<_>>();
+            full.sort_unstable();
+            assert_eq!(full, (0..FOLLOWERS).collect::<Vec<_>>());
             for detail in RibbonDetail::LEVELS {
                 let sample = (0..detail.strips())
                     .map(|s| detail.follower(i, s))
@@ -177,11 +212,21 @@ mod tests {
                 for (j, x) in sample.iter().enumerate() {
                     assert!(!sample[..j].contains(x));
                 }
-                let (step, gain) = detail.root_sampling();
-                assert!(
-                    ((i % step..sample.len()).step_by(step).count() as f32 * gain - 8.).abs()
-                        < 0.001
-                );
+                let (count, gain) = detail.root_sampling();
+                let roots: Vec<usize> = (0..count).map(|k| detail.root_strip(i, k)).collect();
+                let mut roots_sorted = roots.clone();
+                roots_sorted.sort_unstable();
+                roots_sorted.dedup();
+                assert_eq!(roots_sorted.len(), count, "root strips not distinct");
+                assert!(roots.iter().all(|&s| s < sample.len()));
+                assert!((count as f32 * gain - 8.).abs() < 1e-4);
+                // Slot mapping at every level is exact and distinct.
+                let mut slots: Vec<usize> =
+                    (0..detail.strips()).map(|s| detail.slot(i, s)).collect();
+                slots.sort_unstable();
+                slots.dedup();
+                assert_eq!(slots.len(), detail.strips(), "LOD slots not distinct");
+                assert!(slots.iter().all(|&s| s < STRIPS));
                 previous = sample;
             }
         }

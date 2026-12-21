@@ -109,12 +109,13 @@ impl Density {
         pose: Mat4,
         detail: RibbonDetail,
     ) {
-        let (step, gain) = detail.root_sampling();
+        let (count, gain) = detail.root_sampling();
         let local = pose.inverse();
         let mut base = 0;
         for (i, rod) in guides.iter().enumerate() {
             let span = detail.span(rod) / 2;
-            for strip in (i % step..detail.strips()).step_by(step) {
+            for k in 0..count {
+                let strip = detail.root_strip(i, k);
                 let start = base + strip * span;
                 let mut curve =
                     (start..start + span).map(|j| local.transform_point3(samples.centre(j)));
