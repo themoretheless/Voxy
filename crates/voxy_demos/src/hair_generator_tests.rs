@@ -1136,7 +1136,7 @@ fn style_signatures_are_measurable() {
     let flyaway_params = custom(serde_json::json!({
         "style": "straight", "length_m": 0.55, "density": 0.38,
         "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
-        "flyaways": 1.0,
+        "frizz": 0.02, "flyaways": 1.0,
     }));
     let flyaway_offsets = render_follower_offsets(
         straight_long.system.rods(),
@@ -1149,6 +1149,77 @@ fn style_signatures_are_measurable() {
         "flyaway signature: base={:.5} flyaway={:.5}",
         offset_max(&base_offsets),
         offset_max(&flyaway_offsets)
+    );
+    // Round-47 flyaway realism: excursions are distal, monotonic tip-directed
+    // strays — not the old mid-guide bulge-and-return loop (0.45u + 0.8 sin(pi u)).
+    // Isolate the flyaway excursion against an identical zero-flyaway offset set.
+    let no_flyaway_params = custom(serde_json::json!({
+        "style": "straight", "length_m": 0.55, "density": 0.38,
+        "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
+        "frizz": 0.02, "flyaways": 0.0,
+    }));
+    let no_flyaway_offsets = render_follower_offsets(
+        straight_long.system.rods(),
+        &straight_long.collider,
+        &no_flyaway_params,
+    )
+    .unwrap();
+    let mut selected = 0usize;
+    let mut bulge = 0usize;
+    let mut max_delta = 0.0f32;
+    let mut max_tip_delta = 0.0f32;
+    let mut first_delta = 0.0f32;
+    let mut total_fibres = 0usize;
+    let mut min_ratio = 9.0f32;
+    for (with, without) in flyaway_offsets.iter().zip(&no_flyaway_offsets) {
+        assert_eq!(with.len(), without.len());
+        let npos = with.len() / 60;
+        total_fibres += 60;
+        for fibre in 0..60 {
+            let mut mx = 0.0f32;
+            let mut last = 0.0f32;
+            let mut first = 0.0f32;
+            for j in 0..npos {
+                let d = (with[j * 60 + fibre] - without[j * 60 + fibre]).length();
+                mx = mx.max(d);
+                if j == npos - 1 {
+                    last = d;
+                }
+                if j == 0 {
+                    first = d;
+                }
+            }
+            if last > 0.002 {
+                selected += 1;
+                max_delta = max_delta.max(mx);
+                max_tip_delta = max_tip_delta.max(last);
+                first_delta = first_delta.max(first);
+                // Old loop: mid-guide bulge 1.025x amplitude returns to 0.45x
+                // at the tip (last/mx ≈ 0.44). Tamed stray: tip keeps most of
+                // the excursion (skin-clearance projection can shave a little).
+                let ratio = last / mx.max(1e-6);
+                min_ratio = min_ratio.min(ratio);
+                if ratio < 0.55 {
+                    bulge += 1;
+                }
+            }
+        }
+    }
+    let frac = selected as f32 / total_fibres as f32;
+    assert!(
+        (0.20..=0.42).contains(&frac),
+        "flyaway follower share {selected}/{total_fibres} = {frac}"
+    );
+    // A few tips are shaved by the skin-clearance projection at the ends
+    // (clearance outliers); the old bulge-and-return formula made *every*
+    // selected fibre return to ~0.44x at the tip.
+    assert!(
+        bulge * 20 <= selected,
+        "flyaway excursions bulge back toward the guide (loops): {bulge}/{selected}"
+    );
+    assert!(
+        max_delta <= 0.018 && max_tip_delta > 0.006 && first_delta < 0.0015,
+        "flyaway excursion bounds: max {max_delta:.4} tip {max_tip_delta:.4} root {first_delta:.5}"
     );
     for (label, offsets) in [
         ("base", &base_offsets),
@@ -1492,11 +1563,12 @@ fn ribbon_catalogue_geometry() {
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         let (stub_verts, stub_indices) = hair.stubble_counts();
         assert!(
-            // 11,650 = 8,000 stubble + 700 baby + 1,950 wisps + 1,000 fringe
-            // (short styles without guides >=0.16 m, e.g. curly-pixie, get no
-            // escape layer); long-guide presets add 1,500 escape = 13,150.
-            (11500..=13300).contains(&hair.stubble_len()),
-            "{}: scalp stubble+baby+wisp+fringe+escape count {} outside 11500..=13300",
+            // 12,550 = 8,000 stubble + 700 baby + 1,950 wisps + 1,000 fringe
+            // + 900 halo (short styles without guides >=0.16 m, e.g.
+            // curly-pixie, get no escape layer); long-guide presets add 1,500
+            // escape = 14,050.
+            (12400..=14200).contains(&hair.stubble_len()),
+            "{}: scalp stubble+baby+wisp+fringe+halo+escape count {} outside 12400..=14200",
             path.display(),
             hair.stubble_len()
         );

@@ -9,16 +9,16 @@
   "skin_microdetail": "existing parameter-aware complexion atlas already includes pores/makeup layers (FaceParameters defaults skin_pores=1.0, skin_makeup=1.0); no new skin/eye material edits this round; no post-space pores or fake texture; generated eyes keep lid/lining geometry and corneal highlights"
  },
  "binary": {
-  "bytes": 34353472,
+  "bytes": 34441520,
   "path": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_lookdev",
-  "sha256": "bf95b1cda4d7029b782dd23e9a59552ad4921e53d7d712ccf473f2fe2cd0d99a"
+  "sha256": "f66dd30caf43c6876a3ca43110357522ddbfeb8782cf1f105d8d8765fe3ebe07"
  },
  "command": [
   "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_lookdev",
   "--out-dir",
   "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev",
   "--references-png-dir",
-  "/var/folders/jx/ps1h62vx3gdgly_ddwly4mqr0000gn/T/voxy-lookdev-refs-6lqvbpp0/png"
+  "/var/folders/jx/ps1h62vx3gdgly_ddwly4mqr0000gn/T/voxy-lookdev-refs-m1whsfz4/png"
  ],
  "configs": [
   {
@@ -138,9 +138,9 @@
    },
    "file_sha256": "bb279be24fa54705919ab2b06c6460b46aa8294457657cf39dd514b6309b4b96",
    "guides": 9555,
-   "mesh_blake3": "6eb58bb5763fe78507b4c56763bb0e1b8a1f6af8c20a2e6542672e8641ddc8f6",
-   "mesh_triangles": 2685610,
-   "mesh_vertices": 2608520,
+   "mesh_blake3": "6b7d3bc59d42ff33512b514fac0daa45627f8d4e8f77122bcb7998c5c59776ce",
+   "mesh_triangles": 2691088,
+   "mesh_vertices": 2615798,
    "parameters_sha256": "3f18ff92fd3bef7b640b3cfcefc5a6554a5712ee799e3d1093d7733a78b3132b",
    "preset": "braid",
    "views": [
@@ -271,9 +271,9 @@
    },
    "file_sha256": "c1a8e1c1dc5e4c79563887adf72082052d65540804e8bcfd5f64366a5e6e8496",
    "guides": 9975,
-   "mesh_blake3": "bb2e6a2fd48e2a8243905c6d77f022f0fe05aa794c285f915da592ac23d3f304",
-   "mesh_triangles": 2781508,
-   "mesh_vertices": 2706818,
+   "mesh_blake3": "117a0d682d72455ec2e00a0941b378c37eab628f08ea3f6d906e119c05fcdb1c",
+   "mesh_triangles": 2786928,
+   "mesh_vertices": 2714038,
    "parameters_sha256": "d38a65bdd48e03083c0fdb02df14278fa2b8c00416e5f8e8f4f3de522fc9acba",
    "preset": "soft-waves",
    "views": [
@@ -376,9 +376,9 @@
    },
    "file_sha256": "92f86712cd51db6bbf86345b71265cb1e615a840963652d2d6cd950a1c05e9e7",
    "guides": 10605,
-   "mesh_blake3": "5fbde50bc55dea0e587fc1d97f27cbf17bacb457f154b4f03715b8420897203a",
-   "mesh_triangles": 2925578,
-   "mesh_vertices": 2854488,
+   "mesh_blake3": "2129b0efaf96b194a7714774cb95551a0d851d76b5541ac5a007e4b1a54051e3",
+   "mesh_triangles": 2930992,
+   "mesh_vertices": 2861702,
    "parameters_sha256": "063094fb43591c4a6b4294ed69e766c7958d383c01a4bd04a402753c4fa09d6d",
    "preset": "high-ponytail",
    "views": [
@@ -479,9 +479,9 @@
    },
    "file_sha256": "7fecb7a46158510b233765ca0085de1a8f4eacb1375417451a238f3bae650bc6",
    "guides": 7791,
-   "mesh_blake3": "7bc46eba06e2b76480d579c27187e598ecf2b66d1dcd31478ec3e1485bbec989",
-   "mesh_triangles": 2282410,
-   "mesh_vertices": 2195240,
+   "mesh_blake3": "4a1d4d1366754d7c5f54790b70643bca1fb191751e98325678e964340704cf33",
+   "mesh_triangles": 2287814,
+   "mesh_vertices": 2202444,
    "parameters_sha256": "dbcd190c56be10337aa09667bcaccabc0fe90e9337961e3f1fda18f63f986197",
    "preset": "bubble-ponytail",
    "views": [
@@ -610,9 +610,9 @@
    },
    "file_sha256": "daa167be162256314d7b3b1b9d62ddbd894aaa05d06fec234a3ca34fa06adc4d",
    "guides": 10038,
-   "mesh_blake3": "fef4bc5d4e39e1813108b3a2c7f6e8e45f074bafc6453efaea058a6635a9915f",
-   "mesh_triangles": 2796010,
-   "mesh_vertices": 2721680,
+   "mesh_blake3": "5975fcb1f1636c0efd2b4c2472c8357625882c687ae6d12dc1e23169b1665ad9",
+   "mesh_triangles": 2801384,
+   "mesh_vertices": 2728854,
    "parameters_sha256": "b77e3214773716a93c93902d958b6dd89ad4b2b731b9e85e8a62a94807123b33",
    "preset": "wolf-cut",
    "views": [
@@ -757,9 +757,9 @@
    },
    "file_sha256": "446eddb7903f36b4576bc619a87ad5e3f102f411421ff802c1e42faec390e678",
    "guides": 8085,
-   "mesh_blake3": "8ed863b07db3aea2451bfa24901793c2e1ccc7ccf4809af0e72dc02348aef92b",
-   "mesh_triangles": 2349610,
-   "mesh_vertices": 2264120,
+   "mesh_blake3": "e3282ddd4aca3fe4c7f09d2cb6d0f76c1173be5bddf309cab35ea71016028f55",
+   "mesh_triangles": 2355014,
+   "mesh_vertices": 2271324,
    "parameters_sha256": "c4c9243848046504174c7c30a082d7f069835d1980c502170e47115d5387eaa6",
    "preset": "chignon",
    "views": [
@@ -849,9 +849,9 @@
    },
    "file_sha256": "55b6bb5dcc74adadaf54f16e6a8ee4a180ee01a7fbd57621c05a4457ec1e497a",
    "guides": 10752,
-   "mesh_blake3": "2e8b0f5bd4ea2a589153c6afa6f55c92501923d28a690accdc8eebf4e4a34a65",
-   "mesh_triangles": 2959066,
-   "mesh_vertices": 2888816,
+   "mesh_blake3": "60139d99772c6c4cdaaae20bc28622734916756cafe2f92601f33427bb3e61f2",
+   "mesh_triangles": 2964428,
+   "mesh_vertices": 2895978,
    "parameters_sha256": "fcc4f0dc8dbf1a248d4f3fcd46ec2c8a9fd5e487d93af2c4f66eae87f459a276",
    "preset": "bob",
    "views": [
@@ -951,7 +951,7 @@
    },
    "file_sha256": "bae2bd41de4552a731214f0d545dd54ea8a0a5e83bc58f9a468e7929ffe7f46b",
    "guides": 9051,
-   "mesh_blake3": "8979485e4615b0a89bee459598e7c6d235f30d80d76a4961cd4eb2bfbf8b97bb",
+   "mesh_blake3": "a4e85a95cb7780c92791a6db3387cfd4fdaf21271881bf6b69ecd59744843175",
    "mesh_triangles": 2570410,
    "mesh_vertices": 2490440,
    "parameters_sha256": "f97306c69dc9081723052ade9f74ea3f2e4a0fe22061ed1339d91dca73a01089",
@@ -1082,9 +1082,9 @@
    },
    "file_sha256": "52515114cebe28a904359b46532ceba4a8b1387a73fd3ae0bc7f45d3e5307772",
    "guides": 10563,
-   "mesh_blake3": "166e47023a6e7a94e06c6976902fc00b164204dacf2130d15ffe84171f4a4a0d",
-   "mesh_triangles": 2915978,
-   "mesh_vertices": 2844648,
+   "mesh_blake3": "37c2ccc26e739417b0cac1ff58eabefe252540a439e33ed77d5bd968f411a74c",
+   "mesh_triangles": 2921370,
+   "mesh_vertices": 2851840,
    "parameters_sha256": "048183d54d4b6fff061704a859174e271b915420f75f0142445155b75806e3be",
    "preset": "curly",
    "views": [
@@ -1173,9 +1173,9 @@
    },
    "file_sha256": "06ebe2a9a5fdfc4981c02624583f997ba3f68064a8294d73ca4c646123a69f33",
    "guides": 9891,
-   "mesh_blake3": "47d0df305ae7be1cba99e48a81c286233b38aa2762c33c60391917210f3012bf",
-   "mesh_triangles": 2762410,
-   "mesh_vertices": 2687240,
+   "mesh_blake3": "678448fc6b0bda137121a41b640086df38833de9eed99aab860fc11e158d3cfc",
+   "mesh_triangles": 2767868,
+   "mesh_vertices": 2694498,
    "parameters_sha256": "921e40118158c7a5ca8bc70963b1aff062f55255aa6c5f70878de91273c2881e",
    "preset": "ponytail-wrap",
    "views": [
@@ -1187,24 +1187,25 @@
    ]
   }
  ],
- "generated_utc": "2026-12-21T07:03:22Z",
+ "generated_utc": "2026-12-21T07:56:37Z",
  "git": {
   "branch": "main",
   "dirty": true,
   "filtered_scope": "anatomy/HDR WIP only: docs/photoreal-anatomy*, tools/photoreal-anatomy*, assets/hdr/hotel_room*, assets/hdr/lythwood*, *lythwood*",
-  "head": "31123ffe6d1e937dac968c87384dbec723884600",
+  "head": "8c62039e0b976628f657408ce69077f0e7895dae",
   "non_hair_external_entries": 24,
-  "staged_diff_bytes": 3038230,
-  "staged_diff_sha256": "d1c6b70d3da8fb8cecee7029528363fd968a49f43f8d12ac9ff3d82894fad865",
+  "staged_diff_bytes": 3252648,
+  "staged_diff_sha256": "fe12744b558342a8348675ea8d83b72d8eec89c5a177c5afba6fc0d65b2aea4f",
   "status": [
    " M crates/physics/src/oriented_joints_3d/sleep.rs",
    " M crates/physics/src/oriented_joints_3d/sleep_tests.rs",
-   "MM crates/voxy_app/examples/hair_lookdev.rs",
+   "M  crates/voxy_app/examples/hair_lookdev.rs",
    "MM crates/voxy_app/examples/hair_lookdev/metrics.rs",
    "M  crates/voxy_app/examples/hair_lookdev/sheet.rs",
-   "M  crates/voxy_demos/src/hair_generator_tests.rs",
+   "M  crates/voxy_demos/src/hair_generator.rs",
+   "MM crates/voxy_demos/src/hair_generator_tests.rs",
    "MM crates/voxy_demos/src/hair_ribbons.rs",
-   "MM crates/voxy_demos/src/hair_scalp.rs",
+   "M  crates/voxy_demos/src/hair_scalp.rs",
    " M docs/PLAN.md",
    " M docs/engine-development.md",
    " M docs/engine-status-2026-12-12/eng09.md",
@@ -1350,6 +1351,7 @@
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-crown.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-detail.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-macro-braid.jpg",
+   "M  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-macro-end.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-macro-part.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/braid-side.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-back.jpg",
@@ -1372,6 +1374,7 @@
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-crown.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-detail.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-macro-braid.jpg",
+   "M  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-macro-end.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-macro-part.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/curly-side.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-back.jpg",
@@ -1388,6 +1391,7 @@
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-back.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-closeup.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-crown.jpg",
+   "M  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-detail.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-macro-crown.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-side.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-back.jpg",
@@ -1395,6 +1399,7 @@
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-crown.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-detail.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-macro-braid.jpg",
+   "M  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-macro-end.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-macro-part.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-side.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-back.jpg",
@@ -1402,85 +1407,79 @@
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-crown.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-detail.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-macro-braid.jpg",
+   "M  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-macro-end.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-macro-part.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-side.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/hairline-contact-sheet.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/logs/clippy.log",
    "M  docs/engine-status-2026-12-12/hair/lookdev/logs/test_hair_lookdev.log",
    "M  docs/engine-status-2026-12-12/hair/lookdev/macro-contact-sheet.jpg",
-   "MM docs/engine-status-2026-12-12/hair/lookdev/metrics.json",
+   "M  docs/engine-status-2026-12-12/hair/lookdev/metrics.json",
    "MM docs/engine-status-2026-12-12/hair/lookdev/provenance.json",
    "M  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-braid.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-chignon.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-curly.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-macro-braid.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-macro-curly.jpg",
+   "M  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-macro-end.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-macro-part.jpg",
    "M  docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-soft-waves.jpg",
    "MM docs/engine-status-2026-12-12/hair/lookdev/summary.json",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11-v12-sheet.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/bob-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/bob-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/braid-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/braid-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/braid-macro-part.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/bubble-ponytail-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/bubble-ponytail-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/bubble-ponytail-macro-crown.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/chignon-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/chignon-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/chignon-crown.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/chignon-macro-hairline.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/chignon-macro-part.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/curly-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/curly-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/curly-macro-part.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/high-ponytail-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/high-ponytail-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/high-ponytail-macro-hairline.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/ponytail-wrap-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/ponytail-wrap-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/sleek-long-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/sleek-long-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/sleek-long-macro-crown.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/soft-waves-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/soft-waves-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/soft-waves-macro-part.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/wolf-cut-back.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/wolf-cut-closeup.jpg",
-   "D  docs/engine-status-2026-12-12/hair/lookdev/v11/wolf-cut-macro-part.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12-v13-sheet.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/bob-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/bob-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/braid-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/braid-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/braid-macro-part.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-macro-crown.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-crown.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-macro-hairline.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-macro-part.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/curly-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/curly-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/curly-macro-part.jpg",
-   "R  docs/engine-status-2026-12-12/hair/lookdev/v11/frame_stats.json -> docs/engine-status-2026-12-12/hair/lookdev/v12/frame_stats.json",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-macro-hairline.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/ponytail-wrap-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/ponytail-wrap-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-macro-crown.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-macro-part.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-back.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-closeup.jpg",
-   "A  docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-macro-part.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12-v13-sheet.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/bob-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/bob-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/braid-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/braid-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-crown.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-macro-hairline.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/curly-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/curly-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-macro-hairline.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/ponytail-wrap-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/ponytail-wrap-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-closeup.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-back.jpg",
+   "D  docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13-v14-sheet.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/bob-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/bob-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/braid-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/braid-closeup.jpg",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/braid-macro-part.jpg -> docs/engine-status-2026-12-12/hair/lookdev/v13/braid-macro-part.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/bubble-ponytail-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/bubble-ponytail-closeup.jpg",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-macro-crown.jpg -> docs/engine-status-2026-12-12/hair/lookdev/v13/bubble-ponytail-macro-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-macro-hairline.jpg",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-macro-part.jpg -> docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-macro-part.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/curly-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/curly-closeup.jpg",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/curly-macro-part.jpg -> docs/engine-status-2026-12-12/hair/lookdev/v13/curly-macro-part.jpg",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/frame_stats.json -> docs/engine-status-2026-12-12/hair/lookdev/v13/frame_stats.json",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-back.jpg -> docs/engine-status-2026-12-12/hair/lookdev/v13/high-ponytail-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/high-ponytail-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/high-ponytail-macro-hairline.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/ponytail-wrap-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/ponytail-wrap-closeup.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/sleek-long-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/sleek-long-closeup.jpg",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-macro-crown.jpg -> docs/engine-status-2026-12-12/hair/lookdev/v13/sleek-long-macro-crown.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/soft-waves-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/soft-waves-closeup.jpg",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-macro-part.jpg -> docs/engine-status-2026-12-12/hair/lookdev/v13/soft-waves-macro-part.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/wolf-cut-back.jpg",
+   "A  docs/engine-status-2026-12-12/hair/lookdev/v13/wolf-cut-closeup.jpg",
+   "R  docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-macro-part.jpg -> docs/engine-status-2026-12-12/hair/lookdev/v13/wolf-cut-macro-part.jpg",
    " M docs/engine-status-2026-12-12/vmodel/README.md",
    "MM docs/hair-photorealism.md",
    "MM docs/hair-ribbons.md",
@@ -1507,7 +1506,7 @@
    "?? tools/check_scene_web_lod.py",
    "?? voxy/"
   ],
-  "status_entries": 309,
+  "status_entries": 308,
   "status_filter_prefixes": [
    "docs/photoreal-anatomy",
    "tools/photoreal-anatomy",
@@ -1516,9 +1515,9 @@
   ],
   "status_filtered_external": 454,
   "status_scope_note": "status_sha256/tracked_diff_sha256 cover the whole dirty tree at finalize time: 24 non-hair external working-tree entries (other agents: gameplay/editor/audio/native_player/Unity/etc.) plus round-34/35 hair files (ribbon/lookdev/gallery tools and docs are counted as hair); 454 anatomy/HDR entries filtered, 0 anatomy/HDR remain. The whole-tree snapshot may be stale after concurrent edits \u2014 run tools/render_hair_lookdev.py --refresh-only to refresh; per-file sources/outputs hashes are authoritative for hair staleness.",
-  "status_sha256": "37d429c403885cccee1ef48e432c166c2c74e3eb943450bff31a48f1c3f2d5c6",
-  "tracked_diff_bytes": 4243141,
-  "tracked_diff_sha256": "1aa64623a11d75874bc95a537f87601b48ce0c491f512c02601e867d68cbdf90"
+  "status_sha256": "d5a2b4fe0308ef1a5d984e2a40f22e3d224ff95fb979d51a796418a716783699",
+  "tracked_diff_bytes": 5265893,
+  "tracked_diff_sha256": "27391aa770eef7f96b32d59a627ca7613979fa2fcc15b9f7b4183ca7b8f284db"
  },
  "inputs": [
   {
@@ -1586,518 +1585,518 @@
  "outputs": [
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/README.md",
-   "bytes": 64587,
-   "sha256": "82d258811409e86fbf8438f5b00773c16e5e1db98586e736a639998048500405"
+   "bytes": 73883,
+   "sha256": "8e398ef1aee66a466d3e1f274b1a0dda043cd3c8ee29fe25c20d90af15f332e7"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bob-back.jpg",
-   "bytes": 193490,
-   "sha256": "2d1bf091013e5737892cd0516be55556e52b6516d26f8b31e1ba5ac1ed51084f"
+   "bytes": 190588,
+   "sha256": "1c3364e3e14a438991b02878d8196ae12c3f030deb70ec1e8945b8a4a6695b05"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bob-closeup.jpg",
-   "bytes": 271864,
-   "sha256": "7df40d46dfaf8d4b3e09b2e5c0e44794ee152c0b83964828b2547ba8bb820331"
+   "bytes": 266369,
+   "sha256": "0020578101264dd8afd483d9f0aa138a39d408545db9ab868e81805f9e0e3295"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/braid-back.jpg",
-   "bytes": 97733,
-   "sha256": "450ef28590a21cc0d8a1eafaf8d57f450a60a297af00d1bc7c70e0e673a79350"
+   "bytes": 97510,
+   "sha256": "54bae5544a9c986ebaebfccc51a537fba0823c67ca99f845a80bede797a56dc7"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/braid-closeup.jpg",
-   "bytes": 178306,
-   "sha256": "5f1d24d6ff82fc6c99942cc7b5727ae197dabe2ffb216df320b9a0142be43a00"
+   "bytes": 178031,
+   "sha256": "b9d41074ad99c5a9e363ea11ebc6285adbf2d85e9b27e8c71fda0fa0363cf797"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bubble-ponytail-back.jpg",
-   "bytes": 107890,
-   "sha256": "302892ef669e15da1ff51e76195175450ced6c7c00b8ce3bb4bcd15251813089"
+   "bytes": 100308,
+   "sha256": "7b6dfebc05eb50d0659e0ca5c8e641f11a7030cfae52371652e6ac77c385a9fb"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/bubble-ponytail-closeup.jpg",
-   "bytes": 184203,
-   "sha256": "a280ff7e025c7c8eb61bc29a0969fdbbed278bebd6fbeb0f21571487039c085d"
+   "bytes": 181332,
+   "sha256": "662b1dd6f84904b840c25b9069e63648caa1dc3c2f77768e10d547af01928e91"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/chignon-back.jpg",
-   "bytes": 400875,
-   "sha256": "1782b2f5d12c3d8d14241fef52255313c69822da01d815b5b477f1b366f08c14"
+   "bytes": 343566,
+   "sha256": "990b0e021f56d3c9284f081e03954c35d39eee0843f66b9ccf2670f9bac3514d"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/chignon-closeup.jpg",
-   "bytes": 187778,
-   "sha256": "a102a0051cc49ddb2f2549de83d62d5ab4c088bbb33497ff4c872b70a7c56fec"
+   "bytes": 182464,
+   "sha256": "69b903ccae7b073d0420c7ac3e9b5d788c2ea5d0513eb9cdb8ec44a7d22949f0"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/curly-back.jpg",
-   "bytes": 232639,
-   "sha256": "3e8ea632d994b0b5d0d217f44104978369bbf52f5f38ab54806a746b98c8a0e2"
+   "bytes": 231166,
+   "sha256": "352f9b22b682e98ce9f6f52451eb5217f89363c9ed2a83e6dec68d8510d9403d"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/curly-closeup.jpg",
-   "bytes": 313741,
-   "sha256": "302ba47cc15988523a1102908b30b3df9d279f4ffedc82eda8ac0eb18153f6b3"
+   "bytes": 312297,
+   "sha256": "1b00c7ab5906b07d6bdf726ae919a72f73d640bf30e4ab0d6253965212a0fddf"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/high-ponytail-back.jpg",
-   "bytes": 91156,
-   "sha256": "6342d49e774e6a85d6943217dfc6f63cfd7b07613dba1b74e0bc0c5204e029d7"
+   "bytes": 90746,
+   "sha256": "1cdc9bde099d9b0cd60e0cc3a0ce2a54a10938c40415c5ac45820929118797e8"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/high-ponytail-closeup.jpg",
-   "bytes": 182308,
-   "sha256": "bcffa451dc7b0222be8746cbcb50c575c02d9f53b39357d4c1cc9da28d48482d"
+   "bytes": 182048,
+   "sha256": "a1c94b2ebff07015cb3d456b0117504ac652276e364426be86be30156218fcec"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/ponytail-wrap-back.jpg",
-   "bytes": 95081,
-   "sha256": "21a9cdff72384c6cb7cc4c43735e0d630ae7bac2be5b5107e0bc02add50787a7"
+   "bytes": 94843,
+   "sha256": "73da906de26db6e933056aa4fcff989aae02759879a9ee29c9c5eab345612542"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/ponytail-wrap-closeup.jpg",
-   "bytes": 183456,
-   "sha256": "0cf1772fd3d1d92add4be1bab7b759b9be45e9ef04b2630b0832868dfe259630"
+   "bytes": 183292,
+   "sha256": "07c83d9fcd1f2cde289876572bf2ee857ef494c1c24080a90cba479f65293e74"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/sleek-long-back.jpg",
-   "bytes": 136359,
-   "sha256": "430f85b068767ad3446444f38a50bfdb6394042816ec65c47b98d6d40a372ea8"
+   "bytes": 133348,
+   "sha256": "d64b1ae686cb1718dfc59850679f8a09824a29304d0b45e5ae5259ff3f7e427a"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/sleek-long-closeup.jpg",
-   "bytes": 232788,
-   "sha256": "e47a69fded2366114e5d08aae1d6a037db9c0549a49f4a9555ddca1b03ccc4e7"
+   "bytes": 225323,
+   "sha256": "52214532a734446d8ab88bd563c6e118dcdeeba101b7689105bfd0efac87fa3e"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/soft-waves-back.jpg",
-   "bytes": 125802,
-   "sha256": "7d5924adb08642ae2812805e35eeac67d4432547dcc411cde9aad0f360a68ad6"
+   "bytes": 125675,
+   "sha256": "9b39783745ea34e1bcfac9de569025e2e424a8a8a9834aa7586d8678d146b3fd"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/soft-waves-closeup.jpg",
-   "bytes": 257670,
-   "sha256": "0e1d908c870d2c0f4807e615e40cc25d6936aaf3b303e56d55e98f41be950aa3"
+   "bytes": 257515,
+   "sha256": "c84606c6f7bac48c48bd42c1509e5b660319d157ce89c132ce832035efad3c8d"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/wolf-cut-back.jpg",
-   "bytes": 171497,
-   "sha256": "476c1664abd40ae612c433c092c6c97a13291563add4a2e9dc8f7900ef9439ca"
+   "bytes": 156545,
+   "sha256": "52194a56f767c366fac411046af7a3bc321484effd025fa47936863ebc3aec5a"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/ab-flat/wolf-cut-closeup.jpg",
-   "bytes": 307245,
-   "sha256": "85cef5ce486617d0178d9c79e8e7751d4c3c8dd5a5c690552d59b1ffcc1656e5"
+   "bytes": 264940,
+   "sha256": "b0f6809c6295ead3d267b2b63bec45685ded24ea0f5496bb85fd5bb230b810f5"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/contact-sheet.jpg",
-   "bytes": 678353,
-   "sha256": "985857754b33bbb56ba4c7ebcc4f60a6ee93115c5aa31a28999f00a4d6ecd004"
+   "bytes": 666956,
+   "sha256": "56d922d15a490613865112e794685f72fdc9d5bcc0241ab0c4d6b35122bab4f3"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/crown-contact-sheet.jpg",
-   "bytes": 205343,
-   "sha256": "eb249e154c3c3526fab71c073052f24cd70cea48891763ddc025c605a4767471"
+   "bytes": 202972,
+   "sha256": "d3aea7634ea6c302471dffaefbe63562faea1b73e2f8e638ae8bd2d8cdaceef5"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/coc-bubble-ponytail-macro-crown.jpg",
-   "bytes": 135655,
-   "sha256": "538858638846c43c588d857ae16e539b247f1d71e1a3c4575d6d0a0aec714e8a"
+   "bytes": 135869,
+   "sha256": "4efadd9be00a08717b995684f8636b045fb54edbf3f4a59d39da76e518e7afe2"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/coc-chignon-macro-hairline.jpg",
-   "bytes": 128155,
-   "sha256": "e6a9eeeb1a9e0903ee776a28dd368d020f92c7e8c798b456fcba73ab196f9a33"
+   "bytes": 128025,
+   "sha256": "67bfb099fa6ac0d35216ef42301675e078c4ad68bb7650de109339d39be3a5fd"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/coc-chignon-macro-part.jpg",
-   "bytes": 144009,
-   "sha256": "0afba779f94616fb9a4d1503feb610aca946bbae1eb83f9c37871e6089564642"
+   "bytes": 142863,
+   "sha256": "1b55358cadbbaf1717dbe901ff11ec9af9f5a65d1e29c71d103c0ab7f3131592"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/coc-high-ponytail-macro-hairline.jpg",
-   "bytes": 177501,
-   "sha256": "95cf96a5f7817635b6f897d6cdae4ec2dd5d2dbb22d00a9160fa97f5a9c428ba"
+   "bytes": 183943,
+   "sha256": "300193ecdbe4d734e9d02ae5c1829879ef54ccc36919a41b54a442db7a712dc5"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/coc-sleek-long-macro-crown.jpg",
-   "bytes": 108655,
-   "sha256": "9fe54eb822276f2bab40c79ed39b90bd5dae1127f2f3bafe72461ce0ccd2a5d0"
+   "bytes": 106454,
+   "sha256": "527469c55d694a6937e629afa706275077be4ce2f5eb781c59536641551cd498"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/depth-bubble-ponytail-macro-crown.jpg",
-   "bytes": 129359,
-   "sha256": "4361895c6931e15d90827a7eee5487f5d8c62af3a8dda4183efc65141e0d15e0"
+   "bytes": 128975,
+   "sha256": "0cffab2350d9704aec9d21c8798d73a50693c8c8080b641a2716bdadc8d9395f"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/depth-chignon-macro-hairline.jpg",
-   "bytes": 138124,
-   "sha256": "993abbaace9b3c9bc8362d9ef74d0ae4b3fce47e35654531f2b0a00b611e4dd4"
+   "bytes": 137899,
+   "sha256": "f4bcd12b12515832f49461e44f57052fb4ebd7b143c4d8d7ca423d2610551164"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/depth-chignon-macro-part.jpg",
-   "bytes": 154462,
-   "sha256": "11f09ebabc236f59de314e12b882292b6a0112cc0b14d3c1baae74ca30dd36c4"
+   "bytes": 151867,
+   "sha256": "4c07ec66558fe18b945c862091a77b9d22494225ef3376f2c48699a979cfcc3d"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/depth-high-ponytail-macro-hairline.jpg",
-   "bytes": 187697,
-   "sha256": "9f63627b0d672b774015f565e0f444e7023442831ff921c13c91e28f2c84d333"
+   "bytes": 193808,
+   "sha256": "663468b5ea58c829016cece5819143b6240facce06ec48b0e8400b23a136b9b9"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/dof/depth-sleek-long-macro-crown.jpg",
-   "bytes": 109952,
-   "sha256": "f0f2874b913a8ae2dcfb15fad1fa23dfcfcc82f3839ac17453549374f2f551f2"
+   "bytes": 107909,
+   "sha256": "323c84158302c013587a147802e5f734aaeadd2fd1a6c4f4e47fb1b6a8828aef"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-back.jpg",
-   "bytes": 217996,
-   "sha256": "682c06f27136d6b9776f9aaf044b6f375bfa54b0b86fca0c0d2644291de2685f"
+   "bytes": 216047,
+   "sha256": "31eefbe7ba24ff9c74fcdb6b63ccf4260f53efbf9410b8c1e3177c80b51ef2b6"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-closeup.jpg",
-   "bytes": 293149,
-   "sha256": "dcf678ae25c1cfb2bc1f19c61c5987b86e2aa9b66dc9db5a7b219ce67e8ec23e"
+   "bytes": 289016,
+   "sha256": "8064c65af76c3414308eabeaa53b396d02aac12f7f86e8d1e93bc45791ba4b0c"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-crown.jpg",
-   "bytes": 376138,
-   "sha256": "463458e847c129fd44f602a48d7a5c074fc98f1da4b27e4526fe817a0968709d"
+   "bytes": 374341,
+   "sha256": "1b24aa7ff137e3631609472015c332c0d2af46f0d693a8b595156a1d47940fc0"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-detail.jpg",
-   "bytes": 430375,
-   "sha256": "64c6c76511b36a4f84ce923ce01e25ef8c45e9cad33ef0da0f1f631e746ce208"
+   "bytes": 424396,
+   "sha256": "4bec7c92d1c7b66db7c2dccd0cf02ce63c088ea0f8133aa85586dfe77df2362c"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bob-side.jpg",
-   "bytes": 324668,
-   "sha256": "b4e02ba8771874bb897b93708ac178144a1a0029e6d14afc663ece4263e03a5c"
+   "bytes": 322102,
+   "sha256": "79413cc3bff017677179b19c14c93af53e30133e79f607c12bfbf8c372c1f643"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-back.jpg",
-   "bytes": 117570,
-   "sha256": "26c360e1f3fa485c9ffa6fd91da2a996735a6b91e3d0fb69db393b90e8212c61"
+   "bytes": 117322,
+   "sha256": "fa4a79e2a4ef30ccd1531e9ea00fc95840756ef44ef5ae8c10b25f52507dc5cf"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-closeup.jpg",
-   "bytes": 200226,
-   "sha256": "d12b9f54621d7d7e47c53e73b40f66313b53e81021167b7adc409c969dbf6a47"
+   "bytes": 200061,
+   "sha256": "52df5ad4cfdf01ced0dada89009f485d47dc065e30939c52716c7905181357f6"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-crown.jpg",
-   "bytes": 366236,
-   "sha256": "057bca9bc0212607f1a0a26a75b4d8cffdc45b3e06efb330a81e0a8f449b94d3"
+   "bytes": 365059,
+   "sha256": "a7888210c6e0ff75ca29ac23710ef9e0899ba02f050fc0c23d076add12455b98"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-detail.jpg",
-   "bytes": 142930,
-   "sha256": "426194634d219962da2dea62511c0e047197dc3ad884c285ec9f5d9133bebe67"
+   "bytes": 142289,
+   "sha256": "0285e3604eae74b8612c607e182658116390c5a0b0e261288d327319fb555115"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-macro-braid.jpg",
-   "bytes": 158369,
-   "sha256": "ddbb6dc524166575e574f94c1400a50e00f0a56e695a936e27c65bb2f2fe7280"
+   "bytes": 157075,
+   "sha256": "a4287e97ce2e748d43cdc6b32a12f7abfab96a78722e0c25a8af804c6dc5261e"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-macro-end.jpg",
-   "bytes": 121092,
-   "sha256": "db9986a3362791dacced215126b30c8900c8de190b942ed4764af6dd8228ceb3"
+   "bytes": 121149,
+   "sha256": "8055a6ca90f33e64ca473a329698ec71727eaa3afcea69f12a00a1763188e7aa"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-macro-part.jpg",
-   "bytes": 449893,
-   "sha256": "e06506ca05ebfc395710098dcea400918b7ccbe49730e66ac959ca78fc5138ca"
+   "bytes": 448162,
+   "sha256": "8381f54865fdc9a8c6cae5dc1ec6fd240d2d3a2b6e622fe44b98be63b926b833"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/braid-side.jpg",
-   "bytes": 221759,
-   "sha256": "7a6428a4e3c287d66cb6775d204b7d766472226aab9e72cac4c8a89f41c657d3"
+   "bytes": 221862,
+   "sha256": "3de7e556bf0da9dfe2d1f0eddef6c8192eb884c9fc502324b5ef6807a244b7d6"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-back.jpg",
-   "bytes": 126079,
-   "sha256": "079c9d83076874c1a93922f5737364d127dd567561cd7c2ab3fa0631acfb0f65"
+   "bytes": 119678,
+   "sha256": "47be5fcc4f95e82dfbac113e6fa27bf489195ba89eae967a701d2402814fe771"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-closeup.jpg",
-   "bytes": 206169,
-   "sha256": "949feb1e07c73ecca8481b8453aed25df270eb8699d9546a582ba14493b39c0f"
+   "bytes": 204309,
+   "sha256": "cb81784919c1543e23717df9e1986bee959d7e11b594cf41820607bc4894aba8"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-crown.jpg",
-   "bytes": 400296,
-   "sha256": "bb18a58830c994e5b14650d707fc3275b125b113f92bb16bfe1f17de4c430608"
+   "bytes": 390600,
+   "sha256": "11d24749a58c7680562e45a518939859c8fa60614ba5aca3525e5a6549973271"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-detail.jpg",
-   "bytes": 179451,
-   "sha256": "17ded71937312ba7dda4659f3430d485a15d897b9cac06b1a664489171011a6c"
+   "bytes": 167483,
+   "sha256": "f96bc252f21100650f5631b68c0d8b46ac8d048adbf4285b4e6d77b0148be1ae"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-macro-crown.jpg",
-   "bytes": 245698,
-   "sha256": "688e1cd43e73430f02a1cde890109b343742b3796223361cd8cf808e0fea2a6b"
+   "bytes": 240419,
+   "sha256": "a5d4ccbbc8e5a1fa9140e9978fa61f9986b96a0272058701e626780dc805a4bc"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/bubble-ponytail-side.jpg",
-   "bytes": 238536,
-   "sha256": "f9d258676879658fbc49ac8b592402e5a73f30ecec743f0d3172bba30740cc35"
+   "bytes": 228801,
+   "sha256": "b078b5f60560b7cc84f8ccc6f3445ef4ebc0c55a76b7103f56ba1f494b6be862"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-back.jpg",
-   "bytes": 427983,
-   "sha256": "4388755482768eef40215dafc6735b47d6cb72825eb4c74587e27689021f78cf"
+   "bytes": 376662,
+   "sha256": "d27bab36458f245ec8c3806081e307a15cf955367513ce4a5d8b461a3e0697d9"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-closeup.jpg",
-   "bytes": 210810,
-   "sha256": "71ec15c21b81624b4e74c1617e9eb3cd4eacfec7ba2a7841d16c90ed56e01ce3"
+   "bytes": 205677,
+   "sha256": "a6d942bebe65db5c21ae7952a5918af865719e1c6caef58fd52ab87e5c37a179"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-crown.jpg",
-   "bytes": 372674,
-   "sha256": "5e5848c9578dd9e7705449c5192ff183f50bb5a9d16e0f897bc550b37286f246"
+   "bytes": 365713,
+   "sha256": "86cfe222e3c7f7f288c321276e234c7f6aeebb7950b100b91ac5a9b625cf4889"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-detail.jpg",
-   "bytes": 523848,
-   "sha256": "d7f7e951860f18c4e0e28a9e23a9a5b2e2907c745d0eaf86542229887d0f97af"
+   "bytes": 443133,
+   "sha256": "23f1ede37a4d1146ea297d5694ae5a1feec795282c907c2d2b5414f0fd3a4650"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-macro-braid.jpg",
-   "bytes": 318937,
-   "sha256": "3fb1268b9709cac4b380b3e23d04b7f077c272fc9fd77babc2c0571c2cef2674"
+   "bytes": 280814,
+   "sha256": "08f6997443cbce1befd736701941a704c7acef0480d1816d2b693d643617772c"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-macro-end.jpg",
-   "bytes": 434098,
-   "sha256": "d2305df482d2e03e164c639555ee401c31db35aad6c44c9e00c710213bbf005c"
+   "bytes": 369167,
+   "sha256": "fa2a443826ed707cb3e06db7552b3666d3bf019322eb05af8ac5a85802a58c33"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-macro-hairline.jpg",
-   "bytes": 337300,
-   "sha256": "2c9a8878b2dde44f8b1d077731dfc40323fe1461dffbd8f18682754136f43667"
+   "bytes": 336758,
+   "sha256": "743375c214dcf4efa440176623129212ee89c6191a1344ccf382a0df4232900d"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-macro-part.jpg",
-   "bytes": 425285,
-   "sha256": "cc7d65a55880354b90b9cfffdb2ffec9121398bcd1ee204c3961570851e9a6d8"
+   "bytes": 416415,
+   "sha256": "db0eb2f18703ff90f13d40644fd8768b00dc30c49e1293da115fc2344b55cd75"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/chignon-side.jpg",
-   "bytes": 233091,
-   "sha256": "23484d44986fe6cc6ee829da552020e7a929b3526db3757b5720d27feba3eacf"
+   "bytes": 221016,
+   "sha256": "d11932f1603753f8e40581ca199f6a38bba3b5e495aab228344200746bc48254"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-back.jpg",
-   "bytes": 256176,
-   "sha256": "29406397cfaa161b627eee54f431b72876965f322abaf97b50c37dd4064e4543"
+   "bytes": 254433,
+   "sha256": "06679a71c2e952ff9c8aa296a348adb27192596b0f86505e9b28656378827dca"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-closeup.jpg",
-   "bytes": 339376,
-   "sha256": "3c83fa88a16f71d4c27b3a5d3325a48cf5d30462b52eca6d395e0fa7eea4d435"
+   "bytes": 338601,
+   "sha256": "293b6bb624da6a6ba518ab8bd5e5aa1e3ff3ebd48df2eb853b7dcee964fdab3e"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-crown.jpg",
-   "bytes": 415817,
-   "sha256": "dfdf8280dc64ce506cdac96849894d6eadb57d4ef0d529b487286c2d526de0c6"
+   "bytes": 415448,
+   "sha256": "f95616da41e273cb210260b42cf07d71b43dec40f1d0a7789155fbe1d15ba1df"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-detail.jpg",
-   "bytes": 366073,
-   "sha256": "3f6d2464f358a181c7f2a9a1682c30292ff9d5dc7a52f5a16728552cafc4c156"
+   "bytes": 363526,
+   "sha256": "2e4f8a11928bba3e1c7ca0926365334d85fe92d6a1f58e8bdd422e69c4a1a092"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-macro-braid.jpg",
-   "bytes": 334742,
-   "sha256": "dc4cbb87ef7507083de320443e41b9dadefabb2ad5bc56fe24920c0d296912fe"
+   "bytes": 333077,
+   "sha256": "c24c1fa263b4aea2fa73b04edfa7456799e0931db1a47b36b6047d31d4401a83"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-macro-end.jpg",
-   "bytes": 443370,
-   "sha256": "0bc8e5a1ca839fa0fa9c6254558ebefe4e1af398505fe4a4350e5a94c389e2e3"
+   "bytes": 440215,
+   "sha256": "de94af9193f13ebea0e708c8834d3f433815975afb5e20ad599738d8a7e846ed"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-macro-part.jpg",
-   "bytes": 486393,
-   "sha256": "c414e4c7fd23580e68f3115747134e06ba3104c75dd805d433721d97dfdb4be7"
+   "bytes": 485571,
+   "sha256": "1a681c5066c52cea43e117d02571e66dc4093cb96c4134278a9e4ef212e17bc4"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/curly-side.jpg",
-   "bytes": 375078,
-   "sha256": "28dfca940c5cc275b16845f7c4465b641e23285d4168b21a40221ec1dda19f98"
+   "bytes": 372891,
+   "sha256": "0a033e18a580096338bd17d0c071bf691feef7242d81cd3e9bf0252e377c157e"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-back.jpg",
-   "bytes": 109926,
-   "sha256": "4a015279bbf86ef2972a71a0bec235d564c4db1b3945e4123ea0ce23a5cc2cd2"
+   "bytes": 109416,
+   "sha256": "06668ea9578fd7be403df9b6b40303f004236db07c1a3bed34170eeb86afe11f"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-closeup.jpg",
-   "bytes": 204183,
-   "sha256": "b1baf8a885edac674d262f8ea22ffa9c79e58d503d9d3abda1c51e41dfecdaa6"
+   "bytes": 203790,
+   "sha256": "8e6e3ef744f0b9eebdd8b82b84316272d2f2ceff43104016e43dad65bb9f8054"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-crown.jpg",
-   "bytes": 357699,
-   "sha256": "4d6bfa7a38fa7231e394aaf8f53beec019a9ea500b55b9e86e34e5f0658fb3cf"
+   "bytes": 356021,
+   "sha256": "a347ee772a3ee879909bda98a34a34bb7d462f800b4b9488956b21ed9bd17d72"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-detail.jpg",
-   "bytes": 139478,
-   "sha256": "df2621b189236828655af809ee339d4b3e3e944e58f0af6e4d4c346e5ed3996e"
+   "bytes": 138777,
+   "sha256": "c14e802fb5722fa77d0ce36606ba55cebd9761b6a4785bc13c188540eeac43be"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-macro-hairline.jpg",
-   "bytes": 366938,
-   "sha256": "a94bf59ca6a014dc556d6f3fbaa64b6d668bcf52b3455ca66819c9f478d20afb"
+   "bytes": 366558,
+   "sha256": "400f37dfb042fe03384142ac9814575f7cc5bbb6c265ff4c0d4194277d781863"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/high-ponytail-side.jpg",
-   "bytes": 221935,
-   "sha256": "8e531e794486434626141063cd83471c96641170b0f7e8d202d30ddff9250cdc"
+   "bytes": 221682,
+   "sha256": "5ef0c1cd29fc074c80944ddaa9714936221079ce0744b2abfb79036b2e436221"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-back.jpg",
-   "bytes": 114191,
-   "sha256": "6c28df884c4a2a8cb99a4176270cf39625949a8653a0075e606580fc0b260f68"
+   "bytes": 114057,
+   "sha256": "b8aa4c89068f1c619bf62295c1ba163dbcf99433a9aaf4073343baa9852414a8"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-closeup.jpg",
-   "bytes": 205271,
-   "sha256": "8bc30179994c4264302da940cc5d7ac0021c1ce62dfbbce79d10d836a641ed38"
+   "bytes": 205142,
+   "sha256": "001fa99950431407777f6606302d8bc549d250494d63ff6433fc1c8094bbfcbd"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-crown.jpg",
-   "bytes": 364412,
-   "sha256": "e08d233e17f5a195bd9c5d56324f177cebc73d0ad87110371053305e3fcbbde0"
+   "bytes": 363937,
+   "sha256": "565ea97798e47753026c5553e474139d3b8bf24b5db07236beafe0da3b4b9f45"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-detail.jpg",
-   "bytes": 149308,
-   "sha256": "0f9f3b3ae618da828ff6bb5fedfa4db27151963a411c35e9917bc258e4685cf6"
+   "bytes": 148940,
+   "sha256": "df14f5fed4212bdf9df87ffd27d93aeaf357faae563d2185ddf14d5c3992f47c"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/ponytail-wrap-side.jpg",
-   "bytes": 227625,
-   "sha256": "4246dd4074ec5bfd3d09aee89fdc3e8cbefdb6bb4b0e503e435b90289941e628"
+   "bytes": 227713,
+   "sha256": "fb3811afd059022dc0f5846bd7870436cb8ff727330de9e281911a59be2bed8b"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-back.jpg",
-   "bytes": 156098,
-   "sha256": "0d309d417092ead5af4d578590ee6468b280dd29e4c7019dbbd07dcdd4fcc409"
+   "bytes": 153497,
+   "sha256": "a61d9ee6c344e8b0b804b8e06e20e173c49bc225c635fcae3f4b450f4e3664f0"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-closeup.jpg",
-   "bytes": 252256,
-   "sha256": "a0979c2de47f9b688645c6f03741ee8331268f48579472b18cf50c56dbbdc8e0"
+   "bytes": 245593,
+   "sha256": "33b69922b3e87a1b4c2040f6edd0b59aea16944099ee60db19c52bb037e23104"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-crown.jpg",
-   "bytes": 349513,
-   "sha256": "2d950df70c14dc12738b40caf25166c4de3c18ab661727f05370c33d5107b083"
+   "bytes": 348403,
+   "sha256": "d04770cfac13c58a2867bac2a54d3c0c9e30d0284196891c7bcf8890c7a76b6e"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-detail.jpg",
-   "bytes": 263403,
-   "sha256": "822ad2c9a6b9cc7c142f89b4ba1e7318c97f1ab5e9e5cb66c22596109b9986b0"
+   "bytes": 249255,
+   "sha256": "cecc0e0042bac0dd7f117eafd44dbb53c58b6b18574ad5c0786b3cb29d5f65b5"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-macro-crown.jpg",
-   "bytes": 226718,
-   "sha256": "7f8c1b86e969e1ab6c640c0f26dcba90e2d93fcfea159bf3a21ebcd683321f24"
+   "bytes": 224328,
+   "sha256": "c31890e502f60802f76be718ea0c8cfec1b456b976c2d504b9f53138be9d5209"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/sleek-long-side.jpg",
-   "bytes": 251941,
-   "sha256": "4898ffb09b1f83741a5cccd16ef726c61cb49bdb18776cf01f48d99e5859a59d"
+   "bytes": 244965,
+   "sha256": "2b3c71bb3f39d3464aa788bb8797ac8d85a145d5babad2820abee6ccc2338516"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-back.jpg",
-   "bytes": 149857,
-   "sha256": "61be264dac90427da08d651c4ea47c4a70bfe5535d9fffe5b2255399c28ddd3d"
+   "bytes": 149712,
+   "sha256": "447299eda261de4c49fdb2d5386756bcdb9d58173b34d880646d18596e9718d1"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-closeup.jpg",
-   "bytes": 279152,
-   "sha256": "9923cca812bf9ef44fc985cf3fb976b4413d0d22c16687fd0d5c271f5e2d2d2b"
+   "bytes": 279374,
+   "sha256": "8f578f03917659d730dedb6fff6ad32c6646410ac086e89f487dadd375a03113"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-crown.jpg",
-   "bytes": 389608,
-   "sha256": "6b47860a6c244eaba6e01efd6221b9df769d472855decb92bf0c7b8bf1d0119f"
+   "bytes": 389554,
+   "sha256": "add1854a8dc8103d7e0bb742dffdb4fe60356e80ff98dae4114d957cda62adf0"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-detail.jpg",
-   "bytes": 267302,
-   "sha256": "34f8fa07122ec3400a2e2231f24b87d4528948fffabd439346a5cfa5e142a1c7"
+   "bytes": 266892,
+   "sha256": "b87418a68eb686452c327408369eb7f56d8ad578f7b2e32b4ab04855c1511a8d"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-macro-braid.jpg",
-   "bytes": 307994,
-   "sha256": "af4841bc5409f9a559e6f510f0a3f879091d785ef1d0250a961e98bff66855a2"
+   "bytes": 306796,
+   "sha256": "c139cd785d580781fc7715aac0ee6719196b4ef254023395999f10fa552ee3ab"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-macro-end.jpg",
-   "bytes": 297386,
-   "sha256": "3f15969278fdfa229cc832244524294fe50e01b0a526242e43159f507fa14f40"
+   "bytes": 297238,
+   "sha256": "1f07a08927b5dc591a96a892b265d4708c41357017adb170ad51d30260b56176"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-macro-part.jpg",
-   "bytes": 467821,
-   "sha256": "90d3bb61849ffa8266409c3e6ee9fd7603441837392dc6b503c770a3b778d63f"
+   "bytes": 467991,
+   "sha256": "cee9207b82d9724362b7803b874082db75bdeff13890163c7674ac787a57aa26"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/soft-waves-side.jpg",
-   "bytes": 290501,
-   "sha256": "618f5a6dbd2af15951f7a27074709240d13b161bb050c668b87bb24d8ec20b3d"
+   "bytes": 290462,
+   "sha256": "55934a3bf36b130d3828fb4f28fbea560bccfe72fbea03c1da5a09acdb057783"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-back.jpg",
-   "bytes": 197058,
-   "sha256": "3668c45b797fdb0621306f35822f388e7475a3e881656411ca342712480048a4"
+   "bytes": 183168,
+   "sha256": "9b256a651a6de93670cbccfecc06c134744fbaed63a153aec9d77f93f544e46a"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-closeup.jpg",
-   "bytes": 328041,
-   "sha256": "1063b27122aba9fb02c508ffbf16936d34fa59ec8f67b219160c105e34200c17"
+   "bytes": 289657,
+   "sha256": "0385bc28b601673f5e3e0244266ec34294b474eea23579d10f933b324f0535bd"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-crown.jpg",
-   "bytes": 404808,
-   "sha256": "a4588fe16c8b3f4a2cfc1febf406ee7a38cb47e9a0fae007c3158fc891bf7f33"
+   "bytes": 376373,
+   "sha256": "f00ecbb5ebc5a6f6f32499cdf61b0aca3ac9df526a998d670b4cf00ab5819729"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-detail.jpg",
-   "bytes": 374987,
-   "sha256": "ac941e2a8814ffa3266c36eab5a65f5064b4a85e9782fd67106ce6ad2978a5ab"
+   "bytes": 337487,
+   "sha256": "59bec2c493c7ca6d49355edfcb317f5db96f003c27e4cf9b3de3df6521ed3a6d"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-macro-braid.jpg",
-   "bytes": 311385,
-   "sha256": "300f3c47e824a015513acf00f0b808dc539d97193da39c5991cb34fce910dfe6"
+   "bytes": 276172,
+   "sha256": "a42897aeecff73ccc95aa3a224756d518c74326e7a88e9ddede06ed782630bf3"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-macro-end.jpg",
-   "bytes": 356389,
-   "sha256": "864f5a6a7eccb3e3d93c8e76f3b4b074b4991f7678ae46249db96da86268e890"
+   "bytes": 316222,
+   "sha256": "85bacd877f01afe7a548c13a394edce35d5528e95255b8da751c7ef49aa3f79c"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-macro-part.jpg",
-   "bytes": 452226,
-   "sha256": "69c3a4764320bc6615315f2b76015c44c4ac2138d7caaaeabcaf09f72dd920b3"
+   "bytes": 426500,
+   "sha256": "d98a38443c37a681ab19b0f35c5d31beaa715293b082dc9adc3b21ccbc502637"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/frames/wolf-cut-side.jpg",
-   "bytes": 340935,
-   "sha256": "a75f0367d534f4a8674c000733dfbf82fe48dfd3e042a6d9fd3307fa9b176deb"
+   "bytes": 308443,
+   "sha256": "c27fd56c103d5f225e262066b60a92afdae1b95931c6bae4a97279c35aa2b1b6"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/hairline-contact-sheet.jpg",
-   "bytes": 276029,
-   "sha256": "1f21d2ee4c6cee022054350ff0ba79eafb88a0a90665361b9813566a2f22bafc"
+   "bytes": 275788,
+   "sha256": "9791c37754c002aeec2e4520cf709e8f96227ed6c53611039b10b3476d6ac0c1"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/README.md",
@@ -2107,7 +2106,7 @@
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/clippy.log",
    "bytes": 62,
-   "sha256": "a50f4a953f17e887d3844be51c0df233623b83d4462c96d5392c2671458d7fef"
+   "sha256": "6b1c8cbe0bd9cb3b12baa322a9182419af04da4050d3affc7c9798b1b46e30b5"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/fmt-check.log",
@@ -2126,223 +2125,223 @@
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/logs/test_hair_lookdev.log",
-   "bytes": 281386,
-   "sha256": "f6dd399f2305a9bcebd5c6d7a2c2e5bfd93c9b228d49be243e43ed5d67d748b3"
+   "bytes": 337575,
+   "sha256": "cdfd65267fa20a3414ed9d4efdd3abac3e688940c6fcf17ef46ad681b93f74a9"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/macro-contact-sheet.jpg",
-   "bytes": 866269,
-   "sha256": "6202bef7654a03af76b5d92b4b27266e84e6ba2c8b1b187e25eda89343391ea1"
+   "bytes": 825865,
+   "sha256": "37a78890defcb2492a0b57ad3ceba5cd16af649729242d47e6250547a54a7c13"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/metrics.json",
-   "bytes": 867635,
-   "sha256": "efcc6f620770b751240b18d442c841c457661bd372835f5b89613b89d4873435"
+   "bytes": 1253910,
+   "sha256": "157ac73533da61144b4ed3c1d293bb78623036e588c2fa8bdea4edadafd81d90"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-braid.jpg",
-   "bytes": 157045,
-   "sha256": "8420dd5bc5bb0c3a79d5e3fbe4fe50042e152f3c0f172af4b74320b9bb9c3f3f"
+   "bytes": 156999,
+   "sha256": "bbe78c0a04b690a424fa0ad3e135ce0b9dd5f0d599a3036bd62e5599974418c5"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-chignon.jpg",
-   "bytes": 197230,
-   "sha256": "076afc1e7d19f8cd40e3d0f1d203aea65ed7e5ae04cfbef87fc58d48ed72db22"
+   "bytes": 196328,
+   "sha256": "ba048a0af889b52f8dcbb19576e653264eb31b9d26e01e8297d1bfef97c3eef1"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-curly.jpg",
-   "bytes": 180298,
-   "sha256": "9dbfa29e99c33c24f7de6824264072527956cf1dae645307bd9144143920990b"
+   "bytes": 180140,
+   "sha256": "ad225fad535dff49118f4d00e6205a5a42a14cd732a29a73c0db7f78a9ce6b74"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-macro-braid.jpg",
-   "bytes": 202829,
-   "sha256": "df0f4e9b9bb730e5b891d728f25708a88a7e9d26aaf7524094fe9666cfdf3bd0"
+   "bytes": 202632,
+   "sha256": "d3e688f6530299673c9edbf51225507b4a2f33e6c97b2982337473e132e6473c"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-macro-curly.jpg",
-   "bytes": 272524,
-   "sha256": "15630049d5616d17a88f35462876954cf6f1cb579536517fccca104d590675e8"
+   "bytes": 272068,
+   "sha256": "7d705a14fd1d738d0ae792794917348b919441a194188e3c261928f8ff9bdaf7"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-macro-end.jpg",
-   "bytes": 188732,
-   "sha256": "732dd9c2a2dfa1cf19e820328abc0157cb25d837568770a9606739bea877e239"
+   "bytes": 188808,
+   "sha256": "e35bc044dde12f7cb8c7cf307c330d56107d5cbb041892be5fdb623358b2fa0b"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-macro-part.jpg",
-   "bytes": 253279,
-   "sha256": "9a476b9c7f168f5806f9dc2782709d2374e0c98d801b5b2c08ce29e7578ac970"
+   "bytes": 251358,
+   "sha256": "9b901624429b11a9b1a20789ffa5e3d77ac122922857c31121a7fae67830df00"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/reference-boards/board-soft-waves.jpg",
-   "bytes": 155763,
-   "sha256": "0ecbf24cec19a15d2f075c495c3286f90ef790a1102b3f9d8f9a868f747b5142"
+   "bytes": 155715,
+   "sha256": "e3c42e9a1657f1017adc87ebb1723f1d1c4ad2b79f6cab7cc9a1eceb94a01024"
   },
   {
    "path": "docs/engine-status-2026-12-12/hair/lookdev/summary.json",
-   "bytes": 163897,
-   "sha256": "31b912341698082c5db7b07bbad0143ea1e95e5fa48d1ad2a63f4ad90e023e23"
+   "bytes": 180329,
+   "sha256": "6fbc67f2f91e00c7323637d16f3e84fc94c56225e5c341e7436edfbf31590d90"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12-v13-sheet.jpg",
-   "bytes": 728227,
-   "sha256": "75bba306620c2e73f6669085747b651d29db098c73dedb56b82812d40b11244f"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13-v14-sheet.jpg",
+   "bytes": 723679,
+   "sha256": "f829aa914335e53cb09d03257dda9cf8339c5baa68b42183fb5ba4538042a1fc"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/bob-back.jpg",
-   "bytes": 217995,
-   "sha256": "e12d99f281757e01db93b5085789c5dff1e4cc6b8b868fd8ec45de259cd717c3"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/bob-back.jpg",
+   "bytes": 217996,
+   "sha256": "682c06f27136d6b9776f9aaf044b6f375bfa54b0b86fca0c0d2644291de2685f"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/bob-closeup.jpg",
-   "bytes": 291878,
-   "sha256": "57496289450e71e00848cb824c33749fa48afc8a4c7192353eddf6de1e631cdb"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/bob-closeup.jpg",
+   "bytes": 293149,
+   "sha256": "dcf678ae25c1cfb2bc1f19c61c5987b86e2aa9b66dc9db5a7b219ce67e8ec23e"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/braid-back.jpg",
-   "bytes": 117394,
-   "sha256": "1b2c89ab862f85a90b76e6c93d723937d8272d60c5a8891ccae077ff21b42cd6"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/braid-back.jpg",
+   "bytes": 117570,
+   "sha256": "26c360e1f3fa485c9ffa6fd91da2a996735a6b91e3d0fb69db393b90e8212c61"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/braid-closeup.jpg",
-   "bytes": 189973,
-   "sha256": "e326e9deed7e5faa03623715592a61bcf1394220cf649f8fefdb9cae5075ae5e"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/braid-closeup.jpg",
+   "bytes": 200226,
+   "sha256": "d12b9f54621d7d7e47c53e73b40f66313b53e81021167b7adc409c969dbf6a47"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/braid-macro-part.jpg",
-   "bytes": 444362,
-   "sha256": "1d06e13d9f216f3f7ecf0e6aad6e2b82eef96392051e0b684da20aea4fa9cc5b"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/braid-macro-part.jpg",
+   "bytes": 449893,
+   "sha256": "e06506ca05ebfc395710098dcea400918b7ccbe49730e66ac959ca78fc5138ca"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-back.jpg",
-   "bytes": 125978,
-   "sha256": "0889aa1c51091b2695be89fea3977ebb0d3ec0d51d732478df1f4a0ae0fb1c83"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/bubble-ponytail-back.jpg",
+   "bytes": 126079,
+   "sha256": "079c9d83076874c1a93922f5737364d127dd567561cd7c2ab3fa0631acfb0f65"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-closeup.jpg",
-   "bytes": 196718,
-   "sha256": "b058a4f6ed1ca710608f01fc383b420bf988488c16b4cce5f9ef5a076352dbdf"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/bubble-ponytail-closeup.jpg",
+   "bytes": 206169,
+   "sha256": "949feb1e07c73ecca8481b8453aed25df270eb8699d9546a582ba14493b39c0f"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/bubble-ponytail-macro-crown.jpg",
-   "bytes": 236218,
-   "sha256": "1e9cdc2d0f72d0b650f1a2dc3f32971c9a6603afb49747c65c2de5614b4b2c79"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/bubble-ponytail-macro-crown.jpg",
+   "bytes": 245698,
+   "sha256": "688e1cd43e73430f02a1cde890109b343742b3796223361cd8cf808e0fea2a6b"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-back.jpg",
-   "bytes": 427899,
-   "sha256": "b54f46087303b7079a8aa4b643fa8ae6dcc3db7260a0a8d0648cc19ca4441fa1"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-back.jpg",
+   "bytes": 427983,
+   "sha256": "4388755482768eef40215dafc6735b47d6cb72825eb4c74587e27689021f78cf"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-closeup.jpg",
-   "bytes": 202400,
-   "sha256": "383f7f637e21e4b42573df8ca9d765b145c4badf63b2067741b1ef2f6def9fc3"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-closeup.jpg",
+   "bytes": 210810,
+   "sha256": "71ec15c21b81624b4e74c1617e9eb3cd4eacfec7ba2a7841d16c90ed56e01ce3"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-crown.jpg",
-   "bytes": 360917,
-   "sha256": "b7304f64e623ac59c734a9099ad221331f1ac2fa4f5a9e7176c24733c4aec364"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-crown.jpg",
+   "bytes": 372674,
+   "sha256": "5e5848c9578dd9e7705449c5192ff183f50bb5a9d16e0f897bc550b37286f246"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-macro-hairline.jpg",
-   "bytes": 300711,
-   "sha256": "612c55ffa1f204ff54401686a20a1f3129fa3bb6674334575cd77a71e562811b"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-macro-hairline.jpg",
+   "bytes": 337300,
+   "sha256": "2c9a8878b2dde44f8b1d077731dfc40323fe1461dffbd8f18682754136f43667"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/chignon-macro-part.jpg",
-   "bytes": 423458,
-   "sha256": "0b2da6ea1070b6bb9dcd6b4fb29af5d99ed2c44a300a9df8302faf4a2c7cc97b"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/chignon-macro-part.jpg",
+   "bytes": 425285,
+   "sha256": "cc7d65a55880354b90b9cfffdb2ffec9121398bcd1ee204c3961570851e9a6d8"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/curly-back.jpg",
-   "bytes": 256180,
-   "sha256": "16f549c2700200326be22a1fa24405855e6c2e8872db1bf2ce229674ab77802e"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/curly-back.jpg",
+   "bytes": 256176,
+   "sha256": "29406397cfaa161b627eee54f431b72876965f322abaf97b50c37dd4064e4543"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/curly-closeup.jpg",
-   "bytes": 339300,
-   "sha256": "64d3ae362b1abee73b569ec453387b90c8056ec387bded0c35983240b145f2d7"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/curly-closeup.jpg",
+   "bytes": 339376,
+   "sha256": "3c83fa88a16f71d4c27b3a5d3325a48cf5d30462b52eca6d395e0fa7eea4d435"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/curly-macro-part.jpg",
-   "bytes": 486404,
-   "sha256": "55639fb59f63982a209d1ca186f9147269c395a8d33274fe7a16dd9470e39a76"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/curly-macro-part.jpg",
+   "bytes": 486393,
+   "sha256": "c414e4c7fd23580e68f3115747134e06ba3104c75dd805d433721d97dfdb4be7"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/frame_stats.json",
-   "bytes": 19213,
-   "sha256": "e258f8e564f76ce7c6d36b9810ab4142b4d1d7fd6deccc07abd790b461815e40"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/frame_stats.json",
+   "bytes": 19221,
+   "sha256": "15143c8fd46bcf3814ff8e39caf623dffa594f66e5d894d2a361e1bd58ec50a4"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-back.jpg",
-   "bytes": 109697,
-   "sha256": "82deb965a02714db0bf9c5b84d019b5526d031d92974e49220a01bd2b0ed75e0"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/high-ponytail-back.jpg",
+   "bytes": 109926,
+   "sha256": "4a015279bbf86ef2972a71a0bec235d564c4db1b3945e4123ea0ce23a5cc2cd2"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-closeup.jpg",
-   "bytes": 191864,
-   "sha256": "055436856a38f434db51bc021f9a0578569e10f89ae4cb35c43a26fb8c6b66e1"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/high-ponytail-closeup.jpg",
+   "bytes": 204183,
+   "sha256": "b1baf8a885edac674d262f8ea22ffa9c79e58d503d9d3abda1c51e41dfecdaa6"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/high-ponytail-macro-hairline.jpg",
-   "bytes": 311563,
-   "sha256": "17f4c4549207afa1c4d379f7fddc7900ec43d6c8d21f936f1147a00f0a96069c"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/high-ponytail-macro-hairline.jpg",
+   "bytes": 366938,
+   "sha256": "a94bf59ca6a014dc556d6f3fbaa64b6d668bcf52b3455ca66819c9f478d20afb"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/ponytail-wrap-back.jpg",
-   "bytes": 113957,
-   "sha256": "94c1079a34eb2d7b021742df0c1140cac5da8444cac8fbc384d3e2f43d42cb90"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/ponytail-wrap-back.jpg",
+   "bytes": 114191,
+   "sha256": "6c28df884c4a2a8cb99a4176270cf39625949a8653a0075e606580fc0b260f68"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/ponytail-wrap-closeup.jpg",
-   "bytes": 193159,
-   "sha256": "3980007c88faca8c4230b74d8d419775f7105c9418e3219cc05a8bb49fc5a3cc"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/ponytail-wrap-closeup.jpg",
+   "bytes": 205271,
+   "sha256": "8bc30179994c4264302da940cc5d7ac0021c1ce62dfbbce79d10d836a641ed38"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-back.jpg",
-   "bytes": 156072,
-   "sha256": "cc331a633902d4bc0d9e211fb83bf0997a2161f0786500ad8a437ebe65dce764"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/sleek-long-back.jpg",
+   "bytes": 156098,
+   "sha256": "0d309d417092ead5af4d578590ee6468b280dd29e4c7019dbbd07dcdd4fcc409"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-closeup.jpg",
-   "bytes": 247350,
-   "sha256": "a230fe4ee13219c0b68255c0f748a100e9ed8382a086e5fd421d1b88273faa9a"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/sleek-long-closeup.jpg",
+   "bytes": 252256,
+   "sha256": "a0979c2de47f9b688645c6f03741ee8331268f48579472b18cf50c56dbbdc8e0"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/sleek-long-macro-crown.jpg",
-   "bytes": 219815,
-   "sha256": "6e4f2f5b9168a0c3643710015590ab7fa73611838178b0987ecba99671fe1fef"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/sleek-long-macro-crown.jpg",
+   "bytes": 226718,
+   "sha256": "7f8c1b86e969e1ab6c640c0f26dcba90e2d93fcfea159bf3a21ebcd683321f24"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-back.jpg",
-   "bytes": 149869,
-   "sha256": "32487295a4dbfd799487ed4c9cf871ee26f756ab9f8b70acf3320a717f325e73"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/soft-waves-back.jpg",
+   "bytes": 149857,
+   "sha256": "61be264dac90427da08d651c4ea47c4a70bfe5535d9fffe5b2255399c28ddd3d"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-closeup.jpg",
-   "bytes": 277504,
-   "sha256": "32edaff74748b2e8f90dd40441ac51a5c37c9732401aefa6ac1fa0df1597a399"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/soft-waves-closeup.jpg",
+   "bytes": 279152,
+   "sha256": "9923cca812bf9ef44fc985cf3fb976b4413d0d22c16687fd0d5c271f5e2d2d2b"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/soft-waves-macro-part.jpg",
-   "bytes": 466676,
-   "sha256": "e3dd4db190becf06ec47fcb24d851b3c44c05206550b6f5ca7bb75933c9871c7"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/soft-waves-macro-part.jpg",
+   "bytes": 467821,
+   "sha256": "90d3bb61849ffa8266409c3e6ee9fd7603441837392dc6b503c770a3b778d63f"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-back.jpg",
-   "bytes": 197066,
-   "sha256": "6d51463cb6f966dded5dbe3b72146003ac7da5926839fe754ed42131335467d4"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/wolf-cut-back.jpg",
+   "bytes": 197058,
+   "sha256": "3668c45b797fdb0621306f35822f388e7475a3e881656411ca342712480048a4"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-closeup.jpg",
-   "bytes": 327793,
-   "sha256": "158b93b431c8af8bd40dfaa1a71673bda95d5e524e21ab52f2d6f075941575c7"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/wolf-cut-closeup.jpg",
+   "bytes": 328041,
+   "sha256": "1063b27122aba9fb02c508ffbf16936d34fa59ec8f67b219160c105e34200c17"
   },
   {
-   "path": "docs/engine-status-2026-12-12/hair/lookdev/v12/wolf-cut-macro-part.jpg",
-   "bytes": 452119,
-   "sha256": "ee9791a61a73291ce324aeb5224e092c1c66c964bbe07dde81ce1305b07b6cbc"
+   "path": "docs/engine-status-2026-12-12/hair/lookdev/v13/wolf-cut-macro-part.jpg",
+   "bytes": 452226,
+   "sha256": "69c3a4764320bc6615315f2b76015c44c4ac2138d7caaaeabcaf09f72dd920b3"
   }
  ],
  "post": {
@@ -2479,9 +2478,9 @@
  "schema": "voxy.hair.lookdev.provenance.v1",
  "sources": [
   {
-   "bytes": 86228,
+   "bytes": 89679,
    "path": "crates/voxy_app/examples/hair_lookdev.rs",
-   "sha256": "c011c0884f111f3eea6d866b82bc674a09aa89e19bdf7f64836753095a5be8ff"
+   "sha256": "0f63db9f8bc8da63c805a408f2be06388dee671d1c76faa185a740cc22c98e71"
   },
   {
    "bytes": 5483,
@@ -2504,14 +2503,14 @@
    "sha256": "46d1fd91a314cd92b8e393df18715f9aff26cec0390a8d90815b67122f5638b8"
   },
   {
-   "bytes": 154679,
+   "bytes": 185423,
    "path": "crates/voxy_app/examples/hair_lookdev/metrics.rs",
-   "sha256": "3ad839d98e21b1323028f0214016ced13c20c43f03ff7037342e4855d92c77e5"
+   "sha256": "666c193fdac9b3b7d8a1fbbcb5b437c6b945b5dd5c7a00984f3794a9f3873dc1"
   },
   {
    "bytes": 24057,
    "path": "crates/voxy_app/examples/hair_lookdev/sheet.rs",
-   "sha256": "f39d44ce2d44776a4808aec9b425f22ae92a391fceff3e981d24cfd75f8b2921"
+   "sha256": "984e22db1726b94c9d4a0f2ae02df7c94ad3b4d2c0086d7a713260d02dc8b013"
   },
   {
    "bytes": 20136,
@@ -2519,14 +2518,14 @@
    "sha256": "800acbe3b7dc83015d8ccdb2a439f1ab1484dde0a32bf06ba52eea949faa81a2"
   },
   {
-   "bytes": 156774,
+   "bytes": 171378,
    "path": "tools/render_hair_lookdev.py",
-   "sha256": "144cb9edf553c5afeb328ae72b3cd756c9c9800f4c6cea15caa742e63a044aa4"
+   "sha256": "c60f55a96d4d6f6b27c9a2c8c3aa67f6b60b4d856a41a10eb91eb57a16dd5757"
   },
   {
-   "bytes": 105662,
+   "bytes": 120900,
    "path": "tools/test_hair_lookdev.py",
-   "sha256": "815506ec110f3741ca677d1987520b22eac112d5b357a7799eb7a1ba64d77f55"
+   "sha256": "974882125a3ab02190ff734f6dd40adf33e6a51a717806e3a46d5bbcc7aff6f7"
   },
   {
    "bytes": 22006,
@@ -2544,9 +2543,9 @@
    "sha256": "555edd9b46da59ad575827474588a35fe3ff9bd530402dd6f8dd4eb5ba8ce8b0"
   },
   {
-   "bytes": 118867,
+   "bytes": 128098,
    "path": "crates/voxy_demos/src/hair_ribbons.rs",
-   "sha256": "c82096990e7d0ffc024385df7ebd52d61c150c3f3efcd809021cdca8c88604d0"
+   "sha256": "4d3f58ad79dab8cfa7adaa421360008f37f97eec1ecb1265bc1931c162837edb"
   },
   {
    "bytes": 9829,
@@ -2584,9 +2583,9 @@
    "sha256": "4fd5e9c0ad2d4a29dfb42cb8b29312a04027a38bc0270ba62e0c768fab24d38c"
   },
   {
-   "bytes": 62346,
+   "bytes": 68944,
    "path": "crates/voxy_demos/src/hair_scalp.rs",
-   "sha256": "ec98df314c940a6683183e05ff234471ca246e4e42cc16d690b867c225e72cbb"
+   "sha256": "1fcb720f81203f7a0afc35607ec02ae5257b76a8965eb2d631b33dc6bbea5bbf"
   },
   {
    "bytes": 13630,
@@ -2609,9 +2608,9 @@
    "sha256": "c05d74b49e8313e0927ba312182e2f93c9eafb07fc7a790a9eca51c5930524d1"
   },
   {
-   "bytes": 69671,
+   "bytes": 70512,
    "path": "crates/voxy_demos/src/hair_generator.rs",
-   "sha256": "18f30811b14a03056d6b550e1f7f858654aecff3eadcd652e24ad648307814bb"
+   "sha256": "51088a99ea881d452851a35daa5f120fc74e0a355cb020d6fe92386e64eae42d"
   },
   {
    "bytes": 46920,
@@ -2619,9 +2618,9 @@
    "sha256": "8f90f89b6b83e528d6a5336d28216313e90f71f2539c1b6e7998f29ddd058773"
   },
   {
-   "bytes": 55261,
+   "bytes": 58223,
    "path": "crates/voxy_demos/src/hair_generator_tests.rs",
-   "sha256": "c2f4770b43b9ca55dce042bb9a57a47a4c8438c30f6324d6f9f67aeb5ea1adf6"
+   "sha256": "1b54272040857f740386996ea8d359c8305ac0331a9cab696d113d1f1f48f4e1"
   },
   {
    "bytes": 123587,
@@ -2684,14 +2683,14 @@
    "sha256": "582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a"
   },
   {
-   "bytes": 81599,
+   "bytes": 94589,
    "path": "docs/hair-photorealism.md",
-   "sha256": "23e70c31b3ef7293c869a7d9ff61bf26ec6abb4fa0993741b0c23161d4ba0b2d"
+   "sha256": "c039204ead1b45b823dd81b8abb580eaabf6ba9b9da29a4118d04a5ba9ee4884"
   },
   {
-   "bytes": 219805,
+   "bytes": 244494,
    "path": "docs/hair-ribbons.md",
-   "sha256": "76ea40ce59b87ab05d40c3f5a062829c62d78f53ccf28a323fe9d83e564b2c1c"
+   "sha256": "e8571427b22e6bf250ea1f535bc42608ca429f10124b9def29ca6e4f9fe9b00b"
   },
   {
    "bytes": 136029,
@@ -2700,6 +2699,6 @@
   }
  ],
  "status_callout": "Stylised studio look-dev on a synthetic mannequin - NOT photorealistic; no photograph-reference validation; see docs/hair-photorealism.md. Studio post/tone is image-space presentation only and does not change geometry, shading or hair physics.",
- "hash_refresh_utc": "2026-12-21T07:21:44Z",
+ "hash_refresh_utc": "2026-12-21T08:13:31Z",
  "refresh_mode": "refresh_only (docs/formatting edits after render; pixels/inputs unchanged; rebuilt binary would be byte-different but semantically identical)"
 }

@@ -1154,14 +1154,24 @@ pub(crate) fn render_follower_offsets(
                             (hash_stream(seed, 6, fibre) * 2.0 - 1.0) * amp * 1.2,
                         );
                     }
-                    if flyaways > 0.0 && hash_stream(seed, 7, fibre) < flyaways * 0.35 {
+                    // Round-47 flyaway realism: the old excursion was a
+                    // mid-guide bulge-and-return arc (`0.45u + 0.8 sin(pi u)`)
+                    // of up to 6–22 mm released as early as 4% along the
+                    // guide — it produced the large thin wire loops around
+                    // the chignon bun. It is now a **distal, monotonic
+                    // tip-directed stray**: later release (30–72%), smaller
+                    // amplitude (3.5–13 mm), no return toward the guide, so
+                    // the strand reads as a natural stray tip/silhouette hair
+                    // instead of a closed loop. Selection is slightly lower
+                    // (0.32 vs 0.35) and the count stays bounded.
+                    if flyaways > 0.0 && hash_stream(seed, 7, fibre) < flyaways * 0.32 {
                         let angle = if local.length_squared() > 1e-12 {
                             local.y.atan2(local.x)
                         } else {
                             hash_stream(seed, 12, fibre) * TAU
                         };
                         let radial = Vec3::new(angle.cos(), angle.sin(), 0.0);
-                        let extra = 0.006 + 0.016 * hash_stream(seed, 8, fibre);
+                        let extra = 0.0035 + 0.0095 * hash_stream(seed, 8, fibre);
                         let extra = if parameters.style == Hairstyle::SoftWaves {
                             extra.min(
                                 0.12 * center
@@ -1172,13 +1182,14 @@ pub(crate) fn render_follower_offsets(
                         };
                         let excursion = radial * extra
                             + Vec3::new(
-                                (hash_stream(seed, 9, fibre) * 2.0 - 1.0) * 0.004,
-                                (hash_stream(seed, 10, fibre) * 2.0 - 1.0) * 0.006,
-                                (hash_stream(seed, 11, fibre) * 2.0 - 1.0) * 0.004,
+                                (hash_stream(seed, 9, fibre) * 2.0 - 1.0) * 0.002,
+                                (hash_stream(seed, 10, fibre) * 2.0 - 1.0) * 0.003,
+                                (hash_stream(seed, 11, fibre) * 2.0 - 1.0) * 0.002,
                             );
-                        let release = 0.04 + 0.3 * hash_stream(seed, 15, fibre);
+                        let release = 0.30 + 0.42 * hash_stream(seed, 15, fibre);
                         let u = smoothstep((t - release) / (1.0 - release));
-                        local += excursion * (0.45 * u + 0.8 * (PI * u).sin());
+                        // Monotonic outward stray: tip is furthest, no bulge-return.
+                        local += excursion * (0.55 * u + 0.45 * u * u);
                     }
                     local
                 };

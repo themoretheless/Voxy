@@ -320,8 +320,78 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 46): не достигнут — 0 из 8 критериев
-приёмки.** **Feathered fringe — пятый геометрический слой (наиболее заметный сдвиг
+**Статус фотореализма (21 декабря 2026, раунд 47): не достигнут — 0 из 8 критериев
+приёмки.** **Flyaway realism: найдена и устранена причина крупных «проволочных»
+петель + тонкий halo-слой.** Диагноз: петли на chignon-back — **НЕ** ribbon-flyaway
+(`flyaway_count`=0 для chignon/high-pony/braid/soft-waves; только curly 1/guide) и
+**НЕ** escape/wisps (probe: отключение escape → 2.84% px, петли остаются; +wisps
+то же) — источник = **follower-offset flyaway excursion в
+`hair_generator::render_follower_offsets`** (`hash<flyaways·0.35`; chignon ≈4.2%
+follower'ов ≈968 strips; radial 6–22 мм + jitter; `local += excursion·(0.45u+0.8
+sin(πu))`, release .04–.34 → bulge 1.25× в середине и возврат к 45% на конце =
+дуга-петля). Отключение только этой ветки: 14.13% px изменено, все большие петли
+исчезают. **Укрощено** (`hair_generator.rs` 51088a99): selection .35→.32;
+amplitude 6–22→**3.5–13 мм** + jitter ±2/3/2; release .04–.34→**.30–.72**; форма
+→ монотонная tip-directed `0.55u+0.45u²` (без возврата); кончики-«strays»
+сохранены; тест: 31.3% follower'ов, max delta .0156 м, root 0, без bulge.
+**Новый 6-й геометрический слой `halo`** (`hair_scalp.rs` 1fcb720f): **900
+прядей**, guide-attached **t .50–.98** (back 287 / side 770 / ends 346), следует
+за текущей solved-точкой guide; radius **.03–.08 мм**, длина **5–28 мм**, 2–4
+сегмента, tilt 30–65°, bend .10–.35, curl ±.35, sag .02–.10, свип наружу/вверх/
+прочь; pigment ×.90–1.0, exposure .70–.95; static seed; max turning 11° (без
+петель); все станции вне eye/nostril/mouth/ear/neck. Бюджет: halo 7 238 вершин;
+stubble 112 716→**119 954**; total **2 392 994 (+0.30%)**; indices **6 928 362
+(+0.28%)**; halo 0.302% вершин; long 14 050 / short 12 550; runtime 72-frame
+74.7 с. **Результат (q93 A/B vs v13):** chignon-back hair-mask cov 88.59→**89.17%**
+(+0.58 pp), luma −0.3%, **edge −13.9%, HF −12.2%**; chignon-detail cov 76.83→
+**78.18%** (+1.35 pp), edge −14.4%, HF −15.1%; chignon-side cov −0.56 pp edge
+−7.6%; braid/soft-waves back flat; curly-back −0.38 pp; **curly macro-braid cov
+−1.16 pp / macro-end −1.38 pp** (честный локальный dip); large-loop proxy
+(hair-render): annulus thin **23.89→22.06% (−1.83 pp)**, edge/HF **×0.920**,
+large thin comps **159→143**, large px **903 925→775 542 (−14.2%, ×0.858)**,
+max extent 829→804, p90 33.8→37.2 (+10%); **chignon-back ann 26.16→20.33%, large
+4→2, px 24 973→13 065 (−47.7%), extent 611→524**; back large px ×0.794, detail
+×0.805, macro-braid ×0.797, side ×0.853, closeup ×0.848; **macro-end ×1.03
+(растёт — честно)**. **Честно:** гигантских петель меньше (large px −14.2%,
+chignon-back −47.7%, edge/HF ×0.92); НО annulus thin coverage падает, hair-mask
+coverage −0.47 pp, p90 extent растёт, chignon-detail comps 2→6, macro-end large
+px +3%, curly macro dips; 900-strand halo **НЕ** повышает общую thin-hair
+текстуру vs v13; **#3 improved but Partial; 0/8 met**. Hairline flat (chignon
+51.83→51.95%, high-pony 43.95→43.95%, totals +0.12%); parting 26.63→26.63 /
+30.39→30.53%; crowns 0.10/4.54; lower 30.37→30.38 / 36.88→36.95; **dark improved
+chignon `<0.10` 697→696 run 8, braid 111→108 run 2**; closeup face-box MAD/255
+chignon .423, high-pony .048, soft-waves .178, braid .029; **curly .794 (2.79%),
+sleek-long 1.001 (2.77%), wolf-cut .570 (1.99%), bubble .468 (1.26%)** —
+flyaway-полосы пересекают щёку (было и в v13; укорочены/убраны), честно; skin/
+eye colours unchanged. **Look-dev v14**: 69 кадров, 30 v13 before в `v13/` +
+snapshot, `v13-v14-sheet`, 10 depth/CoC карт (5 ключей), 8 boards, 5 sheets,
+44 sources/152 outputs, **39.6 MiB**; `flyaway_diagnostics` (50 кадров = 10
+back + 10 side + 10 detail + 5 macro-braid + 5 macro-end + 10 closeup, 16 focus;
+before = shipped v13/ 30 keys + round-46 v13 worktree render для 30 side/detail/
+macro keys, commit 8c62039e0, same q91/q83, numbers only; annulus из v14 hair
+mask: body = mask eroded 16 px, ring 60 px Manhattan, same mask both JPEGs; thin
+coverage |luma−blur31|>0.045; large-thin-component loop proxy: 8-conn thin comps
+≥10 px, extent=max bbox side, large ≥150 px): annulus thin 23.89→22.06%, edge/HF
+×0.920, large comps 159→143, large px 903 925→775 542, max extent 829→804, p90
+33.8→37.2; hair-mask coverage 22.33→21.86%, luma −0.17%, edge ×0.968/HF ×0.967;
+groups: back large px ×0.794 (101 358→80 438), detail ×0.805 (comps 26→20),
+macro-braid ×0.797, side ×0.853, closeup ×0.848, **macro-end ×1.03 (119 615→
+123 166)**; chignon-back ann 26.16→20.33%, large 4→2, px 24 973→13 065, maxext
+611→524. **Re-baselines**: fringe retained (hairline 250 362→250 652, +0.12%;
+edge ×.998/Lap ×.998); crown 3232→3232, lower −0.1%, chignon-part flat,
+braid-part +0.14 pp, **wolf-cut-macro-part +14.1% pink px / luma +0.0086**
+(классовый сдвиг, не геометрия, честно); dark 844→841 (chignon 696→695, braid
+110→108, crown 38, run 6→6); wisp 43 337→43 155; escape 28.63→28.09%/edge .968;
+strand 41.38→40.73%/edge .975; lighting mean flat, std ×.994, >.90 0→0,
+composite −0.1%; all-flat hair MAD 4.51 (2.48–9.53), bg .59; DOF 0/69 hair
+blurred, 478 120 non-hair subject px, macro-part 22–1 419, hairline 363–690,
+crown 194 285. **Галерея**: 46 пресетов PASS, det verified, 0 флагов, 35.3 MiB,
+binary 0f8233e7; **minima 0.2321/0.2513/0.2321** (улучшились vs r46 0.2264/
+0.2567/0.2264); **пороги БЕЗ изменений 0.21/0.22/0.20**; margins **+0.0221/
++0.0313/+0.0321** (all pass); tool bb1c1ed2. Рубрика **0/8 met**, NOT
+photorealistic.
+
+**Ранее (21 декабря 2026, раунд 46): не достигнут — 0/8.** **Feathered fringe — пятый геометрический слой (наиболее заметный сдвиг
 по hairline)**: **1 000 root-anchored fringe-прядей** (399 кандидатов → 197×2 +
 202×3; 131 temple / 869 centre) на front hairline/temple band (front z≈.080–.104,
 y≈.768–.794, |x|<.068; temples |x|≈.056–.090; centre-boosted widow-peak);
@@ -3349,6 +3419,103 @@ multiple scattering, калибровка по фотоэталонам (см. `
   (inline format args, HairRod::rest_positions) → workspace clippy clean;
   дозастейджены gallery/tool; внешние leftover не входят. Остатки: см.
   рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 47 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  flyaway-loop diagnosis/taming + fine halo — #3 improved but Partial): (1)
+  **диагноз**: крупные тонкие петли на chignon-back — НЕ ribbon-flyaway
+  (`flyaway_count`=0 для chignon/high-pony/braid/soft-waves; только curly
+  1/guide) и НЕ escape/wisps (probe: escape off → 2.84% px, петли остаются;
+  +wisps то же); источник — **follower-offset flyaway excursion в
+  `hair_generator::render_follower_offsets`** (`hash<flyaways·0.35`; chignon
+  ≈4.2% follower'ов ≈968 strips; radial 6–22 мм + jitter; `local +=
+  excursion·(0.45u+0.8 sin(πu))`, release .04–.34 → bulge 1.25× затем возврат к
+  45% на конце = дуга-петля); отключение только этой ветки: 14.13% px изменено,
+  все петли исчезают; (2) **taming** (`hair_generator.rs` 51088a99): selection
+  .35→.32; amplitude 6–22→**3.5–13 мм** + jitter ±2/3/2; release .04–.34→
+  **.30–.72**; форма → монотонная tip-directed `0.55u+0.45u²` (без возврата);
+  tip strays сохранены; тест: 31.3% follower'ов, max delta .0156 м, root 0, no
+  bulge; (3) **halo** (`hair_scalp.rs` 1fcb720f; 6-й слой): **900** guide-
+  attached t .50–.98 (back 287 / side 770 / ends 346) прядей; radius .03–.08
+  мм, длина 5–28 мм, 2–4 сегмента, tilt 30–65°, bend .10–.35, curl ±.35, sag
+  .02–.10; свип наружу/вверх/прочь; pigment ×.90–1.0, exposure .70–.95; static
+  seed; max turning 11° (без петель); все станции вне eye/nostril/mouth/ear/
+  neck; (4) **budget/runtime**: halo 7 238 вершин; stubble 112 716→**119 954**;
+  total **2 392 994 (+0.30%)**; indices **6 928 362 (+0.28%)**; halo 0.302%
+  вершин; long 14 050 / short 12 550; runtime 72-frame 74.7 с; `hair_ribbons.rs`
+  1858f1a2 (тесты), `hair_generator_tests` 827792f8 (диапазон каталога);
+  `hair_ribbons.wgsl` 555edd9b, `hair_bsdf` 14c575dd, `female_hair` 870297ec,
+  `lod` 8d68c95d, `emit` a645e73a, `density` 449a45f9, `female_material`
+  e7e3feba, `curves` e1934616, `follower` 3a58e7a1 не менялись; (5) **A/B q93
+  vs v13**: chignon-back hair-mask cov 88.59→**89.17%** (+0.58 pp), luma −0.3%,
+  **edge −13.9%, HF −12.2%**; chignon-detail cov 76.83→**78.18%** (+1.35 pp),
+  edge −14.4%, HF −15.1%; chignon-side cov −0.56 pp edge −7.6%; braid/soft-
+  waves back flat; curly-back −0.38 pp; **curly macro-braid −1.16 pp / macro-end
+  −1.38 pp** (честный dip); braid/soft-waves macro flat; hairline flat (51.83→
+  51.95, 43.95→43.95, totals +0.12%); parting 26.63→26.63 / 30.39→30.53%;
+  crowns 0.10/4.54; lower 30.37→30.38 / 36.88→36.95; dark improved chignon
+  `<0.10` 697→**696** run 8, braid 111→**108** run 2; closeup face-box MAD/255
+  chignon .423, high-pony .048, soft-waves .178, braid .029; **curly .794
+  (2.79%), sleek-long 1.001 (2.77%), wolf-cut .570 (1.99%), bubble .468
+  (1.26%)** — flyaway-полосы пересекают щёку (было и в v13, укорочены/убраны),
+  честно; skin/eye colours unchanged; (6) **lookdev v14**: 69 кадров, 20 flat
+  A/B, **30 v13 before в `v13/`** + snapshot (69), `v13-v14-sheet`, 10 depth/CoC
+  карт (5 ключей), 8 boards, 5 sheets (ab-sheet retired), 44 sources/152
+  outputs, **39.6 MiB**, `v12/` removed; `flyaway_diagnostics` (50 кадров = 10
+  back + 10 side + 10 detail + 5 macro-braid + 5 macro-end + 10 closeup, 16
+  focus; before = shipped v13/ 30 keys + round-46 v13 worktree render для 30
+  side/detail/macro keys, commit 8c62039e0, same q91/q83, numbers only; annulus
+  из v14 hair mask: body = mask eroded 16 px, ring 60 px Manhattan, same mask
+  both decoded JPEGs; thin coverage |luma−blur31|>0.045; large-thin-component
+  loop proxy: 8-conn thin comps ≥10 px, extent=max bbox side, large ≥150 px):
+  **annulus thin 23.89→22.06% (−1.83 pp), edge/HF ×0.920; large thin comps
+  159→143, large px 903 925→775 542 (−14.2%, ×0.858), max extent 829→804,
+  p90 33.8→37.2 (+10%)**; hair-mask coverage 22.33→21.86% (−0.47 pp), luma
+  −0.17%, edge ×0.968/HF ×0.967; groups: back large px ×0.794 (101 358→80 438,
+  comps 21→18, maxext 611→524), detail ×0.805 (comps 26→20), macro-braid ×0.797
+  (15→13), side ×0.853 (41→37), closeup ×0.848 (38→38), **macro-end ×1.03
+  (119 615→123 166, растёт — честно)**; **chignon-back ann 26.16→20.33%, large
+  4→2, px 24 973→13 065 (−47.7%), maxext 611→524**; (7) **честно**: fewer giant
+  loops (large px −14.2%, chignon-back −47.7%, edge/HF ×0.92); НО annulus thin
+  falls, hair-mask coverage falls, p90 extent rises, chignon-detail comps 2→6,
+  macro-end +3%, curly macro dips; 900-strand halo **НЕ** повышает total
+  thin-hair texture vs v13; flyaways remain thin ribbon strips; **#3 improved
+  but Partial; 0/8**; (8) **re-baselines**: fringe retained (hairline 250 362→
+  250 652, +0.12%, edge ×.998/Lap ×.998); crown 3232→3232, lower −0.1%,
+  chignon-part flat, braid-part +0.14 pp, **wolf-cut-macro-part +14.1% pink px
+  / luma +0.0086** (классовый сдвиг, не геометрия); dark 844→**841** (chignon
+  696→695, braid 110→108, crown 38, run 6→6); wisp 43 337→43 155 (comps 2953→
+  2962, run 52→52); escape 28.63→28.09%/edge .968; strand 41.38→40.73%/edge
+  .975; lighting mean flat, std ×.994, >.90 0→0, composite −0.1%; all-flat hair
+  MAD 4.51 (2.48–9.53), bg .59; DOF 0/69 hair blurred, 478 120 non-hair subject
+  px, macro-part 22–1 419, hairline 363–690, crown 194 285; (9) **галерея**: 46
+  пресетов PASS, det verified, 0 флагов, **35.3 MiB**, binary 0f8233e7;
+  **minima 0.2321/0.2513/0.2321** (улучшились vs r46); **пороги БЕЗ изменений
+  0.21/0.22/0.20 — не снижались**; margins **+0.0221/+0.0313/+0.0321** (all
+  pass); tool bb1c1ed2; (10) **evidence**: lookdev v14 — 39.6 MiB: 69 кадров +
+  20 flat A/B + 30 v13 + 10 depth/CoC + 8 boards + 5 sheets, 44 sources/152
+  outputs, selfcheck OK; тесты: lookdev **5212/5212** (determinism rerun;
+  flyaway annulus RLE sips→BMP recompute; fringe/scalp/dark/wisp/escape/strand/
+  lighting guards), Python gallery 41 + presets 14 + constructor 33 OK,
+  `ribbons::` **27/0**, density 2/2, `voxy_demos` lib **338/0/181 ignored**,
+  `ribbon_catalogue_geometry` (46 пресетов; short 12 550 / long 14 050; range
+  12 400–14 200) passed; итоговый полный workspace suite — **8519 passed, 0
+  failed, 453 ignored, 121 binaries**; clippy/fmt/diff-check/boundaries/depgraph/
+  wasm — зелёные; **верификатор раунда 47 — без блокеров**: taming-математика/
+  selection, halo-контракт, бюджеты, loop-proxy (chignon-back независимо
+  пересчитан: thin 26.16→20.33%, edge/HF, large 4→2, extent 611→524), honest
+  negatives, gallery minima/floors, 5212 тестов, full-res re-render 4/4
+  byte-identical; **исправлено**: дозастейджены gallery/tool/hair.md/PLAN и
+  обновлённые worktree-файлы; flyaway before-counts исправлены (20 shipped
+  v13/ = 10 back + 10 closeup; 30 side-render = 10 side + 10 detail + 5
+  macro-braid + 5 macro-end) в README/rubric/hair-ribbons/tool/metrics.rs;
+  before_source wording round-46 clean worktree; frozen-hashes после clippy-
+  фиксов (hair_ribbons 4d3f58ad, hair_generator_tests 1b542720); taming
+  wording → follower-offset excursion, не «flyaway strip extremity»; clippy
+  test lints (дубль min_ratio, HairRod::rest_positions) → workspace clippy
+  clean; evidence refresh; внешние leftover не входят. Остатки: duplicate
+  `soft-waves-detail` в FLY_FOCUS_KEYS (16 entries / 15 unique) — известный
+  doc-нит, не влияет на суммы; quick q93 A/B table doc-only. См. рубрику и
+  раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

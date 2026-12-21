@@ -42,6 +42,11 @@ pub(crate) const ESCAPE_TARGET: usize = 1500;
 /// hairline / temple band, draping forward/down + part-side over the forehead.
 pub(crate) const FRINGE_TARGET: usize = 1000;
 const FRINGE_CANDIDATES: usize = 6000;
+/// Round-47 fine halo layer: many short, very fine guide-attached strands
+/// (radius 0.03–0.08 mm, 5–28 mm, 2–4 segments) on outer/back/side lengths
+/// and ends, swept outward/up/away with gentle arcs (no loops).
+pub(crate) const HALO_TARGET: usize = 900;
+const HALO_ATTEMPTS: usize = 30000;
 
 /// One rest-space rootlet stub attached to a guide root.
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +106,10 @@ pub(crate) struct ScalpStubble {
     /// front hairline / temple band (root attach, attach_t = 0), ordered
     /// before `escape` so the existing stubble/escape offsets stay valid.
     fringe: Vec<Stub>,
+    /// Round-47 fine halo: short very fine guide-attached strands on
+    /// outer/back/side lengths and ends (attach_t 0.5–0.98), ordered before
+    /// `escape` (last) so existing stubble/escape offsets stay valid.
+    halo: Vec<Stub>,
     /// Number of scalp triangles considered (diagnostics/tests).
     #[allow(dead_code)]
     pub(crate) scalp_triangles: usize,
@@ -1127,12 +1136,126 @@ impl ScalpStubble {
                 });
             }
         }
+        // Round-47 fine halo layer: 900 short, very fine guide-attached
+        // strands on outer/back/side lengths and ends (t 0.5–0.98), swept
+        // outward/up/away with gentle arcs (no loops). Anchors are points on
+        // the rest guide curves (offset relative to the guide point at t, like
+        // the round-44 escape layer, so they follow the current solved guide).
+        // Front/face, eye/nose/mouth, ear and front-neck zones are rejected;
+        // tests check all stations against the same strict boxes.
+        let mut halo: Vec<Stub> = Vec::with_capacity(HALO_TARGET);
+        let halo_head = Vec3::new(0.0, 0.72, 0.055);
+        let mut halo_attempt = 0usize;
+        while halo.len() < HALO_TARGET && halo_attempt < HALO_ATTEMPTS {
+            let i = halo_attempt;
+            halo_attempt += 1;
+            let g = ((h(0x4841, 31, i) * rest_guides.len() as f32).floor() as usize)
+                % rest_guides.len();
+            let pts = rest_guides[g];
+            if pts.len() < 2 {
+                continue;
+            }
+            let t = 0.50 + 0.48 * h(0x4841, 12, i).powf(0.85);
+            let p = guide_point_at(pts, t);
+            let ax = p.x.abs();
+            // Outer/back/side/ends only: reject front/top-face anchors.
+            if p.z > 0.055 && ax < 0.050 {
+                continue;
+            }
+            // Strict no face/ear/neck: reject anchors in expanded boxes.
+            let eyenose = p.y > 0.655 && p.y < 0.735 && p.z > 0.095 && ax < 0.062;
+            let face = p.y < 0.800 && p.z > 0.070 && ax < 0.060;
+            let ear = ax > 0.058 && p.y > 0.680 && p.y < 0.760 && p.z > -0.030 && p.z < 0.035;
+            let neck = p.y < 0.710 && ax < 0.052 && p.z > 0.005;
+            if eyenose || face || ear || neck || p.y < 0.58 {
+                continue;
+            }
+            // Outward normal = radial from head; tangent from the guide.
+            let outward = (p - halo_head).normalize_or_zero();
+            let tangent = {
+                let u = t * (pts.len() - 1) as f32;
+                let i0 = (u.floor() as usize).min(pts.len() - 1);
+                let i1 = (i0 + 1).min(pts.len() - 1);
+                (Vec3::from_array(pts[i1].map(|v| v as f32))
+                    - Vec3::from_array(pts[i0].map(|v| v as f32)))
+                .normalize_or_zero()
+            };
+            let lateral = tangent.cross(outward).normalize_or_zero();
+            let rest_anchor = p
+                + outward * (0.0012 + 0.0028 * h(0x4841, 33, i))
+                + lateral * ((h(0x4841, 34, i) - 0.5) * 0.0035);
+            let offset = rest_anchor - p;
+            let hb = |stream: u32| h(0x4841, stream, i);
+            // Swept outward/up/away: outward radial + up + light tangent /
+            // away-from-lock randomization.
+            let raw = outward * (0.30 + 0.25 * hb(22))
+                + Vec3::new(0.0, 0.85 + 0.35 * hb(23), 0.0)
+                + tangent * ((hb(24) - 0.5) * 0.45)
+                + Vec3::new(0.0, 0.0, -(0.05 + 0.15 * hb(25)));
+            let sweep = {
+                let projected = raw - outward * raw.dot(outward);
+                let mut sw = if projected.length_squared() > 1e-8 {
+                    projected.normalize()
+                } else {
+                    (Vec3::Y - outward * outward.y).normalize_or_zero()
+                };
+                // Swept upward/outward/away even at lower/back lengths: if the
+                // tangent component would point the arc down, use the pure
+                // up-projected plane direction instead.
+                if sw.y < 0.08 {
+                    let alt = Vec3::Y - outward * outward.y;
+                    if alt.length_squared() > 1e-8 {
+                        sw = alt.normalize();
+                    }
+                }
+                sw
+            };
+            let side_dir = sweep.cross(outward).normalize_or_zero();
+            let angle = 0.52 + 0.62 * hb(26); // 30–65° off outward: gentle outward arc
+            let dir = (outward * angle.cos() + sweep * angle.sin()).normalize_or_zero();
+            let length = 0.005 + 0.023 * hb(13).powf(1.50); // 5–28 mm, short-biased
+            let radius = 0.00003 + 0.00005 * hb(14); // 0.03–0.08 mm
+            let segments = 2 + (hb(15) * 2.999) as u8; // 2–4 segments
+            let bend = 0.10 + 0.25 * hb(16); // gentle 0.10–0.35
+            let curl = (hb(17) - 0.5) * 0.70; // ±0.35, no loop
+            let sag = 0.02 + 0.08 * hb(18); // 0.02–0.10, floaty
+            let fibre = (halo.len() * 7 + 17) % crate::hair_parameters::FOLLOWERS_PER_GUIDE;
+            let base = crate::hair_parameters::hair_fibre_color(parameters, g, fibre, t);
+            let tone = 0.90 + 0.10 * hb(19); // lighter pigment ×0.90–1.0
+            let pigment = [
+                (base[0] * tone + 0.005).clamp(0.0, 1.0),
+                (base[1] * tone + 0.004).clamp(0.0, 1.0),
+                (base[2] * tone + 0.004).clamp(0.0, 1.0),
+            ];
+            let exposure = (0.70 + 0.25 * hb(20)).clamp(0.70, 0.95);
+            halo.push(Stub {
+                guide: g as u16,
+                offset,
+                attach_t: t,
+                normal: outward,
+                sweep,
+                side: side_dir,
+                dir,
+                length,
+                radius,
+                bend,
+                curl,
+                sag,
+                pigment,
+                exposure,
+                segments: segments.clamp(2, 4),
+                candidate: 5_000_000 + i as u32,
+                cluster: 0,
+                cluster_size: 1,
+            });
+        }
         Self {
             stubs,
             baby,
             wisps,
             escape,
             fringe,
+            halo,
             scalp_triangles: tris.len(),
             candidates: selected_candidates,
             baby_candidates: baby_selected,
@@ -1147,6 +1270,7 @@ impl ScalpStubble {
             + self.wisps.len()
             + self.escape.len()
             + self.fringe.len()
+            + self.halo.len()
     }
 
     #[allow(dead_code)]
@@ -1156,6 +1280,7 @@ impl ScalpStubble {
             && self.wisps.is_empty()
             && self.escape.is_empty()
             && self.fringe.is_empty()
+            && self.halo.is_empty()
     }
 
     #[allow(dead_code)]
@@ -1187,6 +1312,12 @@ impl ScalpStubble {
         &self.fringe
     }
 
+    /// Round-47 fine halo (outer/back/side guide lengths and ends, attach_t 0.5–0.98).
+    #[allow(dead_code)]
+    pub(crate) fn halo_stubs(&self) -> &[Stub] {
+        &self.halo
+    }
+
     /// Vertex count of the stubble section (`2` per station).
     pub(crate) fn vertex_count(&self) -> usize {
         self.stubs
@@ -1194,6 +1325,7 @@ impl ScalpStubble {
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
             .chain(self.fringe.iter())
+            .chain(self.halo.iter())
             .chain(self.escape.iter())
             .map(|s| 2 * (s.segments as usize + 1))
             .sum()
@@ -1206,6 +1338,7 @@ impl ScalpStubble {
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
             .chain(self.fringe.iter())
+            .chain(self.halo.iter())
             .chain(self.escape.iter())
             .map(|s| 6 * s.segments as usize)
             .sum()
@@ -1221,6 +1354,7 @@ impl ScalpStubble {
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
             .chain(self.fringe.iter())
+            .chain(self.halo.iter())
             .chain(self.escape.iter())
         {
             let segments = stub.segments as u32;
@@ -1254,6 +1388,7 @@ impl ScalpStubble {
             .chain(self.baby.iter())
             .chain(self.wisps.iter())
             .chain(self.fringe.iter())
+            .chain(self.halo.iter())
             .chain(self.escape.iter())
         {
             let Some(rod) = rods.get(stub.guide as usize) else {

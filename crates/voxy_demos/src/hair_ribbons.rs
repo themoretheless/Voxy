@@ -909,6 +909,7 @@ mod tests {
         let wisp_n = hair.scalp_stubble.wisp_stubs().len();
         let escape_n = hair.scalp_stubble.escape_stubs().len();
         let fringe_n = hair.scalp_stubble.fringe_stubs().len();
+        let halo_n = hair.scalp_stubble.halo_stubs().len();
         assert!(
             (7600..=8500).contains(&main_n),
             "round-41 stubble count {main_n} outside 7600..=8500"
@@ -929,14 +930,18 @@ mod tests {
             (700..=1000).contains(&fringe_n),
             "round-46 fringe strand count {fringe_n} outside 700..=1000"
         );
+        assert!(
+            (700..=1200).contains(&halo_n),
+            "round-47 halo strand count {halo_n} outside 700..=1200"
+        );
         assert_eq!(
             n,
-            main_n + baby_n + wisp_n + escape_n + fringe_n,
-            "len = stubble + baby + wisps + escape + fringe"
+            main_n + baby_n + wisp_n + escape_n + fringe_n + halo_n,
+            "len = stubble + baby + wisps + escape + fringe + halo"
         );
         assert!(
-            (11500..=13300).contains(&n),
-            "total stubble+wisps+escape+fringe {n}"
+            (12400..=14200).contains(&n),
+            "total stubble+wisps+escape+fringe+halo {n}"
         );
         let candidate_anchors = hair.scalp_stubble.candidates;
         assert!(candidate_anchors > 0 && candidate_anchors <= main_n);
@@ -1147,7 +1152,7 @@ mod tests {
                 }
             }
             assert!(
-                (11500..=13300).contains(&hair.stubble_len()),
+                (12400..=14200).contains(&hair.stubble_len()),
                 "{name}: count {}",
                 hair.stubble_len()
             );
@@ -1216,6 +1221,7 @@ mod tests {
             .chain(hair.scalp_stubble.baby_stubs())
             .chain(hair.scalp_stubble.wisp_stubs())
             .chain(hair.scalp_stubble.fringe_stubs())
+            .chain(hair.scalp_stubble.halo_stubs())
             .chain(hair.scalp_stubble.escape_stubs())
             .collect();
         let mut at = base;
@@ -1413,7 +1419,7 @@ mod tests {
         let whorl = Vec3::new(0.0, 0.815, 0.020);
         let n = hair.stubble_len();
         assert!(
-            (11500..=13300).contains(&n),
+            (12400..=14200).contains(&n),
             "round-44 total stubble+baby+wisp+escape count {n}"
         );
         let main_n = hair.scalp_stubble.stubs().len();
@@ -2362,9 +2368,15 @@ mod tests {
             .iter()
             .map(|s| 2 * (s.segments as usize + 1))
             .sum();
-        // Order: stubs, baby, wisps, fringe, escape -> fringe starts after the
-        // first three layers (before the trailing escape layer).
-        let fringe_base = base + stub_verts - fringe_verts - escape_verts;
+        let halo_verts: usize = hair
+            .scalp_stubble
+            .halo_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        // Order: stubs, baby, wisps, fringe, halo, escape -> fringe starts
+        // after the first three layers (before halo + trailing escape).
+        let fringe_base = base + stub_verts - fringe_verts - escape_verts - halo_verts;
         let mut at = fringe_base;
         let mut lens = Vec::with_capacity(fringe.len());
         let mut rad_min = f32::INFINITY;
@@ -2499,9 +2511,9 @@ mod tests {
             "fringe stations cover the fringe prefix"
         );
         assert_eq!(
-            fringe_base + fringe_verts + escape_verts,
+            fringe_base + fringe_verts + halo_verts + escape_verts,
             base + stub_verts,
-            "fringe + escape cover the stubble suffix"
+            "fringe + halo + escape cover the stubble suffix"
         );
         let lmin = lens.iter().copied().fold(f32::INFINITY, f32::min);
         let lmax = lens.iter().copied().fold(0.0f32, f32::max);
@@ -2567,6 +2579,208 @@ mod tests {
         assert_eq!(
             again.fringe_candidates,
             hair.scalp_stubble.fringe_candidates
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "round-47 halo contract: count, bounds, guide-follow, masks, gentle arcs, determinism"
+    )]
+    fn fine_halo_is_short_gentle_guide_attached_and_masked() {
+        use super::scalp::{HALO_TARGET, guide_point_at};
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        let hair = FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap();
+        let halo = hair.scalp_stubble.halo_stubs();
+        assert_eq!(HALO_TARGET, 900);
+        assert!((700..=1200).contains(&halo.len()));
+        assert_eq!(halo.len(), 900, "halo strand count");
+        let (stub_verts, _) = hair.stubble_counts();
+        let base = hair.ribbon_vertex_count(RibbonDetail::Full);
+        let rest = hair.ribbons(Mat4::IDENTITY).unwrap();
+        let guides: Vec<Guide<'_>> = (0..hair.system.rods().len())
+            .map(|i| hair.guide(i))
+            .collect();
+        let scalp = scalp_frame(&guides);
+        let halo_verts: usize = halo.iter().map(|s| 2 * (s.segments as usize + 1)).sum();
+        let escape_verts: usize = hair
+            .scalp_stubble
+            .escape_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        // Order: stubs, baby, wisps, fringe, halo, escape.
+        let halo_base = base + stub_verts - halo_verts - escape_verts;
+        let mut at = halo_base;
+        let mut tmin = f32::INFINITY;
+        let mut tmax = 0.0f32;
+        let mut lmin = f32::INFINITY;
+        let mut lmax = 0.0f32;
+        let mut rmin = f32::INFINITY;
+        let mut rmax = 0.0f32;
+        let mut emin = f32::INFINITY;
+        let mut emax = 0.0f32;
+        let mut back = 0usize;
+        let mut side = 0usize;
+        let mut ends = 0usize;
+        let mut max_turn = 0.0f32;
+        let mut ids = std::collections::BTreeSet::new();
+        let mut segs = [0usize; 3];
+        for stub in halo {
+            assert!(
+                (0.50..=0.98).contains(&stub.attach_t),
+                "halo attach_t {}",
+                stub.attach_t
+            );
+            assert_eq!(stub.cluster, 0);
+            assert_eq!(stub.cluster_size, 1);
+            assert!(stub.candidate >= 5_000_000);
+            ids.insert(stub.candidate);
+            let guide = hair.guide(stub.guide as usize);
+            let anchor =
+                guide_point_at(guide.solved.positions(), stub.attach_t) + scalp * stub.offset;
+            let mv = Vec3::from_array(rest.vertices()[at].position);
+            assert!(
+                (mv - anchor).length() < 2e-4,
+                "halo root detached from guide point: {:?} vs {:?} (t={})",
+                mv,
+                anchor,
+                stub.attach_t
+            );
+            at += 2 * (stub.segments as usize + 1);
+            // Outer/back/side lengths & ends only: no front/top-face anchors.
+            let ax = anchor.x.abs();
+            assert!(
+                anchor.z < 0.060 || ax > 0.045,
+                "halo anchor on front/top: {anchor:?}"
+            );
+            assert!(anchor.y >= 0.575, "halo anchor too low: {anchor:?}");
+            if anchor.z < 0.01 {
+                back += 1;
+            }
+            if ax > 0.05 {
+                side += 1;
+            }
+            if stub.attach_t > 0.80 {
+                ends += 1;
+            }
+            assert!(stub.length.is_finite() && (0.005..=0.028).contains(&stub.length));
+            assert!(stub.radius.is_finite() && (0.00003..=0.00008).contains(&stub.radius));
+            assert!((2..=4).contains(&stub.segments));
+            assert!((0.70..=0.95).contains(&stub.exposure));
+            assert!((0.10..=0.35).contains(&stub.bend));
+            assert!((-0.35..=0.35).contains(&stub.curl));
+            assert!((0.02..=0.10).contains(&stub.sag));
+            let tilt = stub
+                .dir
+                .dot(stub.normal)
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            assert!((28.0..=67.0).contains(&tilt), "halo tilt {tilt}");
+            assert!(stub.dir.dot(stub.normal) > 0.0);
+            assert!(
+                stub.sweep.y > 0.05,
+                "halo not swept up/outward: {:?}",
+                stub.sweep
+            );
+            assert!(
+                stub.pigment
+                    .iter()
+                    .all(|c| c.is_finite() && (0.0..=1.0).contains(c))
+                    && stub.pigment.iter().sum::<f32>() < 1.2
+            );
+            tmin = tmin.min(stub.attach_t);
+            tmax = tmax.max(stub.attach_t);
+            lmin = lmin.min(stub.length);
+            lmax = lmax.max(stub.length);
+            rmin = rmin.min(stub.radius);
+            rmax = rmax.max(stub.radius);
+            emin = emin.min(stub.exposure);
+            emax = emax.max(stub.exposure);
+            segs[stub.segments as usize - 2] += 1;
+            // Gentle arc (no loop): stations turn only a few degrees. All
+            // stations must stay out of eye/nostril/mouth/ear/neck boxes.
+            let dir = scalp * stub.dir;
+            let sweep = scalp * stub.sweep;
+            let side_v = scalp * stub.side;
+            let normal = scalp * stub.normal;
+            let l = stub.length;
+            let mut pts = Vec::new();
+            for j in 0..=stub.segments as usize {
+                let t = j as f32 / stub.segments as f32;
+                let p = anchor
+                    + dir * (l * t)
+                    + (sweep * stub.bend + normal * 0.10) * (l * 0.5 * t * t)
+                    + side_v * (stub.curl * l * 0.22 * t * t)
+                    + Vec3::new(0.0, -1.0, 0.0) * (l * stub.sag * t * t);
+                let px = p.x.abs();
+                let eye = p.y > 0.698 && p.y < 0.727 && p.z > 0.105 && px > 0.018 && px < 0.048;
+                let nose = p.y > 0.665 && p.y < 0.700 && p.z > 0.125 && px < 0.030;
+                let mouth = p.y > 0.635 && p.y < 0.665 && p.z > 0.115 && px < 0.032;
+                let ear = px > 0.062 && p.y > 0.695 && p.y < 0.745 && p.z > -0.015 && p.z < 0.025;
+                let neck = p.y < 0.700 && px < 0.045 && p.z > 0.020;
+                assert!(!eye, "halo station on eye box: {p:?}");
+                assert!(!nose, "halo station on nostril box: {p:?}");
+                assert!(!mouth, "halo station on mouth box: {p:?}");
+                assert!(!ear, "halo station on ear box: {p:?}");
+                assert!(!neck, "halo station on neck box: {p:?}");
+                assert!(p.y >= 0.55, "halo station too low: {p:?}");
+                pts.push(p);
+            }
+            let mut turn = 0f32;
+            let mut prev: Option<Vec3> = None;
+            for w in pts.windows(2) {
+                let d = (w[1] - w[0]).normalize_or_zero();
+                if let Some(pd) = prev {
+                    turn += pd.dot(d).clamp(-1.0, 1.0).acos();
+                }
+                prev = Some(d);
+            }
+            let deg = turn.to_degrees();
+            assert!(deg < 45.0, "halo strand loops (turn {deg}°)");
+            max_turn = max_turn.max(deg);
+        }
+        assert_eq!(at, halo_base + halo_verts);
+        assert_eq!(halo_base + halo_verts + escape_verts, base + stub_verts);
+        assert!(tmin >= 0.50 && tmax <= 0.98 && tmax - tmin > 0.35);
+        assert!(lmin >= 0.005 && lmax <= 0.028 && lmax - lmin > 0.015);
+        assert!(rmin >= 0.00003 && rmax <= 0.00008 && rmax - rmin > 0.00003);
+        assert!(emin >= 0.70 && emax <= 0.95);
+        assert!(segs.iter().all(|&n| n > 50), "halo segment mix {segs:?}");
+        assert!(
+            back > 30 && side > 300 && ends > 150,
+            "halo regions back {back} side {side} ends {ends}"
+        );
+        assert_eq!(ids.len(), halo.len(), "halo candidate ids not unique");
+        // Deterministic static seed.
+        let roots: Vec<Vec3> = hair
+            .system
+            .rods()
+            .iter()
+            .map(|rod| Vec3::from_array(rod.rest_positions()[0].map(|v| v as f32)))
+            .collect();
+        let rest_guides: Vec<&[[f64; 3]]> = hair
+            .system
+            .rods()
+            .iter()
+            .map(HairRod::rest_positions)
+            .collect();
+        let again = scalp::ScalpStubble::sample(
+            asset.mesh.vertices(),
+            asset.mesh.indices(),
+            &roots,
+            &rest_guides,
+            &HairParameters::default(),
+        );
+        assert_eq!(
+            format!("{:?}", again.halo_stubs()),
+            format!("{:?}", halo),
+            "halo layer not deterministic"
         );
     }
 
