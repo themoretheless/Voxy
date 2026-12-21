@@ -81,10 +81,10 @@ const HAIR_SHEEN_W1: f32 = 0.048; // widened rim/side sheen (was 0.027)
 const HAIR_SHEEN_W2: f32 = 0.072; // widened (was 0.045)
 const HAIR_SHEEN_G1: f32 = 0.64; // energy-equivalent peak (was 0.52)
 const HAIR_SHEEN_G2: f32 = 0.60; // energy-equivalent peak (was 0.48)
-const HAIR_STUDIO_AMBIENT_GAIN: f32 = 0.305; // cool top-back + warm bounce
-const HAIR_SCATTER_GAIN: f32 = 0.585; // deeper buried-layer valleys
-const HAIR_VIS_FLOOR: f32 = 0.236; // round-52: was 0.42: deepen low-visibility valleys
-const HAIR_SHADOW_POWER: f32 = 1.945; // round-52: was 1.22; >1 deepens occluded strands only
+const HAIR_STUDIO_AMBIENT_GAIN: f32 = 0.309; // cool top-back + warm bounce
+const HAIR_SCATTER_GAIN: f32 = 0.592; // deeper buried-layer valleys
+const HAIR_VIS_FLOOR: f32 = 0.239; // round-52: was 0.42: deepen low-visibility valleys
+const HAIR_SHADOW_POWER: f32 = 1.93; // round-52: was 1.22; >1 deepens occluded strands only
 // Round-51 bounded contrast/dynamic-range calibration (toward the round-50 reference
 // gap: render contrast ~half reference, dark/bright shares low): deepen low-visibility
 // shadows via floor/power only, lift the highlight top via key/sheen + a soft top-end
@@ -95,11 +95,11 @@ const HAIR_SHADOW_POWER: f32 = 1.945; // round-52: was 1.22; >1 deepens occluded
 // (arc < ~0.22, rootlet, fringe) get NO lift; exposed mid-lengths/ends (arc up to
 // 1) get a stronger lift plus a tight high-peak glint on the brightest exposed
 // strands. Shader-only; no post/geometry. See docs Round-52.
-const HAIR_HIGHLIGHT_LIFT: f32 = 1.17; // end-gated top lift (smoothstep .03..14 of linear strand luma)
-const HAIR_END_GLINT: f32 = 4.62; // tight high-peak glint on exposed bright mid/ends
+const HAIR_HIGHLIGHT_LIFT: f32 = 1.18; // end-gated top lift (smoothstep .03..14 of linear strand luma)
+const HAIR_END_GLINT: f32 = 4.68; // tight high-peak glint on exposed bright mid/ends
 const HAIR_END_ARC_START: f32 = 0.29; // arc gate start (roots excluded)
 const HAIR_END_ARC_FULL: f32 = 0.63; // arc gate full
-const HAIR_CHROMA_NUDGE: f32 = 1.145; // small in-shader saturation nudge (round-51 sat drift −4%)
+const HAIR_CHROMA_NUDGE: f32 = 1.140; // small in-shader saturation nudge (round-51 sat drift −4%)
 const HAIR_HIGHLIGHT_DESAT: f32 = 0.55;
 // Round-52 hotfix: soft in-shader highlight rolloff/shoulder. The v19 arc/end lift +
 // glint pushed chignon macro-end/back highlights above display .90 (hair-mask clip
@@ -111,14 +111,14 @@ const HAIR_ROLL_WIDTH: f32 = 0.14;
 // Round-52 hotfix: mild in-shader upper-mid/highlight gain (above pivot 0.13 linear, ×1.04)
 // applied after the highlight lift/chroma nudge — raises p95/p99 & macro contrast while
 // leaving the deep shadows/p05/dark guard untouched. No global post change.
-const HAIR_MID_PIVOT: f32 = 0.07;
-const HAIR_MID_GAIN: f32 = 1.095; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
+const HAIR_MID_PIVOT: f32 = 0.065;
+const HAIR_MID_GAIN: f32 = 1.098; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
 // Round-48 translucency & multiple-scattering approximation (analytic only:
 // no ray-traced transport / HDRI / strand self-shadow). Constants in shader.
 const HAIR_FWD_TRANSMIT_GAIN: f32 = 0.42; // coloured forward transmission (key+rim)
 const HAIR_FWD_WARM: vec3<f32> = vec3<f32>(1.0, 0.84, 0.70); // warm pigment filter
 const HAIR_FWD_WARM_LUMA: f32 = 0.8639; // dot(warm, Rec.709): luminance-normalised
-const HAIR_MS_WRAP_GAIN: f32 = 0.317; // deep-shadow multiple-scattering wrap
+const HAIR_MS_WRAP_GAIN: f32 = 0.322; // deep-shadow multiple-scattering wrap
 const HAIR_MS_WRAP_COLOUR: vec3<f32> = vec3<f32>(0.78, 0.90, 1.02);
 
 fn hair_soft_key_area(
@@ -353,7 +353,7 @@ fn hair_soft_key_area(
  // Thin loose strands still get less (face box / halo guard).
  let sl_luma=dot(strand_lit0,vec3<f32>(0.2126,0.7152,0.0722));
  let arc_gate=smoothstep(HAIR_END_ARC_START,HAIR_END_ARC_FULL,arc);
- let glint_gate=smoothstep(0.42,0.74,arc); // Round-58: trimmed glint, longer-arc gate
+ let glint_gate=smoothstep(0.42,0.74,arc); // Round-59: glint on long arcs
  let end_gate=arc_gate*(1.0-0.92*rootlet)*smoothstep(0.38,0.86,visibility);
  // Round-56: glint is further gated to the MAIN MASS (1-.85*wisp2) so thin/fringe/
  // rootlet wisps get almost none of it — contrast/bright recovery must not
