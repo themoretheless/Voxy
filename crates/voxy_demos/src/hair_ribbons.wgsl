@@ -203,7 +203,15 @@ fn hair_soft_key_area(
  // individual grey strand reads clearly; dark/light/hue classes remain
  // lane-level sub-filaments. Bands tuned against simulated real seeds:
  // grey 4.8% strips, dark 8.1% lanes, light 11.0% lanes.
- let grey_w=smoothstep(0.960,0.966,strip_h);
+ // Round-54: the r49 silver/grey strip class (4.8% strips) stays in the MAIN hair
+ // body, but is suppressed on thin/fringe/rootlet strands — those are the
+ // baby/halo/escape wisps that read grey-to-white against brown hair. They keep
+ // the base brown pigment (light-brown translucent), not silver.
+ // (No edge term: grey_supp depends only on thin_est, fringe_est and rootlet.)
+ let thin_est=clamp(1.0-smoothstep(0.55,1.60,max(in.radial.x,0.0001)),0.0,1.0);
+ let fringe_est=select(0.0,1.0,in.fringe>0.5);
+ let grey_supp=(1.0-smoothstep(0.12,0.80,thin_est))*(1.0-0.92*fringe_est)*(1.0-0.78*rootlet);
+ let grey_w=smoothstep(0.960,0.966,strip_h)*grey_supp;
  let dark_w=smoothstep(0.848,0.854,tone_h)*(1.0-smoothstep(0.906,0.912,tone_h));
  let light_w=smoothstep(0.715,0.721,tone_h)*(1.0-smoothstep(0.799,0.805,tone_h));
  let base_luma=dot(base_pigment,vec3<f32>(0.2126,0.7152,0.0722));
@@ -340,6 +348,7 @@ fn hair_soft_key_area(
  // less saturated than diffuse hair; this also stops the lifted short parting
  // strands reading as warm "bright pink" (wolf-cut scalp band, round-51 regression).
  let hl_luma=dot(strand_lit_hi0,vec3<f32>(0.2126,0.7152,0.0722));
+ // Round-54: less peak whitening/desat on thin/fringe/edge wisps (keep warm brown).
  let hl_desat=HAIR_HIGHLIGHT_DESAT*smoothstep(1.70,2.70,hi_lift)*end_gate;
  let strand_lit_hi=mix(strand_lit_hi0,vec3<f32>(hl_luma),hl_desat);
  // Round-52 small chroma nudge: recover the saturation lost to round-51's
