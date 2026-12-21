@@ -85,11 +85,11 @@ const HAIR_SHADOW_POWER: f32 = 1.895; // round-52: was 1.22; >1 deepens occluded
 // (arc < ~0.22, rootlet, fringe) get NO lift; exposed mid-lengths/ends (arc up to
 // 1) get a stronger lift plus a tight high-peak glint on the brightest exposed
 // strands. Shader-only; no post/geometry. See docs Round-52.
-const HAIR_HIGHLIGHT_LIFT: f32 = 1.10; // end-gated top lift (smoothstep .03..14 of linear strand luma)
-const HAIR_END_GLINT: f32 = 2.98; // tight high-peak glint on exposed bright mid/ends
-const HAIR_END_ARC_START: f32 = 0.28; // arc gate start (roots excluded)
-const HAIR_END_ARC_FULL: f32 = 0.60; // arc gate full
-const HAIR_CHROMA_NUDGE: f32 = 1.160; // small in-shader saturation nudge (round-51 sat drift −4%)
+const HAIR_HIGHLIGHT_LIFT: f32 = 1.13; // end-gated top lift (smoothstep .03..14 of linear strand luma)
+const HAIR_END_GLINT: f32 = 3.30; // tight high-peak glint on exposed bright mid/ends
+const HAIR_END_ARC_START: f32 = 0.29; // arc gate start (roots excluded)
+const HAIR_END_ARC_FULL: f32 = 0.63; // arc gate full
+const HAIR_CHROMA_NUDGE: f32 = 1.140; // small in-shader saturation nudge (round-51 sat drift −4%)
 const HAIR_HIGHLIGHT_DESAT: f32 = 0.55;
 // Round-52 hotfix: soft in-shader highlight rolloff/shoulder. The v19 arc/end lift +
 // glint pushed chignon macro-end/back highlights above display .90 (hair-mask clip
@@ -101,8 +101,8 @@ const HAIR_ROLL_WIDTH: f32 = 0.14;
 // Round-52 hotfix: mild in-shader upper-mid/highlight gain (above pivot 0.13 linear, ×1.04)
 // applied after the highlight lift/chroma nudge — raises p95/p99 & macro contrast while
 // leaving the deep shadows/p05/dark guard untouched. No global post change.
-const HAIR_MID_PIVOT: f32 = 0.13;
-const HAIR_MID_GAIN: f32 = 1.05; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
+const HAIR_MID_PIVOT: f32 = 0.08;
+const HAIR_MID_GAIN: f32 = 1.07; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
 // Round-48 translucency & multiple-scattering approximation (analytic only:
 // no ray-traced transport / HDRI / strand self-shadow). Constants in shader.
 const HAIR_FWD_TRANSMIT_GAIN: f32 = 0.42; // coloured forward transmission (key+rim)
@@ -203,13 +203,16 @@ fn hair_soft_key_area(
  // individual grey strand reads clearly; dark/light/hue classes remain
  // lane-level sub-filaments. Bands tuned against simulated real seeds:
  // grey 4.8% strips, dark 8.1% lanes, light 11.0% lanes.
- // Round-54: the r49 silver/grey strip class (4.8% strips) stays in the MAIN hair
- // body, but is suppressed on thin/fringe/rootlet strands — those are the
- // baby/halo/escape wisps that read grey-to-white against brown hair. They keep
- // the base brown pigment (light-brown translucent), not silver.
- // (No edge term: grey_supp depends only on thin_est, fringe_est and rootlet.)
+ // Round-55: the r49 grey strip class stays as in v20/v21 (main mass grey retained;
+ // grey suppression on thin/fringe/rootlet as in v21 — full grey suppression would
+ // recolour a face-crossing strand and re-introduce the face max-diff regression).
+ // White wisps are treated surgically on thin/fringe/rootlet strands only: partial
+ // neutral-sheen/fill suppression + low-sat warm tint + reduced peak whitening below.
+ // (No edge term; wisp2 = thin/fringe/rootlet only.)
  let thin_est=clamp(1.0-smoothstep(0.55,1.60,max(in.radial.x,0.0001)),0.0,1.0);
  let fringe_est=select(0.0,1.0,in.fringe>0.5);
+ let wisp2=clamp(max(thin_est,max(fringe_est,0.80*rootlet)),0.0,1.0);
+ // Round-55: grey suppression on thin/fringe/rootlet as in v21 (main mass grey kept).
  let grey_supp=(1.0-smoothstep(0.12,0.80,thin_est))*(1.0-0.92*fringe_est)*(1.0-0.78*rootlet);
  let grey_w=smoothstep(0.960,0.966,strip_h)*grey_supp;
  let dark_w=smoothstep(0.848,0.854,tone_h)*(1.0-smoothstep(0.906,0.912,tone_h));
@@ -263,8 +266,11 @@ fn hair_soft_key_area(
  // Round-37: reduce broad sheen at the very tips so thin ends do not glow
  // pale/frosted; the strand pigment/exposure blend is applied in emit.
  let tip_dim=1.0-0.35*smoothstep(0.76,1.0,arc);
+ // Round-55: partially suppress the NEUTRAL sheen on thin/fringe/rootlet strands
+ // (42% there; main mass untouched); pigment-based fill + warm fwd transmit stay.
+ let sheen_w=sheen*mix(1.0,0.88,wisp2);
  let fill=HAIR_RIM_GAIN*in.params.z*max(dot(rim,v),0.0)
-     * (0.23*pigment+vec3<f32>(0.223,0.197,0.172)*sheen*in.params.z)*tip_dim;
+     * (0.23*pigment+vec3<f32>(0.223,0.197,0.172)*sheen_w*in.params.z)*tip_dim;
  let rear=max(dot(rim,v),0.0);
  let diffuse=pigment*(0.50+0.53*in.params.z)*exposure;
  // Only a fraction of the broad, pigment-filtered scattered light
@@ -286,7 +292,7 @@ fn hair_soft_key_area(
  let sparkle=0.45*exp(-angle*angle/0.062) + 0.55*exp(-turn*turn/0.037);
  let path=sqrt(max(0.0,exposure*visibility));
  let exposed=max(dot(v,edge),0.0)*path;
- let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle)*tip_dim;
+ let front_fill=exposed*(0.22*pigment+vec3<f32>(0.062,0.058,0.051)*sparkle*(1.0-0.12*wisp2))*tip_dim;
  // Round-48: coloured forward transmission through exposed thin fibres —
  // tips/ends, fringe, halo/escape edges. View-toward-light (key + rim),
  // tangent-across factor, thin-radius/edge/tip looseness and visibility;
@@ -339,17 +345,22 @@ fn hair_soft_key_area(
  // and the brightest exposed strands get an extra tight glint for bright>.65.
  // Thin loose strands still get less (face box / halo guard).
  let sl_luma=dot(strand_lit0,vec3<f32>(0.2126,0.7152,0.0722));
- let end_gate=smoothstep(HAIR_END_ARC_START,HAIR_END_ARC_FULL,arc)*(1.0-0.92*rootlet)*smoothstep(0.38,0.86,visibility);
- let hi_lift=1.0+(HAIR_HIGHLIGHT_LIFT*smoothstep(0.03,0.14,sl_luma)
-     +HAIR_END_GLINT*pow(smoothstep(0.05,0.14,sl_luma),2.0))
-     *end_gate*(1.0-0.55*thin_px)*(1.0-0.80*smoothstep(0.4,0.8,fringe));
+ let arc_gate=smoothstep(HAIR_END_ARC_START,HAIR_END_ARC_FULL,arc);
+ let glint_gate=smoothstep(0.42,0.75,arc); // Round-55: glint only on LONG exposed arcs
+ let end_gate=arc_gate*(1.0-0.92*rootlet)*smoothstep(0.38,0.86,visibility);
+ let hi_lift=1.0+(HAIR_HIGHLIGHT_LIFT*smoothstep(0.03,0.14,sl_luma)*arc_gate
+     +HAIR_END_GLINT*pow(smoothstep(0.05,0.14,sl_luma),2.0)*glint_gate)
+     *(1.0-0.92*rootlet)*smoothstep(0.38,0.86,visibility)
+     *(1.0-0.55*thin_px)*(1.0-0.80*smoothstep(0.4,0.8,fringe));
  let strand_lit_hi0=strand_lit0*hi_lift;
  // Round-52: whitening of the lifted end highlights. Specular/highlight peaks are
  // less saturated than diffuse hair; this also stops the lifted short parting
  // strands reading as warm "bright pink" (wolf-cut scalp band, round-51 regression).
  let hl_luma=dot(strand_lit_hi0,vec3<f32>(0.2126,0.7152,0.0722));
  // Round-54: less peak whitening/desat on thin/fringe/edge wisps (keep warm brown).
- let hl_desat=HAIR_HIGHLIGHT_DESAT*smoothstep(1.70,2.70,hi_lift)*end_gate;
+ // Round-55: less peak whitening/desat on thin/fringe/rootlet strands.
+ let hl_desat=HAIR_HIGHLIGHT_DESAT*smoothstep(1.70,2.70,hi_lift)*end_gate
+     *(1.0-0.20*thin_px)*(1.0-0.20*fringe_est)*(1.0-0.12*rootlet);
  let strand_lit_hi=mix(strand_lit_hi0,vec3<f32>(hl_luma),hl_desat);
  // Round-52 small chroma nudge: recover the saturation lost to round-51's
  // deeper shadows / stronger neutral key (target ~+1–2% sat, R/B near v18).
@@ -357,13 +368,20 @@ fn hair_soft_key_area(
  let strand_lit_ch0=mix(vec3<f32>(sl_chroma),strand_lit_hi,HAIR_CHROMA_NUDGE);
  // Round-53: hold R/B near v19 while the chroma nudge raises saturation (mild
  // channel balance: red −1%, blue +0.5%; luma change negligible).
- let strand_lit_ch=vec3<f32>(strand_lit_ch0.r*0.940,strand_lit_ch0.g,strand_lit_ch0.b*1.055);
+ let strand_lit_ch=vec3<f32>(strand_lit_ch0.r*0.930,strand_lit_ch0.g,strand_lit_ch0.b*1.065);
  let strand_lit_lin=strand_lit_ch+max(strand_lit_ch-vec3<f32>(HAIR_MID_PIVOT),vec3<f32>(0.0))*(HAIR_MID_GAIN-1.0);
  // Round-52 hotfix soft highlight rolloff (luma-preserving chroma ratio).
  let roll_y=dot(strand_lit_lin,vec3<f32>(0.2126,0.7152,0.0722));
  let roll_d=max(roll_y-HAIR_ROLL_KNEE,0.0);
  let roll_yc=roll_y-roll_d+roll_d/(1.0+roll_d/HAIR_ROLL_WIDTH);
- let strand_lit=strand_lit_lin*(roll_yc/max(roll_y,0.0001));
+ let strand_lit_roll=strand_lit_lin*(roll_yc/max(roll_y,0.0001));
+ // Round-55: warm light-brown tint ONLY on bright low-to-mid-sat thin/fringe/rootlet
+ // pixels (the white/grey-ish wisps); brown saturated pixels & main mass untouched.
+ let tm=max(strand_lit_roll.r,max(strand_lit_roll.g,strand_lit_roll.b));
+ let tn=min(strand_lit_roll.r,min(strand_lit_roll.g,strand_lit_roll.b));
+ let tsat=(tm-tn)/max(tm,0.0001);
+ let tint_w=wisp2*smoothstep(0.008,0.050,roll_yc)*(1.0-smoothstep(0.30,0.55,tsat));
+ let strand_lit=vec3<f32>(strand_lit_roll.r*(1.0+0.035*tint_w),strand_lit_roll.g*(1.0+0.006*tint_w),strand_lit_roll.b*(1.0-0.045*tint_w));
  // Root-only follicle stipple: deterministic dark specks in the gaps between
  // rootlets so crown/parting/hairline read as roots/stubble over the scalp
  // rather than a smooth pink patch or a hard seam. Zero outside the root
