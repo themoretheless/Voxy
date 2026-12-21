@@ -320,8 +320,54 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 49): не достигнут — 0 из 8 критериев
-приёмки.** **Melanin/colour variation (shader-only `hair_ribbons.wgsl` 1a7ecd11,
+**Статус фотореализма (21 декабря 2026, раунд 50): не достигнут — 0 из 8 критериев
+приёмки.** **Reference calibration — первая объективная сверка с референсами (#8:
+"not attempted" → "attempted, NOT met").** Без изменений рендера/шейдера/геометрии/
+галереи (v16 frames byte-identical). **`reference_calibration`** (lookdev v17):
+8 boards = 4 base (braid→braid-detail, soft-waves→soft-waves-detail, curly→
+curly-closeup, chignon→chignon-crown) + 4 macro (macro-braid→braid-macro-braid,
+macro-curly→curly-macro-braid, macro-part→chignon-macro-part, macro-end→soft-
+waves-macro-end); **фиксированные ручные hair-ROI** (доли+пиксельные боксы+
+описания; НЕ сегментация/не hair mask, не подгонялись по статистике); same-scale
+статистика на native Pexels фото vs shipped frames: mean luma, p05/p50/p95,
+contrast, R/B, sat mean/std, warmth, edge/HF, dark<.20, bright>.65, hue spread,
+full-frame, 12%-border peripheral band, 32-bin ROI luma histogram overlap; per-
+board gap/ratio; group ratios = **ratio-of-group-means**. **Аудит hair-generator**
+нашёл и исправил две проблемы первой версии: (1) mean-of-ratios в group ×
+(base contrast ×0.94, sat ×3.08, edge ×5.97, all sat ×1.96, edge ×4.14, bright
+×12.16 — выбросы chignon-crown 2.90 и curly sat 9.31) → ratio-of-means; (2) ROIs:
+curly-closeup ref box был ~85% светло-серой стеной (84.6% neutral-bright, mean
+.597, sat .04, bright 63.4%), soft-waves включал стену, braid — плечо/ткань →
+re-targeted 6 ref ROIs + 1 render ROI (curly neutral-bright 84.6%→0.4%, mean
+.597→.202, sat .04→.38; soft-waves 16.6%→5.3%; braid 6.9%→0.0%); macro-part
+(scalp/forehead+пальцы) и macro-end (blonde+фон) остаются acknowledged.
+**Итог (описательно, НЕ quality score):** **contrast render ≈ вдвое ниже** (all
+×0.53: 0.233 vs 0.440; base ×0.57; macro ×0.49); **bright highlights почти
+нулевые** (base 0.10% vs 2.50%; macro 0.001% vs 17.3%); **dark share ниже** (all
+23.8% vs 54.7%; base 16.8 vs 62.1; macro 30.7 vs 47.3); **saturation slightly
+lower** (all ×0.86; ROI-sensitive: 0.86 HR vs 0.96 generator boxes); **R/B
+близко** (×0.98); mean luma close on average (0.262→0.257, gap −0.005; base
++.076 светлее, macro −.087 темнее); **edge/HF ≈2× выше** (×2.03/×2.45; curly
+exception 1.01/1.08); ROI luma-hist overlap **0.32** (0.08–0.58); full-frame
+contrast refs 0.61/0.69 vs render 0.35/0.26; peripheral 0.56/0.69 vs 0.32/0.24.
+Референсы — жёстче/контрастнее (глубокие тени + яркие блики, более занятый
+светлый фон), наш рендер — flat low-key midtones; saturation/base-mean/edge
+magnitude ROI-sensitive; **разные человек/тип волос/поза/свет/линза/DOF/post/
+JPEG, нет colour chart/ICC, нет перцептивного исследования → НЕ calibrated
+match; #8 NOT met; 0/8**. **Deliverables**: `reference-calibration.md` (26 KB;
+ROI table, per-board stats, gaps/ratios, group means, full-frame/peripheral,
+what matches/differs, limits, what real #8 needs, residuals, reproduce); README
+v17; rubric #8 = «Not met — first objective reference comparison attempted
+(8 boards, fixed ROIs, objective stats/gaps); still NOT a calibrated match; no
+perceptual validation» (0/8 kept); **14910/14910** tests (1030 новых: ROI/box/
+stat/gap/ratio/group arithmetic; independent sips→BMP ROI recompute для braid и
+macro-part; determinism rerun); **44 sources/153 outputs, 39.8 MiB** (≤40,
+выше preferred 39.5; report+docs; без retirement); hashes: reference-
+calibration.md 7897165e, README 5451ab98, summary 9257b5fd, metrics 3a6b3a67,
+provenance 5870b5c7, rubric 0bdf1b45, docs/hair-ribbons d03bf5c7, binary
+361c5417. **#8 обновлён: первая объективная попытка; по-прежнему NOT met; 0/8.**
+
+**Ранее (21 декабря 2026, раунд 49): не достигнут — 0/8.** **Melanin/colour variation (shader-only `hair_ribbons.wgsl` 1a7ecd11,
 +24/−16; геометрия/физика/контролы не менялись):** per-filament классы из
 fh/fh2/seed: **4.8% strip-level silver/grey** (`strip_h=seed` full range,
 `grey_w=smoothstep(.960,.966,seed)`, `mix(pigment,luma·(1.04,1,.94),.97)·1.68`),
@@ -3833,6 +3879,73 @@ multiple scattering, калибровка по фотоэталонам (см. `
   dark mean luma .4287→.4271; tests 13,869; stale commits → 2cad8b0ca; round-48
   v15 vs round-49 v16; «tone variation»); внешние leftover других сессий не
   входят. Остатки: см. рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 50 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  reference calibration — #8 "not attempted"→"attempted, NOT met"; рендер/шейдер/
+  геометрия/галерея не менялись, v16 frames byte-identical): (1) **lookdev v17
+  `reference_calibration`** (hair-render, task-243): 8 boards (4 base + 4 macro,
+  mapping см. выше); фиксированные ручные ROIs (fractions+pixel boxes+описания;
+  НЕ сегментация/не hair mask/не tuned on stats); same-scale stats на native
+  Pexels vs shipped frames: mean luma, p05/p50/p95, contrast, R/B, sat mean/std,
+  warmth, edge/HF, dark<.20, bright>.65, hue spread, full-frame, 12%-border
+  peripheral, 32-bin ROI luma hist overlap; gap/ratio; group ratios =
+  ratio-of-group-means; verdict/caveat/roi_policy; `reference-calibration.md`
+  (26 KB) + README v17 + summary/provenance; (2) **аудит hair-generator**
+  (task-244; own PIL script, own documented raw hair ROI boxes + 15%-shrink
+  sensitivity; таблица в hair-ribbons Round-50): нашёл и исправил (1) mean-of-
+  ratios в первой версии verdict (base contrast ×0.94, sat ×3.08, edge ×5.97,
+  all sat ×1.96, edge ×4.14, bright ×12.16 — выбросы chignon-crown 2.90 / curly
+  sat 9.31) → ratio-of-means; (2) wall-загрязнённые ROIs (curly-closeup ref box
+  ~85% светло-серой стены: 84.6% neutral-bright, mean .597, sat .04, bright
+  63.4%; soft-waves включал стену; braid — плечо/ткань) → hair-render
+  re-targeted 6 ref ROIs + 1 render ROI (curly neutral-bright 84.6%→0.4%, mean
+  .597→.202, sat .04→.38; soft-waves 16.6%→5.3%; braid 6.9%→0.0%); macro-part
+  (scalp/forehead+пальцы) и macro-end (blonde+фон) acknowledged; audit
+  независимо пересчитал точные ROIs HR: арифметика совпала до округления
+  (mean/p05/p50/p95/contrast ±.0003, R/B ±.004, sat ±.001, dark/bright ≤.06pp,
+  edge ≤.007, HF ≤.027, hue ≤5.2°, hist overlap .0001); (3) **итог (описательно,
+  НЕ quality score)**: **contrast render ≈ вдвое ниже** (all ×0.53: 0.233 vs
+  0.440; base ×0.57; macro ×0.49); **bright highlights почти нулевые** (base
+  0.10% vs 2.50%; macro 0.001% vs 17.3%; macro-end ref 61.7%→0.0%); **dark
+  share ниже** (all 23.8% vs 54.7%; base 16.8 vs 62.1; macro 30.7 vs 47.3);
+  **saturation slightly lower** (all ×0.86; ROI-sensitive: 0.86 HR vs 0.96
+  generator boxes; base 1.14 vs 0.88); **R/B близко** (×0.98; brown refs
+  1.51→1.57, 1.57→1.51, 1.85→1.76 — без uniform orange cast); mean luma close
+  on average (0.262→0.257, gap −0.005; base +.076 светлее — refs near-black;
+  macro −.087 темнее — blonde macro-end); **edge/HF ≈2× выше** (×2.03/×2.45;
+  curly exception 1.01/1.08); ROI luma-hist overlap **0.32** (0.08–0.58);
+  full-frame contrast refs 0.61/0.69 vs render 0.35/0.26; peripheral 0.56/
+  0.69 vs 0.32/0.24; **robust gaps**: contrast~half, no deep shadows (my
+  dark<.10 16–93% refs vs .06–.5% render; p05 .004–.048 vs .142–.163), no bright
+  highlights, edge ×1.66 (my boxes) / ×2.03 (HR); **ROI-sensitive**: saturation,
+  base mean-gap magnitude, edge magnitude, hue spread; **different person/hair/
+  pose/lighting/lens/DOF/post/JPEG, нет colour chart/ICC, нет perceptual study
+  → НЕ calibrated match; #8 NOT met; 0/8**; (4) **rubric**: #8 = «Not met —
+  first objective reference comparison attempted (8 boards, fixed ROIs,
+  objective stats/gaps); still NOT a calibrated match; no perceptual
+  validation»; 0/8 kept; README v17 + §6 Round-50; (5) **evidence**: lookdev
+  v17 — **44 sources/153 outputs, 39.8 MiB** (≤40, выше preferred 39.5:
+  report 26 KB + README/rubric/summary/prov; без retirement); **14910/14910**
+  tests (1030 новых: ROI/box/stat/gap/ratio/group arithmetic; independent
+  sips→BMP ROI recompute для braid и macro-part; determinism rerun); Python
+  gallery 41 + presets 14 + constructor 33; `ribbons::` 27/0, density 3/0,
+  `voxy_demos` lib 338/0/181; 46-пресетный ignored catalogue; **полный
+  workspace suite — 8519 passed, 0 failed, 453 ignored, 121 binaries**;
+  clippy/fmt/diff-check/boundaries/depgraph/wasm — зелёные; hashes:
+  reference-calibration.md 7897165e, README 5451ab98, summary 9257b5fd,
+  metrics 3a6b3a67, provenance 5870b5c7, rubric 0bdf1b45, docs/hair-ribbons
+  d03bf5c7, binary 361c5417; v16 frames byte-identical; no shader/geometry/
+  gallery change; **верификатор 50 — арифметика/ROI/группы/гистограммы
+  воспроизведены независимо, 14910 тестов PASS, v16 frames 69/69 идентичны
+  HEAD; исправлено до коммита**: дозастейджен docs/hair-ribbons; stale prose
+  p05/dark (16–93%→фактические 9.2–92.6% dark refs; renders p05 0.100–0.192,
+  dark 0.0–5.0%); metrics SHA c95b9f9e→3a6b3a67; R/B ×0.97→×0.98; stale
+  «82.9 deg»→71 deg (metrics.rs+metrics.json); disclosure render-ROI backdrop
+  contamination (braid-detail 6.3%, macro-braid 15.2%, soft-waves 3.6%; при
+  исключении contrast .138→.120/.198→.176, dark 18.9→13.4/42.5→32.1 →
+  headline gaps persist/widen) в отчёт+audit; «chosen a priori/not tuned» →
+  «not fitted; re-targeted once after audit»; внешние leftover не входят.
+  Остатки: см. рубрику, отчёт и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

@@ -1,6 +1,6 @@
 # Hair mechanics
 
-> **Photorealism rubric (round 49):** [`hair-photorealism.md`](hair-photorealism.md) —
+> **Photorealism rubric (round 50):** [`hair-photorealism.md`](hair-photorealism.md) —
 > 8-criterion acceptance rubric (currently **0/8 met**, explicitly **not photorealistic**;
 > strand detail is Partial after the round-35 multi-filament shading; round-36 adds
 > scalp/follicle stubble geometry (5,600 clustered rootlets) filling bare parting

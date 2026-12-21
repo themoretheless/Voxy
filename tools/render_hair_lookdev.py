@@ -290,9 +290,10 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
     fy = metrics.get("flyaway_diagnostics") or {}
     td = metrics.get("translucency_diagnostics") or {}
     cd = metrics.get("colour_diagnostics") or {}
+    rc = metrics.get("reference_calibration") or {}
     st = sc["crown_totals"]
     summary = {
-        "schema": "voxy.hair.lookdev.summary.v16",
+        "schema": "voxy.hair.lookdev.summary.v17",
         "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
         "resolution": metrics["resolution"],
@@ -414,6 +415,17 @@ def write_summary(out: Path, metrics: dict, provenance: dict) -> dict:
             "colour_focus_keys": cd.get("focus_keys"),
             "colour_side_render_before_keys": cd.get("side_render_before_keys"),
         },
+        "reference_calibration": {
+            "report": "reference-calibration.md",
+            "board_count": rc.get("board_count"),
+            "kinds": rc.get("kinds"),
+            "roi_policy": rc.get("roi_policy"),
+            "caveat": rc.get("caveat"),
+            "verdict": rc.get("verdict"),
+            "groups": rc.get("groups"),
+            "board_overlaps": {b["style"]: b.get("luma_hist_overlap_32") for b in rc.get("boards", [])},
+            "note": "first objective reference comparison attempted; NOT a calibrated match; no perceptual score; #8 still not met. See reference-calibration.md.",
+        },
         "dark_stroke": ds,
         "scalp_coverage": sc,
         "strand_density": sd,
@@ -460,6 +472,35 @@ def update_provenance(out: Path, refresh_only: bool) -> dict:
         p = ROOT / r["path"] if not Path(r["path"]).is_absolute() else Path(r["path"])
         r["bytes"] = p.stat().st_size
         r["sha256"] = sha256(p)
+    # Round-50 reference calibration: report + board/reference/frame input hashes.
+    try:
+        _m = json.loads((out / "metrics.json").read_text())
+        _rc = _m.get("reference_calibration") or {}
+        if _rc:
+            _boards = []
+            for b in _rc.get("boards", []):
+                _boards.append({
+                    "board": b["board"], "kind": b.get("kind"), "style": b.get("style"),
+                    "render_key": b.get("render_key"), "reference_file": b.get("reference_file"),
+                    "board_sha256": sha256(out / b["board"]),
+                    "reference_sha256": sha256(out / b["reference_file"]),
+                    "render_frame_sha256": sha256(out / "frames" / f"{b['render_key']}.jpg"),
+                    "reference_roi_box_px": b["reference"]["roi"]["box_px"],
+                    "render_roi_box_px": b["render"]["roi"]["box_px"],
+                })
+            prov["reference_calibration"] = {
+                "report": "reference-calibration.md",
+                "report_sha256": sha256(out / "reference-calibration.md") if (out / "reference-calibration.md").is_file() else None,
+                "board_count": _rc.get("board_count"),
+                "kinds": _rc.get("kinds"),
+                "roi_policy": _rc.get("roi_policy"),
+                "caveat": _rc.get("caveat"),
+                "verdict": _rc.get("verdict"),
+                "boards": _boards,
+                "note": "first objective render-vs-reference comparison attempted (8 boards, fixed manual hair-region ROIs, same-scale stats, gaps/ratios/group means); NOT a calibrated match; no perceptual score; #8 still not met; no shader/geometry/gallery/render change (frames byte-identical to v16).",
+            }
+    except Exception as exc:  # noqa: BLE001
+        print(f"warning: reference_calibration provenance block skipped: {exc}")
     files = evidence_files(out)
     out_prefix = out.relative_to(ROOT).as_posix() if out.is_relative_to(ROOT) else str(out)
     outputs = []
@@ -1675,6 +1716,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     fy = metrics.get("flyaway_diagnostics") or {}
     td = metrics.get("translucency_diagnostics") or {}
     cd = metrics.get("colour_diagnostics") or {}
+    rc = metrics.get("reference_calibration") or {}
     fr = fd.get("results", {})
     ft = fd.get("totals", {})
     fbg = ft.get("by_group", {})
@@ -1695,7 +1737,9 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     hl_ns = [int(f["dof"]["non_hair_subject_pixels_blurred"]) for f in metrics["frames"] if f["view"] == "macro-hairline"]
     mp_ns_txt = f"{min(mp_ns):,}–{max(mp_ns):,}" if mp_ns else "n/a"
     hl_ns_txt = f"{min(hl_ns):,}–{max(hl_ns):,}" if hl_ns else "n/a"
-    a("# Hair studio look-dev v16 — colour/material evidence, saturation-distribution + grey-strand-proxy + patchiness diagnostics, honest rubric (task-241, round 49)")
+    a("# Hair studio look-dev v17 — first objective reference calibration (8 boards, fixed manual ROIs, gaps); v16 frames unchanged, honest rubric (task-243, round 50)")
+    a("")
+    a("> **Round 50 (v17) = reference-calibration layer on the UNCHANGED v16 frames** (byte-identical re-render; no shader/geometry/gallery/post change; all prior diagnostics retained). **First objective render-vs-reference comparison attempted** for the 8 existing reference boards (4 base + 4 macro) with **fixed manual hair-region ROIs (not segmentation)** and same-scale stats on native Pexels photos vs shipped frames: mean luma, p05/p50/p95, contrast, R/B, saturation mean/std, warmth, edge/HF, dark/bright share, hue spread, full-frame + peripheral-band context, luminance-histogram overlap; per-board gaps (render−reference) & ratios, base/macro/all group means. **NOT a calibrated match; no perceptual score; gaps are descriptive only; rubric #8 still NOT met (0/8).** Report: [`reference-calibration.md`](reference-calibration.md). Headline: hair-ROI contrast render ≈ **half** the references (all ×0.53; base ×0.57, macro ×0.49); bright-highlight share near zero (base 0.10% vs 2.5%, macro 0.001% vs 17.3%); dark share lower (23.8% vs 54.7%); saturation slightly lower (×0.86); R/B close (×0.98); mean luma close on average (0.257 vs 0.262; base brighter +0.076, macro darker −0.087); edge/HF ≈2× higher (×2.03/×2.45); ROI luminance-histogram overlap 0.32 (range 0.08–0.58).")
     a("")
     a("> **Status: stylised studio look-dev on a synthetic mannequin — NOT photorealistic.**")
     a("> These images are an artist-directed hair-shader look-dev exercise, not a photoreal")
@@ -1721,6 +1765,14 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("> boards and 5 sheets are kept (ab-sheet.jpg retired for size). Round-48 v15 evidence is")
     a("> kept in `v15/`; `v15-v16-sheet.jpg` is a **JPEG-domain source-change before/after, not")
     a("> a post A/B** (same quality settings). Rubric: [`docs/hair-photorealism.md`](../../../hair-photorealism.md).")
+    a("")
+    a("## What is new in v17 (round 50) — first objective reference calibration (NOT a calibrated match)")
+    a("")
+    a("- **No render change**: shader/geometry/gallery/lighting/post untouched; the 69 frames are the round-49 v16 frames (byte-identical re-render; sample-frame SHA-256 verified unchanged); every prior diagnostic label/evidence is retained (`v16` labels describe the unchanged frame data; v17 is the reference-calibration layer on top).")
+    a("- **NEW `reference_calibration`** in `metrics.json`: 8 boards (4 base: braid/soft-waves/curly/chignon → `braid-detail`/`soft-waves-detail`/`curly-closeup`/`chignon-crown`; 4 macro: braid/curly/part/end → `braid-macro-braid`/`curly-macro-braid`/`chignon-macro-part`/`soft-waves-macro-end`), with **explicit fixed manual hair-region boxes** for the native reference photos and analogous hair crops for the render frames (fractions + pixel boxes + descriptions per side; **manual targeted boxes, NOT segmentation, not tuned on the statistics**), the same-scale stats on both sides (mean luma, p05/p50/p95, contrast, R/B, saturation mean/std, warmth, edge/HF, dark share <0.20, bright share >0.65, hue spread), full-frame + 12%-border peripheral-band (background-ish context) stats, 32-bin ROI luminance histogram overlap, per-board gaps/ratios and base/macro/all group means.")
+    a("- **NEW [`reference-calibration.md`](reference-calibration.md)**: full tables (ROI boxes, per-board reference→render stats, gaps/ratios, group means, full-frame context), what matches / what differs, limits, and what a real #8 match would require (matched capture/grooming, hair masks, ICC/colour-chart calibration, perceptual study).")
+    a("- **Rubric #8 changed from 'not attempted' to 'Not met — first objective reference comparison attempted (8 boards, fixed ROIs, objective stats/gaps); still NOT a calibrated match; no perceptual validation'**; still 0/8 and NOT photorealistic.")
+    a("- **Headline (descriptive only)**: contrast render ≈ half references (all ×0.53; base ×0.57, macro ×0.49 — flatter low-key midtones vs high-contrast photos); bright-highlight share near zero (base 0.10% vs 2.5%; macro 0.001% vs 17.3%); dark share lower (23.8% vs 54.7%); saturation mean slightly lower (×0.86); R/B close (×0.98); mean luma close on average (0.257 vs 0.262; base +0.076 brighter, macro −0.087 darker); edge/HF ≈2× higher (×2.03/×2.45; curly ×1.01/×1.08); luminance-histogram overlap mean 0.32. Different person/hair type/lighting/lens/DOF/post/JPEG; gaps are descriptive hypotheses only — no quality claim.")
     a("")
     a("## What is new in v16 (round 49)")
     a("")
@@ -2418,6 +2470,7 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     a("  from a capture-time round-48 v15 worktree render (same commit 2cad8b0ca, same q91/q83;")
     a("  decoded-JPEG numbers only; JPEGs not shipped): see `side_render_before_keys`.")
     a(f"- `dof/{{depth,coc}}-<key>.jpg` — 5 keys / 10 maps: " + ", ".join(DOF_KEYS) + ".")
+    a("- `reference-calibration.md` — v17 report: first objective render-vs-reference comparison (8 boards, fixed manual hair-region ROIs, same-scale stats, gaps/ratios, group means, limits, what a real #8 match needs; NOT a calibrated match).")
     a("- `reference-boards/board-<style>.jpg` — 8 boards: 4 base style boards + 4 **macro reference**")
     a("  close-up boards; v16 render left, licensed Pexels photo right, credit captions +")
     a("  printed mismatch note. `references/` — 8 Pexels JPEGs + `CREDITS.md`.")
@@ -2491,12 +2544,31 @@ def write_readme(out: Path, metrics: dict, summary: dict, prov: dict) -> None:
     else:
         a("Reference statistics: no reference boards present in this partial/debug run.")
     a("")
+    a("## Reference calibration (v17) — first objective comparison; NOT a calibrated match")
+    a("")
+    a("Round 50 adds **`reference_calibration`** (metrics/summary/provenance) and the report **[`reference-calibration.md`](reference-calibration.md)**: 8 boards, fixed manual hair-region ROIs (not segmentation; pixel boxes documented), same-scale objective stats on native Pexels photos vs shipped frames, per-board gaps (render−reference) & ratios and group means. **NOT a calibrated match; no perceptual score; gaps are descriptive only; rubric #8 still NOT met.**")
+    a("")
+    a("| group | boards | mean luma ref→render (gap) | contrast ref→render (×) | sat mean ref→render (×) | R/B ref→render (×) | edge × | HF × | dark<0.20 % ref→render | bright>0.65 % ref→render | luma overlap |")
+    a("|---|---|---|---|---|---|---|---|---|---|---|")
+    for grp, lab in (("base", "base"), ("macro", "macro"), ("all", "all")):
+        x = (rc.get("groups") or {}).get(grp) or {}
+        r0 = x.get("reference") or {}; f0 = x.get("render") or {}; gp = x.get("gap_render_minus_reference") or {}; rt = x.get("ratio_render_over_reference") or {}
+        if not r0:
+            continue
+        a(f"| {lab} | {x.get('boards')} | {r0.get('mean_luma')} → {f0.get('mean_luma')} ({gp.get('mean_luma', 0):+.3f}) | {r0.get('contrast_p95_p05')} → {f0.get('contrast_p95_p05')} (×{rt.get('contrast_p95_p05', 0):.2f}) | {r0.get('saturation_mean')} → {f0.get('saturation_mean')} (×{rt.get('saturation_mean', 0):.2f}) | {r0.get('r_over_b')} → {f0.get('r_over_b')} (×{rt.get('r_over_b', 0):.2f}) | {rt.get('edge_energy', 0):.2f} | {rt.get('hf_energy', 0):.2f} | {r0.get('dark_share_pct')} → {f0.get('dark_share_pct')} | {r0.get('bright_share_pct')} → {f0.get('bright_share_pct')} | {x.get('luma_hist_overlap_32_mean')} |")
+    a("")
+    a("- **What matches (weakly)**: overall mean hair luma on average (×0.98), mean saturation within ~14% (×0.86, lower), warm-cool R/B balance (×0.98), curly edge/HF energy (×1.01/×1.08); macro-braid mean luma (0.206 vs 0.191) and macro-curly contrast (0.168 vs 0.172) close.")
+    a("- **What differs (robustly)**: hair-ROI contrast ≈ half (all ×0.53), bright-highlight share near zero, dark-share distribution, edge/HF ≈2× higher, luminance-histogram overlap 0.32 (range 0.08 macro-end – 0.58 macro-part), per-board luma split (base +0.076 brighter, macro −0.087 darker); references are harsher/high-contrast photos (deeper blacks, bright highlights, busier/lighter backgrounds — full-frame contrast 0.610/0.690 vs render 0.354/0.261).")
+    a("- **Limits**: different person/hair type/pose/lighting/lens/DOF/post/JPEG; manual targeted boxes (not segmentation; include some scalp/skin/pearls/bright highlights); 8 loose style pairings (some deliberate mismatches, see mismatch notes); no colour chart/ICC, no perceptual study. **What a real #8 match needs**: matched capture/grooming protocol, hair masks for both sides, colour-chart calibration + ΔE, and a blinded human perceptual study. **#8 remains NOT met; 0/8; NOT photorealistic.**")
+    a("")
     a("## Reference boards — licensed photographs, NOT calibrated matches")
     a("")
     a("| board | kind | render frame | reference | author | source |")
     a("|---|---|---|---|---|---|")
     for r in refs:
         a(f"| {r['style']} | {r['kind']} | `{r['render_key']}` | `{r['reference_file'].split('/')[-1]}` | {r['author']} | {r['source_url']} |")
+    a("")
+    a("**Objective first comparison for these 8 boards**: [`reference-calibration.md`](reference-calibration.md) (v17: fixed manual hair-region ROIs, same-scale stats, per-board gaps/ratios, group means; **NOT a calibrated match, no perceptual score, #8 still not met**).")
     a("")
     a("All 8 photos are Pexels License (credited; see `references/CREDITS.md` for titles, EXIF")
     a("notes and per-board mismatch notes). Every board is **not calibrated:** different")

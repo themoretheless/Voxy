@@ -5119,3 +5119,621 @@ pub(super) fn col_doc(
         "recompute_guard": {"key": "chignon-macro-hairline", "mask_from": "translucency_diagnostics.recompute_guard.mask", "note": "uses the hair-mask RLE shipped in translucency_diagnostics.recompute_guard (same fixed v16 hair mask both sides); tests independently recompute hair-band colour stats from shipped v15/ + frames/ JPEGs via sips->BMP and composite stats for chignon-macro-hairline + chignon-back"},
     })
 }
+
+// ===== Round-50 reference calibration (render vs reference, fixed manual ROIs; NO calibrated match) =====
+
+/// Manual, fixed a-priori hair-region boxes for the 8 reference boards. Fractions (x0,y0,x1,y1)
+/// of each image's own width/height; pixel boxes are documented in the output. These are
+/// TARGETED hair-region crops, NOT segmentation: boxes were chosen by eye from the reference
+/// photos and the analogous render frames (hair-region only; unavoidably include small amounts
+/// of skin/background/accessories/beads on some reference photos). They are NOT tuned on the
+/// measured statistics. Reference photos are 1600 wide (varying heights); render frames are the
+/// shipped 1920x1080 `frames/<render_key>.jpg` (post applied; JPEG q91/q83).
+/// (render_key, board style, reference box, render box, reference ROI description, render ROI description)
+pub(super) const CALIB_ROIS: [(&str, &str, [f64; 4], [f64; 4], &str, &str); 8] = [
+    (
+        "braid-detail",
+        "braid",
+        [0.24, 0.09, 0.72, 0.40],
+        [0.31, 0.02, 0.49, 0.78],
+        "top braids + two shaved scalp-part lines (tight hair-dominant box; bokeh background and beaded ornament excluded)",
+        "hair-only braid: top hair mass + braid shaft (backdrop excluded by the tight box)",
+    ),
+    (
+        "soft-waves-detail",
+        "soft-waves",
+        [0.36, 0.38, 0.72, 0.78],
+        [0.27, 0.02, 0.51, 0.78],
+        "long blonde wavy hair mass (tight hair-dominant box; right wall and dark sleeves excluded; some bright blonde highlights)",
+        "hair-only soft-waves mass (backdrop excluded)",
+    ),
+    (
+        "curly-closeup",
+        "curly",
+        [0.63, 0.38, 0.84, 0.68],
+        [0.58, 0.25, 0.72, 0.80],
+        "right-side curly hair mass beside the face (hair-dominant; the light-grey wall that dominates the left side is excluded)",
+        "right-side curly hair mass beside the face (hair only)",
+    ),
+    (
+        "chignon-crown",
+        "chignon",
+        [0.14, 0.32, 0.56, 0.86],
+        [0.30, 0.20, 0.66, 0.86],
+        "left/central dark natural hair mass of the updo (hair-dominant; face/background excluded; near-black hair in shade)",
+        "crown/whorl hair + parting scalp band (hair + scalp; small backdrop at corners)",
+    ),
+    (
+        "braid-macro-braid",
+        "macro-braid",
+        [0.30, 0.06, 0.68, 0.88],
+        [0.29, 0.02, 0.56, 0.96],
+        "braid shaft with pearl pins (tight hair-dominant box; pearls included; shoulder/skin minimised)",
+        "hair-only braid: top mass + braid shaft",
+    ),
+    (
+        "curly-macro-braid",
+        "macro-curly",
+        [0.02, 0.12, 0.26, 0.78],
+        [0.25, 0.05, 0.70, 0.92],
+        "left-side dark curly hair mass beside the face (hair-dominant; wall excluded)",
+        "curly hair mass (hair only)",
+    ),
+    (
+        "chignon-macro-part",
+        "macro-part",
+        [0.32, 0.14, 0.58, 0.56],
+        [0.28, 0.20, 0.74, 0.92],
+        "parted/braided roots + hairline scalp/upper forehead between the hands (hair + scalp + forehead skin; fingers minimised)",
+        "crown/parting + pink scalp band + hair (hair + scalp; backdrop at corners)",
+    ),
+    (
+        "soft-waves-macro-end",
+        "macro-end",
+        [0.68, 0.26, 0.98, 0.95],
+        [0.04, 0.00, 0.82, 0.42],
+        "blonde wavy hair mass/ends (hair-dominant; some light background at top-left and bright low-saturation blonde highlights included)",
+        "dense soft-waves hair + upper ends (hair only; lower wispy backdrop excluded)",
+    ),
+];
+
+fn read_jpeg_dims(path: &std::path::Path) -> Result<(Vec<u8>, usize, usize), String> {
+    let image = image::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .to_rgba8();
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    Ok((image.into_raw(), w, h))
+}
+
+/// Fixed fractional box -> pixel box [x0,y0,x1,y1] (x1/y1 exclusive) + boolean ROI mask.
+fn calib_rect_mask(w: usize, h: usize, b: [f64; 4]) -> (Vec<bool>, [u32; 4]) {
+    let x0 = ((b[0] * w as f64).round() as usize).min(w);
+    let y0 = ((b[1] * h as f64).round() as usize).min(h);
+    let x1 = ((b[2] * w as f64).round() as usize).min(w).max(x0);
+    let y1 = ((b[3] * h as f64).round() as usize).min(h).max(y0);
+    let mut m = vec![false; w * h];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            m[y * w + x] = true;
+        }
+    }
+    (m, [x0 as u32, y0 as u32, x1 as u32, y1 as u32])
+}
+
+/// Peripheral border band (outer 12% on each side) = coarse "background-ish" context proxy.
+fn calib_peripheral_mask(w: usize, h: usize, frac: f64) -> Vec<bool> {
+    let x0 = (frac * w as f64).round() as usize;
+    let x1 = w.saturating_sub(x0);
+    let y0 = (frac * h as f64).round() as usize;
+    let y1 = h.saturating_sub(y0);
+    let mut m = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            if x < x0 || x >= x1 || y < y0 || y >= y1 {
+                m[y * w + x] = true;
+            }
+        }
+    }
+    m
+}
+
+/// Objective display-referred stats over a region (ROI rectangle, full frame or peripheral band).
+/// Same definitions/scale for reference photos and render frames: Rec.709 luma 0..1; HSV
+/// saturation; R/B = mean R / mean B; warmth R-B; edge = mean |dLuma| over right/down neighbour
+/// pairs both inside the region; HF = mean |luma - 3x3 mean| over px with >=6 region neighbours;
+/// dark share = luma < 0.20; bright share = luma > 0.65; hue spread = circular std (deg).
+#[expect(clippy::too_many_lines)]
+fn calib_region_stats(rgba: &[u8], w: usize, h: usize, region: &[bool]) -> Value {
+    let n = w * h;
+    let mut lmap = vec![0.0f32; n];
+    let mut smap = vec![0.0f32; n];
+    let mut lum: Vec<f32> = Vec::new();
+    let (mut sr, mut sg, mut sb, mut swarm) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut ssat, mut scos, mut ssin, mut shue) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut dark, mut bright) = (0u64, 0u64);
+    for i in 0..n {
+        if !region[i] {
+            continue;
+        }
+        let r = f32::from(rgba[i * 4]) / 255.0;
+        let g = f32::from(rgba[i * 4 + 1]) / 255.0;
+        let b = f32::from(rgba[i * 4 + 2]) / 255.0;
+        let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        lmap[i] = l;
+        lum.push(l);
+        if l < 0.20 {
+            dark += 1;
+        }
+        if l > 0.65 {
+            bright += 1;
+        }
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        let s = if mx > 1e-6 { (mx - mn) / mx } else { 0.0 };
+        smap[i] = s;
+        ssat += f64::from(s);
+        sr += f64::from(r);
+        sg += f64::from(g);
+        sb += f64::from(b);
+        swarm += f64::from(r - b);
+        if mx - mn > 1e-6 {
+            let mut hh = if mx == r {
+                60.0 * ((g - b) / (mx - mn))
+            } else if mx == g {
+                60.0 * (2.0 + (b - r) / (mx - mn))
+            } else {
+                60.0 * (4.0 + (r - g) / (mx - mn))
+            };
+            if hh < 0.0 {
+                hh += 360.0;
+            }
+            let rad = f64::from(hh) * std::f64::consts::PI / 180.0;
+            scos += rad.cos();
+            ssin += rad.sin();
+            shue += 1.0;
+        }
+    }
+    let m = lum.len() as f64;
+    if m == 0.0 {
+        return json!({"pixels": 0});
+    }
+    let mut sorted = lum.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let q = |p: f64| -> f64 {
+        let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
+        f64::from(sorted[idx.min(sorted.len() - 1)])
+    };
+    let mean_l = lum.iter().map(|v| f64::from(*v)).sum::<f64>() / m;
+    let mean_s = ssat / m;
+    let sat_std = (smap
+        .iter()
+        .zip(region.iter())
+        .filter(|(_, b)| **b)
+        .map(|(v, _)| (f64::from(*v) - mean_s).powi(2))
+        .sum::<f64>()
+        / m)
+        .sqrt();
+    let (mut esum, mut en, mut hsum, mut hn) = (0.0f64, 0u64, 0.0f64, 0u64);
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if !region[i] {
+                continue;
+            }
+            let l = lmap[i];
+            if x + 1 < w && region[i + 1] {
+                esum += f64::from((lmap[i + 1] - l).abs());
+                en += 1;
+            }
+            if y + 1 < h && region[i + w] {
+                esum += f64::from((lmap[i + w] - l).abs());
+                en += 1;
+            }
+            if x > 0 && x + 1 < w && y > 0 && y + 1 < h {
+                let mut ss = 0.0f32;
+                let mut cc = 0usize;
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        let ni = (y + dy - 1) * w + (x + dx - 1);
+                        if region[ni] {
+                            ss += lmap[ni];
+                            cc += 1;
+                        }
+                    }
+                }
+                if cc >= 6 {
+                    hsum += f64::from((l - ss / cc as f32).abs());
+                    hn += 1;
+                }
+            }
+        }
+    }
+    let mean_r = sr / m;
+    let mean_b = sb / m;
+    let p05 = q(0.05);
+    let p50 = q(0.50);
+    let p95 = q(0.95);
+    let hue_mean = if shue > 0.0 {
+        (ssin.atan2(scos)).to_degrees().rem_euclid(360.0)
+    } else {
+        0.0
+    };
+    let rr = if shue > 0.0 {
+        ((scos / shue).powi(2) + (ssin / shue).powi(2))
+            .sqrt()
+            .min(1.0)
+    } else {
+        0.0
+    };
+    let hue_spread = if rr > 1e-9 {
+        (-2.0 * rr.ln()).sqrt().to_degrees()
+    } else {
+        0.0
+    };
+    json!({
+        "pixels": m as u64,
+        "mean_luma": round5(mean_l),
+        "p05_luma": round5(p05), "p50_luma": round5(p50), "p95_luma": round5(p95),
+        "contrast_p95_p05": round5(p95 - p05),
+        "mean_r": round5(mean_r), "mean_g": round5(sg / m), "mean_b": round5(mean_b),
+        "r_over_b": round5(if mean_b > 1e-6 { mean_r / mean_b } else { 0.0 }),
+        "saturation_mean": round5(mean_s), "saturation_std": round5(sat_std),
+        "warmth_r_minus_b": round5(swarm / m), "warmth_8bit": round3(255.0 * swarm / m),
+        "edge_energy": round5(if en > 0 { esum / en as f64 } else { 0.0 }),
+        "hf_energy": round5(if hn > 0 { hsum / hn as f64 } else { 0.0 }),
+        "dark_share_pct": round3(100.0 * dark as f64 / m),
+        "bright_share_pct": round3(100.0 * bright as f64 / m),
+        "hue_mean_deg": round2(hue_mean), "hue_spread_deg": round3(hue_spread),
+    })
+}
+
+/// Luminance histogram intersection (32 bins over 0..1) over two ROI regions: sum of per-bin
+/// minima of the two normalised histograms (1.0 = identical luma distribution; 0 = disjoint).
+#[allow(clippy::too_many_arguments)]
+fn calib_luma_overlap(
+    ra: &[u8],
+    wa: usize,
+    ha: usize,
+    ma: &[bool],
+    rb: &[u8],
+    wb: usize,
+    hb: usize,
+    mb: &[bool],
+) -> f64 {
+    let mut ha_ = [0.0f64; 32];
+    let mut hb_ = [0.0f64; 32];
+    let mut na = 0.0f64;
+    let mut nb = 0.0f64;
+    for y in 0..ha {
+        for x in 0..wa {
+            let i = y * wa + x;
+            if !ma[i] {
+                continue;
+            }
+            let l = (0.2126 * f64::from(ra[i * 4])
+                + 0.7152 * f64::from(ra[i * 4 + 1])
+                + 0.0722 * f64::from(ra[i * 4 + 2]))
+                / 255.0;
+            let bin = ((l * 32.0) as usize).min(31);
+            ha_[bin] += 1.0;
+            na += 1.0;
+        }
+    }
+    for y in 0..hb {
+        for x in 0..wb {
+            let i = y * wb + x;
+            if !mb[i] {
+                continue;
+            }
+            let l = (0.2126 * f64::from(rb[i * 4])
+                + 0.7152 * f64::from(rb[i * 4 + 1])
+                + 0.0722 * f64::from(rb[i * 4 + 2]))
+                / 255.0;
+            let bin = ((l * 32.0) as usize).min(31);
+            hb_[bin] += 1.0;
+            nb += 1.0;
+        }
+    }
+    if na <= 0.0 || nb <= 0.0 {
+        return 0.0;
+    }
+    (0..32).map(|b| (ha_[b] / na).min(hb_[b] / nb)).sum::<f64>()
+}
+
+const CALIB_GAP_FIELDS: [&str; 14] = [
+    "mean_luma",
+    "p05_luma",
+    "p50_luma",
+    "p95_luma",
+    "contrast_p95_p05",
+    "r_over_b",
+    "saturation_mean",
+    "saturation_std",
+    "warmth_r_minus_b",
+    "edge_energy",
+    "hf_energy",
+    "dark_share_pct",
+    "bright_share_pct",
+    "hue_spread_deg",
+];
+
+const CALIB_RATIO_FIELDS: [&str; 8] = [
+    "mean_luma",
+    "contrast_p95_p05",
+    "r_over_b",
+    "saturation_mean",
+    "saturation_std",
+    "edge_energy",
+    "hf_energy",
+    "bright_share_pct",
+];
+
+/// Round-50 `reference_calibration`: first objective render-vs-reference comparison for the 8
+/// boards (4 base + 4 macro), using fixed manual hair-region ROIs (NOT segmentation) and the
+/// same objective stats/scale on native reference photos and shipped render frames, plus
+/// full-frame and peripheral-band (background-ish) stats and luminance histogram overlap.
+/// Explicitly NOT a calibrated match / no perceptual score: different person, hair type,
+/// lighting, lens, DOF, post-processing and JPEG; gaps are descriptive only.
+#[expect(clippy::too_many_lines)]
+pub(super) fn reference_calibration_doc(
+    reference_metrics: &[Value],
+    out_dir: &std::path::Path,
+    _width: u32,
+    _height: u32,
+) -> Result<Value, String> {
+    let mut boards: Vec<Value> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for entry in reference_metrics {
+        let render_key = entry["render_key"].as_str().unwrap_or("");
+        let Some(spec) = CALIB_ROIS.iter().find(|s| s.0 == render_key) else {
+            missing.push(render_key.to_owned());
+            continue;
+        };
+        let style = spec.1;
+        let ref_file = entry["reference_file"].as_str().unwrap_or("");
+        let ref_path = out_dir.join(ref_file);
+        let frame_path = out_dir.join(format!("frames/{render_key}.jpg"));
+        let (ref_rgba, rw, rh) = read_jpeg_dims(&ref_path)?;
+        let (ren_rgba, ww, wh) = read_jpeg_dims(&frame_path)?;
+        let (r_mask, r_px) = calib_rect_mask(rw, rh, spec.2);
+        let (f_mask, f_px) = calib_rect_mask(ww, wh, spec.3);
+        let ref_roi = calib_region_stats(&ref_rgba, rw, rh, &r_mask);
+        let ren_roi = calib_region_stats(&ren_rgba, ww, wh, &f_mask);
+        let ref_full = calib_region_stats(&ref_rgba, rw, rh, &vec![true; rw * rh]);
+        let ren_full = calib_region_stats(&ren_rgba, ww, wh, &vec![true; ww * wh]);
+        let ref_per = calib_region_stats(&ref_rgba, rw, rh, &calib_peripheral_mask(rw, rh, 0.12));
+        let ren_per = calib_region_stats(&ren_rgba, ww, wh, &calib_peripheral_mask(ww, wh, 0.12));
+        let g = |v: &Value, k: &str| -> f64 { v.get(k).and_then(Value::as_f64).unwrap_or(0.0) };
+        let mut gap = serde_json::Map::new();
+        let mut ratios = serde_json::Map::new();
+        for k in CALIB_GAP_FIELDS {
+            gap.insert(k.to_owned(), json!(round5(g(&ren_roi, k) - g(&ref_roi, k))));
+        }
+        for k in CALIB_RATIO_FIELDS {
+            let rv = g(&ref_roi, k);
+            ratios.insert(
+                k.to_owned(),
+                json!(round4(if rv.abs() > 1e-9 {
+                    g(&ren_roi, k) / rv
+                } else {
+                    0.0
+                })),
+            );
+        }
+        let overlap = calib_luma_overlap(&ref_rgba, rw, rh, &r_mask, &ren_rgba, ww, wh, &f_mask);
+        boards.push(json!({
+            "board": entry["board"].as_str().unwrap_or(""),
+            "style": style,
+            "kind": entry["kind"].as_str().unwrap_or(""),
+            "render_key": render_key,
+            "reference_file": ref_file,
+            "reference_title": entry["title"].as_str().unwrap_or(""),
+            "reference_author": entry["author"].as_str().unwrap_or(""),
+            "mismatch_note": entry["note"].as_str().unwrap_or(""),
+            "reference": {
+                "path": ref_file, "width": rw, "height": rh,
+                "roi": {"box_frac": spec.2, "box_px": r_px, "description": spec.4},
+                "roi_stats": ref_roi,
+                "full_frame": ref_full,
+                "peripheral_band": ref_per,
+            },
+            "render": {
+                "path": format!("frames/{render_key}.jpg"), "width": ww, "height": wh,
+                "roi": {"box_frac": spec.3, "box_px": f_px, "description": spec.5},
+                "roi_stats": ren_roi,
+                "full_frame": ren_full,
+                "peripheral_band": ren_per,
+            },
+            "gap_render_minus_reference": gap,
+            "ratio_render_over_reference": ratios,
+            "luma_hist_overlap_32": round4(overlap),
+        }));
+    }
+    // group means (base / macro / all)
+    let agg = |rows: &[&Value]| -> Value {
+        let n = rows.len().max(1) as f64;
+        let mean =
+            |f: &dyn Fn(&Value) -> f64| -> f64 { rows.iter().map(|v| f(v)).sum::<f64>() / n };
+        let mut o = serde_json::Map::new();
+        o.insert("boards".to_owned(), json!(rows.len()));
+        for side in ["reference", "render"] {
+            let mut st = serde_json::Map::new();
+            for k in CALIB_GAP_FIELDS {
+                st.insert(
+                    k.to_owned(),
+                    json!(round5(mean(&|v| v[side]["roi_stats"]
+                        .get(k)
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0)))),
+                );
+            }
+            o.insert(side.to_owned(), Value::Object(st));
+        }
+        let mut gp = serde_json::Map::new();
+        let mut rt = serde_json::Map::new();
+        for k in CALIB_GAP_FIELDS {
+            gp.insert(
+                k.to_owned(),
+                json!(round5(mean(&|v| v["gap_render_minus_reference"]
+                    .get(k)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)))),
+            );
+        }
+        // group ratios = ratio of group means (render mean / reference mean), not a mean of per-board ratios
+        for k in CALIB_RATIO_FIELDS {
+            let rb = mean(&|v| {
+                v["reference"]["roi_stats"]
+                    .get(k)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+            });
+            let ra = mean(&|v| {
+                v["render"]["roi_stats"]
+                    .get(k)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+            });
+            rt.insert(
+                k.to_owned(),
+                json!(round4(if rb.abs() > 1e-9 { ra / rb } else { 0.0 })),
+            );
+        }
+        o.insert("gap_render_minus_reference".to_owned(), Value::Object(gp));
+        o.insert("ratio_render_over_reference".to_owned(), Value::Object(rt));
+        o.insert(
+            "luma_hist_overlap_32_mean".to_owned(),
+            json!(round4(mean(&|v| v["luma_hist_overlap_32"]
+                .as_f64()
+                .unwrap_or(0.0)))),
+        );
+        o.insert(
+            "reference_full_frame_mean_luma".to_owned(),
+            json!(round5(mean(&|v| v["reference"]["full_frame"]["mean_luma"]
+                .as_f64()
+                .unwrap_or(0.0)))),
+        );
+        o.insert(
+            "render_full_frame_mean_luma".to_owned(),
+            json!(round5(mean(&|v| v["render"]["full_frame"]["mean_luma"]
+                .as_f64()
+                .unwrap_or(0.0)))),
+        );
+        o.insert(
+            "reference_full_frame_contrast".to_owned(),
+            json!(round5(mean(&|v| {
+                v["reference"]["full_frame"]["contrast_p95_p05"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+            }))),
+        );
+        o.insert(
+            "render_full_frame_contrast".to_owned(),
+            json!(round5(mean(&|v| {
+                v["render"]["full_frame"]["contrast_p95_p05"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+            }))),
+        );
+        o.insert(
+            "reference_peripheral_contrast".to_owned(),
+            json!(round5(mean(&|v| {
+                v["reference"]["peripheral_band"]["contrast_p95_p05"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+            }))),
+        );
+        o.insert(
+            "render_peripheral_contrast".to_owned(),
+            json!(round5(mean(&|v| {
+                v["render"]["peripheral_band"]["contrast_p95_p05"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+            }))),
+        );
+        Value::Object(o)
+    };
+    let base_rows: Vec<&Value> = boards.iter().filter(|b| b["kind"] == "base").collect();
+    let macro_rows: Vec<&Value> = boards.iter().filter(|b| b["kind"] == "macro").collect();
+    let all_rows: Vec<&Value> = boards.iter().collect();
+    let g_base = agg(&base_rows);
+    let g_macro = agg(&macro_rows);
+    let g_all = agg(&all_rows);
+    let gg = |g: &Value, k: &str| -> f64 {
+        g["gap_render_minus_reference"]
+            .get(k)
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
+    let gr = |g: &Value, k: &str| -> f64 {
+        g["ratio_render_over_reference"]
+            .get(k)
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
+    let verdict = if boards.is_empty() {
+        "no reference calibration boards computed in this partial run".to_owned()
+    } else {
+        format!(
+            "First objective reference comparison (8 boards: 4 base + 4 macro; fixed manual hair-region ROIs, not segmentation; same-scale stats on native reference photos vs shipped render frames): group means — BASE: hair-ROI mean luma render {:.3} vs reference {:.3} (gap {:+.3}), contrast {:.3} vs {:.3} (×{:.2}), saturation mean {:.3} vs {:.3} (×{:.2}), R/B {:.2} vs {:.2} (×{:.2}), edge ×{:.2} / HF ×{:.2}, dark share {:.1}% vs {:.1}%, bright share {:.1}% vs {:.1}%, luma-histogram overlap {:.2}; MACRO: luma {:.3} vs {:.3} (gap {:+.3}), contrast {:.3} vs {:.3} (×{:.2}), saturation mean {:.3} vs {:.3} (×{:.2}), R/B {:.2} vs {:.2} (×{:.2}), edge ×{:.2} / HF ×{:.2}, dark {:.1}% vs {:.1}%, bright {:.1}% vs {:.1}%, overlap {:.2}; ALL: luma gap {:+.3}, contrast ×{:.2}, saturation ×{:.2}, R/B ×{:.2}, edge ×{:.2}, HF ×{:.2}, bright ×{:.2}, dark gap {:+.1} pp, overlap {:.2}. NOT a calibrated match — different person/hair type/lighting/lens/DOF/post/JPEG; gaps are descriptive only; no perceptual score; #8 not met.",
+            g_base["render"]["mean_luma"],
+            g_base["reference"]["mean_luma"],
+            gg(&g_base, "mean_luma"),
+            g_base["render"]["contrast_p95_p05"],
+            g_base["reference"]["contrast_p95_p05"],
+            gr(&g_base, "contrast_p95_p05"),
+            g_base["render"]["saturation_mean"],
+            g_base["reference"]["saturation_mean"],
+            gr(&g_base, "saturation_mean"),
+            g_base["render"]["r_over_b"],
+            g_base["reference"]["r_over_b"],
+            gr(&g_base, "r_over_b"),
+            gr(&g_base, "edge_energy"),
+            gr(&g_base, "hf_energy"),
+            g_base["render"]["dark_share_pct"],
+            g_base["reference"]["dark_share_pct"],
+            g_base["render"]["bright_share_pct"],
+            g_base["reference"]["bright_share_pct"],
+            g_base["luma_hist_overlap_32_mean"],
+            g_macro["render"]["mean_luma"],
+            g_macro["reference"]["mean_luma"],
+            gg(&g_macro, "mean_luma"),
+            g_macro["render"]["contrast_p95_p05"],
+            g_macro["reference"]["contrast_p95_p05"],
+            gr(&g_macro, "contrast_p95_p05"),
+            g_macro["render"]["saturation_mean"],
+            g_macro["reference"]["saturation_mean"],
+            gr(&g_macro, "saturation_mean"),
+            g_macro["render"]["r_over_b"],
+            g_macro["reference"]["r_over_b"],
+            gr(&g_macro, "r_over_b"),
+            gr(&g_macro, "edge_energy"),
+            gr(&g_macro, "hf_energy"),
+            g_macro["render"]["dark_share_pct"],
+            g_macro["reference"]["dark_share_pct"],
+            g_macro["render"]["bright_share_pct"],
+            g_macro["reference"]["bright_share_pct"],
+            g_macro["luma_hist_overlap_32_mean"],
+            gg(&g_all, "mean_luma"),
+            gr(&g_all, "contrast_p95_p05"),
+            gr(&g_all, "saturation_mean"),
+            gr(&g_all, "r_over_b"),
+            gr(&g_all, "edge_energy"),
+            gr(&g_all, "hf_energy"),
+            gr(&g_all, "bright_share_pct"),
+            gg(&g_all, "dark_share_pct"),
+            g_all["luma_hist_overlap_32_mean"],
+        )
+    };
+    Ok(json!({
+        "method": "Round-50 reference calibration (lookdev v17; frames unchanged from v16, byte-identical). 8 reference boards = 4 base (braid / soft-waves / curly / chignon → render frames braid-detail / soft-waves-detail / curly-closeup / chignon-crown) + 4 macro (macro-braid / macro-curly / macro-part / macro-end → braid-macro-braid / curly-macro-braid / chignon-macro-part / soft-waves-macro-end). Inputs are the native Pexels reference JPEGs in `references/` and the shipped render frames `frames/<render_key>.jpg` (1920x1080). FIXED MANUAL ROIs (see `roi_policy`): for each board an explicit hair-region box on the reference photo and an analogous hair crop on the render frame, expressed as fractions plus pixel boxes in `reference.roi.box_px`/`render.roi.box_px`; boxes were chosen a priori by eye (hair regions; NOT segmentation — they unavoidably include small amounts of skin/background/accessories/beads on some reference photos and scalp/backdrop on some renders) and were not tuned on the measured statistics. Same-scale objective stats on both sides (Rec.709 luma 0..1; HSV saturation; R/B = mean R / mean B; warmth R−B; contrast = p95−p05; edge = mean |dLuma| over right/down neighbour pairs inside the region; HF = mean |luma−3x3 mean| over pixels with >=6 region neighbours; dark share = luma<0.20; bright share = luma>0.65; hue spread = circular std deg) over each ROI, PLUS full-frame stats and a 12%-border `peripheral_band` (coarse background-ish context proxy; reference border includes background/dress/skin, render border is backdrop/floor), plus a 32-bin ROI luminance histogram intersection (`luma_hist_overlap_32`; 1 = identical luma distribution). Per-board `gap_render_minus_reference` = render − reference and `ratio_render_over_reference` = render / reference; group means are unweighted means of the 4 base / 4 macro / 8 all boards, and group `ratio_render_over_reference` = ratio of group means (render mean / reference mean), NOT a mean of per-board ratios. NOTE on hue spread: the reference ROI hue spread is inflated by low-saturation dark/bokeh/background/skin pixels inside the manual boxes (e.g. braid ref 71 deg) — treat hue spread as a weak proxy, not a calibrated colour-difference measure; likewise edge/HF depend strongly on refocus/DOF/JPEG and are not comparable as quality scores. NOT a calibrated match: different person, hair type, lighting, lens, DOF, post-processing and JPEG; different framing/pose/style; no colour chart/calibration, no perceptual validation; gaps are descriptive hypotheses only and NOT a perceptual score or evidence of photorealism.",
+        "roi_policy": "Manual targeted hair-region boxes, fixed a priori (documented as fractions + pixel boxes per side; not segmentation, not hair masks, not tuned on statistics; small amounts of skin/background/accessories included where unavoidable). The reference box and render crop are analogous (hair region) but the content differs (different hair type/style/person) — the comparison measures gross hair-region tone/texture statistics, not per-pixel similarity.",
+        "caveat": "NOT a calibrated match and NOT a perceptual score. Reference photos: different person, hair type, pose, lighting, lens, depth of field, post-processing and JPEG compression; they include face/background/model, while render frames are a synthetic mannequin + procedural studio backdrop (or hair-only). The 8 board pairings are deliberately imperfect 'style reference boards' (e.g. base braid = box braids with beads in an updo vs a single low rope braid in a hair-only crop) — see each board's `mismatch_note`. Gaps are descriptive only; do not read them as quality scores. A real #8 match would need a matched capture protocol (same pose/style/lighting/camera/lens, colour chart + white balance, identical post/JPEG, ideally same model/hair) and a perceptual study with human raters.",
+        "board_count": boards.len(),
+        "kinds": {"base": base_rows.len(), "macro": macro_rows.len()},
+        "missing_render_keys": missing,
+        "boards": boards,
+        "groups": {"base": g_base, "macro": g_macro, "all": g_all},
+        "verdict": verdict,
+    }))
+}

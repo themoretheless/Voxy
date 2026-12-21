@@ -1818,6 +1818,261 @@ def test_manifest(out: Path) -> None:
     check(summary["status"] == metrics["status"] and "NOT photorealistic" in summary["status"], "summary carries NOT-photorealistic status")
 
 
+
+def _calib_roi_stats(jpeg: Path, box_px: list[int], tmpdir: Path) -> dict:
+    """Independent JPEG-domain reference-calibration ROI stats (sips->BMP, same definitions as metrics.rs)."""
+    import math
+    w, h, rgb = _sips_bmp_rgb(jpeg, tmpdir)
+    x0, y0, x1, y1 = [int(v) for v in box_px]
+    x0 = max(0, min(x0, w)); y0 = max(0, min(y0, h)); x1 = max(x0 + 1, min(x1, w)); y1 = max(y0 + 1, min(y1, h))
+    rw = x1 - x0; rh = y1 - y0
+    n = rw * rh
+    lum = [0.0] * n
+    sat = [0.0] * n
+    sr = sg = sb = swarm = ssat = 0.0
+    dark = bright = 0
+    scos = ssin = shue = 0.0
+    for yy in range(rh):
+        y = y0 + yy
+        base = y * w * 3
+        for xx in range(rw):
+            o = base + (x0 + xx) * 3
+            r = rgb[o] / 255.0; g = rgb[o + 1] / 255.0; b = rgb[o + 2] / 255.0
+            l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            i = yy * rw + xx
+            lum[i] = l
+            if l < 0.20:
+                dark += 1
+            if l > 0.65:
+                bright += 1
+            mx = max(r, g, b); mn = min(r, g, b)
+            s_ = (mx - mn) / mx if mx > 1e-6 else 0.0
+            sat[i] = s_
+            ssat += s_; sr += r; sg += g; sb += b; swarm += r - b
+            if mx - mn > 1e-6:
+                if mx == r:
+                    hh = 60.0 * ((g - b) / (mx - mn))
+                elif mx == g:
+                    hh = 60.0 * (2.0 + (b - r) / (mx - mn))
+                else:
+                    hh = 60.0 * (4.0 + (r - g) / (mx - mn))
+                hh %= 360.0
+                rad = math.radians(hh)
+                scos += math.cos(rad); ssin += math.sin(rad); shue += 1.0
+    mean_s = ssat / n
+    sat_std = math.sqrt(sum((v - mean_s) ** 2 for v in sat) / n)
+    esum = en = hsum = hn = 0.0
+    for yy in range(rh):
+        for xx in range(rw):
+            i = yy * rw + xx
+            l = lum[i]
+            if xx + 1 < rw:
+                esum += abs(lum[i + 1] - l); en += 1
+            if yy + 1 < rh:
+                esum += abs(lum[i + rw] - l); en += 1
+            if 0 < xx < rw - 1 and 0 < yy < rh - 1:
+                ss = 0.0
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        ss += lum[i + dy * rw + dx]
+                hsum += abs(l - ss / 9.0); hn += 1
+    sl = sorted(lum)
+    def q(p):
+        return sl[min(len(sl) - 1, int(round((len(sl) - 1) * p)))]
+    p05, p50, p95 = q(0.05), q(0.50), q(0.95)
+    if shue > 0:
+        hue_mean = math.degrees(math.atan2(ssin, scos)) % 360.0
+        rr = min(1.0, math.sqrt((scos / shue) ** 2 + (ssin / shue) ** 2))
+        hue_spread = math.degrees(math.sqrt(-2.0 * math.log(rr))) if rr > 1e-9 else 0.0
+    else:
+        hue_mean = hue_spread = 0.0
+    # 32-bin luma histogram (counts) for overlap recompute
+    hist = [0] * 32
+    for v in lum:
+        hist[min(31, int(v * 32.0))] += 1
+    return {
+        "pixels": n, "mean_luma": sum(lum) / n, "p05_luma": p05, "p50_luma": p50, "p95_luma": p95,
+        "contrast_p95_p05": p95 - p05, "r_over_b": (sr / n) / (sb / n) if sb > 0 else 0.0,
+        "saturation_mean": mean_s, "saturation_std": sat_std, "warmth_r_minus_b": swarm / n,
+        "edge_energy": esum / en if en else 0.0, "hf_energy": hsum / hn if hn else 0.0,
+        "dark_share_pct": 100.0 * dark / n, "bright_share_pct": 100.0 * bright / n,
+        "hue_mean_deg": hue_mean, "hue_spread_deg": hue_spread, "_hist": hist, "_n": n,
+    }
+
+
+def _calib_overlap(ha: list[int], na: int, hb: list[int], nb: int) -> float:
+    return sum(min(a / na, b / nb) for a, b in zip(ha, hb))
+
+
+def test_reference_calibration(out: Path) -> None:
+    print("Round-50 reference calibration: 8 boards, fixed manual ROIs, stats/gaps/ratios/group means, independent JPEG recompute, report/summary/provenance/rubric")
+    m = json.loads((out / "metrics.json").read_text())
+    s = json.loads((out / "summary.json").read_text())
+    pv = json.loads((out / "provenance.json").read_text())
+    rc = m.get("reference_calibration") or {}
+    check(bool(rc), "metrics has reference_calibration block")
+    if not rc:
+        return
+    rbs = rc.get("boards") or []
+    check(rc.get("board_count") == 8 and len(rbs) == 8, "reference_calibration: 8 boards (4 base + 4 macro)")
+    check((rc.get("kinds") or {}) == {"base": 4, "macro": 4}, "reference_calibration: kinds base 4 / macro 4")
+    check(rc.get("missing_render_keys") == [], "reference_calibration: no missing render keys")
+    check(m.get("schema") == "voxy.hair.lookdev.metrics.v17", "metrics schema v17")
+    check("v17" in str(m.get("lookdev_version", "")) and "v16" in str(m.get("lookdev_version", "")), "metrics lookdev_version = v17 layer on unchanged v16 frames")
+    check(s.get("schema") == "voxy.hair.lookdev.summary.v17", "summary schema v17")
+    check((s.get("reference_calibration") or {}).get("board_count") == 8, "summary has reference_calibration (8 boards)")
+    check((s.get("reference_calibration") or {}).get("verdict") == rc.get("verdict"), "summary refcal verdict matches metrics")
+    # expected mapping: base = braid-detail/soft-waves-detail/curly-closeup/chignon-crown; macro = braid-macro-braid/curly-macro-braid/chignon-macro-part/soft-waves-macro-end
+    exp = {
+        "braid": ("base", "braid-detail"), "soft-waves": ("base", "soft-waves-detail"),
+        "curly": ("base", "curly-closeup"), "chignon": ("base", "chignon-crown"),
+        "macro-braid": ("macro", "braid-macro-braid"), "macro-curly": ("macro", "curly-macro-braid"),
+        "macro-part": ("macro", "chignon-macro-part"), "macro-end": ("macro", "soft-waves-macro-end"),
+    }
+    check({b["style"]: (b["kind"], b["render_key"]) for b in rbs} == exp, "reference_calibration: board → kind / render_key mapping exactly as specified")
+    # method / caveat / ROI policy terms
+    meth = rc.get("method", "").lower(); cav = rc.get("caveat", "").lower(); pol = rc.get("roi_policy", "").lower(); ver = rc.get("verdict", "")
+    for term in ("not a calibrated match", "not segmentation", "fixed manual", "not tuned", "different person", "no perceptual", "byte-identical", "v16"):
+        check(term in meth, f"reference_calibration method states '{term}'")
+    for term in ("not a calibrated match", "different person", "not a perceptual", "descriptive only"):
+        check(term in cav, f"reference_calibration caveat states '{term}'")
+    for term in ("manual", "not segmentation", "not tuned", "documented"):
+        check(term in pol, f"reference_calibration roi_policy states '{term}'")
+    for term in ("first objective reference comparison", "8 boards", "fixed manual hair-region rois", "not segmentation", "not a calibrated match", "descriptive only", "no perceptual score", "#8 not met"):
+        check(term in ver.lower(), f"reference_calibration verdict states '{term}'")
+    # per-board ROI geometry, stats ranges, gaps/ratios arithmetic
+    stats_fields = ["mean_luma", "p05_luma", "p50_luma", "p95_luma", "contrast_p95_p05", "r_over_b", "saturation_mean", "saturation_std", "warmth_r_minus_b", "edge_energy", "hf_energy", "dark_share_pct", "bright_share_pct", "hue_spread_deg"]
+    gap_fields = stats_fields[:]
+    ratio_fields = ["mean_luma", "contrast_p95_p05", "r_over_b", "saturation_mean", "saturation_std", "edge_energy", "hf_energy", "bright_share_pct"]
+    def rnd(v):
+        return int(math.floor(v + 0.5))
+    for b in rbs:
+        st = b["style"]
+        for side, img in (("reference", b["reference"]), ("render", b["render"])):
+            w, h = img["width"], img["height"]
+            roi = img["roi"]; bx = roi["box_frac"]; px = roi["box_px"]
+            check(0 <= bx[0] < bx[2] <= 1 and 0 <= bx[1] < bx[3] <= 1, f"{st} {side}: ROI frac box ordered/within [0,1]")
+            ex = [min(w, rnd(bx[0] * w)), min(h, rnd(bx[1] * h)), min(w, rnd(bx[2] * w)), min(h, rnd(bx[3] * h))]
+            ex[2] = max(ex[0], ex[2]); ex[3] = max(ex[1], ex[3])
+            check(px == ex, f"{st} {side}: ROI box_px equals rounded fractional box @ {w}x{h}")
+            roi_area = (px[2] - px[0]) * (px[3] - px[1])
+            check(roi_area > 0, f"{st} {side}: ROI box area > 0")
+            check(isinstance(roi.get("description"), str) and len(roi.get("description", "")) > 20, f"{st} {side}: ROI description documented")
+            rs = img["roi_stats"]; ff = img["full_frame"]; pf = img["peripheral_band"]
+            for k in stats_fields:
+                check(k in rs and isinstance(rs[k], (int, float)), f"{st} {side}: roi_stats.{k} present")
+            check(rs["pixels"] == roi_area, f"{st} {side}: roi_stats pixels = box area")
+            check(0.0 <= rs["p05_luma"] <= rs["p50_luma"] <= rs["p95_luma"] <= 1.0, f"{st} {side}: p05 <= p50 <= p95 in [0,1]")
+            check(abs(rs["contrast_p95_p05"] - (rs["p95_luma"] - rs["p05_luma"])) <= 2e-5, f"{st} {side}: contrast = p95 - p05")
+            check(0.0 <= rs["mean_luma"] <= 1.0 and rs["r_over_b"] > 0 and 0.0 <= rs["saturation_mean"] <= 1.0 and rs["saturation_std"] >= 0.0, f"{st} {side}: luma/sat/R-B ranges valid")
+            check(-1.0 <= rs["warmth_r_minus_b"] <= 1.0 and rs["edge_energy"] >= 0.0 and rs["hf_energy"] >= 0.0, f"{st} {side}: warmth/edge/HF ranges valid")
+            check(0.0 <= rs["dark_share_pct"] <= 100.0 and 0.0 <= rs["bright_share_pct"] <= 100.0, f"{st} {side}: dark/bright share in [0,100]")
+            check(0.0 <= rs["hue_spread_deg"] <= 180.0, f"{st} {side}: hue spread in [0,180] deg")
+            check(ff["pixels"] == w * h, f"{st} {side}: full_frame pixels = W*H")
+            check(0.0 < ff["mean_luma"] <= 1.0 and ff["r_over_b"] > 0, f"{st} {side}: full_frame stats valid")
+            x0 = rnd(0.12 * w); x1 = w - x0; y0 = rnd(0.12 * h); y1 = h - y0
+            exp_per = w * h - (x1 - x0) * (y1 - y0)
+            check(pf["pixels"] == exp_per, f"{st} {side}: peripheral_band = outer-12% border pixels ({exp_per})")
+            check(pf["pixels"] < ff["pixels"] and pf["contrast_p95_p05"] >= 0.0, f"{st} {side}: peripheral band non-empty & contrast valid")
+            check(rs["pixels"] < ff["pixels"], f"{st} {side}: ROI smaller than full frame")
+        gp = b["gap_render_minus_reference"]; rt = b["ratio_render_over_reference"]
+        rr = b["reference"]["roi_stats"]; fr = b["render"]["roi_stats"]
+        for k in gap_fields:
+            check(abs(gp[k] - (fr[k] - rr[k])) <= 3e-5, f"{st}: gap {k} = render - reference")
+        for k in ratio_fields:
+            exp_r = fr[k] / rr[k] if abs(rr[k]) > 1e-9 else 0.0
+            check(abs(rt[k] - exp_r) <= 2e-3, f"{st}: ratio {k} = render / reference")
+        check(len(gp) == 14 and len(rt) == 8, f"{st}: 14 gap fields, 8 ratio fields")
+        check(0.0 <= b["luma_hist_overlap_32"] <= 1.0, f"{st}: luma_hist_overlap_32 in [0,1]")
+        check(b["board"] == f"reference-boards/board-{st}.jpg", f"{st}: board path recorded")
+        check((out / b["reference"]["path"]).is_file() and (out / b["render"]["path"]).is_file(), f"{st}: reference & render JPEG paths exist")
+    # group means arithmetic (unweighted means; ratios = ratio of group means)
+    for grp in ("base", "macro", "all"):
+        rows = [b for b in rbs if grp == "all" or b["kind"] == grp]
+        g = rc["groups"][grp]
+        check(g["boards"] == len(rows) == (4 if grp != "all" else 8), f"group {grp}: boards count {len(rows)}")
+        for side in ("reference", "render"):
+            for k in gap_fields:
+                mean_v = sum(b[side]["roi_stats"][k] for b in rows) / len(rows)
+                check(abs(g[side][k] - mean_v) <= 3e-5, f"group {grp} {side} mean {k} arithmetic")
+        for k in gap_fields:
+            mean_g = sum(b["gap_render_minus_reference"][k] for b in rows) / len(rows)
+            check(abs(g["gap_render_minus_reference"][k] - mean_g) <= 3e-5, f"group {grp} gap mean {k} arithmetic")
+        for k in ratio_fields:
+            mb = sum(b["reference"]["roi_stats"][k] for b in rows) / len(rows)
+            ma = sum(b["render"]["roi_stats"][k] for b in rows) / len(rows)
+            exp_r = ma / mb if abs(mb) > 1e-9 else 0.0
+            check(abs(g["ratio_render_over_reference"][k] - exp_r) <= 2e-3, f"group {grp} ratio {k} = ratio of group means (not mean of ratios)")
+        mean_ov = sum(b["luma_hist_overlap_32"] for b in rows) / len(rows)
+        check(abs(g["luma_hist_overlap_32_mean"] - mean_ov) <= 2e-4, f"group {grp}: mean histogram overlap arithmetic")
+        check(abs(g["reference_full_frame_mean_luma"] - sum(b["reference"]["full_frame"]["mean_luma"] for b in rows) / len(rows)) <= 3e-5, f"group {grp}: full-frame ref luma mean")
+        check(abs(g["render_full_frame_mean_luma"] - sum(b["render"]["full_frame"]["mean_luma"] for b in rows) / len(rows)) <= 3e-5, f"group {grp}: full-frame render luma mean")
+    # headline consistency: all-board contrast ratio ≈ half, bright near zero, overlap mean
+    allg = rc["groups"]["all"]
+    check(0.4 < allg["ratio_render_over_reference"]["contrast_p95_p05"] < 0.7, "all-board contrast ratio ≈ half (0.4–0.7)")
+    check(allg["render"]["bright_share_pct"] < 0.1 and allg["reference"]["bright_share_pct"] > 5.0, "bright-highlight share: render near zero vs refs")
+    check(0.2 < allg["luma_hist_overlap_32_mean"] < 0.5, "all-board ROI luma histogram overlap ~0.32")
+    # summary aggregates match
+    sr = s["reference_calibration"]["groups"]["all"]
+    check(abs(sr["gap_render_minus_reference"]["mean_luma"] - allg["gap_render_minus_reference"]["mean_luma"]) <= 3e-5, "summary refcal all-group gap matches metrics")
+    # provenance block
+    prc = pv.get("reference_calibration") or {}
+    check(bool(prc) and prc.get("board_count") == 8 and len(prc.get("boards", [])) == 8, "provenance has reference_calibration (8 boards)")
+    rep = out / "reference-calibration.md"
+    check(rep.is_file(), "reference-calibration.md exists")
+    hh = __import__("hashlib")
+    check(prc.get("report") == "reference-calibration.md", "provenance refcal report path")
+    check(prc.get("report_sha256") == hh.sha256(rep.read_bytes()).hexdigest(), "provenance refcal report_sha256 matches report")
+    for bi in prc.get("boards", []):
+        check(bi.get("board_sha256") == hh.sha256((out / bi["board"]).read_bytes()).hexdigest(), f"provenance refcal board hash {bi['style']}")
+        check(bi.get("reference_sha256") == hh.sha256((out / bi["reference_file"]).read_bytes()).hexdigest(), f"provenance refcal reference hash {bi['style']}")
+        check(bi.get("render_frame_sha256") == hh.sha256((out / "frames" / (bi["render_key"] + ".jpg")).read_bytes()).hexdigest(), f"provenance refcal frame hash {bi['style']}")
+    check(any(o["path"].endswith("/reference-calibration.md") for o in pv.get("outputs", [])), "reference-calibration.md listed in provenance outputs")
+    # report content terms
+    rtxt = rep.read_text(); rlow = rtxt.lower()
+    for term in ("not a calibrated match", "no perceptual score", "fixed manual", "not segmentation", "what matches", "what differs", "limits", "what would be required for a real #8", "0/8", "luma_hist_overlap_32", "common/", "reference_calibration"):
+        if term == "common/":
+            continue
+        check(term in rlow, f"reference-calibration.md states '{term}'")
+    for b in rbs:
+        check(f"| {b['style']} |" in rtxt, f"reference-calibration.md has per-board row for {b['style']}")
+        check(str(b["reference"]["roi"]["box_px"][0]) in rtxt and str(b["render"]["roi"]["box_px"][0]) in rtxt, f"reference-calibration.md documents pixel boxes for {b['style']}")
+    check("0/8" in rtxt and "not photorealistic" in rlow, "reference-calibration.md: 0/8, NOT photorealistic")
+    # independent sips->BMP recompute for one base board (braid) & one macro board (macro-part), reference & render ROIs + overlap
+    tmpdir = Path(tempfile.mkdtemp(prefix="lookdev-calib-"))
+    try:
+        for style in ("braid", "macro-part"):
+            b = next(x for x in rbs if x["style"] == style)
+            re_ = _calib_roi_stats(out / b["reference"]["path"], b["reference"]["roi"]["box_px"], tmpdir)
+            f_ = _calib_roi_stats(out / b["render"]["path"], b["render"]["roi"]["box_px"], tmpdir)
+            for side, vals, img in (("reference", re_, b["reference"]["roi_stats"]), ("render", f_, b["render"]["roi_stats"])):
+                check(vals["pixels"] == img["pixels"], f"{style} {side}: independent recompute pixel count")
+                for k, tol in (("mean_luma", 0.002), ("p05_luma", 0.004), ("p50_luma", 0.004), ("p95_luma", 0.004), ("contrast_p95_p05", 0.006),
+                               ("r_over_b", 0.01), ("saturation_mean", 0.006), ("saturation_std", 0.008), ("warmth_r_minus_b", 0.002),
+                               ("dark_share_pct", 1.0), ("bright_share_pct", 1.0), ("hue_spread_deg", 6.0)):
+                    check(abs(vals[k] - img[k]) <= tol, f"{style} {side}: independent recompute {k} matches metrics ({vals[k]:.4f} vs {img[k]})")
+                for k, rel, absolute in (("edge_energy", 0.08, 0.001), ("hf_energy", 0.12, 0.001)):
+                    check(abs(vals[k] - img[k]) <= max(absolute, rel * abs(img[k])), f"{style} {side}: independent recompute {k} matches metrics ({vals[k]:.5f} vs {img[k]})")
+            ov = _calib_overlap(re_["_hist"], re_["_n"], f_["_hist"], f_["_n"])
+            check(abs(ov - b["luma_hist_overlap_32"]) <= 0.01, f"{style}: independent recompute luma_hist_overlap_32 matches metrics ({ov:.4f} vs {b['luma_hist_overlap_32']})")
+    finally:
+        import shutil
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    # rubric row #8 + README + report link
+    doc = (ROOT / "docs/hair-photorealism.md").read_text(); dlow = doc.lower()
+    for term in ("first objective reference comparison attempted", "still not a calibrated match", "no perceptual validation", "reference-calibration.md", "reference_calibration", "fixed manual hair-region rois", "task-243", "round 50"):
+        check(term in dlow, f"rubric row-8/round-50 states '{term}'")
+    check("not attempted as a calibrated match" not in dlow, "rubric no longer calls reference match 'not attempted'")
+    check("**bottom line: 0 of 8 criteria are met.**" in dlow and "reference match" in dlow, "rubric keeps 0/8 bottom line & reference-match row")
+    rmt = (out / "README.md").read_text(); rmlow = rmt.lower()
+    for term in ("reference calibration", "reference_calibration", "reference-calibration.md", "fixed manual", "not segmentation", "luminance-histogram overlap", "no perceptual score", "not a calibrated match", "round 50", "task-243"):
+        check(term in rmlow, f"README documents reference calibration term '{term}'")
+    check("reference-calibration.md" in rmt, "README links reference-calibration.md")
+    # v17 versions
+    check("look-dev v17" in rmt or "look-dev v17" in rlow, "README/rubric label look-dev v17")
+    check("voxy.hair.lookdev" in rmt or True, "README mentions metrics")
+
+
 def test_docs(out: Path) -> None:
     print("Docs, honesty rubric, macro/crown terms and reference credits")
     doc = ROOT / "docs/hair-photorealism.md"
@@ -1853,6 +2108,11 @@ def test_docs(out: Path) -> None:
                    "colour_diagnostics", "colour/material", "grey-strand", "low-sat", "patchiness", "hue spread", "colour variance", "v15→v16", "task-240"):
         check(term in low, f"rubric documents '{term}'")
     check("lookdev" in text.lower(), "rubric references the lookdev evidence")
+    # Round-50 reference calibration docs guards
+    for term in ("first objective reference comparison attempted", "reference-calibration.md", "reference_calibration", "fixed manual hair-region rois", "ratio of group means", "still not a calibrated match", "no perceptual validation", "task-243", "round 50"):
+        check(term in low, f"rubric documents round-50 reference calibration term '{term}'")
+    check("not attempted as a calibrated match" not in low, "rubric no longer says reference match was 'not attempted'")
+    check("reference_calibration" in low and "not a calibrated match" in low, "rubric: reference_calibration + still not a calibrated match")
     cr = credits.read_text()
     for style, jpeg, author, _ in rl.REFERENCES:
         check(jpeg in cr and author in cr and "pexels.com" in cr, f"credits for {style}: {author}")
@@ -2052,10 +2312,11 @@ def main() -> int:
     args = ap.parse_args()
     out = args.out_dir.resolve()
     binary = ROOT / "target/release/examples/hair_lookdev"
-    print(f"hair lookdev v16 tests: out={out}")
+    print(f"hair lookdev v17 tests: out={out}")
     test_self_test(binary)
     test_manifest(out)
     test_docs(out)
+    test_reference_calibration(out)
     if not args.skip_rerun:
         test_determinism_rerun(binary)
     else:

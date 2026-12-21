@@ -1,8 +1,31 @@
 # Hair photorealism: honest acceptance rubric, current status and reference boards
 
-**Status (round 49, task-240/241; look-dev v16): the current hair result is still stylised
+**Status (round 50, task-243; look-dev v17): the current hair result is still stylised
+studio look-dev on a synthetic mannequin, NOT photorealistic; 0/8 criteria met.** Round 50
+adds the **first objective render-vs-reference comparison attempted** — `reference_calibration`
++ [`reference-calibration.md`](engine-status-2026-12-12/hair/lookdev/reference-calibration.md) —
+on the 8 existing reference boards (4 base + 4 macro) with **fixed manual hair-region ROIs
+(not segmentation)**, same-scale stats on native Pexels reference photos vs the unchanged
+v16 frames, per-board gaps/ratios and base/macro/all group means. **No shader, geometry,
+gallery, lighting, post or render change**: the 69 frames are the round-49 v16 frames
+(byte-identical re-render). **Descriptive headline**: hair-ROI contrast render ≈ **half**
+the references (all ×0.53; base ×0.57, macro ×0.49);
+bright-highlight share near zero (base 2.50225%→0.1015%, macro
+17.32425%→0.001%); dark share lower (all 54.68675%→23.76638%);
+saturation mean slightly lower (all ×0.86); R/B close (all ×0.98);
+mean luma close on average (0.26226→0.25704; base 0.19164→0.26796
+brighter, macro 0.33289→0.24612 darker); edge/HF ≈2× higher (all
+×2.03/×2.45); ROI luminance-histogram overlap 0.32.
+**These gaps are descriptive only — different person/hair type/lighting/lens/DOF/post/JPEG;
+NOT a calibrated match; no perceptual score; no quality claim.** **Rubric #8 changes from
+"not attempted" to "Not met — first objective reference comparison attempted (8 boards,
+fixed ROIs, objective stats/gaps); still NOT a calibrated match; no perceptual validation";
+still 0/8, NOT photorealistic.** Evidence: 44 sources / 153 outputs, 39.8 MiB;
+69 v16 frames unchanged; 8 reference boards; new `reference-calibration.md` and
+`reference_calibration` in metrics/summary/provenance.
+**Round-49 status (history; look-dev v16): the hair result is still stylised
 studio look-dev on a synthetic mannequin, NOT photorealistic.** It is not a photoreal
-human-hair render, no photograph-reference validation has been performed; all
+human-hair render, and no calibrated photograph-reference validation has been performed (round 50 adds only the first descriptive comparison above); all
 presentation work is **image-space post** (it does not change hair geometry, BSDF,
 lighting, AO/self-shadow or physics and adds no hair detail). Round 49 (v16) keeps the
 round-36 post chain **unchanged** and rebuilds on the frozen **task-240** sources:
@@ -51,8 +74,8 @@ on Metal; 20 flat-grey A/B captures; **30 round-48 v15 before-frames in `v15/` =
 `v15/frame_stats.json` (v15 hair-mask snapshot); `v15-v16-sheet.jpg`; `macro-contact-sheet.jpg`;
 `crown-contact-sheet.jpg`; `hairline-contact-sheet.jpg`; 10 depth/CoC maps (5 keys incl.
 both hairline macros); 8 reference boards (4 base + 4 macro, unchanged); `lighting_diagnostics`,
-`escape_diagnostics`, `wisp_diagnostics`, `strand_density`, `scalp_coverage` (12 ROIs) and `dark_stroke` diagnostics; **39.73 MiB**, 44
-sources / 152 outputs; budget 37–40 MiB). Reference photos and credits:
+`escape_diagnostics`, `wisp_diagnostics`, `strand_density`, `scalp_coverage` (12 ROIs) and `dark_stroke` diagnostics; **39.8 MiB**, 44
+sources / 153 outputs; budget 37–40 MiB). Reference photos and credits:
 `.../lookdev/references/CREDITS.md`.
 
 ## 1. How to read this rubric
@@ -302,7 +325,7 @@ HDRI, area-light/shadow pass, lighting rebalance or material-constant change.
 Round-43 source changes are the task-231 long-wisp geometry layer; post is unchanged from
 round 36 (round-45 60-strip/thinner-ribbon/LOD + shadow-mix retained).
 
-## 2. Acceptance rubric — current status (round 44, after task-231 escape-strand geometry layer)
+## 2. Acceptance rubric — current status (round 50, after task-243 first objective reference comparison; look-dev v17)
 
 | # | Criterion | What photorealism requires | Current status | Concrete observed defects in the round-46 look-dev frames (incl. macros/crown/hairline + references) | What would be required |
 |---|---|---|---|---|---|
@@ -313,9 +336,9 @@ round 36 (round-45 60-strip/thinner-ribbon/LOD + shadow-mix retained).
 | 5 | **Colour and material** (colour/material) | Melanin-based colour variation across strands, natural highlights (white primary + coloured secondary), cuticle roughness variation, depth of colour in shadow, believable grey/ombre distributions, no plastic sheen | **Partial — improved by round-49 per-filament melanin/grey/ombre variation; still analytic only; not met** | Task-207 soft tapered tips / round-41 pigment+exposure blend / round-42 60 strips + thinner ribbons / round-48 coloured forward transmission + MS wrap retained. **NEW round-49 task-240 (shader-only): deterministic per-filament tone classes — sparse silver/grey strands (desaturated, slightly lighter), darker/richer strands, lighter/warmer strands, warm/cool hue scatter, subtle root-to-tip longitudinal ombre / lengthwise variation — on the brown base; no salt-and-pepper patch blocks, no blue/green cast.** Measured v15→v16 (`colour_diagnostics`, 52 frames; fixed v16 hair mask both decoded JPEGs; hair mask & composite): hair mean luma -0.72%, R/B +0.32%, saturation mean +0.75%; **sat std 0.14367→0.15028 (+4.6%)**, p10 0.17978→0.17719, p90 0.5503→0.56308; warmth -0.2%; **hue spread 12.959→13.215° (+2.0%)**; **low-sat share (grey-strand PROXY, sat<0.22) 18.092→18.412% (+0.32 pp)**, dark-hair share 24.399→25.293% (+0.89 pp); **colour variance +5.4%**; high-freq sat var +19.2% vs low-freq +2.7% (patchiness low/high 1.4→1.2093, low-sat patchiness 1.138→1.0398); clipping >0.90 23→23 px (>0.95 22→22). **Honest: Saturation spread widens: sat std 0.14367→0.15028 (+4.6%), p10 0.17978→0.17719, p90 0.5503→0.56308; low-sat (grey-strand PROXY) share 18.092→18.412% (+0.32 pp); hue spread 12.959→13.215° (+2.0%); colour variance +5.4%; high-freq sat var +19.2% vs low-freq +2.7% (patchiness low/high 1.4→1.2093); mean luma -0.72% (within ±2% target); R/B +0.32%, saturation mean +0.75%, warmth -0.2%; dark-hair share 24.399→25.293% (+0.89 pp); clipping 23→23 px. PROXY ONLY: low-sat share is not a strand count (dim/backlit dark hair and JPEG chroma subsampling also lower saturation); analytic shader only, not per-fibre melanin simulation; #5 improved but still Partial; 0/8.** **Grey/ombre is subtle at review scale** — the variation is per-filament shader tint, not a per-fibre melanin simulation; grey strands are sparse and partly masked by the brown base; root-to-tip ombre is subtle; high-sat `p90` rises a little, so the tone can read slightly richer/redder in back views. No cuticle flake/roughness breakup; highlights stay broad smooth bands; some presets still share a plastic sheen. **#5 improved but still Partial; NOT fixed.** | True per-fibre melanin optics, cuticle/roughness detail, calibrated reference-matched colour; highlight-streak detail. |
 | 6 | **Head, skin and eyes** | Believable human head, skin with pores/micro-detail and subsurface scattering, natural eyes, lashes/brows, expression, no mannequin/uncanny artefacts | **Not met — eyes improved; skin microdetail verified active; body-skin UV/eye-branch fix; scalp hairline shadow partial** | Best generated-eye path active: `FemaleEyeSurface` generated meshes + sclera/iris mip textures with directional studio reflections, offline occlusion, legacy globes removed; complexion uses parameter-aware `atlas_for_parameters` (pores/makeup layers; defaults `skin_pores=1.0`, `skin_makeup=1.0`); brows/lashes are FaceFeatures geometry. Round-37 verification stands: pore/microheight/roughness data is **not tint-only** — `female_material.wgsl` samples the atlas parameter half (`parameters.r` roughness → `skin_area_highlight` GGX, `.g` oil/sebum, `.b` microheight → `filtered_microheight` normal gradient); no fake post pores. Round-39 fixed the mixed scalp/face UV-boundary triangles taking the iris branch (`eye_patch` guard + clamped `skin_texel` fallback): dark zigzag gone, eyes/brows/face unchanged visually. Round-40/41 scalp root shadow darkens the whorl/top-cap/centre-part and the lower front hairline/temple (soft, moderate; NOT forehead/face; close-up non-hair MAD verified ≤~1/255 in task-228); round-46 shadow mix slightly strengthens it (part 0.84/front 0.56/temple 0.52/cap 0.76), generator close-up MAD 0.003–0.009 (face/eyes untouched); our non-hair closeup background/face MAD 0.46/0.45 → see §4. The hairline macros expose smooth mannequin forehead/temple skin, sparse short baby hairs and simple brows/lashes; face/forehead visually unchanged. **Still not met**: `macro-part`/`macro-crown`/`macro-hairline` expose smooth flat mannequin scalp/skin, residual pink at the lower hairline, simple mouth/expression, uncanny proportions. | Photoreal head/skin (pores, SSS, brows/lashes, eyes with refraction), expression, real scan/model pipeline; then full-character presentation with clothing. |
 | 7 | **Composition, lighting and DOF** | Photographic studio lighting (softboxes, practical rim, flags), believable lens characteristics (perspective, depth of field, bokeh, flare, grain), controlled exposure/colour, intentional hair-focused framing | **Partial — lighting Partially improved (task-228 retained); round-49 colour-variation re-baseline; DOF/framing kept; still not met** | 2 `macro-hairline` + 15 macro + 2 crown macros + round-36 depth-CoC DOF (69 frames, 0 hair px blurred; mean 1,483,271 px/frame; 478,376 non-hair subject px; focus 0.24–1.614 m; macro-part non-hair blur 21–1642 px; crown macro 194,290 px; hairline macro foreground face in focus 357–693 px, backdrop defocused) + round-35 portrait chain (backdrop/pool/bokeh, hair-weighted bloom/halation 69/69 bounded; tone/vignette/grain). **Round-45 task-228 soft area-light key + studio ambient** (retained; lighting unchanged in rounds 46–47) — round-45 evidence: hair mean +0.1%, p95 0.4587→0.4563, p99 0.5023→0.4985, std ×0.983, hi-band edge ×0.944, edge/HF ×0.956/×0.960, clipping 1→1 px. **Round-47 re-baseline (v15→v16, flyaway/halo geometry)**: hair mean luma -0.8%, p95 0.4557→0.4547, p99 0.4976→0.4964, std ×1.008, hi-band edge ×1.015, edge/HF ×1.030/×1.030, >0.90 0.0→0.0 px; composite mean -0.31%, edge ×1.033, HF ×1.036 — mostly the task-240 colour variation (saturation/hue spread; geometry unchanged), not new lighting. **Still analytic shader lighting only** (no HDRI/shadow maps/GI/multiple scattering/ray-traced lens); saturation 0.3592→0.362 (near-flat). **Partially improved; still Partial; not met.** | Real studio HDRI/area-light rig with shadows, GI/bounce, physical lens; calibrated white balance/colour chart; reference-matched lighting; ray-traced depth of field. |
-| 8 | **Reference match** | Same hair style/pose/lighting/camera/colour as a photograph, calibrated comparison, perceptual validation (expert + naive raters), no uncanny mismatch | **Not met (not attempted as a calibrated match)** | **8 reference boards** (unchanged from round 38): 4 base style boards + 4 macro close-up boards (`macro-braid` vs `braid-macro-braid` = bridal plait with pearls; `macro-curly` vs `curly-macro-braid` = face-included curly portrait; `macro-part` vs `chignon-macro-part` = hands braiding roots along a parted scalp; `macro-end` vs `soft-waves-macro-end` = pale wavy blonde hair/loose tips on a light backdrop). Macro pairs are closer in framing and make the gaps concrete (fibre detail, loose strands, natural scalp/roots, soft translucent tips, real light/lens), but they are still **different person, hair type/colour, lighting, lens, depth of field and post** in every pair; every macro board prints **NOT A CALIBRATED MATCH**. No matched-capability capture, no calibrated photometric comparison, no perceptual/similarity score, no user study. | Matched-capability captures (same style/pose/colour/lighting/lens incl. macro), calibrated photometric comparison, pre-registered perceptual study (e.g. 2AFC real-vs-render). |
+| 8 | **Reference match** | Same hair style/pose/lighting/camera/colour as a photograph, calibrated comparison, perceptual validation (expert + naive raters), no uncanny mismatch | **Not met — first objective reference comparison attempted (8 boards, fixed ROIs, objective stats/gaps); still NOT a calibrated match; no perceptual validation** | **First objective comparison (round 50, v17)**: 8 reference boards (4 base + 4 macro) with fixed manual hair-region ROIs (not segmentation) and same-scale stats on native Pexels photos vs shipped frames; per-board gaps/ratios + group means in `reference-calibration.md`. Headline: hair-ROI contrast render ≈ half the references (×0.53; base ×0.57, macro ×0.49), bright-highlight share near zero (base 0.1015% vs 2.50225%), dark share lower (23.76638% vs 54.68675%), saturation slightly lower (×0.86), R/B close (×0.98), mean luma close on average (0.26226→0.25704; base brighter, macro darker), edge/HF ≈2× higher (×2.03/×2.45), luminance-histogram overlap 0.32. Different person/hair type/lighting/lens/DOF/post/JPEG — descriptive only, no perceptual score. **Still NOT a calibrated match; no perceptual validation; #8 NOT met.** | Matched-capability captures (same style/pose/colour/lighting/lens incl. macro), calibrated photometric comparison, pre-registered perceptual study (e.g. 2AFC real-vs-render). |
 
-**Bottom line: 0 of 8 criteria are met.** Round 49 adds the task-240 **per-filament
+**Bottom line: 0 of 8 criteria are met.** Round 50 adds the task-243 **first objective reference comparison attempted** (8 boards, fixed manual hair-region ROIs, same-scale stats, gaps/ratios, group means; `reference_calibration` + `reference-calibration.md`; **NOT a calibrated match, no perceptual validation; #8 still NOT met**) — no shader/geometry/gallery/render change (v16 frames unchanged, byte-identical). Round 49 adds the task-240 **per-filament
 melanin/grey/ombre colour variation** (shader-only; geometry unchanged; 52-frame
 `colour_diagnostics`; fixed v16 hair mask both decoded JPEGs; hair mask + composite).
 **Hair mean luma -0.72%, R/B +0.32%, saturation mean +0.75%;
@@ -361,16 +384,22 @@ wisp-band proxy wisp<0.40 px 42623→42873 (+250), components
 mannequin skin/scalp/temple exposed; scalp shadow is a colour blend, not follicles);
 **shadow/translucency** approximate (analytic transmission/MS only); **colour** improved
 (per-filament variation) but partial; composition/lighting partial; **reference match not
-met** (8 boards, uncalibrated, no perceptual score). The verdict is unchanged: **stylised
-look-dev on a synthetic mannequin, not photorealism.**
+met** — round 50 attempts the first objective comparison (8 boards, fixed manual hair-region
+ROIs, same-scale stats/gaps: contrast ≈ half the references, bright-highlight share near
+zero, saturation slightly lower, edge/HF ≈2× higher; `reference-calibration.md`) but it is
+**NOT a calibrated match and has no perceptual validation** (different person/hair type/
+lighting/lens/DOF/post/JPEG). The verdict is unchanged: **stylised look-dev on a synthetic
+mannequin, not photorealism; 0/8.**
 
-## 3. Reference boards — licensed photographs, qualitative only
+## 3. Reference boards — licensed photographs: qualitative prompts + first objective comparison (v17)
 
 There are **8 boards** in `.../lookdev/reference-boards/`: 4 base style boards (round
 34) and 4 **macro reference** close-up boards (round 38), unchanged in round 47. Each board has the
 v16 render on the left, the licensed Pexels photograph on the right, credit captions
 and a printed mismatch note. Originals, license, EXIF notes and per-board notes:
 `.../lookdev/references/CREDITS.md`.
+
+**Round 50 (v17) adds the first objective comparison** — [`reference-calibration.md`](engine-status-2026-12-12/hair/lookdev/reference-calibration.md) and `metrics.json → reference_calibration`: fixed manual hair-region ROIs (not segmentation; pixel boxes documented), same-scale objective stats on the native reference photos and the shipped frames, per-board gaps (render−reference) / ratios, base/macro/all group means, full-frame + peripheral context and 32-bin luminance-histogram overlap. **It remains NOT a calibrated match, NOT a perceptual score, and #8 NOT met** (see §2 row 8 and §4). The 8 boards are loose style prompts — several pairings are deliberate mismatches (box braids+beads vs a rope braid; near-black updo in shade vs brown crown macro; hands braiding roots vs a crown/parting macro); see the printed mismatch notes.
 
 ### Base style boards (4)
 
@@ -413,6 +442,27 @@ DOF stats (`dof`), macro/crown/hairline camera stats, `wisp_diagnostics`, `stran
 `dark_stroke`, `scalp_coverage` and `lighting_diagnostics` diagnostics, reference records and
 bloom/halation stats are included.
 
+- **Reference calibration (`reference_calibration`, NEW round 50; lookdev v17; 8 boards = 4 base + 4 macro; NO render change — v16 frames unchanged/byte-identical)**. For each board an explicit **manual hair-region ROI box** on the native Pexels reference (1600-px wide JPEG in `references/`) and an analogous hair crop on the shipped render frame (`frames/<render_key>.jpg`, 1920×1080) were chosen a priori by eye — **fixed manual boxes, NOT segmentation, not a hair mask, not tuned on the statistics**; fractions + pixel boxes + descriptions are stored per board in `metrics.json → reference_calibration.boards[*].reference/render.roi`. Same-scale stats on both sides (decoded JPEG pixels; Rec.709 luma 0–1; HSV saturation; R/B = mean R / mean B; warmth R−B; contrast = p95−p05; edge = mean |Δluma| over right/down pairs in ROI; HF = mean |luma−3×3 mean| (≥6 ROI neighbours); dark share = luma<0.20; bright share = luma>0.65; hue spread = circular std deg; `luma_hist_overlap_32` = 32-bin ROI luminance-histogram intersection), plus full-frame and 12%-border peripheral-band ("background-ish" context; not segmentation) stats. Per-board `gap_render_minus_reference` and `ratio_render_over_reference`; group means are unweighted means of the 4 base / 4 macro / 8 boards and group ratios = ratio of group means. **Reference-box caveats**: curly-closeup = right-side curls (the wall-dominated left side excluded after an independent audit flagged the first left-side box); soft-waves/braid boxes are tight hair-dominant crops; macro-braid includes pearl pins; macro-part includes hairline/forehead skin + fingers minimised; macro-end includes bright low-saturation blonde highlights/light background; chignon reference is near-black hair in shade (0.045 luma, 95.8% dark) so base group means are outlier-sensitive — read per-board rows. Hue spread is inflated on reference ROIs by low-saturation dark/bokeh/background/skin pixels; edge/HF depend strongly on lens/DOF/JPEG — weak proxies, not quality scores.
+  **Group means (reference → render; gap; ratio)**: | base | 4 | 0.19164→0.26796 (+0.076) | 0.39885→0.2286 (×0.57) | 0.33423→0.29523 (×0.88) | 1.42206→1.42002 (×1.00) | ×1.87 | ×2.14 | 62.11425→16.8025 | 2.50225→0.1015 | 0.32 |
+| macro | 4 | 0.33289→0.24612 (-0.087) | 0.48126→0.2367 (×0.49) | 0.41542→0.3485 (×0.84) | 1.59116→1.51894 (×0.95) | ×2.19 | ×2.76 | 47.25925→30.73025 | 17.32425→0.001 | 0.31 |
+| all | 8 | 0.26226→0.25704 (-0.005) | 0.44006→0.23265 (×0.53) | 0.37482→0.32187 (×0.86) | 1.50661→1.46948 (×0.98) | ×2.03 | ×2.45 | 54.68675→23.76638 | 9.91325→0.05125 | 0.32 |
+  **Per-board (hair ROI)**: | braid | base | 0.14068→0.24094 | 0.39699→0.13816 (×0.35) | 0.25217→0.21234 (×0.84) | 1.18807→1.27604 (×1.07) | ×2.13 / ×3.15 | 78.355→18.857 | 0.014→0.0 | 0.2594 |
+| soft-waves | base | 0.37939→0.25997 | 0.58782→0.15597 (×0.27) | 0.44242→0.24306 (×0.55) | 1.63325→1.32894 (×0.81) | ×1.98 / ×2.92 | 15.653→11.981 | 9.368→0.0 | 0.4564 |
+| curly | base | 0.20191→0.27598 | 0.42765→0.22671 (×0.53) | 0.37517→0.35596 (×0.95) | 1.56315→1.5625 (×1.00) | ×1.01 / ×1.08 | 58.618→12.484 | 0.627→0.0 | 0.4854 |
+| chignon | base | 0.04457→0.29496 | 0.18295→0.39356 (×2.15) | 0.26715→0.36957 (×1.38) | 1.30377→1.51258 (×1.16) | ×4.51 / ×4.78 | 95.831→23.888 | 0.0→0.406 | 0.0931 |
+| macro-braid | macro | 0.19117→0.20596 | 0.56917→0.19799 (×0.35) | 0.37715→0.31186 (×0.83) | 1.60007→1.48167 (×0.93) | ×1.20 / ×1.52 | 73.448→42.467 | 4.31→0.0 | 0.4377 |
+| macro-curly | macro | 0.06461→0.22843 | 0.1725→0.16791 (×0.97) | 0.56986→0.4409 (×0.77) | 1.83699→1.76026 (×0.96) | ×2.23 / ×2.44 | 96.59→31.113 | 0.0→0.0 | 0.1483 |
+| macro-part | macro | 0.4046→0.30412 | 0.55112→0.41374 (×0.75) | 0.42436→0.37122 (×0.87) | 1.58821→1.48538 (×0.94) | ×4.15 / ×5.56 | 17.506→28.681 | 3.251→0.004 | 0.583 |
+| macro-end | macro | 0.67118→0.24595 | 0.63225→0.16717 (×0.26) | 0.29029→0.27001 (×0.93) | 1.33936→1.34843 (×1.01) | ×1.53 / ×2.07 | 1.493→20.66 | 61.736→0.0 | 0.0784 |
+  **Per-board gaps (render−reference) / ratios**: | braid | +0.100 | -0.259 (×0.35) | -0.040 (×0.84) | +0.09 (×1.07) | +0.033 | -59.5 | ×0.00 |
+| soft-waves | -0.119 | -0.432 (×0.27) | -0.199 (×0.55) | -0.30 (×0.81) | -0.108 | -3.7 | ×0.00 |
+| curly | +0.074 | -0.201 (×0.53) | -0.019 (×0.95) | -0.00 (×1.00) | +0.030 | -46.1 | ×0.00 |
+| chignon | +0.250 | +0.211 (×2.15) | +0.102 (×1.38) | +0.21 (×1.16) | +0.107 | -71.9 | ×0.00 |
+| macro-braid | +0.015 | -0.371 (×0.35) | -0.065 (×0.83) | -0.12 (×0.93) | -0.004 | -31.0 | ×0.00 |
+| macro-curly | +0.164 | -0.005 (×0.97) | -0.129 (×0.77) | -0.08 (×0.96) | +0.089 | -65.5 | ×0.00 |
+| macro-part | -0.100 | -0.137 (×0.75) | -0.053 (×0.87) | -0.10 (×0.94) | -0.062 | +11.2 | ×0.00 |
+| macro-end | -0.425 | -0.465 (×0.26) | -0.020 (×0.93) | +0.01 (×1.01) | -0.128 | +19.2 | ×0.00 |
+  **What matches (weakly)**: overall mean hair luma (×0.98), mean saturation within ~14% (×0.86, lower), R/B (×0.98), curly edge/HF (×1.01/×1.08). **What differs (robustly)**: contrast ≈ half (×0.53), bright-highlight share near zero, dark-share distribution, edge/HF ≈2× higher (×2.03/×2.45), luminance-histogram overlap 0.32 (0.08–0.58), per-board luma split (base brighter, macro darker); references are harsher/high-contrast photos with deeper blacks, bright highlights and busier/lighter backgrounds (full-frame contrast 0.610/0.690 vs render 0.354/0.261). **Limits**: different person/hair type/pose/lighting/lens/DOF/post/JPEG; manual targeted boxes (not segmentation; include some scalp/skin/pearls/bright highlights); 8 loose style pairings; no colour chart/ICC; no perceptual study. **NOT a calibrated match; no perceptual score; gaps descriptive only; #8 still NOT met; 0/8; NOT photorealistic.** Report: [`reference-calibration.md`](engine-status-2026-12-12/hair/lookdev/reference-calibration.md).
 - **Colour / material diagnostics (`colour_diagnostics`, new round 49; 52
   back/side/detail/closeup/macro-braid/macro-end/hairline frames; 18 focus keys)**. Both
   sides decoded-JPEG pixels: before = shipped `v15/<key>.jpg` for the 30 base/diag/hairline
@@ -964,12 +1014,25 @@ bloom/halation stats are included.
 4. **Camera/colour pipeline**: ray-traced lens bokeh/aperture shape, calibrated
    exposure/tone-mapping, real studio backdrop; sensor-realistic grain.
 5. **Matched reference validation**: references matching style/pose/lighting/camera
-   incl. macro close-ups; pre-registered perceptual study with explicit thresholds.
+   incl. macro close-ups; matched capture/grooming protocol with colour charts/ICC;
+   hair masks for both sides; pre-registered blinded perceptual study with explicit
+   thresholds. Round 50 only attempts the **first descriptive comparison** on the existing
+   loose boards (fixed manual ROIs; contrast ≈ half, bright-highlight share near zero,
+   saturation slightly lower, edge/HF ≈2× higher) — **not a calibrated match**; #8 still NOT met.
 
 Until 1–5 exist, the honest label is **stylised hair look-dev / synthetic mannequin**,
 not "photoreal".
 
-## 6. Round-49 changes, colour/material evidence, diagnostics, and reproduce
+## 6. Round-50 changes: first objective reference calibration (look-dev v17; render unchanged)
+
+- **No render/shader/geometry/gallery/post change**: the 69 frames are the round-49 v16 frames (byte-identical re-render; sample-frame SHA-256 verified unchanged); all prior diagnostics unchanged. v17 = reference-calibration layer on the unchanged v16 frame data (`v16` labels retained for the frame data).
+- **New `reference_calibration`** (metrics/summary/provenance) + **[`reference-calibration.md`](engine-status-2026-12-12/hair/lookdev/reference-calibration.md)**: 8 boards (4 base + 4 macro), fixed manual hair-region ROIs (not segmentation; pixel boxes documented), same-scale stats (mean luma, p05/p50/p95, contrast, R/B, saturation mean/std, warmth, edge/HF, dark share <0.20, bright share >0.65, hue spread), full-frame + 12%-border peripheral-band context, 32-bin ROI luminance-histogram overlap, per-board gaps/ratios, base/macro/all group means.
+- **Headline (descriptive only)**: hair-ROI contrast ≈ half the references (all ×0.53; base ×0.57, macro ×0.49); bright-highlight share near zero (base 2.50225%→0.1015%, macro 17.32425%→0.001%); dark share lower (all 54.68675%→23.76638%); saturation mean slightly lower (×0.86); R/B close (×0.98); mean luma close on average (0.26226→0.25704; base +0.076 brighter, macro −0.087 darker); edge/HF ≈2× higher (×2.03/×2.45); luminance-histogram overlap mean 0.32. Per-board table & full interpretation: report + §4.
+- **Limits / no #8 credit**: different person/hair type/pose/lighting/lens/DOF/post/JPEG; manual targeted ROIs (not segmentation); 8 loose style pairings; no colour chart/ICC; no perceptual validation. **#8: "Not met — first objective reference comparison attempted (8 boards, fixed ROIs, objective stats/gaps); still NOT a calibrated match; no perceptual validation". Still 0/8; NOT photorealistic.**
+- **Tests/guards added**: reference_calibration count/kind/ROI-box arithmetic & bounds, per-board stats ranges & p05≤p50≤p95, gap/ratio arithmetic, group-mean arithmetic (incl. ratio-of-means), histogram-overlap bounds, full-frame/peripheral pixel counts, verdict/caveat/ROI-policy terms, report/README link + rubric #8 wording, and independent sips→BMP recompute of reference & render ROI stats + histogram overlap for representative boards. Evidence stays ≤40 MiB (39.8 MiB, 44 sources / 153 outputs; report included). Tests: lookdev 14910/14910 checks; clippy/fmt/selftest/diffcheck clean.
+- **Reproduce**: `cargo build --release -p voxy_app --example hair_lookdev`; full run (frames byte-identical); `python3 tools/render_hair_lookdev.py --refresh-only`; `python3 tools/test_hair_lookdev.py`; report tables generated from `metrics.json → reference_calibration`.
+
+## 7. Round-49 changes, colour/material evidence, diagnostics, and reproduce
 
 - **Per-filament melanin / grey / ombre colour variation (task-240, shader-only in
   `hair_ribbons.wgsl`; geometry/physics/controls/presets unchanged; translucency/MS,
@@ -1026,10 +1089,10 @@ not "photoreal".
 - **`v15/` + `v15-v16-sheet.jpg`**: 30 round-48 v15 before-frames (20 flat + 8 scalp/
   dark-stroke diagnostic + 2 hairline) + `v15/frame_stats.json` (69-frame v15 hair-mask
   snapshot); 20 flat pairs; same q91/q83; post unchanged; `v14/` removed; 5 sheets
-  (ab-sheet stays retired); 44 sources / 152 outputs; 39.x MiB.
-- **Frozen hashes**: hair_scalp 1fcb720f, hair_ribbons.rs 4d3f58ad, hair_generator.rs 51088a99, hair_generator_tests 1b542720, hair_ribbons.wgsl 1a7ecd11, hair_bsdf 14c575dd, female_hair 870297ec, lod 8d68c95d, emit a645e73a, density 449a45f9, female_material e7e3feba, curves e1934616, follower 3a58e7a1; lookdev sources, tools/render_hair_lookdev.py,
-  tools/test_hair_lookdev.py and all 44 sources / 152 outputs hashed in
-  `provenance.json`. `docs/hair-ribbons.md` **fc5697f8……** at final refresh (includes
+  (ab-sheet stays retired); 44 sources / 153 outputs; 39.x MiB.
+- **Frozen hashes**: hair_ribbons.wgsl 1a7ecd11; hair_ribbons.rs 4d3f58ad; hair_ribbon_lod.rs 8d68c95d; curves.rs e1934616; density.rs 449a45f9; emit.rs a645e73a; follower.rs 3a58e7a1; hair_scalp.rs 1fcb720f; hair_generator.rs 51088a99; hair_generator_tests.rs 1b542720; hair_bsdf.wgsl 14c575dd; female_hair.rs 870297ec; female_material.wgsl e7e3feba · lookdev: hair_lookdev.rs 3eef7f79; args.rs 628a4662; refs.rs 2e891f88; post.rs 60385133; camera.rs 46d1fd91; metrics.rs b47b0492; sheet.rs 513497aa; provenance.rs 800acbe3; render_hair_lookdev.py 0a22b5b2; test_hair_lookdev.py cd9cc6a4; lookdev sources, tools/render_hair_lookdev.py,
+  tools/test_hair_lookdev.py and all 44 sources / 153 outputs hashed in
+  `provenance.json`. `docs/hair-ribbons.md` **d03bf5c7……** at final refresh (includes
   the task-240 Round-49 section + the round-49 v16 addendum). **Task-240 final gallery**:
   46 presets rest+relaxed, validation PASS, determinism 0 mismatches, 0 flags,
   **35.3 MiB** compact 960×540, binary **6b167177…**; **minima
