@@ -33,7 +33,7 @@ impl Args {
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
             samples: 4,
-            jpeg_quality: 93,
+            jpeg_quality: 91,
             only: None,
             views: camera::VIEWS.iter().map(|s| (*s).to_owned()).collect(),
             views_explicit: false,
@@ -106,9 +106,7 @@ impl Args {
             return Err("invalid resolution or samples".into());
         }
         for view in args.views.iter().chain(args.flat_views.iter()) {
-            if !camera::VIEWS.contains(&view.as_str())
-                && !camera::MACRO_VIEWS.contains(&view.as_str())
-            {
+            if !camera::VIEWS.contains(&view.as_str()) && !camera::is_macro_view(view.as_str()) {
                 return Err(format!(
                     "unknown view {view}; valid: {} or {}",
                     camera::VIEWS.join(","),

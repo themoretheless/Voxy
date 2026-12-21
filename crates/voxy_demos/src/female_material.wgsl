@@ -12,6 +12,11 @@ struct VertexOutput {
     @location(6) material_point:vec3<f32>,
     @location(7) hair_visibility:f32,
     @location(5) @interpolate(flat) film_optics: vec4<f32>,
+    // Round-39: flat eye-mesh marker. Interpolated uv of mixed scalp/face
+    // boundary triangles can sweep through the iris UV rectangle; only the
+    // actual eye mesh (all three vertices in the eye UV range) may take the
+    // iris branch.
+    @location(8) @interpolate(flat) eye_patch: f32,
 }
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>, @location(3) normal: vec3<f32>, @location(4) film_optics: vec4<f32>, @location(5) material_point:vec3<f32>) -> VertexOutput {
@@ -19,6 +24,7 @@ struct VertexOutput {
     out.position = transform.mvp * vec4<f32>(position, 1.0);
     out.uv = uv;
     out.color = color;
+    out.eye_patch = select(0.0, 1.0, uv.x >= 0.1 && uv.x <= 0.3 && uv.y >= 0.004 && uv.y <= 0.044);
     // The base scalp straddles the face atlas and procedural skin.
     // Restore local bind Z before interpolation, preserving the coordinates
     // used by procedural skin relief. Surface lighting owns vertex RGBA.
@@ -241,6 +247,11 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
     // All implicit-derivative texture operations run before material branches.
     let skin_metadata=in.uv.x>=2.0;
     let texel=textureSample(image,image_sampler,select(in.uv,vec2<f32>(0.0),skin_metadata));
+    // Round-39: mixed scalp/face boundary triangles interpolate uv through the
+    // atlas padding and the iris rectangle (dark eye pigment). Clamp the
+    // fallback sample to the painted skin region so a boundary triangle picks
+    // up skin tint instead of black iris texels.
+    let skin_texel=textureSample(image,image_sampler,clamp(in.uv,vec2<f32>(0.06,0.06),vec2<f32>(0.46,0.94)));
     let material_uv=in.uv+vec2<f32>(0.5,0.0);
     let parameters=textureSample(image,image_sampler,material_uv);
     let uv_dx=dpdx(in.uv);
@@ -502,7 +513,7 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
         let fill_highlight=oral_area_highlight(normal,view,fill,roughness)*fill_visibility/3.0;
         return vec4<f32>(in.color.rgb*irradiance+vec3<f32>(highlight+fill_highlight),1.0);
     }
-    if in.uv.x>=0.1 && in.uv.x<=0.3 && in.uv.y>=0.004 && in.uv.y<=0.044 {
+    if in.eye_patch > 0.5 && in.uv.x>=0.1 && in.uv.x<=0.3 && in.uv.y>=0.004 && in.uv.y<=0.044 {
         let eye_normal=normalize(in.color.rgb*2.0-vec3<f32>(1.0));
         let key=normalize(vec3<f32>(-0.5,0.7,1.0));
         let fill=normalize(vec3<f32>(0.8,0.2,0.5));
@@ -662,7 +673,9 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
             +vec3<f32>(1.0,0.96,0.92)*specular;
         return vec4<f32>(color*in.hair_visibility,alpha);
     }
-    // Mixed atlas triangles at the temple reach the ordinary texture path.
-    // Their visibility interpolates across the same vertices as the skin.
-    return vec4<f32>(texel.rgb*in.color.rgb*in.hair_visibility,texel.a*in.color.a);
+    // Mixed atlas triangles at the temple/hairline reach the ordinary texture
+    // path. Their visibility interpolates across the same vertices as the
+    // skin; sample clamped skin atlas texels (never iris/padding) so the
+    // mixed scalp/face boundary reads as skin rather than a black zigzag.
+    return vec4<f32>(skin_texel.rgb*in.color.rgb*in.hair_visibility,skin_texel.a*in.color.a);
 }

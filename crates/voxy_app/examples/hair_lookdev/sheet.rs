@@ -767,7 +767,7 @@ pub(super) fn compose_reference_board(
 
 /// Before/after sheet: round-35 portrait post (v2) vs round-36 depth-DOF post (v3)
 /// for the same frames (back, closeup) and presets.
-pub(super) fn compose_v4v5_sheet(
+pub(super) fn compose_v5v6_sheet(
     rows: &[ContactRow],
     columns: &[String],
     width: u32,
@@ -778,8 +778,25 @@ pub(super) fn compose_v4v5_sheet(
         columns,
         width,
         height,
-        "STUDIO LOOK-DEV V4 -> V5",
-        "ROUND 37 V4 (TASK-204) / ROUND 38 V5 (TASK-207) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
+        "STUDIO LOOK-DEV V5 -> V6",
+        "ROUND 38 V5 (TASK-207) / ROUND 39 V6 (TASK-210) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
+    )
+}
+
+/// Round-39 crown macro sheet: 2 crown presets (rows) x 1 view (`macro-crown`).
+pub(super) fn compose_crown_sheet(
+    rows: &[ContactRow],
+    columns: &[String],
+    width: u32,
+    height: u32,
+) -> (Vec<u8>, u32, u32) {
+    compose_contact_sheet_labelled(
+        rows,
+        columns,
+        width,
+        height,
+        "STUDIO LOOK-DEV V6 — CROWN MACRO VIEWS",
+        "SLEEK-LONG + BUBBLE-PONYTAIL — HEAD-INCLUDED TOP VIEW OF THE CROWN/WHORL PATCHES",
     )
 }
 

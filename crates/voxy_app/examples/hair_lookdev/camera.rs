@@ -21,13 +21,28 @@ pub const MACRO_VIEWS: [&str; 3] = ["macro-braid", "macro-end", "macro-part"];
 /// and tips, parting/hairline stubble).
 pub const MACRO_PRESETS: [&str; 5] = ["braid", "soft-waves", "curly", "chignon", "wolf-cut"];
 
+/// Round-39 crown macro view (v6): one extra head-included top view per crown
+/// preset, exposing the crown/whorl patches (2 frames). NOT part of the 5x3
+/// macro set: `sleek-long` and `bubble-ponytail` get only `macro-crown`.
+pub const CROWN_MACRO_VIEW: &str = "macro-crown";
+pub const CROWN_MACRO_PRESETS: [&str; 2] = ["sleek-long", "bubble-ponytail"];
+
+/// True for the 3 macro views plus the crown macro view (camera choice, macro
+/// frame quality, DOF selection).
+pub fn is_macro_view(view: &str) -> bool {
+    MACRO_VIEWS.contains(&view) || view == CROWN_MACRO_VIEW
+}
+
 /// Whether the look-dev view renders the mannequin body/head (`side`, `crown`,
 /// `closeup`, `macro-part`) or is a hair-only studio frame (`back`, `detail`,
 /// `macro-braid`, `macro-end`). `side` needs the head because the profile hair
 /// arc alone leaves a scalp-shaped gap; `macro-part` needs the scalp skin
 /// under the stubble. `macro-braid`/`macro-end` stay hair-only.
 pub fn includes_body(view: &str) -> bool {
-    matches!(view, "side" | "crown" | "closeup" | "macro-part")
+    matches!(
+        view,
+        "side" | "crown" | "closeup" | "macro-part" | "macro-crown"
+    )
 }
 
 /// Base views plus the three macro views for macro presets unless the caller
@@ -41,6 +56,9 @@ pub fn views_for_preset(
     let mut views = base.to_vec();
     if !views_explicit && macro_presets.iter().any(|p| p == preset) {
         views.extend(MACRO_VIEWS.iter().map(|s| (*s).to_owned()));
+    }
+    if !views_explicit && CROWN_MACRO_PRESETS.contains(&preset) {
+        views.push(CROWN_MACRO_VIEW.to_owned());
     }
     views
 }
@@ -365,6 +383,23 @@ pub fn macro_camera(
                 pts,
             )
         }
+        "macro-crown" => {
+            // Round-39 crown macro: head-included top view of the crown/whorl so
+            // the remaining crown patches are visible. Framed on a wider scalp box
+            // than macro-part (whole crown, slightly front-of-top) and centred on
+            // the crown point.
+            let mut pts = Vec::new();
+            head_box(&mut pts, 0.11, 0.775, 0.90, -0.12, 0.12);
+            (
+                Vec3::new(0.0, 0.833, 0.01),
+                Vec3::new(0.0, 1.0, 0.18),
+                24.0,
+                1.12,
+                0.15,
+                0.65,
+                pts,
+            )
+        }
         other => return Err(format!("unknown macro view {other}")),
     };
     let (camera, distance) = fit(target, dir, &points, aspect, fov_deg, margin, min_d, max_d);
@@ -466,7 +501,11 @@ pub fn self_test() -> Result<(), String> {
     if macro_camera("macro-braid", 1.0, &[]).is_ok() {
         return Err("empty hair samples accepted".into());
     }
-    if !includes_body("macro-part") || includes_body("macro-braid") || includes_body("macro-end") {
+    if !includes_body("macro-part")
+        || !includes_body("macro-crown")
+        || includes_body("macro-braid")
+        || includes_body("macro-end")
+    {
         return Err("macro view body inclusion wrong".into());
     }
     for view in MACRO_VIEWS {
@@ -503,6 +542,25 @@ pub fn self_test() -> Result<(), String> {
         if clip.w <= 0.0 || (clip.x / clip.w).abs() > 0.03 || (clip.y / clip.w).abs() > 0.03 {
             return Err(format!("{view}: target not centred in macro frame"));
         }
+    }
+    let crown = macro_camera("macro-crown", 16.0 / 9.0, &samples)?;
+    if !crown.distance_m.is_finite()
+        || crown.distance_m < 0.09
+        || crown.distance_m > 1.2
+        || crown.fov_deg > 25.0
+    {
+        return Err(format!("macro-crown: odd camera d={}", crown.distance_m));
+    }
+    if crown.eye[1] < 0.9 || crown.target[1] < 0.78 {
+        return Err(format!(
+            "macro-crown: not a top-down crown view {:?}",
+            crown.eye
+        ));
+    }
+    let vp = crown.camera.view_projection().map_err(|e| e.to_string())?;
+    let clip = vp * Vec3::from_array(crown.target).extend(1.0);
+    if clip.w <= 0.0 || (clip.x / clip.w).abs() > 0.03 || (clip.y / clip.w).abs() > 0.03 {
+        return Err("macro-crown: target not centred".into());
     }
     Ok(())
 }

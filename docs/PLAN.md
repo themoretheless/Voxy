@@ -320,8 +320,42 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (21 декабря 2026, раунд 38): не достигнут — 0 из 8 критериев
-приёмки.** Макро-дефекты раунда 37 частично закрыты: **soft tips** — tip alpha fade
+**Статус фотореализма (21 декабря 2026, раунд 39): не достигнут — 0 из 8 критериев
+приёмки.** **Тёмная зигзагообразная «пересекающая лента» у пробора найдена и
+устранена — это был НЕ волос, а артефакт скин-шейдера**: на границе скальп/лицо
+смешанные UV-треугольники интерполируют uv от процедурного скальпа `(0,0)` к
+границе face-атласа `(~0.28,0.06)`, проходя через прямоугольник радужки
+(`u 0.1–0.3, v 0.004–0.044`), и шейдер выбирал eye/iris-ветку → тёмные тексели
+радужки/паддинга → чисто чёрный зигзаг; контактное AO (`shade_face`) добавлялось
+сверху (выключение одного `shade_face`: chignon 4367→2834 −35%, braid 2778→1135
+−59%; полоса оставалась). Доказано A/B: при полностью скрытых волосах/щетине
+та же чёрная полоса на лысом скальпе (chignon ROI 4671 px <0.10); блок
+cross-seam в генераторе для chignon не выполняется (байт-в-байт), для braid
+ухудшает. **Фикс** (2 файла, +57/−5, геометрия волос не менялась):
+`female_material.wgsl` — flat `eye_patch`-маркер вершины (eye-ветка только для
+настоящих глаз) + clamped `skin_texel` fallback (uv clamp 0.06–0.46 / 0.06–0.94)
+для смешанной границы; `hair_ribbons/density.rs` — `contact_absorption` ограничен
+20/96 (hair_visibility floor 0.84375 = 1−20/128; старый floor ≥0.25 при loss
+≤96/128, а ~0.06 — недостижимый clamp). **Результат (v6, q91, 67 кадров; все dark-px — по декодированным shipped JPEG:
+before `v5/`, after `frames/`; sips/PIL ≤3 px)**: chignon-macro-part `<0.10`
+4366→813 (**−81.4%**), `<0.12` 5909→1715, `<0.20` 10847→5538, mean
+0.3472→0.4651; braid-macro-part 2777→132 (**−95.2%**), 3538→366, 6608→2826,
+mean 0.3095→0.4567; chignon-crown 942→23 (**−97.6%**), 1373→131, 2892→1228, mean
+0.3717→0.4834; primary total `<0.10` 8085→968 (**−88.0%**), `<0.12` 10820→2212
+(−79.6%), `<0.20` 20347→9592 (−52.9%), mean luma 0.3365→0.4650; secondary
+soft-waves 639→66, wolf-cut 96→20, curly 1532→209; лысое тело 4671→0; close-up MAD
+chignon 0.97 / soft-waves 1.12; глаза/брови/лицо без видимых изменений.
+**Остатки**: оставшиеся тёмные px — легитимная щетина/rootlets; слабый тональный
+ступень на границе скальпа (лысая голова); **crown-макро** (sleek-long,
+bubble-ponytail) честно показывают большие гладкие розовые пятна макушки/вихря,
+покрытые щетиной лишь частично; crown-патчи остаются. Рубрика **0/8 met**;
+hairline/parting Partial improved (чистый пробор со щетиной, без чёрной верёвки и
+без чистого розового поля; но розовая полоса/кожа между «штрихами», crown-патчи,
+круглая линия роста без baby hairs); strand detail/colour Partial (tips-«wisps»
+ценой −6–9% coverage; braid/flyaway визуально едва заметны); head/skin/eyes Not
+met; DOF Partial; shadow Partial; flyaways weak; reference match Not met.
+
+**Ранее (21 декабря 2026, раунд 38): не достигнут — 0/8.** Макро-дефекты раунда 37 частично закрыты: **soft tips** — tip alpha fade
 `1−0.85·smoothstep(0.90,1.0,arc)` (1 до 0.90 → 0.575 на 0.95 → 0.15 на кончике) вместе
 с геометрическим taper/tip_dim/пигментом → кончики растворяются в тонкие
 полупрозрачные wisps, а не обрубленные «табы» (на скользящем свете всё ещё
@@ -2434,6 +2468,67 @@ multiple scattering, калибровка по фотоэталонам (см. `
   снижает coverage; документы/README исправлены на честные формулировки, толстая
   тёмная дуга остаётся открытым дефектом; внешние leftover других сессий не
   входят. Остатки: см. рубрику и раздел 4.1.
+- Сверка 21 декабря 2026 года, раунд 39 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  найдена и устранена причина «тёмной пересекающей ленты» — скин-шейдер, не волос):
+  (1) **root cause**: тёмный зигзаг у пробора — это НЕ ribbon/root/stubble:
+  A/B со скрытыми волосами оставляет ту же чёрную полосу на лысом теле
+  (chignon ROI 4671 px <0.10); блок cross-seam в генераторе для chignon не
+  выполняется, для braid ухудшает; настоящая причина — смешанные UV-треугольники
+  скальп/лицо: интерполяция uv от (0,0) к (~0.28,0.06) проходит через
+  iris-rect (u0.1–0.3, v0.004–0.044) → eye/iris-ветка шейдера → тёмные тексели
+  радужки/паддинга → чёрный зигзаг; `shade_face` добавлял контактное AO сверху
+  (выкл. одного shade_face: chignon 4367→2834 −35%, braid 2778→1135 −59%,
+  полоса оставалась); (2) **фикс** (2 файла, +57/−5; геометрия/генератор/физика
+  не менялись): `female_material.wgsl` — flat `eye_patch` vertex-маркер (iris-
+  ветка только для реальных eye-мешей) + clamped `skin_texel` fallback
+  (uv clamp 0.06–0.46 / 0.06–0.94) для смешанной границы; `hair_ribbons/density.rs`
+  — `contact_absorption` capped 20/96 (hair_visibility floor 0.84375 = 1−20/128;
+  старый floor ≥0.25 при loss ≤96/128, ~0.06 — недостижимый clamp), тест; R39_* debug-хуки убраны; hair-источники byte-identical раунду 38; (3)
+  **результат** (lookdev v6, q91; dark-px — декодированные shipped JPEG `v5/` vs
+  `frames/`, sips/PIL ≤3 px; ранние raw-after 333/0/10 были mixed-domain и
+  заменены после verifier39): chignon-macro-part `<0.10` 4366→813 (−81.4%),
+  `<0.12` 5909→1715, `<0.20` 10847→5538, mean 0.3472→0.4651; braid-macro-part
+  2777→132 (−95.2%), 3538→366, 6608→2826, mean 0.3095→0.4567; chignon-crown
+  942→23 (−97.6%), 1373→131, 2892→1228, mean 0.3717→0.4834; primary totals
+  `<0.10` 8085→968 (−88.0%), `<0.12` 10820→2212 (−79.6%), `<0.20` 20347→9592
+  (−52.9%), mean 0.3365→0.4650; secondary soft-waves 639→66, wolf-cut 96→20,
+  curly 1532→209; лысое тело 4671→0; close-up MAD chignon 0.97 / soft-waves
+  1.12; глаза/брови/лицо без видимых изменений; (4) **look-dev v6**: 67 кадров (50 base + 15 macro + **2 новых
+  head-included `macro-crown`** для sleek-long/bubble-ponytail, 0.65 м, 24°),
+  20 flat A/B, `v5/` 26 before-кадров (20 flat + 6 dark-stroke diag), `v5-v6-sheet`
+  (JPEG-доменное сравнение источников; post не менялся; v5 q93→v6 q91 base/q83
+  macro — 2-step изменение задокументировано), 12 depth/CoC карт (6 ключей,
+  включая crown), 8 boards, contact/ab/v5-v6/macro-contact/crown-contact sheets;
+  **38.17 MiB (40 020 288 B)**, бюджет 37–40 (preferred 37–39), 42 sources/147
+  outputs; DOF 0/67 hair blurred, mean 1.50M px/frame, 560 395 non-hair subject px,
+  macro-part non-hair 0–149 px, crown 202 232 / 95 012; bloom 67/67; `dark_stroke`
+  диагностика в metrics/summary/README/тестах с ROI; (5) **рубрика**: **0/8 met**;
+  hairline/parting Partial improved — чистый пробор со щетиной, чёрной верёвки и
+  чистого розового поля нет; остатки: розовая полоса/кожа между «штрихами»,
+  crown-патчи (crown-макро честно показывают большие гладкие розовые пятна
+  макушки/вихря), круглая линия роста без baby hairs, слабый тональный ступень
+  скальпа; strand detail/colour Partial (tips-«wisps» ценой −6–9% coverage;
+  braid/flyaway визуально едва заметны — round-38 corrections сохранены);
+  head/skin/eyes Not met; DOF Partial; shadow Partial; flyaways weak; reference
+  match Not met; (6) **evidence**: gallery перегенерирована (46 пресетов
+  rest+relaxed, PASS, 0 флагов, determinism verified, 35.4 MiB, 960×540):
+  минимумы 0.2393 (chignon/low-twist; all/variant) и 0.2642 (braided-crown/
+  fishtail-crown), пороги **0.22/0.22/0.21** (variant 0.22→0.21 для ≥0.02
+  margin; margins +0.0193/+0.0442/+0.0293); provenance хеширует female_material +
+  density; lookdev v6 — 38.17 MiB (40 020 288 B): 67 кадров + 20 flat A/B + 26
+  v5 + 12 depth/CoC + 8 boards + 5 sheets, **42 sources**/147 outputs (включая
+  refs.rs), selfcheck OK; тесты: lookdev **666/666** (two-process determinism 20
+  файлов; dark-stroke/crown/dof guards + пересчёт primary ROI из shipped JPEG),
+  Python gallery 41 + presets 14 + constructor 33 OK, `ribbons::` 19/0, density
+  tests 2/2, `voxy_demos` lib **330/0/181 ignored**, `ribbon_catalogue_geometry`
+  (46 пресетов) passed; итоговый полный workspace suite — **8511 passed, 0 failed,
+  453 ignored, 121 binaries**; clippy/fmt/diff-check/boundaries/depgraph/wasm —
+  зелёные; **верификатор раунда 39**: HIGH — dark_stroke after считался по raw
+  RGBA, а before по JPEG (mixed-domain; числа заменены на JPEG-domain 813/132/23
+  и −88% total), refs.rs не был в provenance (добавлен, 42 sources), старый
+  visibility-floor/мелочи исправлены; повторная проверка — PASS; внешние
+  leftover других сессий не входят. Остатки: см. рубрику и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

@@ -1,6 +1,6 @@
 {
- "schema": "voxy.hair.lookdev.summary.v5",
- "generated_utc": "2026-12-21T01:34:36Z",
+ "schema": "voxy.hair.lookdev.summary.v6",
+ "generated_utc": "2026-12-21T02:26:24Z",
  "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
  "resolution": [
   1920,
@@ -38,6 +38,13 @@
   "chignon",
   "wolf-cut"
  ],
+ "crown_macro_views": [
+  "macro-crown"
+ ],
+ "crown_macro_presets": [
+  "sleek-long",
+  "bubble-ponytail"
+ ],
  "flat_views": [
   "back",
   "closeup"
@@ -51,87 +58,448 @@
  "body_included_views": [
   "closeup",
   "crown",
+  "macro-crown",
   "macro-part",
   "side"
  ],
- "frames": 65,
+ "frames": 67,
  "base_frames": 50,
  "macro_frames": 15,
+ "crown_frames": 2,
+ "extra_frames": 17,
  "ab_flat_pairs": 20,
- "v4_frames": 20,
- "v4_v5_pairs": 20,
+ "v5_frames": 20,
+ "v5_diag_frames": 6,
+ "v5_v6_pairs": 20,
  "reference_boards": 8,
  "base_reference_boards": 4,
  "macro_reference_boards": 4,
- "total_bytes": 38733521,
- "total_mib": 36.94,
+ "total_bytes": 40020288,
+ "total_mib": 38.17,
  "size_budget_mib": [
-  36.0,
+  37.0,
   40.0
  ],
- "size_budget_note": "raised from 30-36 (round 36) to 34-40 (round 37 macros), now 36-40 MiB for round 38: 15 macro frames + 20 v4-before flat frames + 4 new licensed macro reference JPEGs + 4 macro reference boards; task-208 target <= ~40 MiB, prefer 36-39",
+ "size_budget_note": "raised from 30-36 (round 36) to 34-40 (round 37), 36-40 (round 38), now 37-40 MiB for round 39: 67 frames (50 base + 15 macro + 2 crown macro), 26 v5-before frames (20 flat + 6 dark-stroke diagnostic), 12 depth/CoC maps, 8 boards, crown contact sheet; task-211 target <= ~40 MiB, prefer 37-39",
  "post_versions": {
   "flat_grey": "untouched render; clear (0.11,0.12,0.14) linear; no post",
-  "v4_round37_evidence": "round-37 v4 frames on task-204 sources kept in v4/ for the JPEG-domain v4->v5 source-change comparison; same post parameters as v5",
-  "v5_round38": "frames/ = round-36 v3 post chain unchanged (portrait post + depth-CoC DOF) on task-207 frozen sources + 15 macro frames; round-38 changes are SOURCE-ONLY and modest/mixed: soft tip alpha works but recedes visible ends (-8.7%/-5.8% hair-mask coverage, ends recede ~7% frame height); 6-sub-fibre braid + flyaway restraint are subtle at review scale (hair MAD 0.97/0.93, 4.1%/1.49% px >8); dark-stroke mitigation attempted but NOT visibly reduced (dark core at least as dark/wide as v4) + 4 new macro reference boards"
+  "v5_round38_evidence": "round-38 v5 frames on task-207 sources kept in v5/ (20 flat + 6 dark-stroke diagnostic frames) for the JPEG-domain v5->v6 source-change comparison and dark-stroke before/after; same post parameters as v6",
+  "v6_round39": "frames/ = round-36 v3 post chain unchanged (portrait post + depth-CoC DOF) on task-210 frozen sources (root-cause fix for the thick dark crossing seam-root stroke) + 15 macro frames + 2 crown macro frames (sleek-long, bubble-ponytail) + objective dark-stroke ROI diagnostics; round-38 source polish (soft tip alpha, 6-sub-fibre braid, flyaway restraint) unchanged from corrected round-38"
  },
  "aggregate": {
-  "studio_mean_luma": 0.2644,
-  "studio_edge_energy": 0.04026,
-  "studio_hf_energy": 0.02808,
-  "studio_local_contrast_8x8": 0.04546,
-  "ab_mean_luma_delta_pct": 0.383,
-  "ab_edge_energy_ratio": 1.0681,
-  "ab_hf_energy_ratio": 1.0644,
-  "ab_note": "flat -> v5 (portrait post + depth-CoC DOF) on the hair mask over the 20 flat views; presentation only, no geometry/shading/detail added",
-  "v4_v5_note": "round-37 v4 evidence JPEG (task-204 sources, q93) vs round-38 v5 raw (task-207 sources, q93) on the 20 flat views: a JPEG-domain SOURCE-CHANGE comparison (task-207 source changes + JPEG encoding), NOT a post A/B (post parameters are identical in v4 and v5). Positive deltas are not quality scores. Note the source changes are modest/mixed: dark-stroke mitigation did not visibly reduce the dark core; braid/flyaway visual change subtle; tip fade recedes visible ends.",
-  "v4_v5_hair_mean_luma_delta_pct": 0.0282,
-  "v4_v5_hair_edge_energy_ratio": 0.9979,
-  "v4_v5_hair_hf_energy_ratio": 1.0099,
-  "v4_v5_hair_mean_abs_diff_8bit": 3.942,
-  "v4_v5_hair_mean_abs_diff_8bit_range": [
-   2.392,
-   6.666
+  "studio_mean_luma": 0.2748,
+  "studio_edge_energy": 0.04508,
+  "studio_hf_energy": 0.03154,
+  "studio_local_contrast_8x8": 0.05048,
+  "ab_mean_luma_delta_pct": 0.674,
+  "ab_edge_energy_ratio": 1.0622,
+  "ab_hf_energy_ratio": 1.0587,
+  "ab_note": "flat -> v6 (portrait post + depth-CoC DOF) on the hair mask over the 20 flat views; presentation only, no geometry/shading/detail added",
+  "v5_v6_note": "round-38 v5 evidence JPEG (task-207 sources, q93) vs round-39 v6 JPEG (task-210 sources, decoded frames/, q91 base/q83 macro) on the 20 flat views: a JPEG-domain SOURCE-CHANGE comparison (task-210 body skin UV/atlas + eye-branch fix + contact cap + 2-step q93->q91 JPEG change), NOT a post A/B (post parameters are identical in v5 and v6). Positive deltas are not quality scores.",
+  "v5_v6_hair_mean_luma_delta_pct": 2.1716,
+  "v5_v6_hair_edge_energy_ratio": 1.0687,
+  "v5_v6_hair_hf_energy_ratio": 1.0873,
+  "v5_v6_hair_mean_abs_diff_8bit": 4.399,
+  "v5_v6_hair_mean_abs_diff_8bit_range": [
+   2.451,
+   10.342
   ],
-  "v4_v5_background_mean_abs_diff_8bit": 0.483,
-  "v4_v5_background_edge_energy_ratio": 1.6093,
-  "v4_v5_background_hf_energy_ratio": 1.3842,
-  "v4_mean_luma": 0.3145,
-  "v4_edge_energy": 0.0361,
-  "v4_hf_energy": 0.025,
-  "macro_studio_mean_luma": 0.2458,
-  "macro_studio_edge_energy": 0.04037,
-  "macro_studio_hf_energy": 0.02761,
-  "macro_hair_pixels_mean": 898808,
+  "v5_v6_background_mean_abs_diff_8bit": 0.468,
+  "v5_v6_background_edge_energy_ratio": 1.8135,
+  "v5_v6_background_hf_energy_ratio": 1.5003,
+  "v5_mean_luma": 0.3148,
+  "v5_edge_energy": 0.03684,
+  "v5_hf_energy": 0.02549,
+  "macro_studio_mean_luma": 0.2575,
+  "macro_studio_edge_energy": 0.04665,
+  "macro_studio_hf_energy": 0.03209,
+  "macro_hair_pixels_mean": 841759,
+  "crown_studio_mean_luma": 0.2823,
+  "crown_studio_edge_energy": 0.06314,
+  "crown_hair_pixels_mean": 413897,
+  "crown_camera_distance_m_range": [
+   0.65,
+   0.65
+  ],
+  "crown_non_hair_subject_pixels_blurred_total": 202232,
+  "macro_part_non_hair_subject_pixels_blurred_range": [
+   0,
+   149
+  ],
   "macro_camera_distance_m_range": [
    0.271,
    0.721
   ],
   "macro_fov_deg": 24.0,
-  "bloom_highlight_pixels_sum": 3243290,
-  "bloom_highlight_pixels_frames_with_any": 65,
-  "bloom_added_mean_8bit_mean": 0.6416,
+  "bloom_highlight_pixels_sum": 4642126,
+  "bloom_highlight_pixels_frames_with_any": 67,
+  "bloom_added_mean_8bit_mean": 0.7912,
   "bloom_added_max_8bit_max": 42.62,
-  "dof_frames_with_depth": 65,
+  "dof_frames_with_depth": 67,
   "dof_hair_pixels_blurred_total": 0,
-  "dof_pixels_blurred_mean": 1499118.1,
-  "dof_background_pixels_blurred_total": 97084511,
-  "dof_non_hair_subject_pixels_blurred_total": 358163,
+  "dof_pixels_blurred_mean": 1503184.6,
+  "dof_background_pixels_blurred_total": 100152972,
+  "dof_non_hair_subject_pixels_blurred_total": 560395,
   "dof_focus_m_range": [
    0.24,
    1.614
   ],
   "dof_depth_min_m_min": 0.183,
-  "dof_hair_protection_note": "every frame (65/65) has dof.hair_pixels_blurred = 0: hair-mask pixels are pinned to CoC 0 before JPEG encoding; depth-CoC only defocuses background, far non-hair subject and near foreground. DOF caveat: hair-only macros (macro-braid/macro-end) blur only the empty clear-colour gradient (no real backdrop); macro-part and base head/backdrop views have a real backdrop, and macro-part non-hair subject blur is 0-149 px (head/scalp essentially sharp). Round-36 raw-RGBA v2->v3 proof: hair mean_abs_diff 0.0, edge/HF ratio 1.000; shipped q94 JPEGs then showed only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px)."
+  "dof_hair_protection_note": "every frame (67/67) has dof.hair_pixels_blurred = 0: hair-mask pixels are pinned to CoC 0 before JPEG encoding; depth-CoC only defocuses background, far non-hair subject and near foreground. DOF caveat: hair-only macros (macro-braid/macro-end) blur only the empty clear-colour gradient (no real backdrop); macro-part, macro-crown and base head/backdrop views have a real backdrop; macro-part non-hair subject blur is 0-149 px (head/scalp essentially sharp); macro-crown is head-included top view (far head rim defocused). Round-36 raw-RGBA v2->v3 proof: hair mean_abs_diff 0.0, edge/HF ratio 1.000; shipped q94 JPEGs then showed only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px).",
+  "dark_stroke_primary_totals": {
+   "after_v6": {
+    "dark_lt_010": 968,
+    "dark_lt_012": 2212,
+    "dark_lt_020": 9592,
+    "mean_luma": 0.465,
+    "pixels": 161600
+   },
+   "before_v5": {
+    "dark_lt_010": 8085,
+    "dark_lt_012": 10820,
+    "dark_lt_020": 20347,
+    "mean_luma": 0.3365,
+    "pixels": 161600
+   },
+   "keys": 3,
+   "reduction_pct": {
+    "dark_lt_010": 88.0272,
+    "dark_lt_012": 79.5564,
+    "dark_lt_020": 52.8579,
+    "mean_luma": -38.1963
+   }
+  },
+  "dark_stroke_verdict": "v5->v6 primary-ROI dark<0.10 px 88.0% lower (substantial reduction); dark<0.20 52.9% lower; mean luma 0.3365->0.4650"
  },
- "dof_proof_v5": {
+ "dark_stroke": {
+  "attribution": "the dark zigzag is a body skin/UV/atlas-boundary artifact at the mannequin scalp/hairline (non-hair; contact shading adds on top); the round-39 fix is the body/skin shader iris-branch eye_patch guard + clamped skin_texel fallback (female_material.wgsl) and the contact-absorption cap 20/96 in hair_ribbons/density.rs (task-210), NOT in hair ribbons; any dark-pixel reduction is attributed to that body/skin fix, not to a hair change",
+  "cause": "NOT hair. Root cause (task-210 A/B, confirmed): the dark zigzag is the SKIN SHADER's iris branch + atlas sampling on mixed scalp/face UV-boundary triangles. With ALL ribbons+stubble hidden (R39_HIDE=all) the raw body still shows the pure-black angular band; UV interpolation between procedural scalp verts (uv 0,0) and face-atlas boundary verts (e.g. uv~0.28,0.06) sweeps through the iris/eye UV rectangle (u0.1-0.3, v0.004-0.044), so the shader took the eye/iris branch and sampled dark iris texels; contact shading added on top (disabling shade_face alone dropped ROI <0.10: chignon 4367->2834 (-35%), braid 2778->1135 (-59%), band persists). The old hair cross-seam generator block was irrelevant for chignon (byte-identical when disabled) and worsened braid. Round-39 FIX (2 files, no hair geometry change): (1) female_material.wgsl - flat eye_patch vertex output (1 only when the VERTEX uv is in eye range); eye branch now requires eye_patch>0.5; clamped skin_texel fallback (uv 0.06-0.46 / 0.06-0.94) for the mixed boundary branch so boundary triangles sample forehead skin tint, never iris/padding. (2) hair_ribbons/density.rs - contact absorption helper capped at 20/96 loss units: packed hair_visibility = 1 - loss/128, so new floor = 1 - 20/128 = 0.84375. Previously dense seam-root contact could push loss to the top of the 96-unit range -> old hair_visibility >= 1 - 96/128 = 0.25 (the earlier ~0.06 quote was the unreachable 1 - 120/128 clamp value and was wrong). Attribution: body skin UV/atlas boundary + eye-branch fix + contact cap, NOT hair geometry.",
+  "keys": [
+   "chignon-macro-part",
+   "braid-macro-part",
+   "chignon-crown",
+   "soft-waves-macro-part",
+   "wolf-cut-macro-part",
+   "curly-macro-part"
+  ],
+  "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) around the forehead/parting band where the dark crossing seam-root stroke sits; luma = Rec.709 on display-referred sRGB 0..1 (same as region_stats); before = decoded round-38 v5 JPEG frames in v5/, after = decoded round-39 v6 JPEG frames in frames/ (BOTH before and after are JPEG-decoded; no raw-RGBA/JPEG mixed domain); counts are pixels in the ROI below 0.10 / 0.12 / 0.20 luma; reduction_pct = (before-after)/before*100",
+  "primary_keys": [
+   "chignon-macro-part",
+   "braid-macro-part",
+   "chignon-crown"
+  ],
+  "primary_totals": {
+   "after_v6": {
+    "dark_lt_010": 968,
+    "dark_lt_012": 2212,
+    "dark_lt_020": 9592,
+    "mean_luma": 0.465,
+    "pixels": 161600
+   },
+   "before_v5": {
+    "dark_lt_010": 8085,
+    "dark_lt_012": 10820,
+    "dark_lt_020": 20347,
+    "mean_luma": 0.3365,
+    "pixels": 161600
+   },
+   "keys": 3,
+   "reduction_pct": {
+    "dark_lt_010": 88.0272,
+    "dark_lt_012": 79.5564,
+    "dark_lt_020": 52.8579,
+    "mean_luma": -38.1963
+   }
+  },
+  "results": {
+   "braid-macro-part": {
+    "after_v6": {
+     "dark_lt_010": 132,
+     "dark_lt_012": 366,
+     "dark_lt_020": 2826,
+     "luma_sum": 29503.314,
+     "mean_luma": 0.4567,
+     "min_luma": 0.0587,
+     "pixels": 64600,
+     "roi_px": [
+      520,
+      860,
+      900,
+      1030
+     ]
+    },
+    "before_v5": {
+     "dark_lt_010": 2777,
+     "dark_lt_012": 3538,
+     "dark_lt_020": 6608,
+     "luma_sum": 19995.093,
+     "mean_luma": 0.3095,
+     "min_luma": 0.0,
+     "pixels": 64600,
+     "roi_px": [
+      520,
+      860,
+      900,
+      1030
+     ]
+    },
+    "note": "verifier38 macro-part ROI: forehead/parting band containing the crossing seam-root stroke",
+    "primary": true,
+    "reduction_pct": {
+     "dark_lt_010": 95.2467,
+     "dark_lt_012": 89.6552,
+     "dark_lt_020": 57.2337,
+     "mean_luma": -47.5606
+    },
+    "roi": [
+     520,
+     860,
+     900,
+     1030
+    ]
+   },
+   "chignon-crown": {
+    "after_v6": {
+     "dark_lt_010": 23,
+     "dark_lt_012": 131,
+     "dark_lt_020": 1228,
+     "luma_sum": 13825.716,
+     "mean_luma": 0.4834,
+     "min_luma": 0.0645,
+     "pixels": 28600,
+     "roi_px": [
+      740,
+      700,
+      960,
+      830
+     ]
+    },
+    "before_v5": {
+     "dark_lt_010": 942,
+     "dark_lt_012": 1373,
+     "dark_lt_020": 2892,
+     "luma_sum": 10630.842,
+     "mean_luma": 0.3717,
+     "min_luma": 0.0,
+     "pixels": 28600,
+     "roi_px": [
+      740,
+      700,
+      960,
+      830
+     ]
+    },
+    "note": "diagonal seam-line band in the crown view where the dark seam-root polyline sits",
+    "primary": true,
+    "reduction_pct": {
+     "dark_lt_010": 97.5584,
+     "dark_lt_012": 90.4588,
+     "dark_lt_020": 57.538,
+     "mean_luma": -30.0511
+    },
+    "roi": [
+     740,
+     700,
+     960,
+     830
+    ]
+   },
+   "chignon-macro-part": {
+    "after_v6": {
+     "dark_lt_010": 813,
+     "dark_lt_012": 1715,
+     "dark_lt_020": 5538,
+     "luma_sum": 31815.769,
+     "mean_luma": 0.4651,
+     "min_luma": 0.0223,
+     "pixels": 68400,
+     "roi_px": [
+      560,
+      880,
+      920,
+      1070
+     ]
+    },
+    "before_v5": {
+     "dark_lt_010": 4366,
+     "dark_lt_012": 5909,
+     "dark_lt_020": 10847,
+     "luma_sum": 23749.473,
+     "mean_luma": 0.3472,
+     "min_luma": 0.0,
+     "pixels": 68400,
+     "roi_px": [
+      560,
+      880,
+      920,
+      1070
+     ]
+    },
+    "note": "verifier38 macro-part ROI: forehead/parting band containing the crossing seam-root stroke",
+    "primary": true,
+    "reduction_pct": {
+     "dark_lt_010": 81.3788,
+     "dark_lt_012": 70.9765,
+     "dark_lt_020": 48.9444,
+     "mean_luma": -33.9574
+    },
+    "roi": [
+     560,
+     880,
+     920,
+     1070
+    ]
+   },
+   "curly-macro-part": {
+    "after_v6": {
+     "dark_lt_010": 209,
+     "dark_lt_012": 579,
+     "dark_lt_020": 14013,
+     "luma_sum": 27505.98,
+     "mean_luma": 0.3509,
+     "min_luma": 0.0256,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "before_v5": {
+     "dark_lt_010": 1532,
+     "dark_lt_012": 2254,
+     "dark_lt_020": 21876,
+     "luma_sum": 20535.545,
+     "mean_luma": 0.262,
+     "min_luma": 0.0,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
+    "primary": false,
+    "reduction_pct": {
+     "dark_lt_010": 86.3577,
+     "dark_lt_012": 74.3123,
+     "dark_lt_020": 35.9435,
+     "mean_luma": -33.9313
+    },
+    "roi": [
+     518,
+     864,
+     922,
+     1058
+    ]
+   },
+   "soft-waves-macro-part": {
+    "after_v6": {
+     "dark_lt_010": 66,
+     "dark_lt_012": 238,
+     "dark_lt_020": 11099,
+     "luma_sum": 24113.722,
+     "mean_luma": 0.3077,
+     "min_luma": 0.0494,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "before_v5": {
+     "dark_lt_010": 639,
+     "dark_lt_012": 909,
+     "dark_lt_020": 16563,
+     "luma_sum": 20041.749,
+     "mean_luma": 0.2557,
+     "min_luma": 0.0,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
+    "primary": false,
+    "reduction_pct": {
+     "dark_lt_010": 89.6714,
+     "dark_lt_012": 73.8174,
+     "dark_lt_020": 32.9892,
+     "mean_luma": -20.3363
+    },
+    "roi": [
+     518,
+     864,
+     922,
+     1058
+    ]
+   },
+   "wolf-cut-macro-part": {
+    "after_v6": {
+     "dark_lt_010": 20,
+     "dark_lt_012": 48,
+     "dark_lt_020": 1627,
+     "luma_sum": 26633.772,
+     "mean_luma": 0.3398,
+     "min_luma": 0.0441,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "before_v5": {
+     "dark_lt_010": 96,
+     "dark_lt_012": 161,
+     "dark_lt_020": 1782,
+     "luma_sum": 25962.41,
+     "mean_luma": 0.3313,
+     "min_luma": 0.0,
+     "pixels": 78376,
+     "roi_px": [
+      518,
+      864,
+      922,
+      1058
+     ]
+    },
+    "note": "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
+    "primary": false,
+    "reduction_pct": {
+     "dark_lt_010": 79.1667,
+     "dark_lt_012": 70.1863,
+     "dark_lt_020": 8.6981,
+     "mean_luma": -2.5657
+    },
+    "roi": [
+     518,
+     864,
+     922,
+     1058
+    ]
+   }
+  },
+  "roi_geometry": "chignon-macro-part x560-920,y880-1070 and braid-macro-part x520-900,y860-1030 match the verifier38 macro-part ROI; chignon-crown x740-960,y700-830 is the diagonal seam-line band; soft-waves/wolf-cut/curly macro-part use x518-922,y864-1058 (same normalized lower-left forehead/parting band; their ROI also contains stubble/hair, so secondary, not stroke-specific)",
+  "verdict": "v5->v6 primary-ROI dark<0.10 px 88.0% lower (substantial reduction); dark<0.20 52.9% lower; mean luma 0.3365->0.4650"
+ },
+ "dof_proof_v6": {
   "blur_sigma_per_coc": 0.44999998807907104,
   "deadzone_rel": 0.2199999988079071,
   "depth_source": "extra 1x Depth32Float pass per view via SceneRenderer::encode (same renderer/geometry/camera/clear/draws), COPY_SRC target + readback; renderer does not retain MSAA depth",
   "falloff": 1.2999999523162842,
   "far_m": 10.0,
   "focus_plane": "camera target distance = fitted hair/head plane",
-  "hair_detail_proof": "round-38 v5: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0, edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v4->v5 compares round-37 v4 JPEG evidence (task-204 sources, q93) with round-38 v5 (task-207 sources, q93): JPEG-domain source-change comparison, not a post A/B.",
+  "hair_detail_proof": "round-39 v6: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0, edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v5->v6 compares round-38 v5 JPEG evidence (task-207 sources, q93) with round-39 v6 (task-210 sources, q91): a JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI before/after diagnostics are in `dark_stroke` (v5/ frames vs v6 frames).",
   "hair_pixels_pinned_coc_zero": true,
   "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
   "max_coc_px": 9.0,
@@ -177,10 +545,10 @@
    "frames": 8,
    "macro_frames": 3,
    "hair_pixels_mean": 336304,
-   "studio_mean_luma": 0.2369,
-   "studio_edge_energy": 0.03605,
-   "studio_hf_energy": 0.02504,
-   "studio_local_contrast_8x8": 0.03949
+   "studio_mean_luma": 0.2564,
+   "studio_edge_energy": 0.0453,
+   "studio_hf_energy": 0.03194,
+   "studio_local_contrast_8x8": 0.04883
   },
   "soft-waves": {
    "views": [
@@ -196,10 +564,10 @@
    "frames": 8,
    "macro_frames": 3,
    "hair_pixels_mean": 627542,
-   "studio_mean_luma": 0.2728,
-   "studio_edge_energy": 0.03871,
-   "studio_hf_energy": 0.02715,
-   "studio_local_contrast_8x8": 0.04251
+   "studio_mean_luma": 0.2825,
+   "studio_edge_energy": 0.04417,
+   "studio_hf_energy": 0.03105,
+   "studio_local_contrast_8x8": 0.04849
   },
   "high-ponytail": {
    "views": [
@@ -212,10 +580,10 @@
    "frames": 5,
    "macro_frames": 0,
    "hair_pixels_mean": 245874,
-   "studio_mean_luma": 0.2629,
-   "studio_edge_energy": 0.04018,
-   "studio_hf_energy": 0.02808,
-   "studio_local_contrast_8x8": 0.0416
+   "studio_mean_luma": 0.2792,
+   "studio_edge_energy": 0.04675,
+   "studio_hf_energy": 0.03265,
+   "studio_local_contrast_8x8": 0.04784
   },
   "bubble-ponytail": {
    "views": [
@@ -223,15 +591,16 @@
     "side",
     "crown",
     "detail",
-    "closeup"
+    "closeup",
+    "macro-crown"
    ],
-   "frames": 5,
-   "macro_frames": 0,
-   "hair_pixels_mean": 296991,
-   "studio_mean_luma": 0.2724,
-   "studio_edge_energy": 0.04282,
-   "studio_hf_energy": 0.02983,
-   "studio_local_contrast_8x8": 0.04692
+   "frames": 6,
+   "macro_frames": 1,
+   "hair_pixels_mean": 317624,
+   "studio_mean_luma": 0.287,
+   "studio_edge_energy": 0.04937,
+   "studio_hf_energy": 0.03429,
+   "studio_local_contrast_8x8": 0.05339
   },
   "wolf-cut": {
    "views": [
@@ -247,10 +616,10 @@
    "frames": 8,
    "macro_frames": 3,
    "hair_pixels_mean": 687872,
-   "studio_mean_luma": 0.3096,
-   "studio_edge_energy": 0.04387,
-   "studio_hf_energy": 0.02925,
-   "studio_local_contrast_8x8": 0.05134
+   "studio_mean_luma": 0.3123,
+   "studio_edge_energy": 0.04493,
+   "studio_hf_energy": 0.03005,
+   "studio_local_contrast_8x8": 0.05236
   },
   "chignon": {
    "views": [
@@ -266,10 +635,10 @@
    "frames": 8,
    "macro_frames": 3,
    "hair_pixels_mean": 712184,
-   "studio_mean_luma": 0.2744,
-   "studio_edge_energy": 0.0397,
-   "studio_hf_energy": 0.02675,
-   "studio_local_contrast_8x8": 0.047
+   "studio_mean_luma": 0.2821,
+   "studio_edge_energy": 0.04234,
+   "studio_hf_energy": 0.02868,
+   "studio_local_contrast_8x8": 0.0499
   },
   "bob": {
    "views": [
@@ -282,10 +651,10 @@
    "frames": 5,
    "macro_frames": 0,
    "hair_pixels_mean": 552334,
-   "studio_mean_luma": 0.2422,
-   "studio_edge_energy": 0.04195,
-   "studio_hf_energy": 0.03149,
-   "studio_local_contrast_8x8": 0.04966
+   "studio_mean_luma": 0.2486,
+   "studio_edge_energy": 0.04562,
+   "studio_hf_energy": 0.03422,
+   "studio_local_contrast_8x8": 0.05388
   },
   "sleek-long": {
    "views": [
@@ -293,15 +662,16 @@
     "side",
     "crown",
     "detail",
-    "closeup"
+    "closeup",
+    "macro-crown"
    ],
-   "frames": 5,
-   "macro_frames": 0,
-   "hair_pixels_mean": 464367,
-   "studio_mean_luma": 0.2194,
-   "studio_edge_energy": 0.03337,
-   "studio_hf_energy": 0.02565,
-   "studio_local_contrast_8x8": 0.04328
+   "frames": 6,
+   "macro_frames": 1,
+   "hair_pixels_mean": 454806,
+   "studio_mean_luma": 0.2309,
+   "studio_edge_energy": 0.03964,
+   "studio_hf_energy": 0.02958,
+   "studio_local_contrast_8x8": 0.04963
   },
   "curly": {
    "views": [
@@ -317,10 +687,10 @@
    "frames": 8,
    "macro_frames": 3,
    "hair_pixels_mean": 747018,
-   "studio_mean_luma": 0.2572,
-   "studio_edge_energy": 0.0427,
-   "studio_hf_energy": 0.02932,
-   "studio_local_contrast_8x8": 0.04843
+   "studio_mean_luma": 0.2652,
+   "studio_edge_energy": 0.04598,
+   "studio_hf_energy": 0.03171,
+   "studio_local_contrast_8x8": 0.0521
   },
   "ponytail-wrap": {
    "views": [
@@ -333,19 +703,19 @@
    "frames": 5,
    "macro_frames": 0,
    "hair_pixels_mean": 254744,
-   "studio_mean_luma": 0.2792,
-   "studio_edge_energy": 0.04343,
-   "studio_hf_energy": 0.03001,
-   "studio_local_contrast_8x8": 0.04354
+   "studio_mean_luma": 0.295,
+   "studio_edge_energy": 0.04854,
+   "studio_hf_energy": 0.03361,
+   "studio_local_contrast_8x8": 0.04844
   }
  },
  "determinism": {
   "flat_bytes_identical": true,
   "flat_sha256": "04246cf744246e6f850817a22aae0bfc32f0d8719ba0e02a25bfdedc1eea775b",
   "frame": "braid-back",
-  "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat and round-38 v5 depth-DOF post after the warm-up pass; the macro views share the same camera fit / depth-CoC code paths and the two-process test covers a macro view",
+  "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat and round-39 v6 depth-DOF post after the warm-up pass; the macro views share the same camera fit / depth-CoC code paths and the two-process test covers a macro view",
   "studio_bytes_identical": true,
-  "studio_post": "studio-v5-depth-dof-macros",
+  "studio_post": "studio-v6-depth-dof-macros",
   "studio_sha256": "e84fcb03502c93dc7f76529779008a593952f44e9c7db7af7654c82b0d53dca2"
  },
  "references": [
@@ -443,7 +813,7 @@
    "strength": 0.4000000059604645,
    "threshold": 0.14000000059604645
   },
-  "description": "round-38 v5 = round-36 v3 post chain UNCHANGED (no new post parameter): [flat-grey render -> hair-weighted linear highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop (warm key pool, cool rim falloff, floor/horizon, practical discs) Gaussian-blurred as a background layer -> lens vignette -> deterministic uniform grain] PLUS subject-aware depth-of-field: a separate 1x Depth32Float pass (same renderer/geometry/camera/draws) is read back, linear view depth is reconstructed, CoC is computed per pixel (focus = camera target distance, deadzone 0.22, max CoC 9 px, falloff 1.3) and v4 pixels are blended toward a Gaussian-blurred copy by coc/max_coc. Hair-mask pixels are pinned to CoC 0 before JPEG encoding (per-frame dof stats: hair_pixels_blurred = 0). 15 macro frames (5 presets x 3 macro views: macro-braid hair-only plait/strand body, macro-end hair-only tips, macro-part head-included parting/crown/hairline stubble) use the same depth-CoC, bbox-refit 24 deg cameras and pin hair sharp. Round-38 changes are SOURCE-ONLY (task-207: soft tapered tip alpha fade, braid/gathered 6-sub-fibre definition, dark-crossing-stroke mitigation, flyaway restraint) plus 4 new macro reference boards; post is unchanged. v4/ holds round-37 v4 frames (task-204 sources, q93); v4-v5-sheet compares round-37 v4 JPEG evidence vs round-38 v5 (task-207 sources, q93): a JPEG-domain source-change comparison, not a post A/B. No sharpening, cloning, texture synthesis, AI detail, fake pores, ray-traced lens or copied photographs.",
+  "description": "round-39 v6 = round-36 v3 post chain UNCHANGED (no new post parameter): [flat-grey render -> hair-weighted linear highlight bloom + warm halation (thresholded, blurred, bounded) -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop (warm key pool, cool rim falloff, floor/horizon, practical discs) Gaussian-blurred as a background layer -> lens vignette -> deterministic uniform grain] PLUS subject-aware depth-of-field: a separate 1x Depth32Float pass (same renderer/geometry/camera/draws) is read back, linear view depth is reconstructed, CoC is computed per pixel (focus = camera target distance, deadzone 0.22, max CoC 9 px, falloff 1.3) and v5 pixels are blended toward a Gaussian-blurred copy by coc/max_coc. Hair-mask pixels are pinned to CoC 0 before JPEG encoding (per-frame dof stats: hair_pixels_blurred = 0). 15 macro frames (5 presets x 3 macro views: macro-braid hair-only plait/strand body, macro-end hair-only tips, macro-part head-included parting/crown/hairline stubble; bbox-refit 24 deg cameras) PLUS round-39 crown macro frames: macro-crown head-included top view of the crown/whorl for sleek-long and bubble-ponytail (2 frames, 24 deg) to expose remaining crown patches. Round-39 changes are SOURCE-ONLY (task-210 root-cause fix for the thick dark crossing seam-root stroke at the parting) + the 2 crown macro views + objective dark-stroke ROI diagnostics (dark_stroke: before v5/ vs after v6, luma <0.10/<0.12/<0.20, mean luma, reduction %); post is unchanged. v5/ holds round-38 v5 frames (task-207 sources, q93; 20 flat + 6 dark-stroke diagnostic frames); v5-v6-sheet compares round-38 v5 JPEG evidence vs round-39 v6 (task-210 sources, q91 base / q83 macro): a JPEG-domain source-change comparison, not a post A/B. No sharpening, cloning, texture synthesis, AI detail, fake pores, ray-traced lens or copied photographs.",
   "dof": {
    "note": "v3 is subject-aware only in the sense of depth-driven CoC on an image-space post after the render: far background and out-of-focus near/far non-hair pixels are defocused; the hair/focal plane is pinned sharp and is byte-identical to v2 (proved in v3_vs_v2 hair mean_abs_diff / edge / HF); non-hair in-focus face/eyes stay sharp (CoC 0 inside the focus deadzone). It is NOT ray-traced lens bokeh, has no aperture shape/cat-eye, no fake foreground occlusion, no depth-buffer change to the render; the renderer still does not retain its MSAA depth.",
    "v2_backdrop_layer": "round-35 background layer: procedural backdrop + floor + practical discs, Gaussian sigma 7 px at half-resolution then upsampled; applied to background pixels only",
@@ -466,14 +836,14 @@
    },
    "subject_blur_sigma_px": 0.0
   },
-  "dof_v5": {
+  "dof_v6": {
    "blur_sigma_per_coc": 0.44999998807907104,
    "deadzone_rel": 0.2199999988079071,
    "depth_source": "extra 1x Depth32Float pass per view via SceneRenderer::encode (same renderer/geometry/camera/clear/draws), COPY_SRC target + readback; renderer does not retain MSAA depth",
    "falloff": 1.2999999523162842,
    "far_m": 10.0,
    "focus_plane": "camera target distance = fitted hair/head plane",
-   "hair_detail_proof": "round-38 v5: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0, edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v4->v5 compares round-37 v4 JPEG evidence (task-204 sources, q93) with round-38 v5 (task-207 sources, q93): JPEG-domain source-change comparison, not a post A/B.",
+   "hair_detail_proof": "round-39 v6: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0, edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v5->v6 compares round-38 v5 JPEG evidence (task-207 sources, q93) with round-39 v6 (task-210 sources, q91): a JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI before/after diagnostics are in `dark_stroke` (v5/ frames vs v6 frames).",
    "hair_pixels_pinned_coc_zero": true,
    "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
    "max_coc_px": 9.0,
@@ -494,7 +864,7 @@
    ]
   },
   "image_space_only": true,
-  "name": "studio-v5-depth-dof",
+  "name": "studio-v6-depth-dof",
   "params": {
    "balance": [
     1.0199999809265137,
@@ -526,10 +896,10 @@
    "shoulder": 0.10999999940395355,
    "vignette": 0.27000001072883606
   },
-  "round": 38,
-  "v4_round37_history": {
-   "name": "studio-v5-depth-dof (round 38; same post parameters as round 36/37; no new v5 post knob)",
-   "note": "round-36/37/38 post parameters are identical (no post change since round 36); v4/ holds the round-37 v4 frames on task-204 sources and v4-v5-sheet.jpg compares them with round-38 v5 on task-207 sources (JPEG-domain source-change before/after, not a post A/B). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF 1.000) is recorded in the round-36 history/rubric.",
+  "round": 39,
+  "v5_round37_history": {
+   "name": "studio-v6-depth-dof (round 38; same post parameters as round 36/37; no new v6 post knob)",
+   "note": "round-36/37/38/39 post parameters are identical (no post change since round 36); v5/ holds the round-38 v5 frames on task-207 sources and v5-v6-sheet.jpg compares them with round-39 v6 on task-210 sources (JPEG-domain source-change before/after, not a post A/B; q93 v5 vs q91 v6 base). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF 1.000) is recorded in the round-36 history/rubric.",
    "params": {
     "balance": [
      1.0199999809265137,
@@ -545,7 +915,7 @@
     "vignette": 0.27000001072883606
    }
   },
-  "version": 5
+  "version": 6
  },
  "scope": {
   "anatomy_hdr_filtered": 454,
@@ -553,5 +923,5 @@
   "evidence_matches_current_tree": true,
   "note": "provenance sources/outputs/inputs are hashed against the current tree at finalize time; whole-tree git status/diff hashes also include non-hair external entries and are not hair-only; the snapshot may go stale after concurrent edits (use --refresh-only)"
  },
- "honesty": "docs/hair-photorealism.md; studio v5 post (incl. depth-CoC DOF) does not change geometry/physics and is not photorealism evidence; v5=round-36 post unchanged + task-207 sources + 4 new macro reference boards"
+ "honesty": "docs/hair-photorealism.md; studio v6 post (incl. depth-CoC DOF) does not change geometry/physics and is not photorealism evidence; v6=round-36 post unchanged + task-210 source fix + 2 crown macro views + dark-stroke ROI diagnostics"
 }

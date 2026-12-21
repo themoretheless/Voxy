@@ -356,3 +356,293 @@ pub(super) fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
     }
     rgba
 }
+
+// ===========================================================================
+// Round-39 dark-stroke diagnostics (task-211)
+// ===========================================================================
+//
+// Fixed pixel ROIs at 1920x1080 around the forehead/parting band where the dark
+// crossing seam-root stroke sits. The chignon/braid macro-part ROIs match the
+// verifier38 measurement windows (x560-920,y880-1070 and x520-900,y860-1030);
+// the other macro-part ROIs use the same normalized lower-left forehead band
+// (they also contain stubble/hair, so they are secondary, not stroke-specific);
+// chignon-crown uses the diagonal seam-line band. Luma is Rec.709 on
+// display-referred sRGB (0..1), the same luma as other lookdev diagnostics.
+
+pub(super) struct StrokeRoi {
+    pub key: &'static str,
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+    pub primary: bool,
+    pub note: &'static str,
+}
+
+pub(super) const STROKE_ROIS: [StrokeRoi; 6] = [
+    StrokeRoi {
+        key: "chignon-macro-part",
+        x0: 560,
+        y0: 880,
+        x1: 920,
+        y1: 1070,
+        primary: true,
+        note: "verifier38 macro-part ROI: forehead/parting band containing the crossing seam-root stroke",
+    },
+    StrokeRoi {
+        key: "braid-macro-part",
+        x0: 520,
+        y0: 860,
+        x1: 900,
+        y1: 1030,
+        primary: true,
+        note: "verifier38 macro-part ROI: forehead/parting band containing the crossing seam-root stroke",
+    },
+    StrokeRoi {
+        key: "chignon-crown",
+        x0: 740,
+        y0: 700,
+        x1: 960,
+        y1: 830,
+        primary: true,
+        note: "diagonal seam-line band in the crown view where the dark seam-root polyline sits",
+    },
+    StrokeRoi {
+        key: "soft-waves-macro-part",
+        x0: 518,
+        y0: 864,
+        x1: 922,
+        y1: 1058,
+        primary: false,
+        note: "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
+    },
+    StrokeRoi {
+        key: "wolf-cut-macro-part",
+        x0: 518,
+        y0: 864,
+        x1: 922,
+        y1: 1058,
+        primary: false,
+        note: "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
+    },
+    StrokeRoi {
+        key: "curly-macro-part",
+        x0: 518,
+        y0: 864,
+        x1: 922,
+        y1: 1058,
+        primary: false,
+        note: "normalized lower-left forehead/parting band; ROI also contains stubble/hair, no continuous dark stroke expected",
+    },
+];
+
+/// Round-39 root cause (task-210 A/B, generator): the dark zigzag is NOT hair.
+/// It persists with ALL ribbons+stubble hidden (R39_HIDE=all) as a pure-black
+/// angular band on the bald body scalp; it persists with contact shading
+/// disabled and geometric normals; body mesh has no holes/creases; brows are
+/// ~326 px away; disabling the generator plait/pony cross-seam block leaves
+/// chignon byte-identical and worsens braid. Contact shading (`shade_face`)
+/// adds on top: disabling it alone drops ROI <0.10 counts chignon 4367->2834
+/// (-35%), braid 2778->1135 (-59%), band persists. Cause = body/skin
+/// UV/atlas-boundary artifact at the mannequin scalp/hairline (non-hair).
+pub(super) const STROKE_CAUSE: &str = "NOT hair. Root cause (task-210 A/B, confirmed): the dark zigzag is the SKIN SHADER's iris branch + atlas sampling on mixed scalp/face UV-boundary triangles. With ALL ribbons+stubble hidden (R39_HIDE=all) the raw body still shows the pure-black angular band; UV interpolation between procedural scalp verts (uv 0,0) and face-atlas boundary verts (e.g. uv~0.28,0.06) sweeps through the iris/eye UV rectangle (u0.1-0.3, v0.004-0.044), so the shader took the eye/iris branch and sampled dark iris texels; contact shading added on top (disabling shade_face alone dropped ROI <0.10: chignon 4367->2834 (-35%), braid 2778->1135 (-59%), band persists). The old hair cross-seam generator block was irrelevant for chignon (byte-identical when disabled) and worsened braid. Round-39 FIX (2 files, no hair geometry change): (1) female_material.wgsl - flat eye_patch vertex output (1 only when the VERTEX uv is in eye range); eye branch now requires eye_patch>0.5; clamped skin_texel fallback (uv 0.06-0.46 / 0.06-0.94) for the mixed boundary branch so boundary triangles sample forehead skin tint, never iris/padding. (2) hair_ribbons/density.rs - contact absorption helper capped at 20/96 loss units: packed hair_visibility = 1 - loss/128, so new floor = 1 - 20/128 = 0.84375. Previously dense seam-root contact could push loss to the top of the 96-unit range -> old hair_visibility >= 1 - 96/128 = 0.25 (the earlier ~0.06 quote was the unreachable 1 - 120/128 clamp value and was wrong). Attribution: body skin UV/atlas boundary + eye-branch fix + contact cap, NOT hair geometry.";
+
+pub(super) fn stroke_roi(key: &str) -> Option<&'static StrokeRoi> {
+    STROKE_ROIS.iter().find(|r| r.key == key)
+}
+
+fn round3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Dark-stroke ROI statistics for one frame. ROI coordinates scale with the
+/// render size (they are defined for 1920x1080).
+pub(super) fn dark_stroke_stats(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    roi: &StrokeRoi,
+) -> serde_json::Value {
+    let sx = f64::from(width) / 1920.0;
+    let sy = f64::from(height) / 1080.0;
+    let x0 = ((f64::from(roi.x0) * sx).round() as u32).min(width.saturating_sub(1));
+    let y0 = ((f64::from(roi.y0) * sy).round() as u32).min(height.saturating_sub(1));
+    let x1 = ((f64::from(roi.x1) * sx).round() as u32).clamp(x0 + 1, width);
+    let y1 = ((f64::from(roi.y1) * sy).round() as u32).clamp(y0 + 1, height);
+    let mut pixels = 0u64;
+    let mut lt10 = 0u64;
+    let mut lt12 = 0u64;
+    let mut lt20 = 0u64;
+    let mut luma_sum = 0.0f64;
+    let mut min_luma = 1.0f32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y as usize) * (width as usize) + x as usize;
+            let l = luma(rgba, i);
+            pixels += 1;
+            luma_sum += f64::from(l);
+            min_luma = min_luma.min(l);
+            if l < 0.10 {
+                lt10 += 1;
+            }
+            if l < 0.12 {
+                lt12 += 1;
+            }
+            if l < 0.20 {
+                lt20 += 1;
+            }
+        }
+    }
+    let mean = if pixels > 0 {
+        luma_sum / pixels as f64
+    } else {
+        0.0
+    };
+    serde_json::json!({
+        "roi_px": [x0, y0, x1, y1],
+        "pixels": pixels,
+        "dark_lt_010": lt10,
+        "dark_lt_012": lt12,
+        "dark_lt_020": lt20,
+        "mean_luma": round4(mean),
+        "min_luma": round4(f64::from(min_luma)),
+        "luma_sum": round3(luma_sum),
+    })
+}
+
+fn reduction_pct(before: u64, after: u64) -> serde_json::Value {
+    if before == 0 {
+        if after == 0 {
+            serde_json::json!(0.0)
+        } else {
+            serde_json::Value::Null
+        }
+    } else {
+        serde_json::json!(round4(
+            ((before as f64 - after as f64) / before as f64) * 100.0
+        ))
+    }
+}
+
+fn sum_field(stats: &serde_json::Value, field: &str) -> u64 {
+    stats
+        .get(field)
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0)
+}
+
+/// Builds the full `dark_stroke` diagnostics block from before (v5 JPEG) and
+/// after (v6 raw RGBA) ROI stats, including primary-key totals and reductions.
+#[expect(
+    clippy::too_many_lines,
+    reason = "builds the full dark-stroke ROI before/after/reduction document plus primary totals"
+)]
+pub(super) fn dark_stroke_doc(
+    before: &std::collections::BTreeMap<String, serde_json::Value>,
+    after: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> serde_json::Value {
+    let mut results = serde_json::Map::new();
+    let mut pb = [0u64; 3];
+    let mut pa = [0u64; 3];
+    let mut pb_sum = 0.0f64;
+    let mut pa_sum = 0.0f64;
+    let mut pb_px = 0u64;
+    let mut pa_px = 0u64;
+    let mut n_primary = 0usize;
+    for roi in &STROKE_ROIS {
+        let (Some(b), Some(a)) = (before.get(roi.key), after.get(roi.key)) else {
+            continue;
+        };
+        let rb = serde_json::json!({
+            "dark_lt_010": reduction_pct(sum_field(b, "dark_lt_010"), sum_field(a, "dark_lt_010")),
+            "dark_lt_012": reduction_pct(sum_field(b, "dark_lt_012"), sum_field(a, "dark_lt_012")),
+            "dark_lt_020": reduction_pct(sum_field(b, "dark_lt_020"), sum_field(a, "dark_lt_020")),
+            "mean_luma": if b["mean_luma"].as_f64().unwrap_or(0.0) > 0.0 {
+                serde_json::json!(round4(((b["mean_luma"].as_f64().unwrap_or(0.0) - a["mean_luma"].as_f64().unwrap_or(0.0)) / b["mean_luma"].as_f64().unwrap_or(1.0)) * 100.0))
+            } else {
+                serde_json::Value::Null
+            },
+        });
+        results.insert(
+            roi.key.to_owned(),
+            serde_json::json!({
+                "primary": roi.primary,
+                "roi": [roi.x0, roi.y0, roi.x1, roi.y1],
+                "note": roi.note,
+                "before_v5": b,
+                "after_v6": a,
+                "reduction_pct": rb,
+            }),
+        );
+        if roi.primary {
+            n_primary += 1;
+            pb[0] += sum_field(b, "dark_lt_010");
+            pa[0] += sum_field(a, "dark_lt_010");
+            pb[1] += sum_field(b, "dark_lt_012");
+            pa[1] += sum_field(a, "dark_lt_012");
+            pb[2] += sum_field(b, "dark_lt_020");
+            pa[2] += sum_field(a, "dark_lt_020");
+            pb_sum += b["luma_sum"].as_f64().unwrap_or(0.0);
+            pa_sum += a["luma_sum"].as_f64().unwrap_or(0.0);
+            pb_px += sum_field(b, "pixels");
+            pa_px += sum_field(a, "pixels");
+        }
+    }
+    let mean_b = if pb_px > 0 {
+        pb_sum / pb_px as f64
+    } else {
+        0.0
+    };
+    let mean_a = if pa_px > 0 {
+        pa_sum / pa_px as f64
+    } else {
+        0.0
+    };
+    let red10 = reduction_pct(pb[0], pa[0]);
+    let red12 = reduction_pct(pb[1], pa[1]);
+    let red20 = reduction_pct(pb[2], pa[2]);
+    let red10_num = red10.as_f64().unwrap_or(0.0);
+    let verdict = if n_primary == 0 {
+        "no v5 before-frames for primary stroke keys in this partial/debug run; diagnostics unavailable".to_owned()
+    } else if red10_num >= 50.0 {
+        format!(
+            "v5->v6 primary-ROI dark<0.10 px {:.1}% lower (substantial reduction); dark<0.20 {:.1}% lower; mean luma {:.4}->{:.4}",
+            red10_num,
+            red20.as_f64().unwrap_or(0.0),
+            mean_b,
+            mean_a
+        )
+    } else if red10_num >= 15.0 {
+        format!(
+            "v5->v6 primary-ROI dark<0.10 px {:.1}% lower (partial reduction; residual core remains); dark<0.20 {:.1}% lower; mean luma {:.4}->{:.4}",
+            red10_num,
+            red20.as_f64().unwrap_or(0.0),
+            mean_b,
+            mean_a
+        )
+    } else {
+        format!(
+            "v5->v6 primary-ROI dark<0.10 px {:.1}% change (no material reduction); dark<0.20 {:.1}% lower; mean luma {:.4}->{:.4}",
+            red10_num,
+            red20.as_f64().unwrap_or(0.0),
+            mean_b,
+            mean_a
+        )
+    };
+    serde_json::json!({
+        "cause": STROKE_CAUSE,
+        "attribution": "the dark zigzag is a body skin/UV/atlas-boundary artifact at the mannequin scalp/hairline (non-hair; contact shading adds on top); the round-39 fix is the body/skin shader iris-branch eye_patch guard + clamped skin_texel fallback (female_material.wgsl) and the contact-absorption cap 20/96 in hair_ribbons/density.rs (task-210), NOT in hair ribbons; any dark-pixel reduction is attributed to that body/skin fix, not to a hair change",
+        "method": "fixed pixel ROIs at 1920x1080 (scaled with render size) around the forehead/parting band where the dark crossing seam-root stroke sits; luma = Rec.709 on display-referred sRGB 0..1 (same as region_stats); before = decoded round-38 v5 JPEG frames in v5/, after = decoded round-39 v6 JPEG frames in frames/ (BOTH before and after are JPEG-decoded; no raw-RGBA/JPEG mixed domain); counts are pixels in the ROI below 0.10 / 0.12 / 0.20 luma; reduction_pct = (before-after)/before*100",
+        "roi_geometry": "chignon-macro-part x560-920,y880-1070 and braid-macro-part x520-900,y860-1030 match the verifier38 macro-part ROI; chignon-crown x740-960,y700-830 is the diagonal seam-line band; soft-waves/wolf-cut/curly macro-part use x518-922,y864-1058 (same normalized lower-left forehead/parting band; their ROI also contains stubble/hair, so secondary, not stroke-specific)",
+        "keys": STROKE_ROIS.iter().map(|r| r.key).collect::<Vec<_>>(),
+        "primary_keys": STROKE_ROIS.iter().filter(|r| r.primary).map(|r| r.key).collect::<Vec<_>>(),
+        "results": results,
+        "primary_totals": {
+            "keys": n_primary,
+            "before_v5": {"pixels": pb_px, "dark_lt_010": pb[0], "dark_lt_012": pb[1], "dark_lt_020": pb[2], "mean_luma": round4(mean_b)},
+            "after_v6": {"pixels": pa_px, "dark_lt_010": pa[0], "dark_lt_012": pa[1], "dark_lt_020": pa[2], "mean_luma": round4(mean_a)},
+            "reduction_pct": {"dark_lt_010": red10, "dark_lt_012": red12, "dark_lt_020": red20, "mean_luma": if mean_b > 0.0 { serde_json::json!(round4(((mean_b - mean_a) / mean_b) * 100.0)) } else { serde_json::Value::Null }},
+        },
+        "verdict": verdict,
+    })
+}

@@ -176,6 +176,20 @@ impl Density {
             * (0.0044 / self.cell).powi(2)
     }
 
+    /// Round-39 skin contact absorption in 7-bit units: the exponential
+    /// contact curve capped at **20 of the 96-unit range** (hair_visibility
+    /// floor ~0.84). Dense seam-root contacts previously drove absorption to
+    /// ~94%, painting a near-black band on exposed parting scalp; hair/shadow
+    /// geometry is unchanged. Zero at zero depth or strength, monotone, bounded.
+    pub(super) fn contact_absorption(depth: f32, strength: f32) -> f32 {
+        if strength <= 0.0 || depth <= 0.0 {
+            return 0.0;
+        }
+        (96.0 * (1.0 - (-0.69 * strength * depth).exp()))
+            .round()
+            .clamp(0.0, 20.0)
+    }
+
     pub(crate) fn shade_face(
         &self,
         body: SceneMesh,
@@ -225,7 +239,10 @@ impl Density {
             // The GPU light pass overwrites RGBA. Carry 7-bit absorption
             // in the whole metres of bind Z, then restore its local fraction
             // in the vertex shader before derivatives or interpolation.
-            let loss = (96. * (1. - (-0.69 * strength * depth).exp())).round();
+            // Round-39: capped skin contact absorption (see
+            // `contact_absorption`) so dense seam-root contact cannot paint an
+            // opaque near-black band on exposed scalp/parting skin.
+            let loss = Self::contact_absorption(depth, strength);
             if loss > 0. {
                 q[2] -= loss + 2.;
             }
@@ -247,6 +264,28 @@ impl Density {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contact_absorption_is_bounded_capped_and_monotone() {
+        // Round-39: dense seam contacts are capped at 20 units (~84% light
+        // kept) instead of ~94% absorption; zero at zero, monotone, finite.
+        assert_eq!(super::Density::contact_absorption(0.0, 1.0), 0.0);
+        assert_eq!(super::Density::contact_absorption(1.0, 0.0), 0.0);
+        let mut prev = 0.0f32;
+        for step in 1..=200 {
+            let depth = step as f32 * 0.05;
+            let v = super::Density::contact_absorption(depth, 1.0);
+            assert!(v.is_finite() && (0.0..=20.0).contains(&v), "absorption {v}");
+            assert!(v >= prev - 1e-6, "absorption not monotone at {depth}");
+            prev = v;
+        }
+        assert_eq!(super::Density::contact_absorption(100.0, 1.0), 20.0);
+        assert_eq!(super::Density::contact_absorption(1.0, 2.0), 20.0);
+        // Encoding: packed = loss + 2, hair_visibility = 1 - (loss)/128; the
+        // cap keeps hair_visibility >= 1 - 20/128 = 0.84375.
+        let hv = 1.0 - 20.0f32 / 128.0;
+        assert!((hv - 0.84375).abs() < 1e-6);
+    }
+
     #[test]
     fn density_conserves_weight_and_shadows_only_the_incident_side() {
         let mut volume = Density {

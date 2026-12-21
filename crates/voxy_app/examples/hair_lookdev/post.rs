@@ -1039,11 +1039,11 @@ pub fn self_test_v2() -> Result<(), String> {
 /// Frames that get depth/CoC diagnostic maps (base + round-37 macro views).
 pub const DOF_KEYS: [&str; 6] = [
     "braid-closeup",
-    "chignon-crown",
     "braid-macro-braid",
     "soft-waves-macro-end",
     "chignon-macro-part",
-    "wolf-cut-macro-part",
+    "sleek-long-macro-crown",
+    "bubble-ponytail-macro-crown",
 ];
 
 /// Depth-of-field parameters for v3/v4.

@@ -1,115 +1,136 @@
-hair lookdev v4 tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
+hair lookdev v6 tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
 Rust self-test (post/camera/metrics pure checks, incl. macro cameras + depth DOF)
   [ok] hair_lookdev --self-test passes
-Evidence manifest / provenance / macro views / macro reference boards / depth-DOF / skin check / scope / size
+Evidence manifest / provenance / macro+crown views / dark-stroke diagnostics / reference boards / depth-DOF / skin check / scope / size
   [ok] render_hair_lookdev selfcheck passes (0 errors)
   [ok] 10 presets (10)
   [ok] 5 base views in order
   [ok] 3 macro views recorded
   [ok] 5 macro presets recorded
-  [ok] 65 v5 studio frames = 50 base + 15 macro (65)
+  [ok] crown macro view recorded
+  [ok] 2 crown macro presets recorded
+  [ok] 67 v6 studio frames = 50 base + 15 macro + 2 crown (67)
   [ok] 50 base frames kept (50)
   [ok] 15 macro frames (15)
+  [ok] 2 crown macro frames (2)
+  [ok] crown macro frames are sleek-long + bubble-ponytail
   [ok] braid: views ['back', 'side', 'crown', 'detail', 'closeup', 'macro-braid', 'macro-end', 'macro-part'] == 8 expected
   [ok] frame braid-closeup.jpg
   [ok] flat A/B braid-back.jpg
-  [ok] round-37 v4 before-frame braid-back.jpg
+  [ok] round-38 v5 before-frame braid-back.jpg
   [ok] macro frame braid-macro-braid.jpg
   [ok] macro frame braid-macro-end.jpg
   [ok] macro frame braid-macro-part.jpg
+  [ok] no crown macro frame for braid
   [ok] soft-waves: views ['back', 'side', 'crown', 'detail', 'closeup', 'macro-braid', 'macro-end', 'macro-part'] == 8 expected
   [ok] frame soft-waves-closeup.jpg
   [ok] flat A/B soft-waves-back.jpg
-  [ok] round-37 v4 before-frame soft-waves-back.jpg
+  [ok] round-38 v5 before-frame soft-waves-back.jpg
   [ok] macro frame soft-waves-macro-braid.jpg
   [ok] macro frame soft-waves-macro-end.jpg
   [ok] macro frame soft-waves-macro-part.jpg
+  [ok] no crown macro frame for soft-waves
   [ok] high-ponytail: views ['back', 'side', 'crown', 'detail', 'closeup'] == 5 expected
   [ok] frame high-ponytail-closeup.jpg
   [ok] flat A/B high-ponytail-back.jpg
-  [ok] round-37 v4 before-frame high-ponytail-back.jpg
+  [ok] round-38 v5 before-frame high-ponytail-back.jpg
   [ok] no macro frame for high-ponytail-macro-braid
   [ok] no macro frame for high-ponytail-macro-end
   [ok] no macro frame for high-ponytail-macro-part
-  [ok] bubble-ponytail: views ['back', 'side', 'crown', 'detail', 'closeup'] == 5 expected
+  [ok] no crown macro frame for high-ponytail
+  [ok] bubble-ponytail: views ['back', 'side', 'crown', 'detail', 'closeup', 'macro-crown'] == 6 expected
   [ok] frame bubble-ponytail-closeup.jpg
   [ok] flat A/B bubble-ponytail-back.jpg
-  [ok] round-37 v4 before-frame bubble-ponytail-back.jpg
+  [ok] round-38 v5 before-frame bubble-ponytail-back.jpg
   [ok] no macro frame for bubble-ponytail-macro-braid
   [ok] no macro frame for bubble-ponytail-macro-end
   [ok] no macro frame for bubble-ponytail-macro-part
+  [ok] crown macro frame bubble-ponytail-macro-crown.jpg
   [ok] wolf-cut: views ['back', 'side', 'crown', 'detail', 'closeup', 'macro-braid', 'macro-end', 'macro-part'] == 8 expected
   [ok] frame wolf-cut-closeup.jpg
   [ok] flat A/B wolf-cut-back.jpg
-  [ok] round-37 v4 before-frame wolf-cut-back.jpg
+  [ok] round-38 v5 before-frame wolf-cut-back.jpg
   [ok] macro frame wolf-cut-macro-braid.jpg
   [ok] macro frame wolf-cut-macro-end.jpg
   [ok] macro frame wolf-cut-macro-part.jpg
+  [ok] no crown macro frame for wolf-cut
   [ok] chignon: views ['back', 'side', 'crown', 'detail', 'closeup', 'macro-braid', 'macro-end', 'macro-part'] == 8 expected
   [ok] frame chignon-closeup.jpg
   [ok] flat A/B chignon-back.jpg
-  [ok] round-37 v4 before-frame chignon-back.jpg
+  [ok] round-38 v5 before-frame chignon-back.jpg
   [ok] macro frame chignon-macro-braid.jpg
   [ok] macro frame chignon-macro-end.jpg
   [ok] macro frame chignon-macro-part.jpg
+  [ok] no crown macro frame for chignon
   [ok] bob: views ['back', 'side', 'crown', 'detail', 'closeup'] == 5 expected
   [ok] frame bob-closeup.jpg
   [ok] flat A/B bob-back.jpg
-  [ok] round-37 v4 before-frame bob-back.jpg
+  [ok] round-38 v5 before-frame bob-back.jpg
   [ok] no macro frame for bob-macro-braid
   [ok] no macro frame for bob-macro-end
   [ok] no macro frame for bob-macro-part
-  [ok] sleek-long: views ['back', 'side', 'crown', 'detail', 'closeup'] == 5 expected
+  [ok] no crown macro frame for bob
+  [ok] sleek-long: views ['back', 'side', 'crown', 'detail', 'closeup', 'macro-crown'] == 6 expected
   [ok] frame sleek-long-closeup.jpg
   [ok] flat A/B sleek-long-back.jpg
-  [ok] round-37 v4 before-frame sleek-long-back.jpg
+  [ok] round-38 v5 before-frame sleek-long-back.jpg
   [ok] no macro frame for sleek-long-macro-braid
   [ok] no macro frame for sleek-long-macro-end
   [ok] no macro frame for sleek-long-macro-part
+  [ok] crown macro frame sleek-long-macro-crown.jpg
   [ok] curly: views ['back', 'side', 'crown', 'detail', 'closeup', 'macro-braid', 'macro-end', 'macro-part'] == 8 expected
   [ok] frame curly-closeup.jpg
   [ok] flat A/B curly-back.jpg
-  [ok] round-37 v4 before-frame curly-back.jpg
+  [ok] round-38 v5 before-frame curly-back.jpg
   [ok] macro frame curly-macro-braid.jpg
   [ok] macro frame curly-macro-end.jpg
   [ok] macro frame curly-macro-part.jpg
+  [ok] no crown macro frame for curly
   [ok] ponytail-wrap: views ['back', 'side', 'crown', 'detail', 'closeup'] == 5 expected
   [ok] frame ponytail-wrap-closeup.jpg
   [ok] flat A/B ponytail-wrap-back.jpg
-  [ok] round-37 v4 before-frame ponytail-wrap-back.jpg
+  [ok] round-38 v5 before-frame ponytail-wrap-back.jpg
   [ok] no macro frame for ponytail-wrap-macro-braid
   [ok] no macro frame for ponytail-wrap-macro-end
   [ok] no macro frame for ponytail-wrap-macro-part
-  [ok] 20 flat/v4 A/B pairs
-  [ok] 20 round-37 v4 before-frame records
-  [ok] 20 v4->v5 source-change comparisons
+  [ok] no crown macro frame for ponytail-wrap
+  [ok] 20 flat/v6 A/B pairs
+  [ok] 20 round-38 v5 before-frame records
+  [ok] 20 v5->v6 source-change comparisons
+  [ok] v5 dark-stroke diagnostic before-frame v5/chignon-macro-part.jpg
+  [ok] v5 dark-stroke diagnostic before-frame v5/braid-macro-part.jpg
+  [ok] v5 dark-stroke diagnostic before-frame v5/chignon-crown.jpg
+  [ok] v5 dark-stroke diagnostic before-frame v5/soft-waves-macro-part.jpg
+  [ok] v5 dark-stroke diagnostic before-frame v5/wolf-cut-macro-part.jpg
+  [ok] v5 dark-stroke diagnostic before-frame v5/curly-macro-part.jpg
   [ok] 8 reference boards = 4 base + 4 macro
   [ok] flat determinism identical
-  [ok] v5 depth-DOF (incl. macro code path) determinism identical
-  [ok] determinism records studio-v5 post
+  [ok] v6 depth-DOF (incl. macro/crown code paths) determinism identical
+  [ok] determinism records studio-v6 post
   [ok] sheet contact-sheet.jpg
   [ok] sheet ab-sheet.jpg
-  [ok] sheet v4-v5-sheet.jpg
+  [ok] sheet v5-v6-sheet.jpg
   [ok] sheet macro-contact-sheet.jpg
+  [ok] sheet crown-contact-sheet.jpg
   [ok] DOF diagnostic dof/depth-braid-closeup.jpg
   [ok] DOF diagnostic dof/coc-braid-closeup.jpg
-  [ok] DOF diagnostic dof/depth-chignon-crown.jpg
-  [ok] DOF diagnostic dof/coc-chignon-crown.jpg
   [ok] DOF diagnostic dof/depth-braid-macro-braid.jpg
   [ok] DOF diagnostic dof/coc-braid-macro-braid.jpg
   [ok] DOF diagnostic dof/depth-soft-waves-macro-end.jpg
   [ok] DOF diagnostic dof/coc-soft-waves-macro-end.jpg
   [ok] DOF diagnostic dof/depth-chignon-macro-part.jpg
   [ok] DOF diagnostic dof/coc-chignon-macro-part.jpg
-  [ok] DOF diagnostic dof/depth-wolf-cut-macro-part.jpg
-  [ok] DOF diagnostic dof/coc-wolf-cut-macro-part.jpg
+  [ok] DOF diagnostic dof/depth-sleek-long-macro-crown.jpg
+  [ok] DOF diagnostic dof/coc-sleek-long-macro-crown.jpg
+  [ok] DOF diagnostic dof/depth-bubble-ponytail-macro-crown.jpg
+  [ok] DOF diagnostic dof/coc-bubble-ponytail-macro-crown.jpg
   [ok] reference board braid (156757 B)
   [ok] reference board soft-waves (155705 B)
-  [ok] reference board curly (178836 B)
-  [ok] reference board chignon (194918 B)
+  [ok] reference board curly (179494 B)
+  [ok] reference board chignon (197638 B)
   [ok] reference board macro-braid (201632 B)
   [ok] reference board macro-curly (273341 B)
-  [ok] reference board macro-part (248512 B)
+  [ok] reference board macro-part (255161 B)
   [ok] reference board macro-end (185392 B)
   [ok] 4 base reference boards recorded
   [ok] 4 NEW macro reference boards recorded
@@ -118,36 +139,38 @@ Evidence manifest / provenance / macro views / macro reference boards / depth-DO
   [ok] all macro boards carry NOT A CALIBRATED MATCH note
   [ok] macro boards use board-macro-* filenames
   [ok] base board count 4
-  [ok] evidence size 36.94 MiB in raised 36-40 MiB budget (prefer 36-39)
-  [ok] summary size 36.94 matches disk 36.94
-  [ok] summary base/macro frame counts
+  [ok] evidence size 38.16 MiB in raised 37-40 MiB budget (prefer 37-39)
+  [ok] summary size 38.16 matches disk 38.16
+  [ok] summary base/macro/crown frame counts
+  [ok] summary crown macro presets
   [ok] summary 8 boards (4 base + 4 macro)
-  [ok] summary v4/v5 counts
-  [ok] summary records raised budget [36.0, 40.0]
+  [ok] summary v5/v6 counts
+  [ok] summary records raised budget [37.0, 40.0]
   [ok] filtered_scope names anatomy/HDR only
   [ok] anatomy/HDR filtered entries recorded (454)
   [ok] non_hair_external_entries recorded (24)
   [ok] no anatomy/HDR entry in kept status
-  [ok] provenance lists 138 outputs
+  [ok] provenance lists 147 outputs
   [ok] provenance refresh mode: refresh_only (docs/formatting edits after render; pixels/inputs unchanged; rebuilt binary would be byte-different but semantically identical)
   [ok] provenance carries NOT-photorealistic callout
   [ok] A/B edge/hf ratios bounded (max edge 1.136, max hf 1.143)
-  [ok] A/B mean-luma deltas modest (-6.22%..+6.24%)
-  [ok] v4->v5 shows source/render change in every pair (max mean abs diff 2.39..6.67/255)
-  [ok] v4->v5 hair edge_energy_ratio sane (0.969..1.049)
-  [ok] v4->v5 hair hf_energy_ratio sane (0.978..1.062)
-  [ok] v4->v5 background edge_energy_ratio sane (0.694..2.400)
-  [ok] v4->v5 background hf_energy_ratio sane (0.640..1.909)
+  [ok] A/B mean-luma deltas modest (-6.22%..+7.29%)
+  [ok] v5->v6 shows source/render change in every pair (max mean abs diff 2.45..10.34/255)
+  [ok] v5->v6 hair edge_energy_ratio sane (0.956..1.445)
+  [ok] v5->v6 hair hf_energy_ratio sane (0.969..1.513)
+  [ok] v5->v6 background edge_energy_ratio sane (0.694..2.676)
+  [ok] v5->v6 background hf_energy_ratio sane (0.640..2.049)
   [ok] depth source recorded as 1x Depth32Float pass
-  [ok] DOF stats: 0 hair pixels blurred across all 65 frames
+  [ok] DOF stats: 0 hair pixels blurred across all 67 frames
   [ok] DOF stats: pixels blurred
   [ok] DOF stats: some out-of-focus non-hair subject pixels blurred
   [ok] DOF focus = camera target distance on all frames
   [ok] DOF stats: meaningful blurred fraction
   [ok] DOF metadata: hair pinned CoC 0
   [ok] DOF metadata: depth source
-  [ok] DOF metadata: v4->v5 semantics documented
+  [ok] DOF metadata: v5->v6 semantics documented
   [ok] v2 backdrop-layer DOF proof HF ratio 0.221
+  [ok] 17 macro+crown frames (15 macro + 2 crown) (17)
   [ok] braid-macro-braid: macro camera distance 0.721 m
   [ok] braid-macro-braid: macro fov 24 deg
   [ok] braid-macro-braid: body inclusion hair-only
@@ -188,6 +211,14 @@ Evidence manifest / provenance / macro views / macro reference boards / depth-DO
   [ok] soft-waves-macro-part: real backdrop defocused (963490 px)
   [ok] soft-waves-macro-part: head/scalp essentially sharp (7 non-hair subject px blurred)
   [ok] soft-waves-macro-part: macro hair pixels blurred = 0
+  [ok] bubble-ponytail-macro-crown: macro camera distance 0.650 m
+  [ok] bubble-ponytail-macro-crown: macro fov 24 deg
+  [ok] bubble-ponytail-macro-crown: body inclusion head
+  [ok] bubble-ponytail-macro-crown: macro hair coverage 420793
+  [ok] bubble-ponytail-macro-crown: macro has blurred pixels (1628207 px)
+  [ok] bubble-ponytail-macro-crown: crown macro real backdrop defocused (1533195 px)
+  [ok] bubble-ponytail-macro-crown: crown macro head-included (non-hair subject pixels blurred = 95012)
+  [ok] bubble-ponytail-macro-crown: macro hair pixels blurred = 0
   [ok] wolf-cut-macro-braid: macro camera distance 0.655 m
   [ok] wolf-cut-macro-braid: macro fov 24 deg
   [ok] wolf-cut-macro-braid: body inclusion hair-only
@@ -228,6 +259,14 @@ Evidence manifest / provenance / macro views / macro reference boards / depth-DO
   [ok] chignon-macro-part: real backdrop defocused (725066 px)
   [ok] chignon-macro-part: head/scalp essentially sharp (52 non-hair subject px blurred)
   [ok] chignon-macro-part: macro hair pixels blurred = 0
+  [ok] sleek-long-macro-crown: macro camera distance 0.650 m
+  [ok] sleek-long-macro-crown: macro fov 24 deg
+  [ok] sleek-long-macro-crown: body inclusion head
+  [ok] sleek-long-macro-crown: macro hair coverage 407001
+  [ok] sleek-long-macro-crown: macro has blurred pixels (1642486 px)
+  [ok] sleek-long-macro-crown: crown macro real backdrop defocused (1535266 px)
+  [ok] sleek-long-macro-crown: crown macro head-included (non-hair subject pixels blurred = 107220)
+  [ok] sleek-long-macro-crown: macro hair pixels blurred = 0
   [ok] curly-macro-braid: macro camera distance 0.644 m
   [ok] curly-macro-braid: macro fov 24 deg
   [ok] curly-macro-braid: body inclusion hair-only
@@ -249,6 +288,85 @@ Evidence manifest / provenance / macro views / macro reference boards / depth-DO
   [ok] curly-macro-part: head/scalp essentially sharp (0 non-hair subject px blurred)
   [ok] curly-macro-part: macro hair pixels blurred = 0
   [ok] macro-part: far scalp/crown non-hair pixels defocused
+  [ok] dark_stroke diagnostics cover 5 macro-part keys + chignon-crown
+  [ok] dark_stroke primary keys = chignon-macro-part, braid-macro-part, chignon-crown
+  [ok] dark_stroke result chignon-macro-part
+  [ok] chignon-macro-part: dark-stroke ROI [560, 880, 920, 1070] == documented [560, 880, 920, 1070]
+  [ok] chignon-macro-part: dark-stroke ROI pixels 68400
+  [ok] chignon-macro-part: dark_lt_010 reduction 81.3788% == (before-after)/before (81.379%)
+  [ok] chignon-macro-part: dark_lt_012 reduction 70.9765% == (before-after)/before (70.976%)
+  [ok] chignon-macro-part: dark_lt_020 reduction 48.9444% == (before-after)/before (48.944%)
+  [ok] chignon-macro-part: mean luma recorded (v5 0.3472 / v6 0.4651)
+  [ok] dark_stroke result braid-macro-part
+  [ok] braid-macro-part: dark-stroke ROI [520, 860, 900, 1030] == documented [520, 860, 900, 1030]
+  [ok] braid-macro-part: dark-stroke ROI pixels 64600
+  [ok] braid-macro-part: dark_lt_010 reduction 95.2467% == (before-after)/before (95.247%)
+  [ok] braid-macro-part: dark_lt_012 reduction 89.6552% == (before-after)/before (89.655%)
+  [ok] braid-macro-part: dark_lt_020 reduction 57.2337% == (before-after)/before (57.234%)
+  [ok] braid-macro-part: mean luma recorded (v5 0.3095 / v6 0.4567)
+  [ok] dark_stroke result chignon-crown
+  [ok] chignon-crown: dark-stroke ROI [740, 700, 960, 830] == documented [740, 700, 960, 830]
+  [ok] chignon-crown: dark-stroke ROI pixels 28600
+  [ok] chignon-crown: dark_lt_010 reduction 97.5584% == (before-after)/before (97.558%)
+  [ok] chignon-crown: dark_lt_012 reduction 90.4588% == (before-after)/before (90.459%)
+  [ok] chignon-crown: dark_lt_020 reduction 57.538% == (before-after)/before (57.538%)
+  [ok] chignon-crown: mean luma recorded (v5 0.3717 / v6 0.4834)
+  [ok] dark_stroke result soft-waves-macro-part
+  [ok] soft-waves-macro-part: dark-stroke ROI [518, 864, 922, 1058] == documented [518, 864, 922, 1058]
+  [ok] soft-waves-macro-part: dark-stroke ROI pixels 78376
+  [ok] soft-waves-macro-part: dark_lt_010 reduction 89.6714% == (before-after)/before (89.671%)
+  [ok] soft-waves-macro-part: dark_lt_012 reduction 73.8174% == (before-after)/before (73.817%)
+  [ok] soft-waves-macro-part: dark_lt_020 reduction 32.9892% == (before-after)/before (32.989%)
+  [ok] soft-waves-macro-part: mean luma recorded (v5 0.2557 / v6 0.3077)
+  [ok] dark_stroke result wolf-cut-macro-part
+  [ok] wolf-cut-macro-part: dark-stroke ROI [518, 864, 922, 1058] == documented [518, 864, 922, 1058]
+  [ok] wolf-cut-macro-part: dark-stroke ROI pixels 78376
+  [ok] wolf-cut-macro-part: dark_lt_010 reduction 79.1667% == (before-after)/before (79.167%)
+  [ok] wolf-cut-macro-part: dark_lt_012 reduction 70.1863% == (before-after)/before (70.186%)
+  [ok] wolf-cut-macro-part: dark_lt_020 reduction 8.6981% == (before-after)/before (8.698%)
+  [ok] wolf-cut-macro-part: mean luma recorded (v5 0.3313 / v6 0.3398)
+  [ok] dark_stroke result curly-macro-part
+  [ok] curly-macro-part: dark-stroke ROI [518, 864, 922, 1058] == documented [518, 864, 922, 1058]
+  [ok] curly-macro-part: dark-stroke ROI pixels 78376
+  [ok] curly-macro-part: dark_lt_010 reduction 86.3577% == (before-after)/before (86.358%)
+  [ok] curly-macro-part: dark_lt_012 reduction 74.3123% == (before-after)/before (74.312%)
+  [ok] curly-macro-part: dark_lt_020 reduction 35.9435% == (before-after)/before (35.943%)
+  [ok] curly-macro-part: mean luma recorded (v5 0.262 / v6 0.3509)
+  [ok] chignon-macro-part: v6 dark<0.10 px lower than v5 (4366->813)
+  [ok] chignon-macro-part: v6 dark<0.12 px lower than v5 (5909->1715)
+  [ok] braid-macro-part: v6 dark<0.10 px lower than v5 (2777->132)
+  [ok] braid-macro-part: v6 dark<0.12 px lower than v5 (3538->366)
+  [ok] chignon-crown: v6 dark<0.10 px lower than v5 (942->23)
+  [ok] chignon-crown: v6 dark<0.12 px lower than v5 (1373->131)
+  [ok] dark-stroke primary-ROI <0.10 px reduced >=25% (v5 8085 -> v6 968, +88.0%); task target 50-70%
+  [ok] dark-stroke primary <0.10 count ratio 0.12 <= 0.75 (materially lower)
+  [ok] dark-stroke primary broad <0.20 px lower (20347->9592)
+  [ok] dark-stroke verdict recorded: v5->v6 primary-ROI dark<0.10 px 88.0% lower (substantial reduction); dark<0.20 5
+  [ok] dark_stroke method: both domains JPEG-decoded (no mixed raw/JPEG)
+  [ok] JPEG-domain guard chignon-macro-part before_v5 dark_lt_010: recomputed from v5/ JPEG = 4345 ~ metrics 4366 (tol 87)
+  [ok] JPEG-domain guard chignon-macro-part before_v5 dark_lt_012: recomputed from v5/ JPEG = 5897 ~ metrics 5909 (tol 118)
+  [ok] JPEG-domain guard chignon-macro-part before_v5 dark_lt_020: recomputed from v5/ JPEG = 10850 ~ metrics 10847 (tol 217)
+  [ok] JPEG-domain guard chignon-macro-part before_v5 mean_luma: recomputed 0.3472 ~ metrics 0.3472
+  [ok] JPEG-domain guard chignon-macro-part after_v6 dark_lt_010: recomputed from frames/ JPEG = 813 ~ metrics 813 (tol 16)
+  [ok] JPEG-domain guard chignon-macro-part after_v6 dark_lt_012: recomputed from frames/ JPEG = 1707 ~ metrics 1715 (tol 34)
+  [ok] JPEG-domain guard chignon-macro-part after_v6 dark_lt_020: recomputed from frames/ JPEG = 5539 ~ metrics 5538 (tol 110)
+  [ok] JPEG-domain guard chignon-macro-part after_v6 mean_luma: recomputed 0.4653 ~ metrics 0.4651
+  [ok] JPEG-domain guard braid-macro-part before_v5 dark_lt_010: recomputed from v5/ JPEG = 2773 ~ metrics 2777 (tol 55)
+  [ok] JPEG-domain guard braid-macro-part before_v5 dark_lt_012: recomputed from v5/ JPEG = 3528 ~ metrics 3538 (tol 70)
+  [ok] JPEG-domain guard braid-macro-part before_v5 dark_lt_020: recomputed from v5/ JPEG = 6609 ~ metrics 6608 (tol 132)
+  [ok] JPEG-domain guard braid-macro-part before_v5 mean_luma: recomputed 0.3094 ~ metrics 0.3095
+  [ok] JPEG-domain guard braid-macro-part after_v6 dark_lt_010: recomputed from frames/ JPEG = 132 ~ metrics 132 (tol 12)
+  [ok] JPEG-domain guard braid-macro-part after_v6 dark_lt_012: recomputed from frames/ JPEG = 370 ~ metrics 366 (tol 12)
+  [ok] JPEG-domain guard braid-macro-part after_v6 dark_lt_020: recomputed from frames/ JPEG = 2829 ~ metrics 2826 (tol 56)
+  [ok] JPEG-domain guard braid-macro-part after_v6 mean_luma: recomputed 0.4569 ~ metrics 0.4567
+  [ok] JPEG-domain guard chignon-crown before_v5 dark_lt_010: recomputed from v5/ JPEG = 938 ~ metrics 942 (tol 18)
+  [ok] JPEG-domain guard chignon-crown before_v5 dark_lt_012: recomputed from v5/ JPEG = 1364 ~ metrics 1373 (tol 27)
+  [ok] JPEG-domain guard chignon-crown before_v5 dark_lt_020: recomputed from v5/ JPEG = 2890 ~ metrics 2892 (tol 57)
+  [ok] JPEG-domain guard chignon-crown before_v5 mean_luma: recomputed 0.3717 ~ metrics 0.3717
+  [ok] JPEG-domain guard chignon-crown after_v6 dark_lt_010: recomputed from frames/ JPEG = 22 ~ metrics 23 (tol 12)
+  [ok] JPEG-domain guard chignon-crown after_v6 dark_lt_012: recomputed from frames/ JPEG = 126 ~ metrics 131 (tol 12)
+  [ok] JPEG-domain guard chignon-crown after_v6 dark_lt_020: recomputed from frames/ JPEG = 1226 ~ metrics 1228 (tol 24)
+  [ok] JPEG-domain guard chignon-crown after_v6 mean_luma: recomputed 0.4836 ~ metrics 0.4834
   [ok] bloom/halation: highlights fed on some frames
   [ok] bloom bounded (max added 42.6/255)
   [ok] generated eyes path active
@@ -384,7 +502,7 @@ Evidence manifest / provenance / macro views / macro reference boards / depth-DO
   [ok] reference macro-end kind recorded (macro)
   [ok] summary total_bytes matches disk
   [ok] summary carries NOT-photorealistic status
-Docs, honesty rubric, macro/v4 terms and reference credits
+Docs, honesty rubric, macro/crown terms and reference credits
   [ok] docs/hair-photorealism.md exists (>4 KB)
   [ok] lookdev README exists (>1.5 KB)
   [ok] references/CREDITS.md exists
@@ -407,7 +525,7 @@ Docs, honesty rubric, macro/v4 terms and reference credits
   [ok] README documents 'generated eyes'
   [ok] README documents 'depth'
   [ok] README documents 'coc'
-  [ok] README documents 'v5'
+  [ok] README documents 'v6'
   [ok] README documents 'macro'
   [ok] README documents 'not photorealistic'
   [ok] README documents 'skin microdetail'
@@ -417,7 +535,14 @@ Docs, honesty rubric, macro/v4 terms and reference credits
   [ok] README documents 'macro-part'
   [ok] README documents 'macro-end'
   [ok] README documents 'not calibrated'
-  [ok] rubric documents 'v5'
+  [ok] README documents 'macro-crown'
+  [ok] README documents 'crown'
+  [ok] README documents 'dark-stroke'
+  [ok] README documents 'dark_stroke'
+  [ok] README documents '0.10'
+  [ok] README documents 'reduction'
+  [ok] README documents 'task-210'
+  [ok] rubric documents 'v6'
   [ok] rubric documents 'macro'
   [ok] rubric documents 'depth'
   [ok] rubric documents 'coc'
@@ -429,13 +554,23 @@ Docs, honesty rubric, macro/v4 terms and reference credits
   [ok] rubric documents 'generated eyes'
   [ok] rubric documents 'stubble'
   [ok] rubric documents 'skin microdetail'
-  [ok] rubric documents 'round 38'
+  [ok] rubric documents 'round 39'
   [ok] rubric documents 'macro reference'
   [ok] rubric documents 'macro-braid'
   [ok] rubric documents 'macro-curly'
   [ok] rubric documents 'macro-part'
   [ok] rubric documents 'macro-end'
   [ok] rubric documents 'not calibrated'
+  [ok] rubric documents 'macro-crown'
+  [ok] rubric documents 'crown'
+  [ok] rubric documents 'dark-stroke'
+  [ok] rubric documents '0.10'
+  [ok] rubric documents '0.12'
+  [ok] rubric documents '0.20'
+  [ok] rubric documents 'reduction'
+  [ok] rubric documents '0.84375'
+  [ok] rubric documents 'jpeg-domain'
+  [ok] rubric documents 'decoded'
   [ok] rubric references the lookdev evidence
   [ok] credits for braid: Kelvin Garba
   [ok] reference JPEG braid-kelvin-garba-31473242.jpg present
@@ -504,6 +639,23 @@ Docs, honesty rubric, macro/v4 terms and reference credits
   [ok] README carries verifier38 honest claim: '0.93/255'
   [ok] README carries verifier38 honest claim: '1.38×'
   [ok] README carries verifier38 honest claim: 'snapshot'
+  [ok] README documents round-39 'not hair'
+  [ok] README documents round-39 'body skin uv/atlas'
+  [ok] README documents round-39 'eye-branch'
+  [ok] README documents round-39 'eye_patch'
+  [ok] README documents round-39 'skin_texel'
+  [ok] README documents round-39 'contact cap'
+  [ok] README documents round-39 'dark-stroke'
+  [ok] README documents round-39 '0.10'
+  [ok] README documents round-39 '0.12'
+  [ok] README documents round-39 '0.20'
+  [ok] README documents round-39 'macro-crown'
+  [ok] README documents round-39 'crown'
+  [ok] README documents round-39 '0.84375'
+  [ok] README documents round-39 '0.25'
+  [ok] README documents round-39 'jpeg-decoded'
+  [ok] README documents round-39 'no mixed raw/jpeg'
+  [ok] README quotes measured primary <0.10 reduction (88.0%)
   [ok] README removed overt round-38 overclaims
   [ok] README states the dark-stroke mitigation was NOT visibly reduced
   [ok] no unresolved placeholder tokens
@@ -518,5 +670,5 @@ Determinism: two separate 480x270 processes (braid,chignon; back,closeup + 3 mac
   [ok] rerun b: includes macro views
   [ok] byte-identical across processes (20 files: 10 frames + 4 flat + 6 depth/CoC maps)
 
-HAIR LOOKDEV TESTS: 514/514 checks passed, 0 failed
+HAIR LOOKDEV TESTS: 666/666 checks passed, 0 failed
 HAIR LOOKDEV TESTS PASS
