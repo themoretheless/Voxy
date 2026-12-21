@@ -1564,6 +1564,17 @@ fn ribbon_catalogue_geometry() {
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         let (stub_verts, stub_indices) = hair.stubble_counts();
         let (fray_verts, fray_indices) = hair.fray_counts(RibbonDetail::Full);
+        {
+            let forks = hair.fray_forks_total();
+            println!(
+                "R62 PRESET {:<24} fray_verts={:<6} fray_idx={:<7} forks={:<6} guides={}",
+                path.file_stem().unwrap().to_string_lossy(),
+                fray_verts,
+                fray_indices,
+                forks,
+                hair.system.rods().len()
+            );
+        }
         assert!(
             // 12,550 = 8,000 stubble + 700 baby + 1,950 wisps + 1,000 fringe
             // + 900 halo (short styles without guides >=0.16 m, e.g.
@@ -1588,21 +1599,70 @@ fn ribbon_catalogue_geometry() {
         // ZERO tip-fray; free-end styles get the medium tier (and stay <3% of
         // guide vertices; heavy long tails ~2.2–2.6%).
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
-        let updo_zero = ["chignon", "space-buns", "low-bun", "braided-bun"];
-        let hanging = [
-            "soft-waves",
-            "curly",
-            "braid",
-            "bob",
-            "sleek-long",
-            "high-ponytail",
-            "wolf-cut",
-            "long-layers",
-            "half-up",
-            "twin-tails",
-            "ponytail-wrap",
-            "bubble-ponytail",
+        // Round-62: the up-do zero-proof now classifies ALL 46 presets. Pure
+        // up-dos / tied buns / crown braids / short styles (no free hanging
+        // ends) get exactly 0; the other presets get frays on their hanging
+        // ends only. Anything not in either list fails ("unclassified").
+        let updo_zero = [
+            "afro-puff",
+            "braided-bun",
+            "braided-crown",
+            "chignon",
+            "coily-afro",
+            "curly-pixie",
+            "dutch-braid",
+            "fishtail-crown",
+            "loose-tendrils",
+            "low-bun",
+            "low-twist",
+            "pixie",
+            "space-buns",
         ];
+        let hanging = [
+            "auburn-highlights",
+            "beach-waves",
+            "bob",
+            "bob-with-bangs",
+            "bob-with-curtain-bangs",
+            "braid",
+            "braided-half-up",
+            "brown-to-blonde-ombre",
+            "bubble-ponytail",
+            "copper-red",
+            "curly",
+            "curly-fringe",
+            "fishtail-braid",
+            "french-braid",
+            "half-up",
+            "half-up-bun",
+            "high-ponytail",
+            "jet-black",
+            "lob",
+            "long-curtain-bangs",
+            "long-layers",
+            "platinum-blonde",
+            "platinum-roots",
+            "ponytail-wrap",
+            "salt-and-pepper",
+            "side-swept-bangs",
+            "silver-gray",
+            "sleek-long",
+            "soft-waves",
+            "sun-kissed-balayage",
+            "twin-tails",
+            "wavy-bob",
+            "wolf-cut",
+        ];
+        assert_eq!(
+            updo_zero.len() + hanging.len(),
+            46,
+            "46-preset classification"
+        );
+        assert!(
+            updo_zero.contains(&stem.as_str()) || hanging.contains(&stem.as_str()),
+            "{}: preset not classified in the 46-preset up-do proof",
+            path.display()
+        );
         if updo_zero.contains(&stem.as_str()) {
             assert_eq!(
                 (fray_verts, fray_indices),

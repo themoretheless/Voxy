@@ -323,6 +323,17 @@ impl FemaleHair {
 
     /// (tip-fray vertex count, index count) for tests/budget checks.
     #[allow(dead_code)]
+    /// Number of forked micro-fibres planned at Full LOD (for per-preset
+    /// counts / proof tests; 0 for up-dos and lower LODs).
+    #[allow(dead_code)]
+    pub(crate) fn fray_forks_total(&self) -> usize {
+        let guides: Vec<_> = (0..self.system.rods().len())
+            .map(|i| self.guide(i))
+            .collect();
+        tip_fray::segments(&guides, RibbonDetail::Full).len()
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn fray_counts(&self, detail: RibbonDetail) -> (usize, usize) {
         let guides: Vec<_> = (0..self.system.rods().len())
             .map(|i| self.guide(i))

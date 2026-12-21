@@ -320,8 +320,54 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (22 декабря 2026, раунд 61): не достигнут — 0 из 8 критериев
-приёмки.** **Tip-fray: TRUE up-do/tie exclusion + MEDIUM tier (geometry-only;
+**Статус фотореализма (22 декабря 2026, раунд 62): не достигнут — 0 из 8 критериев
+приёмки.** **Tip-fray: ALL-46 up-do zero-proof + честный negative result (nudge
+.127 отвергнут → возврат к r61 .124); кадры v29 = v28 byte-identical.** State
+main `b0f1c0fdb`. **Sources:** `tip_fray.rs` 5c86003f (r61 .124 geometry —
+без изменений), `hair_ribbons.rs` ee24a474 (только `fray_forks_total()` helper
++ allow(dead_code)), `hair_generator_tests.rs` f1b9da6a (all-46 классификация/
+assertions); wgsl 31a3dd8d, hair_scalp 297dfc68, emit 266bc2b5 без изменений;
+binary 4f0b557c; gallery tool 05098065. **Nudge `.127`** (FRAY_SELECT .124→.127,
+3-й fork .57→.56, length .019+.046h→.020+.049h clamp .014–.068; hashes
+4e120936/ee24a474/f1b9da6a, binary e6f0065d) **отвергнут**: fixed-mask
+aggregate edge incremental ×1.0011 (cumulative ≈×1.044 < r61 ×1.0492),
+macro-end edge ×1.011 (вниз с ×1.108), detail edge ×0.996, fine ×1.0019 inc
+(≈×1.05), braid-macro-end coverage +25.5% (>25 ceiling) — больше волокон
+разбавляет edge-density; **reverted** к самому сильному безопасному tier'у
+(r61 .124). **ALL-46 zero-proof (доставлено):** **13 ZERO:** afro-puff,
+braided-bun, **braided-crown**, chignon, coily-afro, curly-pixie, dutch-braid,
+**fishtail-crown**, loose-tendrils, low-bun, **low-twist**, pixie, space-buns;
+**33 POSITIVE** (висящие концы), incl. **half-up-bun 13 122/1 819 forks и
+braided-half-up 43 506/6 040** — positive на свободных хвостах (их tie/crown
+концы исключены 3.20R+ z≤−.01; честно, не zero); default 2 064 forks/14 842
+verts; тесты: 13+33=46, каждый preset классифицирован, zero==(0,0,0),
+positive>0 & <3% guide verts; heavy-tail verts 1.9–2.4%. **Результат:**
+tip_fray_diagnostics v28→v29 **все ×1.000** (идентичные кадры): aggregate
+edge **×1.0492** (≥1.05 short .0008), fine px **×1.0507** (≥1.06 short), comps
+**×1.1357** (≥1.15 short), HF ×1.0296, LC ×1.0226; **macro-end MET**: edge
+×1.108, fine px ×1.073, comps ×1.187, HF ×1.087; detail edge ×1.019; coverage
+r61 уровни: braid-macro-end +20.37%, soft +5.05%, curly +2.20%, wolf +1.93%,
+others ≤2.1%, overall +0.31 pp; **aggregate targets честно UNMET**. Guards
+same as v28: contrast **.6021/.6668/.5484**, bright **.4106%/.0747%**, mean
++0.16%, dark<.20 30.02%, **clip 2 414 px=.0088%** (>0.95 32), **face 5.0**,
+dark 1 073/830/186/run 6, wolf 18 605/.3823/14.85 flat, hairline 243 707
+flat, hairline_roi 2.4786, fringe 1.4241 (inherited), annulus .6914, rim
+1.2299, main_core 2.6435, low-sat 22.79%, std .17376, hue 14.90°, patch
+.9395; DOF 0/69. **Галерея** 00:48:06: 46 PASS, det 0, 0 флагов, 36.0 MiB,
+binary 70e57233; minima .2726/.2872/.2726; пороги .21/.22/.20 без изменений;
+margins +.0626/.0672/.0726; tool 05098065; 42 sources incl. tip_fray,
+hair_ribbons ee24a474, wgsl 31a3dd8d. **Look-dev v29:** 69 frames (69/69
+md5-identical to v28), 30 v28 before в `v28/`, `v28-v29-sheet` (V28→V29 /
+ROUND 61→62), ab-sheet, 10 DOF, 8 boards, 5 sheets, 45/154, **39.85 MiB**,
+tests **18 900/18 900** (+21 vs v28), binary 4f0b557c; lib 341; catalogue
+PASS 287.9 s. **Честно: aggregate medium-tier targets не достигнуты (r61
+borderline); nudge .127 попробован и отвергнут; fringe 1.4241 (inherited);
+evidence 39.85 > preferred 39.5; #1 Partial; #8 NOT met; 0/8.** Рубрика
+**0/8 met**, NOT photorealistic.
+
+**Верификатор 62 — исправлено до коммита:** подтверждены r61 .124 geometry (tip_fray 5c86003f неизменен), all-46 counts (13 zero/33 positive; half-up-bun & braided-half-up positive на хвостах), 69/69 frames byte-identical to HEAD, 18 900 PASS, spot re-render byte-exact, provenance content hashes; **исправлено:** stale «slight strengthen / closes round-61 targets / stronger medium tier / geometry layer visible» в lookdev README/rubric → «nudge .127 REJECTED → reverted to r61 .124; aggregate targets remain UNMET; macro-end met»; v29 `lookdev_version` «round-62 strand-class-aware wisp mask» → «round-62 tip-fray nudge .127 rejected → reverted; all-46 up-do proof» (metrics/summary текст; исходник hair_lookdev.rs не тронут); logs README → round-62/v29/18 900; gallery README tool hash bddab28d→05098065dd19; corrections-блок: all-46 proof только в ignored catalogue (fast ribbon — старая r61-подгруппа 4 zero/12 positive), forks==0/forks>0 только печатаются (`fray_forks_total()`), но не asserted; helper cosmetics; non-hermetic `/tmp/v28-extra` before-frames; rejected `.127` run не воспроизводим из дерева; `git.status*` — generation-time snapshots. **Финальные hashes:** tip_fray 5c86003f, hair_ribbons ee24a474, hair_generator_tests f1b9da6a, wgsl 31a3dd8d, gallery tool ce285fba, lookdev tool 2cf6bc33, docs hair-ribbons 8b95a13c, rubric 5a7faf2b, lookdev README 658267cc, summary 022cb0e7, metrics 48d22c62, provenance 59c47a08, report 963bb6f2, gallery README 61909263, gallery provenance a09f427e; lookdev binary 4f0b557c, gallery binary 70e57233. Evidence 39.85 MiB, 45/154.
+
+**Ранее (22 декабря 2026, раунд 61): не достигнут — 0/8.** **Tip-fray: TRUE up-do/tie exclusion + MEDIUM tier (geometry-only;
 wgsl 31a3dd8d не менялся):** `tip_fray.rs` 5c86003f, `hair_ribbons.rs` 443a2fb5,
 `hair_generator_tests.rs` 733b057e (fmt+allow-final). **Исключение up-do/tie
 доказано:** bind tip > **3.20× mean root radius** от scalp-root centroid AND
@@ -5352,6 +5398,34 @@ multiple scattering, калибровка по фотоэталонам (см. `
   — 8522 passed, 0 failed, 453 ignored, 121 binaries**; после clippy-allow/
   fmt-правки + docs — fmt 0, clippy -D warnings 0, lookdev 18 879 PASS;
   внешние leftover не входят. Остатки: см. рубрику, отчёт и раздел 4.1.
+- Сверка 22 декабря 2026 года, раунд 62 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **ALL-46 up-do zero-proof + nudge .127 rejected → reverted; v29 = v28 frames**):
+  (1) sources: tip_fray 5c86003f (r61 .124), hair_ribbons.rs ee24a474 (helper
+  only), hair_generator_tests f1b9da6a (all-46), wgsl 31a3dd8d; binary
+  4f0b557c; gallery tool 05098065; (2) nudge .127 tried (hashes 4e120936/
+  ee24a474/f1b9da6a, binary e6f0065d) → **rejected** (edge incremental ×1.0011,
+  cumulative ≈×1.044 < ×1.0492; macro-end ×1.011 down; detail ×0.996; braid
+  coverage +25.5% >25) → reverted; (3) **ALL-46 proof**: 13 ZERO (afro-puff,
+  braided-bun, braided-crown, chignon, coily-afro, curly-pixie, dutch-braid,
+  fishtail-crown, loose-tendrils, low-bun, low-twist, pixie, space-buns), 33
+  POSITIVE incl. half-up-bun 13 122/1 819 & braided-half-up 43 506/6 040 on
+  free tails; 13+33=46, every preset classified, tests assert zero==0,
+  positive>0 & <3% guide verts; default 2 064 forks/14 842 verts; (4) frames
+  v29 = v28 (69/69 md5-identical; all diagnostics zero delta); aggregate
+  edge ×1.0492/fine ×1.0507/comps ×1.1357 remain UNMET; macro-end MET
+  ×1.108/×1.073/×1.187; detail edge ×1.019; coverage r61 levels (braid
+  +20.37%, soft +5.05%, overall +0.31 pp); (5) guards same: contrast
+  .6021/.6668/.5484, bright .4106/.0747, mean +.16%, dark<.20 30.02%, clip
+  2 414=.0088%, face 5.0, dark 1 073/830/186/run 6, wolf 18 605/.3823/14.85,
+  hairline 243 707, hairline_roi 2.4786, fringe 1.4241, annulus .6914, rim
+  1.2299, main_core 2.6435; (6) gallery 70e57233, minima .2726/.2872/.2726,
+  margins +.0626/.0672/.0726; (7) lookdev v29: 69 frames, 30 v28 before in
+  v28/, sheet V28→V29/ROUND 61→62, 45/154, 39.85 MiB, tests 18 900/18 900,
+  lib 341, catalogue PASS 287.9 s; (8) rubric 0/8, #1 Partial, #8 NOT met;
+  **полный workspace suite — 8522 passed, 0 failed, 453 ignored, 121
+  binaries**; clippy/fmt/diff/boundaries/depgraph/wasm — зелёные; внешние
+  leftover не входят. Остатки: см. рубрику, отчёт и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во
