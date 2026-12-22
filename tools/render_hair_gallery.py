@@ -92,6 +92,7 @@ SOURCE_HASH_FILES = (
     "crates/voxy_demos/src/female_material.wgsl",
     "crates/voxy_demos/src/hair_ribbons.rs",
     "crates/voxy_demos/src/hair_ribbons/tip_fray.rs",
+    "crates/voxy_demos/src/hair_ribbons/root_tufts.rs",
     "crates/voxy_demos/src/hair_scalp.rs",
     "crates/voxy_demos/src/hair_ribbons.wgsl",
     "crates/voxy_demos/src/hair_ribbon_lod.rs",
@@ -1409,7 +1410,10 @@ def write_readme(
         "of photoreal quality; the sibling `rendering*` evidence carries BSDF calibration only."
     )
     lines.append(
-        "- Residual visual defects in the round-66 ribbon review (round-65/64/63/62/61/60/59/58/57/56/55/54/53/52 history below): round-35 multi-filament "
+        "- **Round-67 (v34) NEW GEOMETRY LAYER — parting/crown ROOT-EMERGENCE micro-tufts** (rubric #2; `hair_ribbons/root_tufts.rs` 954e6134 + `hair_scalp.rs` 9909e0b6 + `hair_ribbons.rs` b5c97f4c; wgsl 414f79b0 / tip_fray da358f05 unchanged; binary 6e21f98c): 1–2 short fine root tufts (1,562 default; 3–12 mm, radius .05–.12 mm, 15–40° splay, dark near-root tone .62–.80×) at 14% of the seam/crown-weighted scalp-stubble follicle anchors; main class; stubble block 119,954→131,122 verts / 275,562→299,694 idx (+11,168 verts 0.49% of guide verts); all-46 / tip_fray unchanged (13 zero / 33 positive). v33→v34: **parting_root_diagnostics** (NEW, 8 ROIs) bright-pink 10.008→9.743% (−2.65% rel), hair edge .0775→.0783 (+1.02%), HF +1.07%, LC +0.64%, fine-structure px +1.08%, dark-stroke root-emergence components 933.75→969.0 (+3.78%), ≥4px +2.23%, dark-stroke px +1.11%; hairline_tone hairline_roi 2.42→2.42% (−0.16%), fringe +0.17%, annulus −0.25%, rim 1.16→1.15% (−0.70%), main_core 2.55→2.54% (−0.20%) — shape targets still met; contrast flat (.6022/.6675/.5482; bright .40805%/.07045%; clip 1,743); dark primary 1,094→1,158 (<1,368 cap), chignon 836→879 (<1,045), braid 201→218 (<252); coverage 41.56→41.59%; face MAD 0.0/px>8 0.0%; wolf 18,009→17,984/.3779/14.25; DOF 0; #2 Partial; #1 Partial; #8 not met; 0/8."
+    )
+    lines.append(
+        "- Residual visual defects in the round-67 ribbon review (round-66/65/64/63/62/61/60/59/58/57/56/55/54/53/52 history below): round-35 multi-filament "
         "breakup, tamed tips, round-39 skin-shader fix, round-40 crown/whorl stubble+shadow, "
         "round-41 seam/front stubble + baby wisps, round-42 60 thinner strips/guide + nested "
         "60-LOD, round-43 long scalp wisps, round-44 mid-guide escape strands, round-45 soft "
@@ -1640,7 +1644,7 @@ def write_readme(
             "compact for the preset-count/evidence-size budget; all metrics are computed on the "
             "full-resolution frames and `--layout split` stores full-resolution rest frames; "
             "`--rest-sheet-width 960` gives 960x540 sheets (480x270/view) and 1920 restores "
-            "960x540-per-view sheets. The round-66 checked-in evidence uses the compact "
+            "960x540-per-view sheets. The round-67 checked-in evidence uses the compact "
             "960x540/480x270-per-view layout: the sharded harness defaults to 960 and now "
             "forwards `--rest-sheet-width` to every shard and to the determinism sample. Earlier "
             "round-32/33 evidence was 1280x720 because the sample/shard rest-sheet-width was not "
@@ -1704,7 +1708,7 @@ def write_readme(
             f"{provenance.get('rest_sheet_width', 1280) * metrics['height'] // metrics['width']} "
             f"({provenance.get('rest_sheet_width', 1280) // 2}x"
             f"{provenance.get('rest_sheet_width', 1280) * metrics['height'] // metrics['width'] // 2}/view) "
-            "and motion strips are small (1038x566); the checked-in round-66 sheets are compact "
+            "and motion strips are small (1038x566); the checked-in round-67 sheets are compact "
             "960x540/480x270-per-view (earlier 1280-wide sheets came from the harness forwarding "
             "bug now fixed)."
         )
@@ -2272,7 +2276,7 @@ def write_readme(
         "elastic skin solve), and each hair tick is solved against that pose with roots following "
         "the published head matrix (initial guide roots/orientation aligned to the gait t=0 "
         "targets; collider rebased with zero surface velocity; baseline gait t=0, root-drift bound "
-        "0.25 m). However the checked-in round-66 evidence includes only `relaxed`: a 120-tick "
+        "0.25 m). However the checked-in round-67 evidence includes only `relaxed`: a 120-tick "
         "`walk` probe on the default groom admitted (`t=1.0 s`), but the full 46-preset "
         "`relaxed+walk` run exceeded the round timebox (gait hair retries on curly/braided grooms "
         "made it ~3× slower than relaxed), and `jog` at 120 Hz failed at tick 57 (~0.47 s, `hair "

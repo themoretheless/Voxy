@@ -24,6 +24,7 @@ pub(super) const LOOKDEV_SOURCES: &[&str] = &[
     "crates/voxy_demos/src/hair_ribbons.wgsl",
     "crates/voxy_demos/src/hair_ribbons.rs",
     "crates/voxy_demos/src/hair_ribbons/tip_fray.rs",
+    "crates/voxy_demos/src/hair_ribbons/root_tufts.rs",
     "crates/voxy_demos/src/hair_ribbon_lod.rs",
     "crates/voxy_demos/src/hair_ribbons/curves.rs",
     "crates/voxy_demos/src/hair_ribbons/density.rs",

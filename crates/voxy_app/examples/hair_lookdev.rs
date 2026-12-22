@@ -613,7 +613,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let aspect = args.width as f32 / args.height as f32;
     println!(
-        "HAIR LOOKDEV: adapter={} backend={} target={}x{} samples={} presets={} views={} flat_views={} macro_presets={} post=studio-v33-depth-dof (v32 round-52 before frames kept) quality={}",
+        "HAIR LOOKDEV: adapter={} backend={} target={}x{} samples={} presets={} views={} flat_views={} macro_presets={} post=studio-v34-depth-dof (v33 round-52 before frames kept) quality={}",
         gpu.adapter,
         gpu.backend,
         args.width,
@@ -627,7 +627,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     std::fs::create_dir_all(args.out_dir.join("frames"))?;
     std::fs::create_dir_all(args.out_dir.join("ab-flat"))?;
-    std::fs::create_dir_all(args.out_dir.join("v32"))?;
+    std::fs::create_dir_all(args.out_dir.join("v33"))?;
     std::fs::create_dir_all(args.out_dir.join("dof"))?;
     std::fs::create_dir_all(args.out_dir.join("reference-boards"))?;
     let look = look_config();
@@ -639,9 +639,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.flat_views.len() == 2 && args.flat_views.iter().all(|v| args.views.contains(v)) {
             vec![
                 format!("flat {}", args.flat_views[0]),
-                format!("studio v33 {}", args.flat_views[0]),
+                format!("studio v34 {}", args.flat_views[0]),
                 format!("flat {}", args.flat_views[1]),
-                format!("studio v33 {}", args.flat_views[1]),
+                format!("studio v34 {}", args.flat_views[1]),
             ]
         } else {
             Vec::new()
@@ -656,26 +656,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         (ab_cell_w * args.height / args.width).max(1) & !1
     };
-    let v32v33_cols: Vec<String> =
+    let v33v34_cols: Vec<String> =
         if args.flat_views.len() == 2 && args.flat_views.iter().all(|v| args.views.contains(v)) {
             vec![
-                format!("v32 {}", args.flat_views[0]),
                 format!("v33 {}", args.flat_views[0]),
-                format!("v32 {}", args.flat_views[1]),
+                format!("v34 {}", args.flat_views[0]),
                 format!("v33 {}", args.flat_views[1]),
+                format!("v34 {}", args.flat_views[1]),
             ]
         } else {
             Vec::new()
         };
-    let v32v33_cell_w = if v32v33_cols.is_empty() {
+    let v33v34_cell_w = if v33v34_cols.is_empty() {
         0
     } else {
-        (CONTACT_WIDTH / v32v33_cols.len() as u32) & !1
+        (CONTACT_WIDTH / v33v34_cols.len() as u32) & !1
     };
-    let v32v33_cell_h = if v32v33_cols.is_empty() {
+    let v33v34_cell_h = if v33v34_cols.is_empty() {
         0
     } else {
-        (v32v33_cell_w * args.height / args.width).max(1) & !1
+        (v33v34_cell_w * args.height / args.width).max(1) & !1
     };
     let macro_cell_w = (CONTACT_WIDTH / camera::MACRO_VIEWS.len() as u32) & !1;
     let macro_cell_h = (macro_cell_w * args.height / args.width).max(1) & !1;
@@ -689,10 +689,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut stroke_after: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut scalp_before: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut scalp_after: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    // Round-66 v32->v33 strand-density diagnostics: before hair-mask counts/stats from the
-    // saved v32 snapshot (v32/frame_stats.json, from the committed round-52 v32 metrics).
+    // Round-67 v33->v34 strand-density diagnostics: before hair-mask counts/stats from the
+    // saved v33 snapshot (v33/frame_stats.json, from the committed round-52 v33 metrics).
     let strand_before: BTreeMap<String, serde_json::Value> = {
-        let snap_path = args.out_dir.join("v32/frame_stats.json");
+        let snap_path = args.out_dir.join("v33/frame_stats.json");
         if snap_path.is_file() {
             let snap: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(&snap_path)?)?;
@@ -715,7 +715,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let mut strand_after: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    // Round-45 lighting diagnostics (v32→v33): before v32 JPEG (shipped v32/ or side dir),
+    // Round-45 lighting diagnostics (v33→v34): before v33 JPEG (shipped v33/ or side dir),
     // after frames/ JPEG; hair-mask + composite stats on decoded pixels.
     let side_before_dir: Option<std::path::PathBuf> = std::env::var("VOXY_HAIR_ESCAPE_BEFORE_DIR")
         .ok()
@@ -723,43 +723,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut light_before: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut light_after: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut light_side_keys: Vec<String> = Vec::new();
-    // Round-66 fringe diagnostics: 6 ROIs on the 2 hairline macros (v32→v33 decoded JPEG)
+    // Round-67 fringe diagnostics: 6 ROIs on the 2 hairline macros (v33→v34 decoded JPEG)
     // + central-face box on the 10 closeup frames.
     let mut fringe_before: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut fringe_after: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut fringe_central: Vec<serde_json::Value> = Vec::new();
-    // Round-66 flyaway/halo diagnostics: annulus + large-loop proxy (v32→v33 decoded JPEG,
-    // fixed annulus mask from the v33 hair mask).
+    // Round-67 flyaway/halo diagnostics: annulus + large-loop proxy (v33→v34 decoded JPEG,
+    // fixed annulus mask from the v34 hair mask).
     let mut flyaway_proxy: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut flyaway_side_keys: Vec<String> = Vec::new();
     let mut flyaway_guard_rle: Option<serde_json::Value> = None;
-    // Round-66 translucency/colour diagnostics (v32→v33 decoded JPEG; fixed v33 hair mask +
+    // Round-67 translucency/colour diagnostics (v33→v34 decoded JPEG; fixed v34 hair mask +
     // rim/tip band = mask within 24 px of boundary, core = mask interior, composite).
     let mut trans_proxy: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut trans_side_keys: Vec<String> = Vec::new();
     let mut trans_guard_mask: Option<serde_json::Value> = None;
-    // Round-66 colour/material diagnostics (v32→v33 decoded JPEG; fixed v33 hair mask,
+    // Round-67 colour/material diagnostics (v33→v34 decoded JPEG; fixed v34 hair mask,
     // hair + composite bands: saturation distribution, grey-strand proxy, hue spread, patchiness).
     let mut colour_proxy: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut colour_side_keys: Vec<String> = Vec::new();
-    // Round-66 contrast / dynamic-range diagnostics (v32→v33 decoded JPEG; fixed v33 hair mask,
+    // Round-67 contrast / dynamic-range diagnostics (v33→v34 decoded JPEG; fixed v34 hair mask,
     // hair + composite bands: luma percentiles/contrast, dark/bright shares, clipping, edge/HF, hist overlap).
     let mut contrast_proxy: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut contrast_side_keys: Vec<String> = Vec::new();
-    // Round-66 hairline/halo tone diagnostics (v32 -> v33): white-wisp proxy per region.
+    // Round-67 hairline/halo tone diagnostics (v33 -> v34): white-wisp proxy per region.
     let mut tone_proxy: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut tone_guard_mask: Option<Vec<bool>> = None;
-    // Round-66 (v33) tip / fray diagnostics (NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres):
+    // Round-67 (v34) tip / fray diagnostics (NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres):
     // tip bands (bottom 20% of the hair-mask bbox) on the 15 hair-only tip frames (10 detail + 5 macro-end).
     let mut tip_proxy: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut tip_guard_mask: Option<serde_json::Value> = None;
-    // Round-66 (v33) strand-fineness diagnostics (all 69 hair-only frames; fixed v33 mask both sides).
+    // Round-67 (v34) strand-fineness diagnostics (all 69 hair-only frames; fixed v34 mask both sides).
     let mut fineness_proxy: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut fineness_guard_mask: Option<serde_json::Value> = None;
+    // Round-67 (v34) parting/crown root-emergence diagnostics (8 fixed ROIs on crown/parting frames).
+    let mut parting_root_proxy: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    let mut parting_root_guard: Option<serde_json::Value> = None;
     let mut contact_rows: Vec<sheet::ContactRow> = Vec::new();
     let mut macro_rows: Vec<sheet::ContactRow> = Vec::new();
     let mut ab_rows: Vec<sheet::ContactRow> = Vec::new();
-    let mut v32v33_rows: Vec<sheet::ContactRow> = Vec::new();
+    let mut v33v34_rows: Vec<sheet::ContactRow> = Vec::new();
     let mut frame_metrics: Vec<serde_json::Value> = Vec::new();
     let mut reference_metrics: Vec<serde_json::Value> = Vec::new();
     let mut full_frames: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -794,7 +797,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut thumbs: Vec<Vec<u8>> = Vec::new();
         let mut macro_thumbs: Vec<Vec<u8>> = Vec::new();
         let mut ab_thumbs: Vec<Vec<u8>> = Vec::new();
-        let mut v32v33_thumbs: Vec<Vec<u8>> = Vec::new();
+        let mut v33v34_thumbs: Vec<Vec<u8>> = Vec::new();
         let mut cameras: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
         let preset_views = camera::views_for_preset(
             &args.views,
@@ -845,9 +848,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let studio_rgb = rgba_to_rgb(&studio);
             let flat_rgb = rgba_to_rgb(&normal);
             let key = format!("{}-{}", preset.id, view);
-            // Round-66 v32 evidence JPEG, if present (flat views only): read for
-            // the JPEG-domain v32 -> v33 source-change comparison and sheet.
-            let mut v32_rgb_for_sheet: Option<Vec<u8>> = None;
+            // Round-67 v33 evidence JPEG, if present (flat views only): read for
+            // the JPEG-domain v33 -> v34 source-change comparison and sheet.
+            let mut v33_rgb_for_sheet: Option<Vec<u8>> = None;
             // Depth/CoC diagnostic images for a few representative frames.
             if post::DOF_KEYS.contains(&key.as_str()) {
                 let depth_rgb = post::depth_image(&depth, args.width, args.height, &doflook);
@@ -890,7 +893,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 frame_quality,
             )?;
             // Round-39 dark-stroke diagnostics: ROI stats on DECODED JPEGs in BOTH domains
-            // (before = v32/ JPEG, after = the just-written frames/ JPEG); no mixed raw/JPEG.
+            // (before = v33/ JPEG, after = the just-written frames/ JPEG); no mixed raw/JPEG.
             if let Some(roi) = metrics::stroke_roi(key.as_str()) {
                 let after_path = args.out_dir.join(format!("frames/{key}.jpg"));
                 let after_rgba = metrics::read_jpeg_rgba(&after_path)?;
@@ -898,7 +901,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     key.clone(),
                     metrics::dark_stroke_stats(&after_rgba, args.width, args.height, roi),
                 );
-                let before_path = args.out_dir.join(format!("v32/{key}.jpg"));
+                let before_path = args.out_dir.join(format!("v33/{key}.jpg"));
                 if before_path.is_file() {
                     let before_rgba = metrics::read_jpeg_rgba(&before_path)?;
                     stroke_before.insert(
@@ -908,7 +911,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             // Round-41 hairline/crown/parting scalp-coverage diagnostics: ROI stats on DECODED JPEGs
-            // in BOTH domains (before = v32/ JPEG, after = the just-written frames/ JPEG). A frame
+            // in BOTH domains (before = v33/ JPEG, after = the just-written frames/ JPEG). A frame
             // can carry sub-ROIs (e.g. chignon-macro-part-lower = lower front band of that frame).
             let scalp_rois = metrics::scalp_rois_for_frame(key.as_str());
             if !scalp_rois.is_empty() {
@@ -920,7 +923,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         metrics::scalp_stats(&after_rgba, args.width, args.height, roi),
                     );
                 }
-                let before_path = args.out_dir.join(format!("v32/{key}.jpg"));
+                let before_path = args.out_dir.join(format!("v33/{key}.jpg"));
                 if before_path.is_file() {
                     let before_rgba = metrics::read_jpeg_rgba(&before_path)?;
                     for roi in &scalp_rois {
@@ -964,21 +967,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 )?;
                 entry["ab_flat"] =
                     metrics::ab_compare(&normal, &studio, args.width, args.height, &hair_mask);
-                let v32_path = args.out_dir.join(format!("v32/{key}.jpg"));
-                if v32_path.is_file() {
-                    let v32_rgba = metrics::read_jpeg_rgba(&v32_path)?;
-                    let v32_rgb = rgba_to_rgb(&v32_rgba);
-                    entry["v32"] =
-                        metrics::region_stats(&v32_rgba, args.width, args.height, &hair_mask);
-                    entry["v32_vs_v33"] = metrics::version_compare(
-                        &v32_rgba,
+                let v33_path = args.out_dir.join(format!("v33/{key}.jpg"));
+                if v33_path.is_file() {
+                    let v33_rgba = metrics::read_jpeg_rgba(&v33_path)?;
+                    let v33_rgb = rgba_to_rgb(&v33_rgba);
+                    entry["v33"] =
+                        metrics::region_stats(&v33_rgba, args.width, args.height, &hair_mask);
+                    entry["v33_vs_v34"] = metrics::version_compare(
+                        &v33_rgba,
                         &studio,
                         args.width,
                         args.height,
                         &hair_mask,
                         &background_mask,
                     );
-                    v32_rgb_for_sheet = Some(v32_rgb);
+                    v33_rgb_for_sheet = Some(v33_rgb);
                 }
             }
             entry["whole_frame_studio"] = metrics::image_stats(&studio, args.width, args.height);
@@ -992,7 +995,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             strand_after.insert(strand_key, strand_entry);
             // Round-45 lighting diagnostics: decoded-JPEG hair-mask + composite stats.
             if metrics::LIGHT_KEYS.contains(&key.as_str()) {
-                let shipped_before = args.out_dir.join(format!("v32/{key}.jpg"));
+                let shipped_before = args.out_dir.join(format!("v33/{key}.jpg"));
                 let alt_before = side_before_dir
                     .as_ref()
                     .map(|d| d.join(format!("frames/{key}.jpg")));
@@ -1031,7 +1034,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Round-46 fringe diagnostics: hairline-macro ROI stats + central-face guard.
             if metrics::FRINGE_HAIRLINE_KEYS.contains(&key.as_str()) {
-                let bpath = args.out_dir.join(format!("v32/{key}.jpg"));
+                let bpath = args.out_dir.join(format!("v33/{key}.jpg"));
                 let apath = args.out_dir.join(format!("frames/{key}.jpg"));
                 if bpath.is_file() && apath.is_file() {
                     let br = metrics::read_jpeg_rgba(&bpath)?;
@@ -1089,7 +1092,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if metrics::FRINGE_CLOSEUP_KEYS.contains(&key.as_str()) {
-                let bpath = args.out_dir.join(format!("v32/{key}.jpg"));
+                let bpath = args.out_dir.join(format!("v33/{key}.jpg"));
                 let apath = args.out_dir.join(format!("frames/{key}.jpg"));
                 if bpath.is_file() && apath.is_file() {
                     let br = metrics::read_jpeg_rgba(&bpath)?;
@@ -1101,7 +1104,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Round-47 flyaway/halo diagnostics: annulus + large-loop proxy.
             if metrics::FLY_KEYS.contains(&key.as_str()) {
-                let shipped_before = args.out_dir.join(format!("v32/{key}.jpg"));
+                let shipped_before = args.out_dir.join(format!("v33/{key}.jpg"));
                 let alt_before = side_before_dir
                     .as_ref()
                     .map(|d| d.join(format!("frames/{key}.jpg")));
@@ -1159,7 +1162,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Round-48 translucency/colour diagnostics: hair / rim-tip / core / composite bands.
             if metrics::TRANS_KEYS.contains(&key.as_str()) {
-                let shipped_before = args.out_dir.join(format!("v32/{key}.jpg"));
+                let shipped_before = args.out_dir.join(format!("v33/{key}.jpg"));
                 let alt_before = side_before_dir
                     .as_ref()
                     .map(|d| d.join(format!("frames/{key}.jpg")));
@@ -1200,7 +1203,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Round-49 colour/material diagnostics: hair-mask + composite colour stats.
             if metrics::COLOUR_KEYS.contains(&key.as_str()) {
-                let shipped_before = args.out_dir.join(format!("v32/{key}.jpg"));
+                let shipped_before = args.out_dir.join(format!("v33/{key}.jpg"));
                 let alt_before = side_before_dir
                     .as_ref()
                     .map(|d| d.join(format!("frames/{key}.jpg")));
@@ -1234,10 +1237,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-            // Round-66 (v33) tip / fray diagnostics: tip band = bottom 20% of the hair-mask bbox on the
-            // 15 hair-only tip frames (10 detail + 5 macro-end); before from shipped v32/ or /tmp/v32-extra.
+            // Round-67 (v34) tip / fray diagnostics: tip band = bottom 20% of the hair-mask bbox on the
+            // 15 hair-only tip frames (10 detail + 5 macro-end); before from shipped v33/ or /tmp/v33-extra.
             if metrics::TIP_KEYS.contains(&key.as_str()) {
-                let shipped_before = args.out_dir.join(format!("v32/{key}.jpg"));
+                let shipped_before = args.out_dir.join(format!("v33/{key}.jpg"));
                 let alt_before = side_before_dir
                     .as_ref()
                     .map(|d| d.join(format!("frames/{key}.jpg")));
@@ -1260,10 +1263,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     tip_proxy.insert(key.clone(), metrics::tip_pair(&br, &ar, w_, h_, &band));
                 }
             }
-            // Round-66 (v33) strand-fineness diagnostics: hair-region edge/HF/local contrast + image fine structure
-            // + mask-shape (silhouette runs/row, thin extensions) on every frame; fixed v33 hair mask both sides.
+            // Round-67 (v34) strand-fineness diagnostics: hair-region edge/HF/local contrast + image fine structure
+            // + mask-shape (silhouette runs/row, thin extensions) on every frame; fixed v34 hair mask both sides.
             {
-                let shipped_before = args.out_dir.join(format!("v32/{key}.jpg"));
+                let shipped_before = args.out_dir.join(format!("v33/{key}.jpg"));
                 let alt_before = side_before_dir
                     .as_ref()
                     .map(|d| d.join(format!("frames/{key}.jpg")));
@@ -1295,6 +1298,37 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         key.clone(),
                         metrics::fineness_pair(&br, &ar, w_, h_, &hair_mask),
                     );
+                }
+            }
+            // Round-67 (v34) parting/crown root-emergence diagnostics: 8 fixed ROIs (crown views + crown/macro-part)
+            // before v33/ or temporary v33-extra before JPEG; after frames/ v34 JPEG.
+            if let Some(roi) = metrics::parting_root_roi_for(key.as_str()) {
+                let shipped_before = args.out_dir.join(format!("v33/{key}.jpg"));
+                let alt_before = side_before_dir
+                    .as_ref()
+                    .map(|d| d.join(format!("frames/{key}.jpg")));
+                let before_path = if shipped_before.is_file() {
+                    Some(shipped_before)
+                } else if alt_before.as_ref().is_some_and(|p| p.is_file()) {
+                    alt_before
+                } else {
+                    None
+                };
+                let after_path = args.out_dir.join(format!("frames/{key}.jpg"));
+                if let (Some(bp), true) = (before_path, after_path.is_file()) {
+                    let br = metrics::read_jpeg_rgba(&bp)?;
+                    let ar = metrics::read_jpeg_rgba(&after_path)?;
+                    let (w_, h_) = (args.width as usize, args.height as usize);
+                    let pair = metrics::parting_root_pair(&br, &ar, w_, h_, roi);
+                    if key == "chignon-macro-part" {
+                        parting_root_guard = Some(serde_json::json!({
+                            "key": key,
+                            "roi": [roi.x0, roi.y0, roi.x1, roi.y1],
+                            "expected_before": pair["before_v33"],
+                            "expected_after": pair["after_v34"],
+                        }));
+                    }
+                    parting_root_proxy.insert(key.clone(), pair);
                 }
             }
             cameras.insert(view.clone(), serde_json::json!({"eye": cam.eye, "target": cam.target, "distance_m": cam.distance_m, "fov_deg": cam.fov_deg}));
@@ -1360,23 +1394,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         ab_cell_h,
                     ));
                 }
-                if !v32v33_cols.is_empty()
-                    && v32v33_cols.iter().any(|c| c.ends_with(view.as_str()))
-                    && let Some(v32_rgb) = &v32_rgb_for_sheet
+                if !v33v34_cols.is_empty()
+                    && v33v34_cols.iter().any(|c| c.ends_with(view.as_str()))
+                    && let Some(v33_rgb) = &v33_rgb_for_sheet
                 {
-                    v32v33_thumbs.push(sheet::scale_rgb(
-                        v32_rgb,
+                    v33v34_thumbs.push(sheet::scale_rgb(
+                        v33_rgb,
                         args.width,
                         args.height,
-                        v32v33_cell_w,
-                        v32v33_cell_h,
+                        v33v34_cell_w,
+                        v33v34_cell_h,
                     ));
-                    v32v33_thumbs.push(sheet::scale_rgb(
+                    v33v34_thumbs.push(sheet::scale_rgb(
                         &studio_rgb,
                         args.width,
                         args.height,
-                        v32v33_cell_w,
-                        v32v33_cell_h,
+                        v33v34_cell_w,
+                        v33v34_cell_h,
                     ));
                 }
             }
@@ -1408,10 +1442,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     thumbs: ab_thumbs,
                 });
             }
-            if !v32v33_cols.is_empty() && v32v33_thumbs.len() == v32v33_cols.len() {
-                v32v33_rows.push(sheet::ContactRow {
+            if !v33v34_cols.is_empty() && v33v34_thumbs.len() == v33v34_cols.len() {
+                v33v34_rows.push(sheet::ContactRow {
                     label: preset.id.clone(),
-                    thumbs: v32v33_thumbs,
+                    thumbs: v33v34_thumbs,
                 });
             }
         }
@@ -1520,13 +1554,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "frame": key,
             "flat_bytes_identical": flat_same,
             "studio_bytes_identical": studio_same,
-            "studio_post": "studio-v33-depth-dof-macros",
+            "studio_post": "studio-v34-depth-dof-macros",
             "flat_sha256": provenance::sha256_hex(&normal2),
             "studio_sha256": provenance::sha256_hex(&studio4_2),
-            "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat and round-66 v33 depth-DOF post after the warm-up pass; the macro views share the same camera fit / depth-CoC code paths and the two-process test covers a macro view",
+            "note": "re-render of the first frame at the end of the same process (generated eyes active + 1x depth pass); expected byte-identical for flat and round-67 v34 depth-DOF post after the warm-up pass; the macro views share the same camera fit / depth-CoC code paths and the two-process test covers a macro view",
         });
         eprintln!(
-            "determinism: {key} flat_identical={flat_same} studio_v32_identical={studio_same}"
+            "determinism: {key} flat_identical={flat_same} studio_v33_identical={studio_same}"
         );
     }
 
@@ -1543,12 +1577,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             sheet::write_jpeg_rgb(&args.out_dir.join("ab-sheet.jpg"), &rgb, w, h, 7)?;
             eprintln!("A/B sheet {w}x{h}");
         }
-        if !v32v33_rows.is_empty() && v32v33_rows.len() == contact_rows.len() {
-            let cols: Vec<String> = v32v33_cols.iter().map(|c| c.to_uppercase()).collect();
+        if !v33v34_rows.is_empty() && v33v34_rows.len() == contact_rows.len() {
+            let cols: Vec<String> = v33v34_cols.iter().map(|c| c.to_uppercase()).collect();
             let (rgb, w, h) =
-                sheet::compose_v32v33_sheet(&v32v33_rows, &cols, CONTACT_WIDTH, CONTACT_HEIGHT);
-            sheet::write_jpeg_rgb(&args.out_dir.join("v32-v33-sheet.jpg"), &rgb, w, h, 7)?;
-            eprintln!("v32->v33 sheet {w}x{h}");
+                sheet::compose_v33v34_sheet(&v33v34_rows, &cols, CONTACT_WIDTH, CONTACT_HEIGHT);
+            sheet::write_jpeg_rgb(&args.out_dir.join("v33-v34-sheet.jpg"), &rgb, w, h, 7)?;
+            eprintln!("v33->v34 sheet {w}x{h}");
         }
         if !macro_rows.is_empty() {
             let cols: Vec<String> = camera::MACRO_VIEWS
@@ -1684,7 +1718,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let dof_diag = post::dof_diagnostics(args.width, args.height, &look);
-    let dof_proof_v33 = serde_json::json!({
+    let dof_proof_v34 = serde_json::json!({
         "depth_source": "extra 1x Depth32Float pass per view via SceneRenderer::encode (same renderer/geometry/camera/clear/draws), COPY_SRC target + readback; renderer does not retain MSAA depth",
         "focus_plane": "camera target distance = fitted hair/head plane",
         "near_m": doflook.near_m,
@@ -1694,7 +1728,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "falloff": doflook.falloff,
         "blur_sigma_per_coc": doflook.blur_sigma_per_coc,
         "hair_pixels_pinned_coc_zero": true,
-        "hair_detail_proof": "round-66 v33 (STRIPS 60->72/66 attempt rejected & reverted; v33 = v32 frames): per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0 edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v32->v33 compares round-64 v32 JPEG evidence (q91 base/q83 macro) with round-66 v33 (shader-only wisp-class-only trim extension + tiny glint/lift touch on unchanged round-63 geometry; q91 base/q83 macro): same JPEG quality settings, JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI diagnostics are in dark_stroke (v32/ vs v33); tip_fray_diagnostics covers the tip/fray geometry layer (15 tip frames, bottom 20% band; geometry unchanged this round); wisp_diagnostics, escape_diagnostics and scalp_coverage (12 fixed ROIs) are in their blocks (v32/ before-frames = round-64 v32 evidence; frames/ = v33 decoded JPEGs).",
+        "hair_detail_proof": "round-67 v34 (NEW GEOMETRY LAYER — parting/crown root-emergence micro-tufts; v33 = v32 frames from round-66 revert retained): per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0 edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v33->v34 compares round-66 v33 JPEG evidence (q91 base/q83 macro) with round-67 v34 (NEW root-emergence micro-tuft layer; hair_ribbons.rs 34afa6c2, root_tufts.rs bba3ba5a, hair_scalp.rs 9909e0b6; wgsl 414f79b0, tip_fray da358f05; q91 base/q83 macro): same JPEG quality settings, JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI diagnostics are in dark_stroke (v33/ vs v34); tip_fray_diagnostics covers the tip/fray geometry layer (15 tip frames, bottom 20% band; geometry unchanged this round); wisp_diagnostics, escape_diagnostics and scalp_coverage (12 fixed ROIs) are in their blocks (v33/ before-frames = round-64 v33 evidence; frames/ = v34 decoded JPEGs).",
         "subject_face": "non-hair in-focus face/eyes stay sharp inside the focus deadzone; far/near non-hair pixels defocused by depth CoC",
         "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
     });
@@ -1703,16 +1737,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut strand_comp_before: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut strand_comp_after: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     for skey in metrics::STRAND_MACRO_KEYS {
-        let v32_path = args.out_dir.join(format!("v32/{skey}.jpg"));
-        let v33_path = args.out_dir.join(format!("frames/{skey}.jpg"));
-        if v32_path.is_file() && v33_path.is_file() {
+        let v33_path = args.out_dir.join(format!("v33/{skey}.jpg"));
+        let v34_path = args.out_dir.join(format!("frames/{skey}.jpg"));
+        if v33_path.is_file() && v34_path.is_file() {
             let bstat = metrics::image_stats(
-                &metrics::read_jpeg_rgba(&v32_path)?,
+                &metrics::read_jpeg_rgba(&v33_path)?,
                 args.width,
                 args.height,
             );
             let astat = metrics::image_stats(
-                &metrics::read_jpeg_rgba(&v33_path)?,
+                &metrics::read_jpeg_rgba(&v34_path)?,
                 args.width,
                 args.height,
             );
@@ -1728,19 +1762,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         args.width,
         args.height,
     );
-    // Round-43 wisp / hairline diagnostics (v32→v33): skin/hairline wisp-band proxy ROIs
-    // on the 2 hairline macros (before = decoded v32/ JPEG, after = frames/ JPEG).
+    // Round-43 wisp / hairline diagnostics (v33→v34): skin/hairline wisp-band proxy ROIs
+    // on the 2 hairline macros (before = decoded v33/ JPEG, after = frames/ JPEG).
     let mut wisp_before: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut wisp_after: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     for (name, frame, _group, x0, y0, x1, y1) in metrics::WISP_ROIS {
-        let v32_path = args.out_dir.join(format!("v32/{frame}.jpg"));
-        let v33_path = args.out_dir.join(format!("frames/{frame}.jpg"));
-        if v32_path.is_file() && v33_path.is_file() {
+        let v33_path = args.out_dir.join(format!("v33/{frame}.jpg"));
+        let v34_path = args.out_dir.join(format!("frames/{frame}.jpg"));
+        if v33_path.is_file() && v34_path.is_file() {
             let roi = [x0, y0, x1, y1];
             wisp_before.insert(
                 name.to_owned(),
                 metrics::wisp_roi_stats(
-                    &metrics::read_jpeg_rgba(&v32_path)?,
+                    &metrics::read_jpeg_rgba(&v33_path)?,
                     args.width,
                     args.height,
                     &roi,
@@ -1749,7 +1783,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             wisp_after.insert(
                 name.to_owned(),
                 metrics::wisp_roi_stats(
-                    &metrics::read_jpeg_rgba(&v33_path)?,
+                    &metrics::read_jpeg_rgba(&v34_path)?,
                     args.width,
                     args.height,
                     &roi,
@@ -1758,31 +1792,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let wisp_diagnostics = metrics::wisp_doc(&wisp_before, &wisp_after, &scalp_coverage);
-    // Round-44 escape/silhouette diagnostics (v32→v33): composite stats over the 39
-    // macro/back/detail frames. before = shipped v32/ JPEG where kept; for the other keys
-    // (macro-braid/macro-end/detail) from a capture-time round-51 v32 render dir
+    // Round-44 escape/silhouette diagnostics (v33→v34): composite stats over the 39
+    // macro/back/detail frames. before = shipped v33/ JPEG where kept; for the other keys
+    // (macro-braid/macro-end/detail) from a capture-time round-51 v33 render dir
     // passed via VOXY_HAIR_ESCAPE_BEFORE_DIR (same q91/q83, decoded JPEG numbers only).
     let mut escape_comp_before: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut escape_comp_after: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut escape_side_keys: Vec<String> = Vec::new();
     for ekey in metrics::ESCAPE_KEYS {
-        let v33_path = args.out_dir.join(format!("frames/{ekey}.jpg"));
-        if v33_path.is_file() {
+        let v34_path = args.out_dir.join(format!("frames/{ekey}.jpg"));
+        if v34_path.is_file() {
             escape_comp_after.insert(
                 ekey.to_owned(),
                 metrics::image_stats(
-                    &metrics::read_jpeg_rgba(&v33_path)?,
+                    &metrics::read_jpeg_rgba(&v34_path)?,
                     args.width,
                     args.height,
                 ),
             );
         }
-        let v32_path = args.out_dir.join(format!("v32/{ekey}.jpg"));
-        if v32_path.is_file() {
+        let v33_path = args.out_dir.join(format!("v33/{ekey}.jpg"));
+        if v33_path.is_file() {
             escape_comp_before.insert(
                 ekey.to_owned(),
                 metrics::image_stats(
-                    &metrics::read_jpeg_rgba(&v32_path)?,
+                    &metrics::read_jpeg_rgba(&v33_path)?,
                     args.width,
                     args.height,
                 ),
@@ -1874,8 +1908,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         args.width,
         args.height,
     );
+
+    let parting_root_diagnostics = metrics::parting_root_doc(
+        &parting_root_proxy,
+        parting_root_guard,
+        args.width,
+        args.height,
+    );
     let mut metrics_doc = serde_json::json!({
-        "schema": "voxy.hair.lookdev.metrics.v33",
+        "schema": "voxy.hair.lookdev.metrics.v34",
         "status": "stylised studio look-dev on a synthetic mannequin - NOT photorealistic",
         "resolution": [args.width, args.height],
         "msaa": args.samples,
@@ -1891,13 +1932,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "flat_views": args.flat_views,
         "presets": configs.iter().map(|c| c["preset"].clone()).collect::<Vec<_>>(),
         "post": {
-            "name": "studio-v33-depth-dof",
+            "name": "studio-v34-depth-dof",
             "version": 7,
             "round": 40,
             "image_space_only": true,
             "adds_geometry_or_shading": false,
             "adds_detail": false,
-            "description": "round-66 v33 = denser micro-filament strands STRIPS 60->72 (and 66) ATTEMPTED -> REJECTED -> REVERTED to r65: no net geometry change (STRIPS stays 60; v33 = v32 frames, 69/69 byte-identical; hair_ribbons.wgsl 414f79b0, tip_fray.rs da358f05, hair_ribbons.rs ee24a474 unchanged); NEW strand_fineness_diagnostics baseline only (60 hair-only frames, zero delta = r65 baseline numbers); post/light rig/presets/controls unchanged; earlier layers retained: round-65 wisp-class-only trim extension (wgsl 414f79b0), round-64 shader-only residual-guard trim (wisp-band + glint micro-trim), round-63 tip-fray visibility retune (longer/more-divergent forks), round-62 nudge-reverted + all-46 up-do zero-proof, round-61 medium tier, round-60 tip-fray layer, round-59 r58 fine trim, round-58 r57 polish, round-57 strand-class-aware wisp mask, round-56 partial recovery, round-55 white-wisp follow-up, round-54 task-255 grey suppression, task-252 containment/saturation, task-249 highlight-rolloff hotfix, task-246 contrast/DR. Post chain UNCHANGED since round 36: flat-grey render -> hair-weighted linear highlight bloom + warm halation -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop -> lens vignette -> deterministic uniform grain; subject-aware depth-of-field (1x Depth32Float pass, linear view depth, CoC per pixel, hair-mask pixels pinned to CoC 0; hair_pixels_blurred = 0 on all 69 frames). 69 frames = 50 base + 15 macro + 2 crown macros + 2 hairline macros; reference calibration gap closure v32->v33 (8 boards, fixed manual hair-region ROIs, ratio-of-means; not a calibrated match; no perceptual score).",
+            "description": "round-67 v34 = NEW GEOMETRY LAYER — parting/crown ROOT-EMERGENCE micro-tufts (short fine fibres rooted on the scalp along the parting line + crown whorl; rubric #2): at 14% of the 7,000 existing main scalp-stubble follicle anchors (weighted toward parting seam + crown whorl) 1-2 tufts each (avg 1.42) -> 1,562 tufts default; 2-3 segments, 3-12 mm, radius .05-.12 mm, splay 15-40 deg, dark near-root tone .62-.80x anchor pigment; ~+11.1k verts / ~23.9k idx (~0.49% of guide verts); follows the stubble block (all LODs; tip_fray Full-only unchanged); hair_ribbons/root_tufts.rs bba3ba5a, hair_scalp.rs 9909e0b6, hair_ribbons.rs 34afa6c2; hair_ribbons.wgsl 414f79b0, tip_fray.rs da358f05 unchanged; post/light rig/presets/controls unchanged; NEW parting_root_diagnostics (8 fixed parting/crown ROIs: pink share, dark-hair share, edge/HF/local contrast, fine-structure px/components/density, root-emergence proxy = dark fine strokes; descriptive proxies only — NOT a hair-follicle count); hairline-tone, contrast/DR gap closure (prior_v33), tip_fray and strand-fineness re-baselined; round-66 negative result retained (STRIPS 60->72/66 attempted -> rejected -> reverted; v33 = v32 frames); earlier layers retained: round-65 wisp-class-only trim extension (wgsl 414f79b0), round-64 shader-only residual-guard trim, round-63 tip-fray visibility retune, round-62 nudge-reverted + all-46 up-do zero-proof, round-61 medium tier, round-60 tip-fray layer, round-59 r58 fine trim, round-58 r57 polish, round-57 strand-class-aware wisp mask, round-56 partial recovery, round-55 white-wisp follow-up, round-54 task-255 grey suppression, task-252 containment/saturation, task-249 highlight-rolloff hotfix, task-246 contrast/DR. Post chain UNCHANGED since round 36: flat-grey render -> hair-weighted linear highlight bloom + warm halation -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop -> lens vignette -> deterministic uniform grain; subject-aware depth-of-field (1x Depth32Float pass, linear view depth, CoC per pixel, hair-mask pixels pinned to CoC 0; hair_pixels_blurred = 0 on all 69 frames). 69 frames = 50 base + 15 macro + 2 crown macros + 2 hairline macros; reference calibration gap closure v33->v34 (8 boards, fixed manual hair-region ROIs, ratio-of-means; not a calibrated match; no perceptual score).",
             "params": {
                 "exposure": look.exposure,
                 "contrast": look.contrast,
@@ -1946,7 +1987,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "tint": look.halation_tint,
             },
             "dof_proof_v2_backdrop_layer": dof_diag,
-            "dof_v33": dof_proof_v33,
+            "dof_v34": dof_proof_v34,
             "round40_post_history": {
                 "name": "studio-v15-depth-dof (round 40; same post parameters as round 36-39; historical name)",
                 "params": {
@@ -1959,7 +2000,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "grain_amplitude_8bit": look.grain,
                     "grain_seed": look.seed,
                 },
-                "note": "round-36..58 post parameters are identical (no post change since round 36); v32/ holds the round-58 v32 before-frames and v32-v33-sheet.jpg compares them with the round-66 v33 r58 fine-trim frames (JPEG-domain source-change before/after, not a post A/B; v32 and v33 both q91 base/q83 macro - same quality settings). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF 1.000) is recorded in the round-36 history/rubric.",
+                "note": "round-36..58 post parameters are identical (no post change since round 36); v33/ holds the round-58 v33 before-frames and v33-v34-sheet.jpg compares them with the round-67 v34 r58 fine-trim frames (JPEG-domain source-change before/after, not a post A/B; v33 and v34 both q91 base/q83 macro - same quality settings). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF 1.000) is recorded in the round-36 history/rubric.",
             },
             "flat_grey_baseline": "untouched render, clear (0.11,0.12,0.14) linear, no post",
         },
@@ -1985,25 +2026,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "hairline_tone_diagnostics": hairline_tone_diagnostics,
         "tip_fray_diagnostics": tip_fray_diagnostics,
         "strand_fineness_diagnostics": strand_fineness_diagnostics,
+        "parting_root_diagnostics": parting_root_diagnostics,
         "references": reference_metrics,
         "determinism": determinism,
         "notes": [
             "Objective diagnostics are display-referred statistics (luma 0..1, Rec.709; edge/hf energy in luma units); they are NOT perceptual scores.",
-            "Hair mask comes from a hair-only render vs the flat clear colour; flat->v33 A/B and v32->v33 comparisons are computed on that mask. Background stats use the complement (flat-grey coverage alpha < 0.05).",
-            "Round-66 reference calibration gap closure (lookdev v33; v32->v33): `reference_calibration` compares the 8 existing reference boards with fixed manual hair-region ROIs (not segmentation; boxes documented as fractions + pixel boxes per side) on native Pexels reference photos vs shipped render frames, same-scale stats (mean luma, p05/p50/p95, contrast, R/B, saturation mean/std, warmth, edge/HF, dark/bright share, hue spread), full-frame + 12%-border peripheral-band context, 32-bin ROI luma histogram overlap, per-board gaps (render−reference) & ratios and base/macro/all group means. NOT a calibrated match (different person/hair type/lighting/lens/DOF/post/JPEG); gaps are descriptive only; no perceptual score; #8 still not met.",
-            "Round-66 DOF integrity: on every one of the 69 v33 frames hair-mask pixels are pinned to CoC 0 before JPEG encoding and dof.hair_pixels_blurred = 0; depth-CoC only defocuses background / far non-hair subject / near foreground. Hair-only macros (macro-braid/macro-end) and the hair-only back/detail views blur only the empty clear-colour gradient (no real backdrop); macro-part, macro-crown, macro-hairline and base head/backdrop views have a real backdrop. macro-part non-hair subject blur is 21-1,642 px (<=0.08% of frame; head/scalp essentially sharp; escape/fringe/flyaway strands add some foreground-depth pixels); macro-crown is head-included top view (crown/whorl exposed, far head rim defocused); macro-hairline is head-included front hairline/temple close-up: real backdrop defocused (1.1-1.3 M px), face/forehead in focus (non-hair subject blur 357-693 px, <=0.04% of frame; fringe strands in front of the forehead add foreground-depth pixels). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF ratio 1.000) remains history; shipped q94 JPEGs showed only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v32->v33 is NOT a post A/B: round-48 v32 evidence (task-234 sources, JPEG q91 base/q83 macro) vs round-49 v33 (task-237 sources, same q91 base/q83 macro) - differences include the task-240 per-filament colour variation (tone/saturation; geometry unchanged) and JPEG encoding; v32-v33-sheet.jpg is a JPEG-domain source-change before/after (same quality). Background edge/HF ratios describe the blurred backdrop, not an image-quality score.",            "Round-49 views + reference boards: 15 macro frames = 5 presets x 3 macro views + 2 crown macro frames (sleek-long-macro-crown, bubble-ponytail-macro-crown; head-included top view of the crown/whorl, 24 deg) + 2 hairline macro frames (chignon-macro-hairline, high-ponytail-macro-hairline; head-included front hairline/temple close-up, 24 deg, ~0.35 m) = 69 frames. macro cameras are refit from framed hair-subset bounds (bbox centre, full subset in frame, 0.27-0.72 m); macro-part/macro-crown/macro-hairline are head-included, macro-braid/macro-end are hair-only. 8 reference boards = 4 base style boards + 4 macro close-up boards (macro-braid vs braid-macro-braid; macro-curly vs curly-macro-braid; macro-part vs chignon-macro-part; macro-end vs soft-waves-macro-end) using licensed Pexels close-ups. All boards are NOT calibrated matches (different person/lighting/lens/post); no perceptual score. Round-46 changes are the task-231 feathered-fringe layer + fringe_diagnostics; retained: round-45 soft area-light key / studio ambient (task-228), round-44 escape strands (task-225), round-43 long wisps (task-222), round-42 60 strips (task-219); the hairline macros + extended scalp_coverage diagnostics arrived in round 41; the 2 crown macros + dark_stroke diagnostics arrived in round 39; post is unchanged.",            "Bloom/halation are additive, thresholded, blurred linear-light light-scatter approximations bounded by max_added; they cannot add hair strands or real detail.",            "Studio post (v3 chain re-used unchanged in v32/v33: portrait post + depth-CoC DOF) changes presentation only; it does not change hair geometry, BSDF, AO/self-shadow or physics. The render/lighting rig is unchanged from round 34/35; depth is read from an extra 1x pass, not from a retained renderer target. Round-49 changes visible in frames are the task-240 per-filament melanin/grey/ombre colour variation (sparse lighter/grey/darker strands, hue scatter, subtle root-to-tip ombre; shader-only); retained: round-48 task-237 coloured forward transmission + MS wrap, round-47 task-234 flyaway taming + fine halo, round-46 task-231 feathered fringe, round-45 task-228 soft area-light key + studio ambient, round-44 task-225 escape strands, round-43 task-222 long wisps, round-42 task-219 60 strips, round-41 task-216 stubble/baby-hair/root-shadow; round-39 added the body-skin UV/iris-branch fix; round-41 added the crown macro views + extended scalp_coverage + hairline macros; round-39 added dark_stroke re-baselining; round-35 added the macro cameras and bbox refit.",            "Reference diagnostics are whole-image statistics and are not directly comparable to hair-mask render stats (different framing, face, background, lighting, colour and post).",        ],
+            "Hair mask comes from a hair-only render vs the flat clear colour; flat->v34 A/B and v33->v34 comparisons are computed on that mask. Background stats use the complement (flat-grey coverage alpha < 0.05).",
+            "Round-67 reference calibration gap closure (lookdev v34; v33->v34): `reference_calibration` compares the 8 existing reference boards with fixed manual hair-region ROIs (not segmentation; boxes documented as fractions + pixel boxes per side) on native Pexels reference photos vs shipped render frames, same-scale stats (mean luma, p05/p50/p95, contrast, R/B, saturation mean/std, warmth, edge/HF, dark/bright share, hue spread), full-frame + 12%-border peripheral-band context, 32-bin ROI luma histogram overlap, per-board gaps (render−reference) & ratios and base/macro/all group means. NOT a calibrated match (different person/hair type/lighting/lens/DOF/post/JPEG); gaps are descriptive only; no perceptual score; #8 still not met.",
+            "Round-67 DOF integrity: on every one of the 69 v34 frames hair-mask pixels are pinned to CoC 0 before JPEG encoding and dof.hair_pixels_blurred = 0; depth-CoC only defocuses background / far non-hair subject / near foreground. Hair-only macros (macro-braid/macro-end) and the hair-only back/detail views blur only the empty clear-colour gradient (no real backdrop); macro-part, macro-crown, macro-hairline and base head/backdrop views have a real backdrop. macro-part non-hair subject blur is 21-1,642 px (<=0.08% of frame; head/scalp essentially sharp; escape/fringe/flyaway strands add some foreground-depth pixels); macro-crown is head-included top view (crown/whorl exposed, far head rim defocused); macro-hairline is head-included front hairline/temple close-up: real backdrop defocused (1.1-1.3 M px), face/forehead in focus (non-hair subject blur 357-693 px, <=0.04% of frame; fringe strands in front of the forehead add foreground-depth pixels). Round-36 raw-RGBA v2->v3 proof (hair mean_abs_diff 0.0, edge/HF ratio 1.000) remains history; shipped q94 JPEGs showed only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v33->v34 is NOT a post A/B: round-48 v33 evidence (task-234 sources, JPEG q91 base/q83 macro) vs round-49 v34 (task-237 sources, same q91 base/q83 macro) - differences include the task-240 per-filament colour variation (tone/saturation; geometry unchanged) and JPEG encoding; v33-v34-sheet.jpg is a JPEG-domain source-change before/after (same quality). Background edge/HF ratios describe the blurred backdrop, not an image-quality score.",            "Round-49 views + reference boards: 15 macro frames = 5 presets x 3 macro views + 2 crown macro frames (sleek-long-macro-crown, bubble-ponytail-macro-crown; head-included top view of the crown/whorl, 24 deg) + 2 hairline macro frames (chignon-macro-hairline, high-ponytail-macro-hairline; head-included front hairline/temple close-up, 24 deg, ~0.35 m) = 69 frames. macro cameras are refit from framed hair-subset bounds (bbox centre, full subset in frame, 0.27-0.72 m); macro-part/macro-crown/macro-hairline are head-included, macro-braid/macro-end are hair-only. 8 reference boards = 4 base style boards + 4 macro close-up boards (macro-braid vs braid-macro-braid; macro-curly vs curly-macro-braid; macro-part vs chignon-macro-part; macro-end vs soft-waves-macro-end) using licensed Pexels close-ups. All boards are NOT calibrated matches (different person/lighting/lens/post); no perceptual score. Round-46 changes are the task-231 feathered-fringe layer + fringe_diagnostics; retained: round-45 soft area-light key / studio ambient (task-228), round-44 escape strands (task-225), round-43 long wisps (task-222), round-42 60 strips (task-219); the hairline macros + extended scalp_coverage diagnostics arrived in round 41; the 2 crown macros + dark_stroke diagnostics arrived in round 39; post is unchanged.",            "Bloom/halation are additive, thresholded, blurred linear-light light-scatter approximations bounded by max_added; they cannot add hair strands or real detail.",            "Studio post (v3 chain re-used unchanged in v33/v34: portrait post + depth-CoC DOF) changes presentation only; it does not change hair geometry, BSDF, AO/self-shadow or physics. The render/lighting rig is unchanged from round 34/35; depth is read from an extra 1x pass, not from a retained renderer target. Round-49 changes visible in frames are the task-240 per-filament melanin/grey/ombre colour variation (sparse lighter/grey/darker strands, hue scatter, subtle root-to-tip ombre; shader-only); retained: round-48 task-237 coloured forward transmission + MS wrap, round-47 task-234 flyaway taming + fine halo, round-46 task-231 feathered fringe, round-45 task-228 soft area-light key + studio ambient, round-44 task-225 escape strands, round-43 task-222 long wisps, round-42 task-219 60 strips, round-41 task-216 stubble/baby-hair/root-shadow; round-39 added the body-skin UV/iris-branch fix; round-41 added the crown macro views + extended scalp_coverage + hairline macros; round-39 added dark_stroke re-baselining; round-35 added the macro cameras and bbox refit.",            "Reference diagnostics are whole-image statistics and are not directly comparable to hair-mask render stats (different framing, face, background, lighting, colour and post).",        ],
     });
     if first_render.is_some() {
         metrics_doc["first_frame"] =
             serde_json::json!(first_render.as_ref().map(|(k, _, _)| k.clone()));
     }
-    // Round-66 reference calibration gap closure: v32 -> v33 vs the same 8 reference boards
+    // Round-67 reference calibration gap closure: v33 -> v34 vs the same 8 reference boards
     // (same fixed manual hair-region ROIs; ratio-of-means; NOT a calibrated match; no perceptual score).
-    // Prior v32 frames for the 8 calibration render keys: shipped v32/ or committed round-51 frames.
+    // Prior v33 frames for the 8 calibration render keys: shipped v33/ or committed round-51 frames.
     let mut prior_calib: BTreeMap<String, (Vec<u8>, usize, usize)> = BTreeMap::new();
     for r in &reference_metrics {
         let key = r["render_key"].as_str().unwrap_or("");
-        let shipped = args.out_dir.join(format!("v32/{key}.jpg"));
+        let shipped = args.out_dir.join(format!("v33/{key}.jpg"));
         let alt = side_before_dir
             .as_ref()
             .map(|d| d.join(format!("frames/{key}.jpg")));
@@ -2030,7 +2072,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         args.height,
     )?;
     metrics_doc["lookdev_version"] = serde_json::json!(
-        "v33 (round-66 denser micro-filament strands STRIPS 60->72/66 ATTEMPTED -> REJECTED -> REVERTED to r65; STRIPS stays 60; v33 = v32 frames (69/69 byte-identical); new strand_fineness_diagnostics baseline on unchanged r65 frames; round-56/55/54/53/52/51 retained; v32 before-frames in v32/; reference-calibration gap closure)"
+        "v34 (round-67 NEW GEOMETRY LAYER — parting/crown root-emergence micro-tufts; 14% of 7,000 scalp-stubble anchors -> 1,562 default tufts; +~11.1k verts; hair_ribbons/root_tufts.rs bba3ba5a, hair_scalp.rs 9909e0b6, hair_ribbons.rs 34afa6c2; hair_ribbons.wgsl 414f79b0 / tip_fray.rs da358f05 unchanged; NEW parting_root_diagnostics; hairline-tone + contrast/DR + tip_fray + strand-fineness re-baselined; round-66 negative result retained: STRIPS 60->72/66 attempted -> rejected -> reverted, v33 = v32 frames; round-65/64/63/62/61/60/59/58/57/56/55/54/53/52/51 retained; v33 before-frames in v33/; reference-calibration gap closure)"
     );
     std::fs::write(
         args.out_dir.join("metrics.json"),

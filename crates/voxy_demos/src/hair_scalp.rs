@@ -110,6 +110,10 @@ pub(crate) struct ScalpStubble {
     /// outer/back/side lengths and ends (attach_t 0.5–0.98), ordered before
     /// `escape` (last) so existing stubble/escape offsets stay valid.
     halo: Vec<Stub>,
+    /// Round-67 root-emergence micro-tufts (main class, anchored on the
+    /// main stubble follicle anchors; seeded on the parting seam / crown whorl
+    /// weighted anchors). Appended after `escape` in the stubble block.
+    tufts: Vec<Stub>,
     /// Number of scalp triangles considered (diagnostics/tests).
     #[allow(dead_code)]
     pub(crate) scalp_triangles: usize,
@@ -1249,6 +1253,7 @@ impl ScalpStubble {
                 cluster_size: 1,
             });
         }
+        let tufts = super::root_tufts::build(&stubs);
         Self {
             stubs,
             baby,
@@ -1256,6 +1261,7 @@ impl ScalpStubble {
             escape,
             fringe,
             halo,
+            tufts,
             scalp_triangles: tris.len(),
             candidates: selected_candidates,
             baby_candidates: baby_selected,
@@ -1271,6 +1277,19 @@ impl ScalpStubble {
             + self.escape.len()
             + self.fringe.len()
             + self.halo.len()
+    }
+
+    /// Round-67 root-emergence micro-tuft count (not included in `len()`:
+    /// `len()` keeps the historical stubble-layer count used by tests).
+    #[allow(dead_code)]
+    pub(crate) fn tuft_len(&self) -> usize {
+        self.tufts.len()
+    }
+
+    /// Round-67 root-emergence micro-tufts (anchored follicles on the scalp).
+    #[allow(dead_code)]
+    pub(crate) fn tuft_stubs(&self) -> &[Stub] {
+        &self.tufts
     }
 
     #[allow(dead_code)]
@@ -1327,6 +1346,7 @@ impl ScalpStubble {
             .chain(self.fringe.iter())
             .chain(self.halo.iter())
             .chain(self.escape.iter())
+            .chain(self.tufts.iter())
             .map(|s| 2 * (s.segments as usize + 1))
             .sum()
     }
@@ -1340,6 +1360,7 @@ impl ScalpStubble {
             .chain(self.fringe.iter())
             .chain(self.halo.iter())
             .chain(self.escape.iter())
+            .chain(self.tufts.iter())
             .map(|s| 6 * s.segments as usize)
             .sum()
     }
@@ -1356,6 +1377,7 @@ impl ScalpStubble {
             .chain(self.fringe.iter())
             .chain(self.halo.iter())
             .chain(self.escape.iter())
+            .chain(self.tufts.iter())
         {
             let segments = stub.segments as u32;
             for k in 0..segments {
@@ -1396,6 +1418,7 @@ impl ScalpStubble {
             .chain(self.fringe.iter().map(|s| (s, 1.0)))
             .chain(self.halo.iter().map(|s| (s, 1.0)))
             .chain(self.escape.iter().map(|s| (s, 1.0)))
+            .chain(self.tufts.iter().map(|s| (s, 0.0)))
         {
             let Some(rod) = rods.get(stub.guide as usize) else {
                 continue;

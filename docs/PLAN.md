@@ -320,8 +320,78 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (22 декабря 2026, раунд 66): не достигнут — 0 из 8 критериев
-приёмки.** **NEGATIVE RESULT — denser micro-filament strands (STRIPS 60→72, и
+**Статус фотореализма (22 декабря 2026, раунд 67): не достигнут — 0 из 8 критериев
+приёмки.** **NEW GEOMETRY LAYER — parting/crown ROOT-EMERGENCE micro-tufts
+(rubric #2; bounded; landed).** Новый `hair_ribbons/root_tufts.rs` **954e6134**
++ `hair_scalp.rs` **9909e0b6** (tufts field/chains) + `hair_ribbons.rs`
+**b5c97f4c** (mod + R67 tests); wgsl 414f79b0, tip_fray da358f05, emit
+266bc2b5, gtests f1b9da6a без изменений; binary **6e21f98c**; gallery bin
+**0dea4136**, tool **5c4c4b98**. **Слой:** на **14% из 8,000** seam/crown-
+weighted stubble anchors — **1,089 selected (13.61%)**, **1,562 tufts**
+(avg **1.434**: 664×2-seg + 898×3-seg), 3–12 mm, radius .05–.12 mm, splay
+15–40° от local scalp normal, 2–3 сегмента, dark near-root tone .62–.80×
+anchor, main class, posed-scalp anchored (Stub path), deterministic;
+**+11,168 verts / +24,132 idx** (stubble block 119,954/275,562 → 131,122/
+299,694; ~0.49% guide verts); all LODs like stubble; tip_fray Full-only
+unchanged. Ladder: sel .42/.26 ломали contrast/bright (base ×.9903/.9939) →
+**sel .14 держит guards**. **Результат v33→v34 (hair-render independent):**
+**crown pink 1,764→1,678 (−4.88%), all-12 330,508→327,743 (−0.84%),
+hairline 242,981→242,394 (−0.24%), lower 15,465→14,820 (−4.17%), primary
+299,088→296,491 (−0.87%)**; **NEW `parting_root_diagnostics`** (8 ROI:
+parting = chignon-macro-part, braid-macro-part, wolf-cut-macro-part; crown =
+chignon-crown, high-ponytail-crown, sleek-long-crown, sleek-long-macro-crown,
+bubble-ponytail-macro-crown; descriptive image/mask proxies only): bright-pink
+**10.008→9.743% (−2.65% rel)**, **edge +1.02%, HF +1.07%, LC +0.64%, fine px
++1.08%**, **dark-stroke root-emergence comps 933.75→969.0 (+3.78%), ≥4px
++2.23%, dark-stroke px +1.11%**; crown edge **×1.0094 (+.94%)**, crown HF
+**×1.0093**, parting edge **×1.0112 (+1.12%)**, parting HF **×1.0127**;
+**high-ponytail-crown flat (0.05→0.05%, edge ×1.0003) — honest limit**;
+hairline_tone: hairline_roi 2.4238→**2.4198%**, fringe 1.3667→**1.3691%**,
+annulus .6603→**.6586%**, rim 1.1591→**1.1510%**, main_core 2.5452→**2.5400%**
+(≤2.50 всё ещё miss), wisp 40,209→40,278. **Contrast/DR:** ratio all
+.6022→**.6005 ✓**, base .6675→**.6650 ✓ (borderline — ровно на пороге ≥.665)**,
+macro .5482→**.5470 ✓**; bright **.40425%/.07025% ✓**; contrast −.02%, mean
+−.02%, p05 .1258, p95 .5006, p99 .5994, dark<.20 30.43%, bright 3.174%, clip
+1,743 (=; >0.95 28; lighting 38), sat +0.00%, R/B +0.00%, edge/HF
+×1.0003/×1.0003, overlap .9998; gap .6005/.6650/.5470, bright gap −9.677,
+dark gap −24.69, sat .8805, R/B .9751, overlap .3626. **Wolf** 18,009→
+17,984, luma .3780→.3779 (+.0122 vs v18), skin 14.27→14.25 ✓; **face MAD
+0/px>8 0 ✓**; **dark primary 1,094→1,158 (+5.85%; ≤1.25× cap 1,368 ✓),
+chignon 836→879, braid 201→218, crown 57→61, run 6 ✓**; coverage 41.56→
+41.59% (+.03 pp; braid/soft/curly 0.00%); DOF 0/69; tip_fray ×1.000 (r63
+cumulative ×1.078/×1.094/×1.196); strand_fineness near-flat; heavy verts
+1.6–2.0%; all-46 unchanged (13 zero/33 positive). **Галерея:** 46 PASS,
+det 0, 0 флагов, 36.11 MiB, binary 0dea4136, minima **.2721/.2880/.2721**,
+пороги .21/.22/.20, margins **+.0621/+.0680/+.0721**, tool 5c4c4b98,
+provenance 43 sources incl. root_tufts.rs. **Look-dev v34:** 69 frames,
+30 v33 before в `v33/`, `v33-v34-sheet` (V33→V34 / ROUND 66→67), 20 flat,
+ab-sheet, 10 DOF, 8 boards, 5 sheets, **46 sources**/154 outputs, **39.53
+MiB**, tests **19,026/19,026** full (skip 19,017), binary 6e21f98c; lib
+**344** (+3); catalogue PASS; runtime 69f ~320 s. **Верификатор 67 —
+исправлено до коммита:** arith (8,000 anchors; 1,089 sel; avg 1.434; +11,168
+verts/+24,132 idx; baseline 119,954/275,562); README numeric labels (crown
+edge ×1.0094, crown HF ×1.0093, parting edge ×1.0112, parting HF ×1.0127;
+dark-stroke +5.06%/+0.95%; fine ×1.0118/×1.0104); fmt/clippy (unused import
+root_tufts.rs; rustfmt 4 files; clippy `--no-deps -D warnings -W
+too_many_lines` 0; 2 redundant closures fixed; fmt --all --check 0); gallery
+provenance + root_tufts.rs (43 sources; tool 5c4c4b98); old source hashes
+bba3ba5a/34afa6c2→954e6134/b5c97f4c; binary 8c0d0666→6e21f98c; evidence
+39.51/39.52→39.53; 46 sources; gallery README binary 0dea4136; hair-ribbons
+gallery tool 5c4c4b98; metrics/summary stale 7,000/avg1.42/11.1k/23.9k
+patched; corrections-блок (hair_lookdev.rs:1941,2075 embedded strings всё ещё
+старые — rebuild could re-emit; provenance source hashes — current tree;
+`female_face.rs` external, not staged). **Честно: high-pony-crown flat;
+base contrast .6650 borderline (margin 0); dark primary +5.85% и chignon
++5.14% (within caps); evidence 39.53 > preferred 39.5; main_core 2.5400
+(≤2.50 miss); wolf luma +.0122; #2 stays Partial (root-emergence cue added,
+still mannequin; no true follicle/contact-shadow solve); #1 Partial; #8 NOT
+met; 0/8.** Suite: **8,513 passed, 10 failed, 453 ignored** — failed targets
+all external/unrelated (physics film 2, physics_bio anatomy_tet 2, depgraph
+5, voxy_mcp code_mode 1); our `voxy_demos --lib` **344/0/181**, ribbon 36/0/9,
+density 3/0/1, render 489/0/85, hair_gallery 12/0. Рубрика **0/8 met**, NOT
+photorealistic.
+
+**Ранее (22 декабря 2026, раунд 66): не достигнут — 0/8.** **NEGATIVE RESULT — denser micro-filament strands (STRIPS 60→72, и
 66) ATTEMPTED → REJECTED → REVERTED to r65; v33 = v32 frames byte-identical
 (69/69); STRIPS stays 60; no net geometry change.** Эксперимент дал реальный
 fineness-сигнал (hair edge gradient +3.35%, fine comps +3.2%, tip_fray edge
@@ -5790,6 +5860,40 @@ multiple scattering, калибровка по фотоэталонам (см. `
   --test server_auth` ×2 (flaky; both pass alone), `voxy_mcp --test
   code_mode` (external sandbox, same as r64/65); внешние leftover не входят.
   Остатки: см. рубрику, отчёт и раздел 4.1.
+- Сверка 22 декабря 2026 года, раунд 67 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **NEW GEOMETRY LAYER — parting/crown root-emergence micro-tufts (rubric #2);
+  bounded, landed**): (1) sources: NEW root_tufts.rs 954e6134, hair_scalp.rs
+  9909e0b6, hair_ribbons.rs b5c97f4c; wgsl 414f79b0/tip_fray da358f05/emit
+  266bc2b5/gtests f1b9da6a unchanged; binary 6e21f98c; gallery bin 0dea4136,
+  tool 5c4c4b98; (2) layer: 14% of 8,000 seam/crown-weighted stubble anchors →
+  1,089 selected, 1,562 tufts avg 1.434 (664×2 + 898×3), 3–12 mm, r .05–.12mm,
+  splay 15–40°, 2–3 segs, dark near-root .62–.80×, main class, posed-scalp
+  anchored, deterministic, +11,168 verts/+24,132 idx (~0.49%), all LODs;
+  ladder sel .42/.26 ✗ → sel .14 ✓; (3) results: crown pink 1,764→1,678
+  (−4.88%), all-12 330,508→327,743 (−0.84%), hairline 242,394 (−0.24%), lower
+  14,820 (−4.17%), primary 296,491 (−0.87%); parting_root (8 ROI): pink
+  10.008→9.743 (−2.65% rel), edge +1.02%, HF +1.07%, LC +.64%, fine +1.08%,
+  dark-stroke comps 933.75→969.0 (+3.78%), ≥4px +2.23%, dark-stroke px +1.11%;
+  crown edge ×1.0094, crown HF ×1.0093, parting edge ×1.0112, parting HF
+  ×1.0127; high-pony-crown flat; hairline_roi 2.4198, fringe 1.3691, annulus
+  .6586, rim 1.1510, main_core 2.5400, wisp 40,278; (4) contrast .6005/.6650/
+  .5470 (base borderline), bright .40425/.07025, clip 1,743, wolf 17,984/
+  .3779/14.25, face 0/0, dark 1,158/879/218/crown 61/run 6, coverage 41.59%,
+  DOF 0, heavy 1.6–2.0%, all-46 unchanged; (5) gallery 0dea4136, minima
+  .2721/.2880/.2721, margins +.0621/+.0680/+.0721, tool 5c4c4b98, 43 sources
+  incl root_tufts; (6) lookdev v34: 69 frames, 30 v33 before in v33/, sheet
+  V33→V34/ROUND 66→67, 46/154, 39.53 MiB, tests 19,026/19,026, skip 19,017,
+  binary 6e21f98c, lib 344, catalogue PASS; (7) verifier67 fixes: arith
+  8,000/1,089/1.434/11,168/24,132; README labels; fmt/clippy (--no-deps 0);
+  gallery root_tufts source; old hashes; binary 6e21f98c; 39.53; 46 sources;
+  metrics/summary stale 7,000/avg1.42 patched; corrections (hair_lookdev.rs
+  embedded strings still old; female_face.rs external not staged); (8) suite
+  8,513 passed, 10 failed, 453 ignored — external only (physics film 2,
+  physics_bio 2, depgraph 5, voxy_mcp 1); our voxy_demos lib 344/0/181,
+  ribbon 36/0/9, density 3/0/1, render 489/0/85; **#2 Partial, #1 Partial,
+  #8 NOT met, 0/8**; внешние leftover не входят. Остатки: см. рубрику, отчёт
+  и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

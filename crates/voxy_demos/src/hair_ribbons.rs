@@ -28,6 +28,8 @@ mod follower;
 mod locks;
 #[path = "hair_ribbons/plait.rs"]
 mod plait;
+#[path = "hair_ribbons/root_tufts.rs"]
+mod root_tufts;
 #[path = "hair_ribbons/tip_fray.rs"]
 mod tip_fray;
 
@@ -1040,7 +1042,9 @@ mod tests {
             verts >= 4 * n && verts <= 10 * n,
             "stubble verts {verts} for {n} stubs"
         );
-        assert_eq!(idxs, 3 * verts - 6 * n, "stubble index/vertex relation");
+        // Round-67: root micro-tufts live inside the stubble block too.
+        let n_all = n + hair.scalp_stubble.tuft_len();
+        assert_eq!(idxs, 3 * verts - 6 * n_all, "stubble index/vertex relation");
         let guides: Vec<_> = (0..hair.system.rods().len())
             .map(|i| hair.guide(i))
             .collect();
@@ -1305,6 +1309,7 @@ mod tests {
             .chain(hair.scalp_stubble.fringe_stubs())
             .chain(hair.scalp_stubble.halo_stubs())
             .chain(hair.scalp_stubble.escape_stubs())
+            .chain(hair.scalp_stubble.tuft_stubs())
             .collect();
         let mut at = base;
         for stub in &stubs {
@@ -1420,7 +1425,15 @@ mod tests {
                 wisp_actual, wisp_expected,
                 "round-57 wisp-class flag covers baby/long-wisp/fringe/halo/escape layers"
             );
-            let main_expected: usize = sb.stubs().iter().map(|s| s.segments as usize + 1).sum();
+            let main_expected: usize = sb
+                .stubs()
+                .iter()
+                .map(|s| s.segments as usize + 1)
+                .sum::<usize>()
+                + sb.tuft_stubs()
+                    .iter()
+                    .map(|s| s.segments as usize + 1)
+                    .sum::<usize>();
             assert_eq!(
                 stubble_samples
                     .iter()
@@ -2156,7 +2169,14 @@ mod tests {
         let mut emin = f32::INFINITY;
         let mut emax = 0.0f32;
         let escape_verts: usize = escape.iter().map(|s| 2 * (s.segments as usize + 1)).sum();
-        let escape_base = base + stub_verts - escape_verts;
+        let tuft_verts: usize = hair
+            .scalp_stubble
+            .tuft_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        // Round-67: root micro-tufts are appended after escape.
+        let escape_base = base + stub_verts - tuft_verts - escape_verts;
         let mut at = escape_base;
         let mut eye_hits = 0usize;
         let mut neck_hits = 0usize;
@@ -2312,8 +2332,8 @@ mod tests {
         }
         assert_eq!(
             at,
-            base + stub_verts,
-            "escape stations cover stubble prefix"
+            base + stub_verts - tuft_verts,
+            "escape stations cover stubble prefix (root tufts trail escape)"
         );
         assert_eq!(band_counts, [500, 500, 500], "escape band counts");
         assert!(tmax[0] - tmin[0] > 0.30, "front t range too narrow");
@@ -2512,9 +2532,15 @@ mod tests {
             .iter()
             .map(|s| 2 * (s.segments as usize + 1))
             .sum();
-        // Order: stubs, baby, wisps, fringe, halo, escape -> fringe starts
-        // after the first three layers (before halo + trailing escape).
-        let fringe_base = base + stub_verts - fringe_verts - escape_verts - halo_verts;
+        let tuft_verts: usize = hair
+            .scalp_stubble
+            .tuft_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        // Order: stubs, baby, wisps, fringe, halo, escape, root tufts -> fringe starts
+        // after the first three layers (before halo + trailing escape + tufts).
+        let fringe_base = base + stub_verts - tuft_verts - fringe_verts - escape_verts - halo_verts;
         let mut at = fringe_base;
         let mut lens = Vec::with_capacity(fringe.len());
         let mut rad_min = f32::INFINITY;
@@ -2649,9 +2675,9 @@ mod tests {
             "fringe stations cover the fringe prefix"
         );
         assert_eq!(
-            fringe_base + fringe_verts + halo_verts + escape_verts,
+            fringe_base + fringe_verts + halo_verts + escape_verts + tuft_verts,
             base + stub_verts,
-            "fringe + halo + escape cover the stubble suffix"
+            "fringe + halo + escape (+ root tufts) cover the stubble suffix"
         );
         let lmin = lens.iter().copied().fold(f32::INFINITY, f32::min);
         let lmax = lens.iter().copied().fold(0.0f32, f32::max);
@@ -2751,8 +2777,14 @@ mod tests {
             .iter()
             .map(|s| 2 * (s.segments as usize + 1))
             .sum();
-        // Order: stubs, baby, wisps, fringe, halo, escape.
-        let halo_base = base + stub_verts - halo_verts - escape_verts;
+        let tuft_verts: usize = hair
+            .scalp_stubble
+            .tuft_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        // Order: stubs, baby, wisps, fringe, halo, escape, root tufts.
+        let halo_base = base + stub_verts - tuft_verts - halo_verts - escape_verts;
         let mut at = halo_base;
         let mut tmin = f32::INFINITY;
         let mut tmax = 0.0f32;
@@ -2884,7 +2916,10 @@ mod tests {
             max_turn = max_turn.max(deg);
         }
         assert_eq!(at, halo_base + halo_verts);
-        assert_eq!(halo_base + halo_verts + escape_verts, base + stub_verts);
+        assert_eq!(
+            halo_base + halo_verts + escape_verts + tuft_verts,
+            base + stub_verts
+        );
         assert!(tmin >= 0.50 && tmax <= 0.98 && tmax - tmin > 0.35);
         assert!(lmin >= 0.005 && lmax <= 0.028 && lmax - lmin > 0.015);
         assert!(rmin >= 0.00003 && rmax <= 0.00008 && rmax - rmin > 0.00003);
@@ -3519,5 +3554,95 @@ mod r60_tip_fray_tests {
         let fray = tip_fray::build(&empty, RibbonDetail::Full, &tip_fray::SamplesSource(&[]));
         assert!(fray.samples.is_empty() && fray.segments.is_empty());
         assert!(tip_fray::indices(0, &[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod r67_root_tufts_tests {
+    use super::*;
+
+    fn default_hair() -> FemaleHair {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap()
+    }
+
+    #[test]
+    fn root_tufts_deterministic_bounded_main_class_and_counts() {
+        let hair = default_hair();
+        let tufts = hair.scalp_stubble.tuft_stubs();
+        let n = hair.scalp_stubble.tuft_len();
+        let (sv, si) = hair.stubble_counts();
+        println!("R67 TUFTS default: tufts={n} stubble_verts={sv} stubble_idx={si}");
+        assert!(n > 500, "too few root tufts: {n}");
+        assert!(n < 5000, "too many root tufts: {n}");
+        for t in tufts {
+            assert!(
+                (0.003..=0.012).contains(&t.length),
+                "tuft length {}",
+                t.length
+            );
+            assert!(
+                (0.00005..=0.00012).contains(&t.radius),
+                "tuft radius {}",
+                t.radius
+            );
+            assert!(
+                (2..=3).contains(&t.segments),
+                "tuft segments {}",
+                t.segments
+            );
+            assert!(t.attach_t == 0.0, "tuft must be root-anchored");
+            assert!(t.dir.is_finite() && t.dir.length() > 0.5);
+            assert!(t.normal.is_finite() && t.normal.length() > 0.5);
+            assert!(t.pigment.iter().all(|v| v.is_finite()));
+            assert!((0.15..=0.98).contains(&t.exposure));
+            assert_eq!(
+                t.cluster_size,
+                1 + u8::from(t.cluster > 0 || t.cluster_size > 1).min(1)
+            );
+        }
+        // Determinism: rebuild => identical tuft records.
+        let again = default_hair();
+        assert_eq!(again.scalp_stubble.tuft_len(), n);
+        let a: Vec<_> = tufts
+            .iter()
+            .map(|t| {
+                (
+                    t.guide,
+                    t.length.to_bits(),
+                    t.radius.to_bits(),
+                    t.dir.to_array().map(f32::to_bits),
+                )
+            })
+            .collect();
+        let b: Vec<_> = again
+            .scalp_stubble
+            .tuft_stubs()
+            .iter()
+            .map(|t| {
+                (
+                    t.guide,
+                    t.length.to_bits(),
+                    t.radius.to_bits(),
+                    t.dir.to_array().map(f32::to_bits),
+                )
+            })
+            .collect();
+        assert_eq!(a, b);
+        // The tufts live inside the stubble block after the guide+fray vertices.
+        let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
+        assert_eq!(
+            mesh.vertices().len(),
+            hair.ribbon_vertex_count(RibbonDetail::Full) + sv
+        );
+        assert!(
+            mesh.vertices()
+                .iter()
+                .all(|v| v.position.iter().all(|x| x.is_finite()))
+        );
     }
 }
