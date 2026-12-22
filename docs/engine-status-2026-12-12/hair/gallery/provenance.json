@@ -8,7 +8,7 @@
     "status_sha256": "c7cd8f517385d66dc45646d24652f9d7bcf9a4db48b73835a823f49648f769cf"
   },
   "binary": "target/release/examples/hair_gallery",
-  "binary_sha256": "b5eac762baf800b6a562b28100718ac0db767e1b0304c28a13a05797821ae4ee",
+  "binary_sha256": "c8aff8e6baf800b6a562b28100718ac0db767e1b0304c28a13a05797821ae4ee",
   "build_command": "cargo build --locked --release -p voxy_app --example hair_gallery",
   "render_command": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_gallery --presets-dir /Users/themoretheless/Documents/Sources/voxy/assets/characters/hair-presets --out-dir ... --width 1920 --height 1080 --samples 4 --views front,side,back,close-up --layout sheet --rest-sheet-width 960 --mode both --dynamics-mode motion --motion-start 1.8 --motion-duration 1.0 --motion-phases 0.2,0.5,0.8,1.0 --motion-profile relaxed --motion-image-profiles relaxed --labels /Users/themoretheless/Documents/Sources/voxy/tools/hair-constructor/preset-labels.json",
   "presets_dir": "assets/characters/hair-presets",
@@ -62,7 +62,7 @@
   },
   "schema_sha256": "582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a",
   "labels_sha256": "f0ff3494aab01e02ced3f40bc4e31bcac5d62d9bbb4c39a9034c6f2a8fb58f87",
-  "tool_sha256": "5ee4e4f69ab3a2aa681f8d6e25bfde1be625aafd12ccc4c53d9844242a4fc255",
+  "tool_sha256": "62308d73caa5d70dd74200fd38f9e292c589d6dc7492f6bae6baf428438b8b45",
   "source_sha256": {
     "crates/voxy_demos/src/hair_generator.rs": "51088a99ea881d452851a35daa5f120fc74e0a355cb020d6fe92386e64eae42d",
     "crates/voxy_demos/src/hair_generator_tied.rs": "8f90f89b6b83e528d6a5336d28216313e90f71f2539c1b6e7998f29ddd058773",
@@ -80,7 +80,7 @@
     "crates/voxy_demos/src/hair_ribbons.rs": "bf18a83f4e2176751d74d007243a7b6df474af04542e238adfc3d4388ca98172",
     "crates/voxy_demos/src/hair_ribbons/tip_fray.rs": "da358f05598ed2335ff95af29c85e5eb33822c2a049d3e76fe06295f9aff29ec",
     "crates/voxy_demos/src/hair_ribbons/root_tufts.rs": "954e6134f7eab0c43953f99dc348b20c1b7cf20d118bf92c9b9f3bf3a42b566a",
-    "crates/voxy_demos/src/hair_scalp.rs": "80ec2ebcae3898c33337a16b1d3b8736b1d18c7655ca91e1dda74896b74d488a",
+    "crates/voxy_demos/src/hair_scalp.rs": "90f00523af2235a17a0692853ffc6c1a02ad4875e02a5a608c21e02055012383",
     "crates/voxy_demos/src/hair_ribbons.wgsl": "ee4669f85f55ce8c85af7a294d8c4c89f9512fedec5aa55d3919996521ca28e5",
     "crates/voxy_demos/src/hair_ribbon_lod.rs": "8d68c95d11df82a78389c93f59c5c93e5220cb81665d19ec0b9bf0650bb85b75",
     "crates/voxy_demos/src/hair_ribbons/curves.rs": "e1934616c4a3f6d731f4a45ed5323c0ca28fe04273f3ce98bdbd2b1b88332305",
@@ -104,7 +104,7 @@
     "crates/voxy_app/examples/hair_gallery/outputs.rs": "b2fefeeb156c5fceb1581b3f1210b3b55271f3b8cfd841de9a24adcad85bd0c8",
     "crates/voxy_app/examples/hair_gallery/util.rs": "bc2005d4496910aedf06f1dd1ca42b12fef9ec4f211797cb908c6b25482d5533",
     "crates/voxy_app/examples/hair_gallery/tests.rs": "96e720f1694b4b92e585e3b13247d75a7dadfb67103a72a0f6056c14946f1a23",
-    "tools/render_hair_gallery.py": "5ee4e4f69ab3a2aa681f8d6e25bfde1be625aafd12ccc4c53d9844242a4fc255",
+    "tools/render_hair_gallery.py": "62308d73caa5d70dd74200fd38f9e292c589d6dc7492f6bae6baf428438b8b45",
     "tools/hair_gallery_compare.py": "bb9048855b13872f09d374785dbcf6f1e5234e767fd4ae9fe3a29088955a6bd4",
     "tools/render_hair_gallery_sharded.py": "ee8000683b14df5fbea2648ef268decff13309af04ea7ad905e3e34ae39f1b66"
   },

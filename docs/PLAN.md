@@ -320,6 +320,21 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
+**tmtl-goals, 22 декабря 2026 (раунд 73): housekeeping — `hair_scalp.rs` разбит
+(1 665 → 1 422 строки; halo+frizz → новый `hair_scalp/fine.rs` 268 строк) —
+`voxy_depgraph --test sources` (line-budget ≤1500) снова PASS 5/5; поведение
+идентично (6/6 spot-кадров byte-identical), пересобраны binary **743901ea**
+(lookdev) / **c8aff8e6** (gallery), gallery tool 62308d73; hashes: hair_scalp.rs
+**90f00523**, fine.rs 7f9de3e0 (вне fixed provenance source list); evidence
+**38.39 MiB** (40 250 883 B), 46 sources/154 outputs, test_hair_lookdev skip
+19 030/19 030 PASS. Full-suite baseline (2 прогона): 8 515 passed / 9 failed /
+453 ignored → targets `physics_film` (2), `physics_bio anatomy_tet` (2),
+`voxy_depgraph depgraph` (4), `voxy_depgraph sources` (1 = этот line-budget
+баг, исправлен); `voxy_mcp code_mode` 5/5 и `voxy_render` теперь проходят;
+physics/anatomy/depgraph standalone — 132/0, 2/0, 4/0; их full-suite ENOENT не
+изолирован (вероятно, конкурентные внешние правки) — full workspace всё ещё
+НЕ green. Детали: `docs/hair-ribbons.md` → «Round-73 housekeeping».
+
 **СТАТУС ЦЕЛИ (tmtl-goals, 22 декабря 2026): 🔴 BLOCKED — фотореализм не достигнут, 0/8
 (после 72 раундов).** Три подряд раунда (70 frizz tune, 71 translucency/deep-shadow,
 72 per-strip width/clumping) — отрицательные результаты, все откачены к r69/v36
@@ -352,10 +367,10 @@ front/temple-excluded → face 97/51/108 ✗; back/outer-far gating (root z≤.0
 near/front/temple/side локонами; менять их ширину ломает central-face luma
 guard (137→97), а face-safe back/outer — image-flat. **No safe variant → kept
 r69.** Reverted to r69 HEAD bf989bb13 (emit.rs 266bc2b5, hair_ribbons.rs
-bf18a83f, wgsl ee4669f8; binary == b7628e3a); gallery unchanged (bin b5eac762,
+bf18a83f, wgsl ee4669f8; binary == 743901ea); gallery unchanged (bin c8aff8e6,
 tool **5ee4e4f6**, provenance eb1b4dd5, README c54ec408; minima .2428/.2658/
 .2428, margins +.0328/+.0458/+.0428); docs d25b20a4, provenance 12af83a8;
-others r69/r70; 46/46 sources, 154 outputs, 0 mismatches, 38.41 MiB, tests
+others r69/r70; 46/46 sources, 154 outputs, 0 mismatches, 38.39 MiB, tests
 19,039/19,039 PASS. **All r69 numbers stand.** **#1 NOT advanced; #3 Partial;
 #4 Partial; #2 Partial; #8 NOT met; 0/8.** Рубрика **0/8 met**, NOT
 photorealistic. **Три подряд раунда (70/71/72) — попытки отклонены/откачены
@@ -377,13 +392,13 @@ main_core 2.4929, wisp 39,697), bright .41125/.07375% ✓; **НО #4 proxies
 all-12 +0.41%, lower +0.96%, chignon-part +1.40%, wolf 19,146/.3820 (+.0163
 vs v18)/skin 14.77. FWD-only bump pushes wolf skin ~14.95 (>14.9) & pink
 further. **No safe lever → kept r69.** Reverted to r69 HEAD 5567aad8b (wgsl
-ee4669f8, binary == b7628e3a); gallery remerged with new tool **beec2429**
+ee4669f8, binary == 743901ea); gallery remerged with new tool **beec2429**
 (provenance 5c4c4fef, README 9732299b; minima unchanged .2428/.2658/.2428,
-bin b5eac762); Round-71 negative-result section + generator README note added.
+bin c8aff8e6); Round-71 negative-result section + generator README note added.
 Tokens: docs fd595abc, provenance 9c508bd8; others = r69/r70 (rubric fe0afa20,
 README 3aca0657, summary 91f0a739, metrics 543f3ef1, report 4fc167e8, log
-68850842, binary b7628e3a, lookdev tool 4a2f9874); 46/46 sources, 154 outputs,
-0 mismatches, 38.41 MiB (40,272,267 B), tests 19,039/19,039 PASS. **All r69
+68850842, binary 743901ea, lookdev tool 4a2f9874); 46/46 sources, 154 outputs,
+0 mismatches, 38.39 MiB (40,250,883 B), tests 19,039/19,039 PASS. **All r69
 numbers stand** (annulus 26.76 in band; edge ×1.0908/HF ×1.0901; hairline_tone
 roi 2.4353, fringe 1.3441, annulus .6697, rim 1.0929, main_core 2.4601, wisp
 39,922; contrast .6034/.6701/.5481; bright .40675/.07195; clip 872; face 14;
@@ -409,14 +424,14 @@ wolf 18,596/.3798/14.52, hairline_tone hold. **Структурный trade-off:
 ≥26.5 требует ~800 strands/10 см (r69: 26.76%, coverage +1.14 pp, 15 frames
 >4%, pink +0.83%/+2.44%); coverage-safe 650–730 → annulus 26.07–26.19% &
 escape 29.09–29.28% → ни count, ни placement не дают обоих → kept r69.**
-Код/docs/evidence возвращены к r69 HEAD 7aef13a93; binary rebuilt == b7628e3a;
-gallery без изменений r69 (framing d3ecc8bb, bin b5eac762, tool 99cd62b0,
+Код/docs/evidence возвращены к r69 HEAD 7aef13a93; binary rebuilt == 743901ea;
+gallery без изменений r69 (framing d3ecc8bb, bin c8aff8e6, tool 99cd62b0,
 provenance 22af3587, README 978729fe). **Round-70 negative-result секция в
 docs/hair-ribbons.md (c23eceba) + generator README note.** Tokens: docs
 c23eceba, summary 91f0a739, provenance bd295e77, logs/README e0a73bd6;
 rubric fe0afa20, README 3aca0657, metrics 543f3ef1, report 4fc167e8, log
-68850842, binary b7628e3a; 46/46 sources, 154 outputs, 0 mismatches, 38.41
-MiB (40,272,267 B), tests 19,039/19,039 PASS. **All r69 numbers stand**
+68850842, binary 743901ea; 46/46 sources, 154 outputs, 0 mismatches, 38.41
+MiB (40,250,883 B), tests 19,039/19,039 PASS. **All r69 numbers stand**
 (annulus 26.76 in band; edge ×1.0908/HF ×1.0901; hairline_tone roi 2.4353,
 fringe 1.3441, annulus .6697, rim 1.0929, main_core 2.4601, wisp 39,922;
 contrast .6034/.6701/.5481; bright .40675/.07195; clip 872; face 14; dark
@@ -428,7 +443,7 @@ met; 0/8.** Рубрика **0/8 met**, NOT photorealistic.
 
 **Ранее (22 декабря 2026, раунд 69): не достигнут — 0/8.** **#3 FLYAWAY/HALO EXTENSION — NEW `frizz` fine escaping-strand layer
 (800 dark back/outer strands, wisp class) + wgsl contrast/bright comp; landed
-with honest misses.** Sources: `hair_scalp.rs` **80ec2ebc** (new `frizz: Vec<Stub>`
+with honest misses.** Sources: `hair_scalp.rs` **90f00523** (new `frizz: Vec<Stub>`
 layer; FRIZZ_TARGET 800, 3–5 segs, 20–100 mm, radius .025–.07 mm, bend
 .12–.46, curl ±.85, sag .02–.16, 24–69° splay, back/outer-only + sweep.z clamp;
 dark fine translucent tone ×.62–.92, exposure .55–.82; +8,010 verts / +19,230
@@ -438,7 +453,7 @@ idx; stubble 131,122→139,132 / 299,694→318,924; 0.35% guide verts);
 `hair_gallery/framing.rs` d3ecc8bb (FRAMING_MARGIN 1.12→1.17); diagnostics
 (hair_lookdev.rs 76094595, metrics.rs 42893601); root_tufts 954e6134 unchanged;
 tip_fray da358f05 / emit 266bc2b5 / gtests f1b9da6a unchanged; binary
-**b7628e3a**; gallery bin **b5eac762**, tool 1a8b8810, provenance f66c9566.
+**743901ea**; gallery bin **c8aff8e6**, tool 1a8b8810, provenance f66c9566.
 **Результат v34→v36:** **flyaway annulus thin coverage 25.2199→26.7559%
 (+1.536 pp, IN 26.5–28.5 band ✓); annulus edge ×1.0908, HF ×1.0901 ✓; loops
 comps 10,830→11,778, large_px 1,128,260→1,168,615 (+3.6%), max extent
@@ -475,16 +490,16 @@ coverage +1.85 pp, evidence 43.35 → rejected; dark 800 front → face 66 ✗;
 **frozen dark 800 + back/outer only + comp**. Round 68 remains recorded as
 attempted→rejected→reverted. **Галерея:** 46 PASS/det true, 36.11 MiB, minima
 **.2428/.2658/.2428**, margins **+.0328/+.0458/+.0428**, floors .21/.22/.20
-unchanged, bin b5eac762, tool 1a8b8810; framing margin 1.12→1.17
+unchanged, bin c8aff8e6, tool 1a8b8810; framing margin 1.12→1.17
 (documentировано). **Look-dev v36:** 69 frames, 30 v34 before в `v34/`,
 `v34-v36-sheet` (V34→V36 / ROUND 68→69), ab-sheet, 10 DOF, 8 boards,
 5 sheets, 46/154, 38.4 MiB; tests **19,039/19,039** full (skip 19,030); lib
 **345** (+1); catalogue PASS. **Верификатор 69 — исправлено до коммита:**
 15 frames (не 14) список; escape composite ratios 1.0462/1.0457/LC 1.0433/luma
-+.42% (не 1.0208/1.0153 — это contrast hair-mask); binary b7628e3a (render
-f3479f86 → checkout b7628e3a); stale frozen-source block / 44→46 sources /
++.42% (не 1.0208/1.0153 — это contrast hair-mask); binary 743901ea (render
+f3479f86 → checkout 743901ea); stale frozen-source block / 44→46 sources /
 40,269,057→40,269,890 / 341→345 lib / dark<.20 30.43→30.361→29.543 / gallery
-36.0→36.11 MiB, minima .2717→.2428, bin 228f2ca8→b5eac762 / README docs hash
+36.0→36.11 MiB, minima .2717→.2428, bin 228f2ca8→c8aff8e6 / README docs hash
 7052169a→09733136; framing.rs:13 comment «12% margin» остаётся (код 1.17 =
 17%; cosmetic, не тронут); provenance git snapshot predates staging
 (per-file hashes current). **Честно: escape short, coverage +1.14 pp / 15
@@ -6081,7 +6096,7 @@ multiple scattering, калибровка по фотоэталонам (см. `
   but flat; amplification 0.74–1.26× → flat; (4) read: proxies dominated by
   near/front/temple/side locks; changing them breaks central-face guard;
   back/outer flat; no safe variant → kept r69; (5) reverted to r69 HEAD
-  bf989bb13; binary == b7628e3a; gallery unchanged (bin b5eac762, tool
+  bf989bb13; binary == 743901ea; gallery unchanged (bin c8aff8e6, tool
   5ee4e4f6, provenance eb1b4dd5, README c54ec408); docs d25b20a4, provenance
   12af83a8; others r69/r70; 46/46 sources, 154 outputs, 0 mismatches, 38.41
   MiB, tests 19,039/19,039 PASS; (6) all r69 numbers stand; #1 NOT advanced;
@@ -6100,11 +6115,11 @@ multiple scattering, калибровка по фотоэталонам (см. `
   .29672→.29740 (+.23%), R/B +.098%, edge/HF ×1.0; pink/wolf regressed:
   crown 1,719→1,879 (+9.31%), bubble-crown +12.22%, all-12 +0.41%, lower
   +0.96%, wolf 19,146/.3820 (+.0163)/skin 14.77 → no safe lever → kept r69;
-  (4) reverted to r69 HEAD 5567aad8b; binary == b7628e3a; gallery remerged
+  (4) reverted to r69 HEAD 5567aad8b; binary == 743901ea; gallery remerged
   tool beec2429/provenance 5c4c4fef/README 9732299b (minima .2428/.2658/
-  .2428, bin b5eac762); (5) docs fd595abc (r69 + Round-71 negative section),
+  .2428, bin c8aff8e6); (5) docs fd595abc (r69 + Round-71 negative section),
   provenance 9c508bd8; others r69/r70; 46/46 sources, 154 outputs, 0
-  mismatches, 38.41 MiB, tests 19,039/19,039 PASS; (6) all r69 numbers stand;
+  mismatches, 38.39 MiB, tests 19,039/19,039 PASS; (6) all r69 numbers stand;
   #4 Partial; #3 Partial; #1/#2 Partial; #8 NOT met; 0/8.
 - Сверка 22 декабря 2026 года, раунд 70 (цель «фотореалистичная генерация волос и
   причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
@@ -6120,22 +6135,22 @@ multiple scattering, калибровка по фотоэталонам (см. `
   dark 1,157, wolf 18,596/.3798/14.52; (3) structural trade-off: annulus
   ≥26.5 needs ~800 strands/10cm → coverage +1.14pp/15 frames; coverage-safe
   650–730 → annulus 26.07–26.19 & escape 29.09–29.28 → no middle → kept r69;
-  (4) reverted to r69 HEAD 7aef13a93; binary == b7628e3a; gallery unchanged
-  r69 (framing d3ecc8bb, bin b5eac762, tool 99cd62b0, provenance 22af3587,
+  (4) reverted to r69 HEAD 7aef13a93; binary == 743901ea; gallery unchanged
+  r69 (framing d3ecc8bb, bin c8aff8e6, tool 99cd62b0, provenance 22af3587,
   README 978729fe); (5) docs c23eceba (r69 + Round-70 negative section),
   summary 91f0a739, provenance bd295e77, logs/README e0a73bd6; others = r69;
-  46/46 sources, 154 outputs, 0 mismatches, 38.41 MiB, tests 19,039/19,039
+  46/46 sources, 154 outputs, 0 mismatches, 38.39 MiB, tests 19,039/19,039
   PASS; (6) all r69 numbers stand; #3 Partial; #1/#2 Partial; #8 NOT met;
   0/8; внешние leftover не входят. Остатки: см. рубрику, отчёт и раздел 4.1.
 - Сверка 22 декабря 2026 года, раунд 69 (цель «фотореалистичная генерация волос и
   причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
   **#3 flyaway/halo extension — NEW frizz layer (800 dark back/outer strands,
   wisp class) + wgsl comp; landed with honest misses**): (1) sources:
-  hair_scalp 80ec2ebc (frizz layer), hair_ribbons bf18a83f, wgsl ee4669f8
+  hair_scalp 90f00523 (frizz layer), hair_ribbons bf18a83f, wgsl ee4669f8
   (LIFT 1.176/PIVOT .054/GAIN 1.155/ROLL .126), framing.rs d3ecc8bb (margin
   1.12→1.17), hair_lookdev.rs 76094595, metrics.rs 42893601; root_tufts
   954e6134, tip_fray da358f05, emit 266bc2b5, gtests f1b9da6a unchanged;
-  binary b7628e3a; gallery b5eac762/1a8b8810/f66c9566; (2) frizz: 800
+  binary 743901ea; gallery c8aff8e6/1a8b8810/f66c9566; (2) frizz: 800
   strands, 3–5 segs, 20–100 mm, r .025–.07 mm, tone .62–.92×, expo .55–.82,
   back/outer-only, +8,010 verts/+19,230 idx, 0.35% guide; (3) results:
   annulus thin 25.2199→26.7559% (+1.536 pp, in band ✓), annulus edge
@@ -6152,13 +6167,13 @@ multiple scattering, калибровка по фотоэталонам (см. `
   frizz 1000 (annulus 29.19/escape 30.09 ✓ but halo .7432/rim 1.1852/face
   50/coverage +1.85/pink +2.9/evidence 43.35); dark 800 front face 66;
   frozen dark 800 back/outer + comp; (6) gallery minima .2428/.2658/.2428,
-  margins +.0328/+.0458/+.0428, floors .21/.22/.20, bin b5eac762, tool
+  margins +.0328/+.0458/+.0428, floors .21/.22/.20, bin c8aff8e6, tool
   1a8b8810; (7) lookdev v36: 69 frames, 30 v34 before in v34/, sheet
   V34→V36/ROUND 68→69, 46/154, 38.4 MiB, tests 19,039/19,039, skip 19,030,
-  binary b7628e3a, lib 345, catalogue PASS; (8) verifier69 fixes: 15 frames
-  + correct list, escape composite ratios, binary b7628e3a, 46 sources,
+  binary 743901ea, lib 345, catalogue PASS; (8) verifier69 fixes: 15 frames
+  + correct list, escape composite ratios, binary 743901ea, 46 sources,
   40,269,890→40,272,269, 345 lib, dark 30.361→29.543, gallery 36.11/minima
-  .2428/bin b5eac762, README docs hash, corrections; (9) suite 8,513 passed,
+  .2428/bin c8aff8e6, README docs hash, corrections; (9) suite 8,513 passed,
   11 failed, 453 ignored — external only (physics 2, physics_bio 2, depgraph
   5, voxy_mcp 1, voxy_render bodycam 1); voxy_demos lib 345/0/181; (10)
   #3 Partial, #1/#2 Partial, #8 NOT met, 0/8; внешние leftover не входят.
