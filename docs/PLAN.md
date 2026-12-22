@@ -320,6 +320,22 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
+**СТАТУС ЦЕЛИ (tmtl-goals, 22 декабря 2026): 🔴 BLOCKED — фотореализм не достигнут, 0/8
+(после 72 раундов).** Три подряд раунда (70 frizz tune, 71 translucency/deep-shadow,
+72 per-strip width/clumping) — отрицательные результаты, все откачены к r69/v36
+(`c5eb85a33` + follow-up `d7dcbac6c`). Блокер: внутренний guard-envelope насыщен
+(contrast .6034/.6701/.5481, bright .40675/.07195, pink all-12 330 464 (+0.83%),
+crown 1 719, wolf 18 835/.3806 (+.0149)/skin 14.60, coverage 42.73% (+1.14 pp,
+15 frames >4%), dark caps, clip 872, face 14) — любой рычаг, двигающий оставшиеся
+прокси (#3 annulus vs coverage/pink; #4 deep-shadow → pink/wolf; #1 width classes →
+face 137 или image-flat), регрессирует защищённую метрику; #6 (кожа/глаза) и #8
+(калиброванный фото-матч + перцептивная валидация) — вне hair-тюнинга. Для
+продолжения нужно решение пользователя: (1) принять trade-off / ослабить guard-
+пороги; (2) ресурсы на кожу/глаза (#6); (3) калиброванные референсы + слепое
+исследование (#8); (4) либо зафиксировать «stylised look-dev» как конечный
+результат. Детали: `docs/hair-ribbons.md` (Round-70/71/72 negative results),
+`docs/hair-photorealism.md`, `docs/engine-status-2026-12-12/hair/lookdev/README.md`.
+
 **Статус фотореализма (22 декабря 2026, раунд 72): не достигнут — 0 из 8 критериев
 приёмки.** **NEGATIVE RESULT — #1 per-strip width/diameter heterogeneity + mild
 lock-wise clumping (low-risk geometry-attribute modulation) → REJECTED →
