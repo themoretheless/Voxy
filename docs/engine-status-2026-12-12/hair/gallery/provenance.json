@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-22T03:05:35+04:00",
+  "generated_at": "2026-12-22T03:47:41+04:00",
   "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
-  "base_commit": "5fc79236c3d6b866a53dd24868c68704719171c2",
+  "base_commit": "0086ee96831aed57c3bde70696cba495c448daf6",
   "working_tree": {
     "dirty": true,
-    "status_lines": 740,
-    "status_sha256": "d590774b519eb0d09755b5023f2bd30fb92b0755610743ea380d4db86a8c168f"
+    "status_lines": 576,
+    "status_sha256": "f361e484cc79e930ef5bf23199736aa68817200f45a995696cc6076155633cbc"
   },
   "binary": "target/release/examples/hair_gallery",
   "binary_sha256": "228f2ca88a5dce743bdc3446f334ce531f06159235e0a688933776315680b530",
@@ -62,7 +62,7 @@
   },
   "schema_sha256": "582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a",
   "labels_sha256": "f0ff3494aab01e02ced3f40bc4e31bcac5d62d9bbb4c39a9034c6f2a8fb58f87",
-  "tool_sha256": "ac84596490b39aa84f41419a6d4027ee09851d2fab0f03d7ef8e57610fd6186b",
+  "tool_sha256": "6d2abe27f2856a106a9ccba04994c8c29e8889414dc2ee1aa0dab75c40fbe52a",
   "source_sha256": {
     "crates/voxy_demos/src/hair_generator.rs": "51088a99ea881d452851a35daa5f120fc74e0a355cb020d6fe92386e64eae42d",
     "crates/voxy_demos/src/hair_generator_tied.rs": "8f90f89b6b83e528d6a5336d28216313e90f71f2539c1b6e7998f29ddd058773",
@@ -103,7 +103,7 @@
     "crates/voxy_app/examples/hair_gallery/outputs.rs": "b2fefeeb156c5fceb1581b3f1210b3b55271f3b8cfd841de9a24adcad85bd0c8",
     "crates/voxy_app/examples/hair_gallery/util.rs": "bc2005d4496910aedf06f1dd1ca42b12fef9ec4f211797cb908c6b25482d5533",
     "crates/voxy_app/examples/hair_gallery/tests.rs": "96e720f1694b4b92e585e3b13247d75a7dadfb67103a72a0f6056c14946f1a23",
-    "tools/render_hair_gallery.py": "ac84596490b39aa84f41419a6d4027ee09851d2fab0f03d7ef8e57610fd6186b",
+    "tools/render_hair_gallery.py": "6d2abe27f2856a106a9ccba04994c8c29e8889414dc2ee1aa0dab75c40fbe52a",
     "tools/hair_gallery_compare.py": "bb9048855b13872f09d374785dbcf6f1e5234e767fd4ae9fe3a29088955a6bd4",
     "tools/render_hair_gallery_sharded.py": "ee8000683b14df5fbea2648ef268decff13309af04ea7ad905e3e34ae39f1b66"
   },

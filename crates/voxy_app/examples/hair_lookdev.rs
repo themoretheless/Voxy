@@ -1264,7 +1264,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // + mask-shape (silhouette runs/row, thin extensions) on every frame; fixed v33 hair mask both sides.
             {
                 let shipped_before = args.out_dir.join(format!("v32/{key}.jpg"));
-                let alt_before = side_before_dir.as_ref().map(|d| d.join(format!("frames/{key}.jpg")));
+                let alt_before = side_before_dir
+                    .as_ref()
+                    .map(|d| d.join(format!("frames/{key}.jpg")));
                 let before_path = if shipped_before.is_file() {
                     Some(shipped_before)
                 } else if alt_before.as_ref().is_some_and(|p| p.is_file()) {
@@ -1289,7 +1291,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             "mask_shape": gp["hair_mask_shape"],
                         }));
                     }
-                    fineness_proxy.insert(key.clone(), metrics::fineness_pair(&br, &ar, w_, h_, &hair_mask));
+                    fineness_proxy.insert(
+                        key.clone(),
+                        metrics::fineness_pair(&br, &ar, w_, h_, &hair_mask),
+                    );
                 }
             }
             cameras.insert(view.clone(), serde_json::json!({"eye": cam.eye, "target": cam.target, "distance_m": cam.distance_m, "fov_deg": cam.fov_deg}));
@@ -1552,13 +1557,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .collect();
             let (rgb, w, h) =
                 sheet::compose_macro_sheet(&macro_rows, &cols, CONTACT_WIDTH, CONTACT_HEIGHT);
-            sheet::write_jpeg_rgb(
-                &args.out_dir.join("macro-contact-sheet.jpg"),
-                &rgb,
-                w,
-                h,
-                7,
-            )?;
+            sheet::write_jpeg_rgb(&args.out_dir.join("macro-contact-sheet.jpg"), &rgb, w, h, 7)?;
             eprintln!("macro sheet {w}x{h}");
         }
         if crown_thumbs.len() == camera::CROWN_MACRO_PRESETS.len() {
@@ -1695,7 +1694,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "falloff": doflook.falloff,
         "blur_sigma_per_coc": doflook.blur_sigma_per_coc,
         "hair_pixels_pinned_coc_zero": true,
-        "hair_detail_proof": "round-66 v33: per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0 edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v32->v33 compares round-64 v32 JPEG evidence (q91 base/q83 macro) with round-66 v33 (shader-only wisp-class-only trim extension + tiny glint/lift touch on unchanged round-63 geometry; q91 base/q83 macro): same JPEG quality settings, JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI diagnostics are in dark_stroke (v32/ vs v33); tip_fray_diagnostics covers the tip/fray geometry layer (15 tip frames, bottom 20% band; geometry unchanged this round); wisp_diagnostics, escape_diagnostics and scalp_coverage (12 fixed ROIs) are in their blocks (v32/ before-frames = round-64 v32 evidence; frames/ = v33 decoded JPEGs).",
+        "hair_detail_proof": "round-66 v33 (STRIPS 60->72/66 attempt rejected & reverted; v33 = v32 frames): per-frame dof stats record hair_pixels_blurred = 0 on every frame (hair-mask pixels pinned to CoC 0 before JPEG encoding; depth-CoC never blurs hair). Round-36 raw-RGBA v2->v3 proof remains history: hair mean_abs_diff 0.0 edge/HF 1.000; shipped q94 JPEGs only block-edge bleed (5.11% hair-mask px, max 11/255, 0 after eroding 8 px). v32->v33 compares round-64 v32 JPEG evidence (q91 base/q83 macro) with round-66 v33 (shader-only wisp-class-only trim extension + tiny glint/lift touch on unchanged round-63 geometry; q91 base/q83 macro): same JPEG quality settings, JPEG-domain source-change comparison, not a post A/B. Dark-stroke ROI diagnostics are in dark_stroke (v32/ vs v33); tip_fray_diagnostics covers the tip/fray geometry layer (15 tip frames, bottom 20% band; geometry unchanged this round); wisp_diagnostics, escape_diagnostics and scalp_coverage (12 fixed ROIs) are in their blocks (v32/ before-frames = round-64 v32 evidence; frames/ = v33 decoded JPEGs).",
         "subject_face": "non-hair in-focus face/eyes stay sharp inside the focus deadzone; far/near non-hair pixels defocused by depth CoC",
         "limits": "image-space depth-driven CoC blend after the render, not ray-traced lens bokeh; no aperture shape/cat-eye; no fake foreground occlusion; Gaussian blur approximation",
     });
@@ -1898,7 +1897,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "image_space_only": true,
             "adds_geometry_or_shading": false,
             "adds_detail": false,
-            "description": "round-66 v33 = SHADER-ONLY WISP-CLASS-ONLY TRIM EXTENSION + optional tiny main-mass glint/lift touch on unchanged round-63 geometry: wisp2-class-only trim (sheen / front_fill / hl_desat further trimmed on the wisp class only -> wisp proxy down, main_core <=2.50, fringe/annulus/hairline/rim stay <= v32) + optional tiny main-mass glint/lift touch (-> wolf luma <=+.012 from +.0122); hair_ribbons.wgsl only (hair_scalp/emit unchanged); tip_fray.rs da358f05 + hair_ribbons.rs ee24a474 unchanged -> tip geometry/coverage unchanged; post/light rig/presets/controls unchanged; earlier layers retained: round-64 shader-only residual-guard trim (wisp-band + glint micro-trim), round-63 tip-fray visibility retune (longer/more-divergent forks), round-62 nudge-reverted + all-46 up-do zero-proof, round-61 medium tier, round-60 tip-fray layer, round-59 r58 fine trim, round-58 r57 polish, round-57 strand-class-aware wisp mask, round-56 partial recovery, round-55 white-wisp follow-up, round-54 task-255 grey suppression, task-252 containment/saturation, task-249 highlight-rolloff hotfix, task-246 contrast/DR. Post chain UNCHANGED since round 36: flat-grey render -> hair-weighted linear highlight bloom + warm halation -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop -> lens vignette -> deterministic uniform grain; subject-aware depth-of-field (1x Depth32Float pass, linear view depth, CoC per pixel, hair-mask pixels pinned to CoC 0; hair_pixels_blurred = 0 on all 69 frames). 69 frames = 50 base + 15 macro + 2 crown macros + 2 hairline macros; reference calibration gap closure v32->v33 (8 boards, fixed manual hair-region ROIs, ratio-of-means; not a calibrated match; no perceptual score).",
+            "description": "round-66 v33 = denser micro-filament strands STRIPS 60->72 (and 66) ATTEMPTED -> REJECTED -> REVERTED to r65: no net geometry change (STRIPS stays 60; v33 = v32 frames, 69/69 byte-identical; hair_ribbons.wgsl 414f79b0, tip_fray.rs da358f05, hair_ribbons.rs ee24a474 unchanged); NEW strand_fineness_diagnostics baseline only (60 hair-only frames, zero delta = r65 baseline numbers); post/light rig/presets/controls unchanged; earlier layers retained: round-65 wisp-class-only trim extension (wgsl 414f79b0), round-64 shader-only residual-guard trim (wisp-band + glint micro-trim), round-63 tip-fray visibility retune (longer/more-divergent forks), round-62 nudge-reverted + all-46 up-do zero-proof, round-61 medium tier, round-60 tip-fray layer, round-59 r58 fine trim, round-58 r57 polish, round-57 strand-class-aware wisp mask, round-56 partial recovery, round-55 white-wisp follow-up, round-54 task-255 grey suppression, task-252 containment/saturation, task-249 highlight-rolloff hotfix, task-246 contrast/DR. Post chain UNCHANGED since round 36: flat-grey render -> hair-weighted linear highlight bloom + warm halation -> refined filmic tone/contrast/saturation -> composite over a procedural studio backdrop -> lens vignette -> deterministic uniform grain; subject-aware depth-of-field (1x Depth32Float pass, linear view depth, CoC per pixel, hair-mask pixels pinned to CoC 0; hair_pixels_blurred = 0 on all 69 frames). 69 frames = 50 base + 15 macro + 2 crown macros + 2 hairline macros; reference calibration gap closure v32->v33 (8 boards, fixed manual hair-region ROIs, ratio-of-means; not a calibrated match; no perceptual score).",
             "params": {
                 "exposure": look.exposure,
                 "contrast": look.contrast,
@@ -2031,7 +2030,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         args.height,
     )?;
     metrics_doc["lookdev_version"] = serde_json::json!(
-        "v33 (round-66 strand-class-aware wisp mask; round-56/55/54/53/52/51 retained; v32 before-frames in v32/; reference-calibration gap closure)"
+        "v33 (round-66 denser micro-filament strands STRIPS 60->72/66 ATTEMPTED -> REJECTED -> REVERTED to r65; STRIPS stays 60; v33 = v32 frames (69/69 byte-identical); new strand_fineness_diagnostics baseline on unchanged r65 frames; round-56/55/54/53/52/51 retained; v32 before-frames in v32/; reference-calibration gap closure)"
     );
     std::fs::write(
         args.out_dir.join("metrics.json"),

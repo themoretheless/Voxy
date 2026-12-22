@@ -1,11 +1,12 @@
-hair lookdev v32 tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
-Rust self-test (post/camera/metrics pure checks, incl. macro cameras + depth DOF) — 1 checks ok
-Evidence manifest / provenance / macro+crown views / dark-stroke diagnostics / reference boards / depth-DOF / skin check / scope / size — 13480 checks ok
-Docs, honesty rubric, macro/crown terms and reference credits — 421 checks ok
-Round-50 reference calibration: 8 boards, fixed manual ROIs, stats/gaps/ratios/group means, independent JPEG recompute, report/summary/provenance/rubric — 1031 checks ok
-Round-65 contrast/DR diagnostics: 52-frame bands, totals/group arithmetic, independent sips->BMP recompute; reference_calibration prior_v31 + gap_closure arithmetic; v31 before-frames — 3707 checks ok
-Round-65 hairline/halo tone diagnostics: white-wisp proxy bands, main-body grey proxy, arithmetic, independent sips->BMP recompute — 105 checks ok
-Round-65 tip / fray diagnostics (NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres; descriptive proxies; recompute guard) — 147 checks ok
-Determinism: two separate 480x270 processes (braid,chignon; back,closeup + 3 macro views; depth maps) — 9 checks ok
-HAIR LOOKDEV TESTS: 18901/18901 checks passed, 0 failed
+hair lookdev v33 tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
+Rust self-test (post/camera/metrics pure checks, incl. macro cameras + depth DOF)
+Evidence manifest / provenance / macro+crown views / dark-stroke diagnostics / reference boards / depth-DOF / skin check / scope / size
+Docs, honesty rubric, macro/crown terms and reference credits
+Round-50 reference calibration: 8 boards, fixed manual ROIs, stats/gaps/ratios/group means, independent JPEG recompute, report/summary/provenance/rubric
+Round-66 contrast/DR diagnostics: 52-frame bands, totals/group arithmetic, independent sips->BMP recompute; reference_calibration prior_v32 + gap_closure arithmetic; v32 before-frames
+Round-66 hairline/halo tone diagnostics: white-wisp proxy bands, main-body grey proxy, arithmetic, independent sips->BMP recompute
+Round-66 tip / fray diagnostics (NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres; descriptive proxies; recompute guard)
+Determinism: two separate 480x270 processes (braid,chignon; back,closeup + 3 macro views; depth maps)
+
+HAIR LOOKDEV TESTS: 18956/18956 checks passed, 0 failed
 HAIR LOOKDEV TESTS PASS

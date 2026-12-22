@@ -320,6 +320,42 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
+**Статус фотореализма (22 декабря 2026, раунд 66): не достигнут — 0 из 8 критериев
+приёмки.** **NEGATIVE RESULT — denser micro-filament strands (STRIPS 60→72, и
+66) ATTEMPTED → REJECTED → REVERTED to r65; v33 = v32 frames byte-identical
+(69/69); STRIPS stays 60; no net geometry change.** Эксперимент дал реальный
+fineness-сигнал (hair edge gradient +3.35%, fine comps +3.2%, tip_fray edge
+×1.064/fine ×1.084/comps ×1.075, coverage flat), но сломал r65-envelope
+(contrast .5935/.6572/.5407 ✗, bright .386/.060 ✗, face 126.24 ✗ flyaway over
+cheek, lower pink +6.14%, wolf .3795/14.48, evidence 40.48); 72 width ×1.104 →
+macro bright .0688 ✗, wolf .3805/14.63 ✗, sleek-crown +18.5%; 66 conserved →
+contrast .6605/.5448/.5971 ✗, bright .393/.0658 ✗; **нет безопасного
+промежуточного → revert**. Sources restored: wgsl 414f79b0, tip_fray da358f05,
+hair_ribbons.rs ee24a474, gtests f1b9da6a, scalp 297dfc68/emit 266bc2b5;
+diagnostics/tooling code updated (strand_fineness_diagnostics + clippy/fmt
+cleanup) → binary **f4777b25**; evidence **39.95 MiB**; tests **18,956/18,956**
+full (skip 18,947); gallery unchanged r65 (bin 228f2ca8, minima .2717/.2883/
+.2717, tool 6d2abe27). **НОВЫЙ `strand_fineness_diagnostics`** — baseline для
+будущих попыток (60 analysed frames = 30 shipped v32/ + 30 extra; zero delta
+v32→v33): hair edge 0.0502, HF 0.0346, LC 0.0542; fine px 165,576, comps 9,033
+(18,976 comps/Mhair), silhouette runs/row 16.53, thin px 1.605%, thin-ext
+comps 534.6, max extent 59.1 px; descriptive proxies only (не strand count,
+не perceptual). All r65 numbers stand (contrast .6022/.6675/.5482; bright
+.40805/.07045; clip 1,743; face 9.0; dark 1,094/836/201/run 6; wolf
+18,009/.3780/14.27; fringe 1.3672, annulus .6610, hairline_roi 2.4246, rim
+1.1593, main_core 2.5458, wisp 40,209; coverage 41.56%; all-46 13 zero/33
+positive). **Коммит 216118941 + PLAN-запись acf8f3aaf ошибочно зафиксировали
+промежуточное «STRIPS 60→72 shipped»; follow-up исправляет запись (docs/
+README/rubric/report переписаны на attempted→rejected→reverted; source
+strings metrics.rs/hair_lookdev.rs исправлены, fmt/clippy `--no-deps` clean,
+logs обновлены; baseline numbers → metrics; 60-frame label honest; counts
+18,956/18,947; evidence 41,893,472 = 39.95 MiB).** Suite: **8,518 passed, 5
+failed, 453 ignored, 121 binaries** — failures all external/flaky: female_face
+(external female_face.rs edit 04:10), editor animation_graph (flaky, passes
+alone), server_auth ×2 (flaky, pass alone), voxy_mcp code_mode (external
+sandbox). **#1 Partial; #8 NOT met; 0/8.** Рубрика **0/8 met**, NOT
+photorealistic.
+
 **Статус фотореализма (22 декабря 2026, раунд 65): не достигнут — 0 из 8 критериев
 приёмки.** **Shader-only WISP-CLASS-ONLY TRIM EXTENSION + tiny main-mass touch на
 неизменной r63-геометрии: hairline-SHAPE targets MET ✓ (fringe ≤1.38, annulus
@@ -5706,17 +5742,54 @@ multiple scattering, калибровка по фотоэталонам (см. `
   clean; fmt 0; lookdev 18,901 PASS; внешние leftover не входят. Остатки: см.
   рубрику, отчёт и раздел 4.1.
 - Сверка 22 декабря 2026 года, раунд 66 (цель «фотореалистичная генерация волос и
-  причесок»; фотореализм НЕ достигнут, рубрика **0/8 met**; **denser
-  micro-filament strips — STRIPS 60→72 per guide, thinner filaments; v33
-  evidence**): новые `strand_fineness_diagnostics` (edge/HF/local contrast,
-  fine-structure px/components/density, silhouette runs/row, thin-extension
-  components; descriptive proxies, not a strand count); `tip_fray` re-baselined
-  на новой геометрии; v32→v33: contrast/mean/clip flat (0.37486/0.28161/
-  1,743 px), hairline targets fringe 1.3672, annulus .6610, hairline_roi
-  2.4246, rim 1.1593; main_core 2.5458/wisp 40,209 honest misses; wolf luma
-  +.0123 miss; face 9.0 ✓; 69 frames, all-46 re-derived; **lookdev
-  18,956/18,956 PASS**; 18,956 checks skip 18,892; binary 30d87036. Коммит
-  216118941 (PLAN-запись добавлена при tmtl-goals sync).
+  причесок»; фотореализм НЕ достигнут, рубрика **0/8 met**; **NEGATIVE RESULT —
+  denser micro-filament strands STRIPS 60→72 (и 66) ATTEMPTED → REJECTED →
+  REVERTED to r65; v33 = v32 frames byte-identical; STRIPS stays 60; no net
+  geometry change; new `strand_fineness_diagnostics` baseline**): (1)
+  эксперимент: 72 @ conserved width (FOLLOWERS+STRIPS 72, LOD 72/36/18/6/4,
+  STRAND_WIDTH 1.06→.88333, FRAY_SELECT .105→.0875): coverage flat (strand
+  41.56→41.64%, mask +0.36%), hair edge gradient +3.35%, fine comps +3.2%,
+  tip_fray edge ×1.064/fine ×1.084/comps ×1.075, fringe 1.237/annulus .633 —
+  НО contrast .5935/.6572/.5407 ✗, bright .386/.060 ✗, **face 126.24 ✗**
+  (flyaway over cheek), lower pink +6.14%, wolf .3795/14.48, evidence 40.48;
+  72 width ×1.104 → macro bright .0688 ✗, wolf .3805/14.63 ✗, sleek-crown
+  +18.5%; 66 conserved → contrast .6605/.5448/.5971 ✗, bright .393/.0658 ✗,
+  chignon-part +3.6%; **no safe intermediate → reverted**; 64f/80f reverted
+  render 0 px vs r65; 69/69 frames == v32; sources restored: wgsl 414f79b0,
+  tip_fray da358f05, hair_ribbons.rs ee24a474, gtests f1b9da6a; binary
+  rebuilt **f4777b25** (after verifier-fix string/clippy/fmt cleanup; disk
+  == provenance); evidence **39.95 MiB** (41,893,472 B; big sheets q7);
+  tests **18,956/18,956** full / 18,947 skip; (2) **new
+  `strand_fineness_diagnostics`** (60 analysed frames = 30 shipped v32/ + 30
+  /tmp/v32-extra extra, byte-identical; 9 crown base frames outside; fixed v33
+  mask; descriptive image/mask proxies only — NOT strand count/perceptual):
+  zero delta v32→v33; baseline: hair edge 0.0502, HF 0.0346, LC 0.0542, fine
+  px 165,576, comps 9,033, density 18,976 comps/Mhair, silhouette runs/row
+  16.53, thin px 1.605%, thin-ext comps 534.6, max extent 59.1 px; recompute
+  guard + sips→BMP; tip_fray ×1.000 (r63 cumulative ≈×1.078/×1.094/×1.196 —
+  inherited/inferred, not fresh); (3) all r65 numbers stand: contrast
+  .6022/.6675/.5482, bright .40805/.07045, clip 1,743, face 9.0, dark
+  1,094/836/201/run 6, wolf 18,009/.3780/14.27, hairline 242,981, fringe
+  1.3672, annulus .6610, hairline_roi 2.4246, rim 1.1593, main_core 2.5458,
+  wisp 40,209; coverage 41.56%; all-46 13 zero/33 positive; heavy 1.6–2.0%;
+  (4) gallery unchanged from r65: 36.0 MiB, bin 228f2ca8 (evidence rendered
+  02:13; disk hair_gallery rebuilt e2e4be00 same sources/tooling), minima
+  .2717/.2883/.2717, margins +.0617/+.0683/+.0717, tool 6d2abe27; (5)
+  **коммит 216118941 + PLAN-запись acf8f3aaf зафиксировали промежуточное
+  состояние с ошибочным «STRIPS 60→72 shipped» — follow-up исправляет
+  запись**: docs/README/rubric/report переписаны на attempted→rejected→
+  reverted; source strings (metrics.rs/hair_lookdev.rs) исправлены,
+  fmt/clippy (`--no-deps`) clean, logs обновлены; README baseline numbers →
+  metrics; 60-frame label honest; counts 18,956/18,947; evidence
+  41,893,472=39.95 MiB; gallery files staged; `female_face.rs` менялся
+  внешним агентом (не staged; provenance source hash updated — frames
+  predate; not a hair source); (6) **suite: 8,518 passed, 5 failed, 453
+  ignored, 121 binaries** — 4 failed targets: `voxy_demos --lib` female_face
+  source_aperture_contour (external female_face.rs edit 04:10, reproducible),
+  `voxy_editor --lib` animation_graph (flaky; passes alone), `voxy_editor
+  --test server_auth` ×2 (flaky; both pass alone), `voxy_mcp --test
+  code_mode` (external sandbox, same as r64/65); внешние leftover не входят.
+  Остатки: см. рубрику, отчёт и раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

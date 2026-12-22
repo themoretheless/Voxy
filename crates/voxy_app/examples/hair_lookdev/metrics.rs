@@ -7137,7 +7137,7 @@ pub(super) fn tip_fray_doc(
         .and_then(|v| v["after_v33"].as_f64())
         .unwrap_or(0.0);
     let verdict = format!(
-        "Tip / fray diagnostics (v32->v33; round-66 is a SHADER-ONLY residual-guard trim on UNCHANGED round-63 geometry — tip_fray da358f05 / hair_ribbons ee24a474 unchanged; pixel-level tip proxies near-flat/slightly down from the lower glint/sheen; round-63 targets still met cumulatively; coverage delta ~0; all-46 unchanged 13 zero / 33 positive; heavy verts 1.6-2.0%) — descriptive proxies only, NOT a fibre count, NOT a perceptual score. 15 hair-only tip frames (10 detail + 5 macro-end), tip band = bottom 20% of the hair-mask bbox, fixed v33 hair mask both sides. Before->after: edge energy {eb:.5}->{ea:.5} ({:+.2}%), HF energy {hb:.5}->{ha:.5} ({:+.2}%), thin-px {tb:.0}->{ta:.0} ({:+.2}%), thin-extension components {cb:.0}->{ca:.0} ({:+.2}%), silhouette runs/row {rb:.2}->{ra:.2} ({:+.2}%). The shader exposes no per-fibre class readback; these are image proxies for visible tip detail.",
+        "Tip / fray diagnostics (v32->v33; round-66 ATTEMPTED denser micro-filament strands STRIPS 60->72/66 -> REJECTED -> REVERTED to r65; v33 = v32 frames; tip_fray da358f05 / hair_ribbons ee24a474 unchanged; pixel-level tip proxies x1.000; round-63 targets still met cumulatively; coverage flat; all-46 unchanged 13 zero / 33 positive; heavy verts 1.6-2.0%) — descriptive proxies only, NOT a fibre count, NOT a perceptual score. 15 hair-only tip frames (10 detail + 5 macro-end), tip band = bottom 20% of the hair-mask bbox, fixed v33 hair mask both sides. Before->after: edge energy {eb:.5}->{ea:.5} ({:+.2}%), HF energy {hb:.5}->{ha:.5} ({:+.2}%), thin-px {tb:.0}->{ta:.0} ({:+.2}%), thin-extension components {cb:.0}->{ca:.0} ({:+.2}%), silhouette runs/row {rb:.2}->{ra:.2} ({:+.2}%). The shader exposes no per-fibre class readback; these are image proxies for visible tip detail.",
         100.0 * (ea - eb) / eb.max(1e-9),
         100.0 * (ha - hb) / hb.max(1e-9),
         100.0 * (ta - tb) / tb.max(1e-9),
@@ -7147,10 +7147,10 @@ pub(super) fn tip_fray_doc(
         " Image-based fine-structure (gradient>=0.05) px {fb:.0}->{fa:.0} ({:+.2}%), components {cfb:.0}->{cfa:.0} ({:+.2}%). Thin px/components are mask-shape stats (fixed mask both sides; identical by construction) — the visibility signal is edge/HF/local-contrast + fine-structure components.",
         100.0 * (fa - fb) / fb.max(1e-9),
         100.0 * (cfa - cfb) / cfb.max(1e-9),
-    ) + " Round-66 outcome: tip geometry UNCHANGED (tip_fray da358f05 / hair_ribbons ee24a474); round 66 is a shader-only residual-guard trim (wisp sheen .80 / front_fill .30 / hl_desat .32; main lift 1.174, glint 4.64, roll width .130, mid pivot .058/gain 1.120, arc start .32, vis .233, shadow 1.97, scatter .584). Tip-band pixel-level proxies near-flat/slightly down from the lower glint+sheen: edge 0.0509->0.0502 (x0.9860), HF x0.9915, LC x0.9828, fine-structure px 7,819->7,715 (x0.9867), components 1,204->1,219 (x1.0126), mean luma -0.5%; detail edge x0.9881/fine x0.9964/comps x1.0126; macro-end edge x0.9822/fine x0.9792/comps x1.0126. No geometry loss: round-63 gains vs the v29 baseline stand (cumulative ~edge x1.090 / fine x1.105 / comps x1.188; round-63 targets met: edge >=1.05, fine >=1.06, comps >=1.15). Coverage delta ~0 (braid-macro-end +0.06%, soft +0.04%, curly +0.02%, others <=0.06%; overall 41.56% flat). All-46 up-do proof unchanged: 13 zero / 33 positive, 46/46 classified; heavy verts 1.6-2.0%; up-do frames flat (chignon-macro-hairline -0.00%, high-pony-hairline +0.01% coverage). #1 stays Partial; #8 NOT met; 0/8";
+    ) + " Round-66 outcome: denser micro-filament strands STRIPS 60->72 (and 66) ATTEMPTED -> REJECTED (contrast/bright collapse, face flyaways, pink/wolf regressions) -> REVERTED to r65; v33 = v32 frames (69/69 byte-identical); tip geometry UNCHANGED (tip_fray da358f05 / hair_ribbons ee24a474); tip-band pixel-level proxies x1.000 (edge 0.0497, HF 0.0368, fine-structure px 7,634, components 1,225); round-63 gains vs v29 stand (≈edge x1.078 / fine x1.094 / comps x1.196). Coverage flat (overall 41.56%). All-46 up-do proof unchanged: 13 zero / 33 positive, 46/46 classified; heavy verts 1.6-2.0%; up-do frames flat. #1 stays Partial; #8 NOT met; 0/8";
     json!({
         "schema": "voxy.hair.lookdev.tip_fray.diagnostics.v1",
-        "method": "Round-66 shader-only residual-guard trim on UNCHANGED round-63 geometry (wisp-band trim -> fringe/annulus; main-mass glint micro-trim -> clip/main_core/wolf; hair_ribbons.wgsl 766bee7e only; tip_fray.rs da358f05 / hair_ribbons.rs ee24a474 unchanged; all-46 up-do proof unchanged 13 zero / 33 positive). Descriptive tip-band proxies: bottom 20% of the hair-mask bbox (last 20% of visible hair / lower-end band) on the 15 hair-only tip frames (10 detail + 5 macro-end), fixed v33 hair mask applied to both decoded JPEGs (v32/ before, frames/ after). Metrics: hair-mask coverage in the band; edge energy / HF energy / 8x8 local contrast over band hair px; silhouette roughness ( Descriptive tip-band proxies: bottom 20% of the hair-mask bbox (last 20% of visible hair / lower-end band) on the 15 hair-only tip frames (10 detail + 5 macro-end), fixed v32 hair mask applied to both decoded JPEGs (v28/ before, frames/ after). Metrics: hair-mask coverage in the band; edge energy / HF energy / 8x8 local contrast over band hair px; silhouette roughness (hair-mask runs & transitions per band row); thin-extension count (mask-shape: 8-connected components of thin hair px where 5x5 neighbourhood <=8 hair px; thin_px, components, components >=4 px, max extent; fixed mask both sides so identical by construction) + image-based fine-structure components (hair-band px with max(|d luma/dx|,|d luma/dy|) >= 0.05; fine_structure_px, fine_structure_components) — the visibility signal for the new split-end/tip-fray micro-fibres. NOT a fibre count, NOT a per-fibre readback, NOT a perceptual score; no claim that every fibre is resolved or counted.",
+        "method": "Round-66 denser micro-filament strands (STRIPS 60->72, and 66) ATTEMPTED -> REJECTED -> REVERTED to round-65 state; v33 = v32 frames (no net geometry change; STRIPS stays 60; hair_ribbons.wgsl 414f79b0, tip_fray.rs da358f05, hair_ribbons.rs ee24a474 unchanged); all-46 up-do proof unchanged 13 zero / 33 positive. Descriptive tip-band proxies: bottom 20% of the hair-mask bbox (last 20% of visible hair / lower-end band) on the 15 hair-only tip frames (10 detail + 5 macro-end), fixed v33 hair mask applied to both decoded JPEGs (v32/ before, frames/ after). Metrics: hair-mask coverage in the band; edge energy / HF energy / 8x8 local contrast over band hair px; silhouette roughness ( Descriptive tip-band proxies: bottom 20% of the hair-mask bbox (last 20% of visible hair / lower-end band) on the 15 hair-only tip frames (10 detail + 5 macro-end), fixed v32 hair mask applied to both decoded JPEGs (v28/ before, frames/ after). Metrics: hair-mask coverage in the band; edge energy / HF energy / 8x8 local contrast over band hair px; silhouette roughness (hair-mask runs & transitions per band row); thin-extension count (mask-shape: 8-connected components of thin hair px where 5x5 neighbourhood <=8 hair px; thin_px, components, components >=4 px, max extent; fixed mask both sides so identical by construction) + image-based fine-structure components (hair-band px with max(|d luma/dx|,|d luma/dy|) >= 0.05; fine_structure_px, fine_structure_components) — the visibility signal for the new split-end/tip-fray micro-fibres. NOT a fibre count, NOT a per-fibre readback, NOT a perceptual score; no claim that every fibre is resolved or counted.",
         "keys": keys,
         "recompute_guard": {
             "key": guard_key,
@@ -7166,7 +7166,7 @@ pub(super) fn tip_fray_doc(
     })
 }
 
-// ---- Round-66 (v33) strand-fineness diagnostics: denser micro-filament strands (STRIPS 60 -> 72) --------
+// ---- Round-66 (v33) strand-fineness diagnostics: baseline on unchanged r65 frames (STRIPS 60 -> 72 attempt rejected & reverted) --------
 //
 // Descriptive image/mask proxies for the "more distinct thinner strands / less ribbon-like sheets" claim.
 // NOT a strand count, NOT a per-filament readback, NOT a perceptual score. The hair mask is the fixed v33
@@ -7256,6 +7256,7 @@ fn fineness_fine(lum: &[f32], w: usize, h: usize, mask: &[bool]) -> (u64, u64, u
 }
 
 /// Mask-shape fineness proxies of the fixed v33 hair mask (same for before/after by construction).
+#[allow(clippy::too_many_lines)]
 fn fineness_mask(mask: &[bool], w: usize, h: usize) -> Value {
     let mut hair_px = 0u64;
     let mut runs_sum = 0u64;
@@ -7331,10 +7332,18 @@ fn fineness_mask(mask: &[bool], w: usize, h: usize) -> Value {
             let (mut minx, mut maxx, mut miny, mut maxy) = (x, x, y, y);
             while let Some((cx, cy)) = stack.pop() {
                 size += 1;
-                if cx < minx { minx = cx; }
-                if cx > maxx { maxx = cx; }
-                if cy < miny { miny = cy; }
-                if cy > maxy { maxy = cy; }
+                if cx < minx {
+                    minx = cx;
+                }
+                if cx > maxx {
+                    maxx = cx;
+                }
+                if cy < miny {
+                    miny = cy;
+                }
+                if cy > maxy {
+                    maxy = cy;
+                }
                 for dy in -1i32..=1 {
                     for dx in -1i32..=1 {
                         let nx = cx as i32 + dx;
@@ -7353,7 +7362,9 @@ fn fineness_mask(mask: &[bool], w: usize, h: usize) -> Value {
                 comps += 1;
                 comps4 += 1;
                 let ext = (maxx - minx + 1).max(maxy - miny + 1) as u64;
-                if ext > max_ext { max_ext = ext; }
+                if ext > max_ext {
+                    max_ext = ext;
+                }
             }
         }
     }
@@ -7414,7 +7425,10 @@ pub(super) fn fineness_pair(br: &[u8], ar: &[u8], w: usize, h: usize, mask: &[bo
         "fine_structure_components_ge4px",
         "fine_structure_components_per_mhair",
     ] {
-        if let (Some(x), Some(y)) = (b.get(k).and_then(|v| v.as_f64()), a.get(k).and_then(|v| v.as_f64())) {
+        if let (Some(x), Some(y)) = (
+            b.get(k).and_then(serde_json::Value::as_f64),
+            a.get(k).and_then(serde_json::Value::as_f64),
+        ) {
             let mut m = serde_json::Map::new();
             m.insert("delta".into(), json!(round4(y - x)));
             if x.abs() > 1e-12 {
@@ -7432,6 +7446,7 @@ pub(super) fn fineness_pair(br: &[u8], ar: &[u8], w: usize, h: usize, mask: &[bo
     })
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn strand_fineness_doc(
     proxy: &BTreeMap<String, Value>,
     guard: Option<Value>,
@@ -7444,7 +7459,15 @@ pub(super) fn strand_fineness_doc(
     // group frames by view suffix
     let view_of = |k: &str| -> String {
         for v in [
-            "macro-braid", "macro-end", "macro-part", "macro-crown", "macro-hairline", "closeup", "detail", "back", "side",
+            "macro-braid",
+            "macro-end",
+            "macro-part",
+            "macro-crown",
+            "macro-hairline",
+            "closeup",
+            "detail",
+            "back",
+            "side",
         ] {
             if k.ends_with(v) {
                 return v.to_owned();
@@ -7466,7 +7489,15 @@ pub(super) fn strand_fineness_doc(
     let mut tot_b: BTreeMap<&str, f64> = BTreeMap::new();
     let mut tot_a: BTreeMap<&str, f64> = BTreeMap::new();
     let mut mask_acc: BTreeMap<&str, f64> = BTreeMap::new();
-    let mut groups: BTreeMap<String, (BTreeMap<&str, f64>, BTreeMap<&str, f64>, BTreeMap<&str, f64>, usize)> = BTreeMap::new();
+    let mut groups: BTreeMap<
+        String,
+        (
+            BTreeMap<&str, f64>,
+            BTreeMap<&str, f64>,
+            BTreeMap<&str, f64>,
+            usize,
+        ),
+    > = BTreeMap::new();
     let mask_fields = [
         "silhouette_runs_per_row",
         "silhouette_transitions_per_row",
@@ -7485,7 +7516,9 @@ pub(super) fn strand_fineness_doc(
     for key in &keys {
         let v = &proxy[*key];
         let g = view_of(key);
-        let ent = groups.entry(g).or_insert_with(|| (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), 0));
+        let ent = groups
+            .entry(g)
+            .or_insert_with(|| (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), 0));
         ent.3 += 1;
         for f in fields {
             let xb = v["before"][f].as_f64().unwrap_or(0.0);
@@ -7504,11 +7537,15 @@ pub(super) fn strand_fineness_doc(
         }
         n += 1;
     }
-    let mk_summary = |b: &BTreeMap<&str, f64>, a: &BTreeMap<&str, f64>, nn: usize, m: &BTreeMap<&str, f64>| -> Value {
+    let mk_summary = |b: &BTreeMap<&str, f64>,
+                      a: &BTreeMap<&str, f64>,
+                      nn: usize,
+                      m: &BTreeMap<&str, f64>|
+     -> Value {
         let mut o = serde_json::Map::new();
         for f in fields {
-            let xb = b.get(f).cloned().unwrap_or(0.0) / nn as f64;
-            let xa = a.get(f).cloned().unwrap_or(0.0) / nn as f64;
+            let xb = b.get(f).copied().unwrap_or(0.0) / nn as f64;
+            let xa = a.get(f).copied().unwrap_or(0.0) / nn as f64;
             let mut mm = serde_json::Map::new();
             mm.insert("before_v32".into(), json!(round4(xb)));
             mm.insert("after_v33".into(), json!(round4(xa)));
@@ -7521,7 +7558,10 @@ pub(super) fn strand_fineness_doc(
         }
         let mut mo = serde_json::Map::new();
         for f in &mask_fields {
-            mo.insert((*f).to_owned(), json!(round4(m.get(f).cloned().unwrap_or(0.0) / nn as f64)));
+            mo.insert(
+                (*f).to_owned(),
+                json!(round4(m.get(f).copied().unwrap_or(0.0) / nn as f64)),
+            );
         }
         let mut out = o;
         out.insert("hair_mask_shape_after_v33".into(), Value::Object(mo));
@@ -7537,8 +7577,8 @@ pub(super) fn strand_fineness_doc(
         grp_out.insert(g.clone(), gv);
     }
     let total_txt = |k: &str| -> (f64, f64) {
-        let b = tot_b.get(k).cloned().unwrap_or(0.0) / n as f64;
-        let a = tot_a.get(k).cloned().unwrap_or(0.0) / n as f64;
+        let b = tot_b.get(k).copied().unwrap_or(0.0) / n as f64;
+        let a = tot_a.get(k).copied().unwrap_or(0.0) / n as f64;
         (b, a)
     };
     let (eb, ea) = total_txt("edge_energy");
@@ -7548,7 +7588,7 @@ pub(super) fn strand_fineness_doc(
     let (cb, ca) = total_txt("fine_structure_components");
     let (cpb, cpa) = total_txt("fine_structure_components_per_mhair");
     let verdict = format!(
-        "strand-fineness diagnostics (v32->v33; denser micro-filament strands STRIPS 60->72) — descriptive proxies only, NOT a strand count, NOT a per-filament readback, NOT a perceptual score. {} hair-only frames, fixed v33 hair mask applied to both decoded JPEGs (v32/ before, frames/ after); hair mask coverage mean {:.2}% (hair px {}). Hair-region edge energy {:.4}->{:.4} ({:+.2}%), HF energy {:.4}->{:.4} ({:+.2}%), 8x8 local contrast {:.4}->{:.4} ({:+.2}%); image-based fine structure (gradient>=0.05 in hair px) {:.0}->{:.0} px ({:+.2}%), components {:.0}->{:.0} ({:+.2}%), density {:.1}->{:.1} comps/Mhair px ({:+.2}%). Mask-shape (fixed v33 mask; same both sides by construction): silhouette runs/row {:.2}, thin px {:.2}% of hair px, thin-extension components {:.1} (per Mhair {:.1}), max thin-component extent {:.0} px. More distinct thinner strands would show as higher edge/HF/fine-structure density and more silhouette runs / thin extensions; reported honestly, no perceptual claim.",
+        "strand-fineness diagnostics (v32->v33; denser micro-filament strands STRIPS 60->72/66 ATTEMPTED -> REJECTED -> REVERTED to r65; v33 = v32 frames, zero delta; r65 baseline) — descriptive proxies only, NOT a strand count, NOT a per-filament readback, NOT a perceptual score. {} hair-only frames, fixed v33 hair mask applied to both decoded JPEGs (v32/ before, frames/ after); hair mask coverage mean {:.2}% (hair px {}). Hair-region edge energy {:.4}->{:.4} ({:+.2}%), HF energy {:.4}->{:.4} ({:+.2}%), 8x8 local contrast {:.4}->{:.4} ({:+.2}%); image-based fine structure (gradient>=0.05 in hair px) {:.0}->{:.0} px ({:+.2}%), components {:.0}->{:.0} ({:+.2}%), density {:.1}->{:.1} comps/Mhair px ({:+.2}%). Mask-shape (fixed v33 mask; same both sides by construction): silhouette runs/row {:.2}, thin px {:.2}% of hair px, thin-extension components {:.1} (per Mhair {:.1}), max thin-component extent {:.0} px. More distinct thinner strands would show as higher edge/HF/fine-structure density and more silhouette runs / thin extensions; reported honestly, no perceptual claim.",
         n,
         100.0 * hair_px_acc / (total_px * n as f64),
         hair_px_acc.round() as u64,
@@ -7570,15 +7610,31 @@ pub(super) fn strand_fineness_doc(
         cpb,
         cpa,
         100.0 * (cpa - cpb) / cpb.max(1e-9),
-        mask_acc.get("silhouette_runs_per_row").cloned().unwrap_or(0.0) / n as f64,
-        mask_acc.get("thin_pct_of_hair_px").cloned().unwrap_or(0.0) / n as f64,
-        mask_acc.get("thin_extension_components").cloned().unwrap_or(0.0) / n as f64,
-        mask_acc.get("thin_extension_components_per_mhair").cloned().unwrap_or(0.0) / n as f64,
-        mask_acc.get("max_thin_component_extent_px").cloned().unwrap_or(0.0) / n as f64,
+        mask_acc
+            .get("silhouette_runs_per_row")
+            .copied()
+            .unwrap_or(0.0)
+            / n as f64,
+        mask_acc.get("thin_pct_of_hair_px").copied().unwrap_or(0.0) / n as f64,
+        mask_acc
+            .get("thin_extension_components")
+            .copied()
+            .unwrap_or(0.0)
+            / n as f64,
+        mask_acc
+            .get("thin_extension_components_per_mhair")
+            .copied()
+            .unwrap_or(0.0)
+            / n as f64,
+        mask_acc
+            .get("max_thin_component_extent_px")
+            .copied()
+            .unwrap_or(0.0)
+            / n as f64,
     );
     json!({
         "schema": "voxy.hair.lookdev.strand_fineness.diagnostics.v1",
-        "method": "Round-66 strand-fineness diagnostics (v32->v33; denser micro-filament strands: STRIPS 60->72, thinner filaments, total width preserved; tip-fray fork count kept ~constant by scaling FRAY_SELECT; LOD ratios; all-46 re-derived). Descriptive image/mask proxies only — NOT a strand count, NOT a per-filament readback, NOT a perceptual score: the renderer exposes no per-filament readback. Hair region = fixed v33 hair mask (hair-only render vs flat clear colour) applied to both decoded JPEGs (v32/ before, frames/ after) on the 60 hair-only frames with v32 before evidence (10 back + 10 side + 10 closeup + 10 detail + 1 crown + 5 macro-braid + 5 macro-end + 5 macro-part + 2 macro-crown + 2 macro-hairline; the 9 crown-view base frames have no v32 before JPEG in the shipped/committed set). Image-based: edge energy / HF energy / 8x8 local contrast over hair-mask px (region_stats); image-based fine structure = hair-mask px with max(|d luma/dx|,|d luma/dy|) >= 0.05; 8-connected components (>=4 px variant); density = components per million hair px. Mask-shape (fixed v33 mask; same both sides by construction): silhouette runs and transitions per hair row; thin px = hair px whose 5x5 neighbourhood has <= 8 hair px; 8-connected thin-extension components; max thin-component extent. NOT automatically better; more distinct thinner strands would show as higher edge/HF/fine-structure density and more silhouette runs / thin extensions.",
+        "method": "Round-66 strand-fineness diagnostics (v32->v33; denser micro-filament strands STRIPS 60->72/66 ATTEMPTED -> REJECTED -> REVERTED to r65; v33 = v32 frames so all ratios 1.000 -> r65 baseline; STRIPS stays 60; no net geometry change; new diagnostic baseline only). Descriptive image/mask proxies only — NOT a strand count, NOT a per-filament readback, NOT a perceptual score: the renderer exposes no per-filament readback. Hair region = fixed v33 hair mask (hair-only render vs flat clear colour) applied to both decoded JPEGs (v32/ before, frames/ after) on the 60 hair-only frames with v32 before evidence (10 back + 10 side + 10 closeup + 10 detail + 1 crown + 5 macro-braid + 5 macro-end + 5 macro-part + 2 macro-crown + 2 macro-hairline; the 9 crown-view base frames have no v32 before JPEG in the shipped/committed set). Image-based: edge energy / HF energy / 8x8 local contrast over hair-mask px (region_stats); image-based fine structure = hair-mask px with max(|d luma/dx|,|d luma/dy|) >= 0.05; 8-connected components (>=4 px variant); density = components per million hair px. Mask-shape (fixed v33 mask; same both sides by construction): silhouette runs and transitions per hair row; thin px = hair px whose 5x5 neighbourhood has <= 8 hair px; 8-connected thin-extension components; max thin-component extent. NOT automatically better; more distinct thinner strands would show as higher edge/HF/fine-structure density and more silhouette runs / thin extensions.",
         "frames_total": n,
         "keys": keys,
         "overall": overall,

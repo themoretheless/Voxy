@@ -3130,7 +3130,7 @@ def test_tip_fray_diagnostics(out: Path) -> None:
 
 
 def test_strand_fineness_diagnostics(out: Path) -> None:
-    """Round-66 NEW strand-fineness diagnostics: 69 frames, before/after, by-view groups, mask shape, recompute."""
+    """Round-66 NEW strand-fineness diagnostics: 60 analysed frames (30 shipped v32/ + 30 temporary /tmp/v32-extra), before/after, by-view groups, mask shape, recompute."""
     m = json.loads((out / "metrics.json").read_text())
     sf = m.get("strand_fineness_diagnostics") or {}
     check(bool(sf), "strand_fineness_diagnostics present")
