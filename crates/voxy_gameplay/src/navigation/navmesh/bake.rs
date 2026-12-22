@@ -26,12 +26,16 @@
 //!
 //! # Limitations
 //!
-//! The polygon portal graph is the sampled grid's 4-neighbour step/slope graph.
-//! Diagonal (8-neighbour) A* moves only shortcut an already connected
-//! 4-neighbour path (the grid requires both orthogonal neighbours to be
-//! steppable), so they add no reachability; jump-across edges and one-way
-//! ledge drops do add grid-only reachability and have no shared-edge polygon
-//! portal. A world-space [`NavLinkElement`](super::super::NavLinkElement)
+//! Shared-edge portals plus risers form the sampled grid's two-way 4-neighbour
+//! step/slope graph. Diagonal (8-neighbour) A* moves only shortcut an already
+//! connected 4-neighbour path (the grid requires both orthogonal neighbours to
+//! be steppable), so they add no reachability. Group `ledge_drop_height` adds
+//! directed one-way ledge-drop graph portals and group
+//! `max_jump_across_distance` adds jump-across graph portals between non-adjacent
+//! cells within that horizontal distance (`bake/portals.rs`). These auto-portals
+//! use `NavMesh::add_directed_portal` (not authored off-mesh links), keep
+//! `link_count` unchanged, and place the route waypoint on the destination
+//! polygon. A world-space [`NavLinkElement`](super::super::NavLinkElement)
 //! can bridge such gaps and disconnected islands explicitly; see `Baked
 //! links` below. A boundary whose cell pairs mix connected and disconnected
 //! steps is split until every boundary piece is uniform; a boundary whose two
@@ -87,6 +91,7 @@ use voxy_navigation::navmesh::{NavBounds, NavMesh, NavMeshLink, NavPolygon};
 use voxy_scene::SceneGraph;
 
 mod links;
+mod portals;
 
 /// Maximum absolute residual (world units) of cell centres from a fitted
 /// rectangle plane. Below the polygon containment tolerance (`1e-3`) so an
@@ -316,9 +321,9 @@ impl SceneNavMesh {
     /// [`NpcDestination`](super::super::NpcDestination::group) resolution:
     /// `agent_radius`/`agent_height` from `settings` are replaced by the
     /// group's `radius`/`height`. The region, floor band and polygon budget
-    /// still come from `settings`. As documented on the module, the group's
-    /// `ledge_drop_height` and `max_jump_across_distance` are resolved into the
-    /// grid build but do not add polygon portals. A
+    /// still come from `settings`. The group's `ledge_drop_height` and
+    /// `max_jump_across_distance` also add directed ledge-drop and jump-across
+    /// portals to the baked portal graph (see module documentation). A
     /// [`NavLinkElement`](super::super::NavLinkElement) whose `agent_group`
     /// names this group (or is absent) is applied; other group-gated links are
     /// skipped, matching sampled-grid link application.
@@ -441,6 +446,13 @@ fn bake_resolved(
         &active_areas,
     )?;
     links::add_baked_links(&mut mesh, &resolved_links)?;
+    portals::add_jump_ledge_portals(
+        &mut mesh,
+        &geometry,
+        &rects,
+        request.max_jump_across_distance,
+    )
+    .map_err(SceneNavigationError::Navigation)?;
     let link_count = mesh.link_count();
     let fingerprint = bake_fingerprint(
         &request,
@@ -764,7 +776,8 @@ impl GridGeometry<'_> {
     }
 
     /// Both-direction 4-neighbour step test matching the heightfield's
-    /// `can_step` step/slope rule (ledge drops are directional and grid-only).
+    /// `can_step` step/slope rule (one-way ledge drops become directed
+    /// auto-portals rather than shared-edge portals).
     fn edge_connected(&self, a_x: usize, a_z: usize, b_x: usize, b_z: usize) -> bool {
         let a = self.cell(a_x, a_z);
         let b = self.cell(b_x, b_z);
@@ -1238,5 +1251,7 @@ fn bake_fingerprint(
 
 #[cfg(test)]
 mod link_tests;
+#[cfg(test)]
+mod portal_tests;
 #[cfg(test)]
 mod tests;

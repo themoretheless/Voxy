@@ -208,10 +208,8 @@ impl VulkanExportBuffer {
             // once; the CUDA importer retains it for the full Win32 import lifetime.
             Ok(unsafe { File::from_raw_handle(handle as std::os::windows::io::RawHandle) })
         })();
-        if exported.is_err() {
-            if unsafe { self.transition(false) }.is_ok() {
-                self.external = false;
-            }
+        if exported.is_err() && unsafe { self.transition(false) }.is_ok() {
+            self.external = false;
         }
         exported
     }

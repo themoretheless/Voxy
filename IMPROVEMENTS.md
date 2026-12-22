@@ -160,7 +160,7 @@ oriented-joint sleep/wake, Code Mode и `.github/workflows/ci.yml`.
     assertions, затем bench по образцу существующих `crates/physics/benches/`;
     оптимизации принимать только по сопоставимому release A/B.
 
-- [x] [N-03] [P1] Включить MCP и Code Mode маршруты в воспроизводимую CI-среду
+- [ ] [N-03] [P1] Включить MCP и Code Mode маршруты в воспроизводимую CI-среду — 🔴 БЛОКЕР ВЕРИФИКАЦИИ (реализация и локальные проверки готовы; фактический прогон на GitHub Ubuntu runner требует пуша `ci.yml`, а пуш без просьбы в `tmtl-goals` не выполнялся)
   - **Место:** `.github/workflows/ci.yml:63-85`,
     `tools/test_voxy_mcp.py:609-675`, `tools/test_author_routes.py`.
   - **Зачем:** эти Python-наборы сейчас не входят в CI workflow, а локальный
@@ -188,9 +188,15 @@ oriented-joint sleep/wake, Code Mode и `.github/workflows/ci.yml`.
     отрицательный контроль падает при отсутствии `voxy` рядом с `voxy_mcp`;
     unit‑тесты Python (11), clippy `-D warnings` `voxy_mcp` и `voxy_native_player`,
     `voxy_depgraph` (line‑budget после выноса `render/upload.rs`), границы движка и
-    `verify.py` (`errors=0`) зелёные. Запуск на удалённом GitHub Ubuntu runner и на
-    Linux Mesa Vulkan локально не выполнялся; расширение матрицы ОС отложено до
-    стабилизации времени Linux‑прогона. Документация: `docs/voxy-mcp.md`.
+    `verify.py` (`errors=0`) зелёные. Обновление 23 декабря 2026: в GitHub Actions
+    run `51160670496` на коммите `f70deb315` Linux job упал на раннем clippy
+    (`voxy_vulkan` `collapsible_if`), поэтому шаги N‑03, стоявшие в конце job после
+    45-минутного `cargo test`, не исполнились ни разу. По факту шаги N‑03 перенесены
+    сразу после `Lint workspace all targets` (до полного `cargo test`) и блок
+    запуска завёрнут в `xvfb-run` + `bash -euo pipefail -c` (проверены YAML и
+    `bash -n`). На Linux Mesa Vulkan локально не запускалось (нет Linux GPU/хоста);
+    фактический прогон N‑03 на GitHub Ubuntu runner ожидает пуша этих правок —
+    поэтому статус открыт с блокером верификации. Документация: `docs/voxy-mcp.md`.
 
 ## Границы анализа
 

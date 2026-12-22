@@ -403,6 +403,41 @@ impl NavMesh {
         Ok(())
     }
 
+    /// Adds a directed traversal portal in the polygon graph without creating
+    /// an authored off-mesh [`NavMeshLink`] entry (so [`Self::link_count`] and
+    /// off-mesh link quotas are unaffected). `waypoint` must lie inside polygon
+    /// `to` and is the portal point emitted into [`NavPath::points`], keeping
+    /// routes on mesh geometry rather than in mid-air between ledges/gaps.
+    ///
+    /// # Errors
+    /// Rejects invalid/self polygon indices, nonfinite `waypoint`/`cost`,
+    /// negative `cost` or a waypoint outside polygon `to`
+    /// ([`NavigationError::InvalidLink`]).
+    pub fn add_directed_portal(
+        &mut self,
+        from: usize,
+        to: usize,
+        waypoint: [f32; 3],
+        cost: f32,
+    ) -> Result<(), NavigationError> {
+        if from >= self.polygons.len()
+            || to >= self.polygons.len()
+            || from == to
+            || !waypoint.iter().all(|value| value.is_finite())
+            || !cost.is_finite()
+            || cost < 0.0
+            || !contains(&self.polygons[to], waypoint)
+        {
+            return Err(NavigationError::InvalidLink);
+        }
+        self.adjacency[from].push(Portal {
+            to,
+            midpoint: waypoint,
+            cost,
+        });
+        Ok(())
+    }
+
     /// Finds the polygon containing `point`, allowing boundary tolerance.
     #[must_use]
     pub fn polygon_at(&self, point: [f32; 3]) -> Option<usize> {
@@ -1032,6 +1067,86 @@ mod tests {
         assert_eq!(
             mesh.find_path_with_costs(start, goal, 64, &all_ones, Some(&[true; 5])),
             Err(NavigationError::InvalidCell)
+        );
+    }
+
+    #[test]
+    fn directed_portal_routes_one_way_without_off_mesh_links() {
+        let upper = quad([0., 1., 0.], [2., 1., 2.]);
+        let lower = quad([3., 0., 0.], [5., 0., 2.]);
+        let mut mesh = NavMesh::new(vec![upper, lower], 8).unwrap();
+        assert_eq!(
+            mesh.find_path([0.5, 1., 1.], [4., 0., 1.], 16),
+            Err(NavigationError::Unreachable)
+        );
+
+        let waypoint = [3.2, 0., 1.];
+        mesh.add_directed_portal(0, 1, waypoint, 2.5).unwrap();
+        assert_eq!(mesh.link_count(), 0);
+        let path = mesh.find_path([0.5, 1., 1.], [4., 0., 1.], 16).unwrap();
+        assert_eq!(path.polygons, vec![0, 1]);
+        assert!(path.points.contains(&waypoint));
+        assert_eq!(
+            mesh.find_path([4., 0., 1.], [0.5, 1., 1.], 16),
+            Err(NavigationError::Unreachable)
+        );
+        assert_eq!(
+            mesh.find_path_with_costs(
+                [0.5, 1., 1.],
+                [4., 0., 1.],
+                16,
+                &[1.0, 1.0],
+                Some(&[false, true])
+            ),
+            Err(NavigationError::BlockedEndpoint)
+        );
+        assert_eq!(
+            mesh.find_path_with_costs(
+                [0.5, 1., 1.],
+                [4., 0., 1.],
+                16,
+                &[1.0, 1.0],
+                Some(&[true, false])
+            ),
+            Err(NavigationError::BlockedEndpoint)
+        );
+        assert!(
+            mesh.find_path_with_costs(
+                [0.5, 1., 1.],
+                [4., 0., 1.],
+                16,
+                &[1.0, 1.0],
+                Some(&[true, true])
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn directed_portal_rejects_invalid_inputs_without_mutating_graph() {
+        let left = quad([0., 0., 0.], [2., 0., 2.]);
+        let right = quad([2., 0., 0.], [4., 0., 2.]);
+        let mut mesh = NavMesh::new(vec![left, right], 8).unwrap();
+        let baseline = mesh.find_path([3.5, 0., 1.], [0.5, 0., 1.], 16).unwrap();
+
+        let invalid = [
+            (0, 0, [3.5, 0., 1.], 1.0),
+            (0, 9, [3.5, 0., 1.], 1.0),
+            (0, 1, [3.5, 0., 1.], -0.5),
+            (0, 1, [3.5, 0., 1.], f32::NAN),
+            (0, 1, [f32::NAN, 0., 1.], 1.0),
+            (0, 1, [1.5, 0., 1.], 1.0),
+        ];
+        for (from, to, waypoint, cost) in invalid {
+            assert_eq!(
+                mesh.add_directed_portal(from, to, waypoint, cost),
+                Err(NavigationError::InvalidLink)
+            );
+        }
+        assert_eq!(mesh.link_count(), 0);
+        assert_eq!(
+            mesh.find_path([3.5, 0., 1.], [0.5, 0., 1.], 16),
+            Ok(baseline)
         );
     }
 }

@@ -383,6 +383,43 @@ python unittest 22/22 и 11/11 OK, `tools/photoreal-anatomy/verify.py` →
 GitHub Actions на Linux/Mesa, чистые ОС, аппаратные GPU, живой `live_editor`
 в headless-режиме.
 
+**Уточнение по удалённому GitHub Actions (tmtl-goals, 23 декабря 2026):** после
+пуша `f70deb315` в `origin/main` GitHub Actions CI (run `51160670496`) оказался
+красным на всех трёх ОС `check` (jobs `Slow demo tests` и `Cross Targets` зелёные):
+`ubuntu-latest`/`windows-latest` упали на `clippy::collapsible_if` в
+`crates/voxy_vulkan/src/export.rs:211` (Vulkan-only cfg, на macOS не собирается —
+поэтому локально не проявлялся) и `if-no-files-found: error` у диагностического
+`Upload visibility sweep evidence`; `macos-latest` прошёл clippy и упал в тестах
+на `archive_antialiasing_filters_silhouettes_on_metal` в режиме `MetalFx`
+(`ComputeError::Unsupported` из `MTLFXTemporalScalerDescriptor::supportsDevice`
+на виртуальном Metal GPU раннера; режимы Off/Spatial/Temporal прошли), а шаги N‑03
+стояли после полного `cargo test` и не исполнились. Локально сделаны и проверены:
+(1) `export.rs` — слияние вложенного `if` без изменения логики, clippy `-D warnings`
+зелёный на `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu` и
+`x86_64-pc-windows-gnu`; (2) `ci.yml` — `if-no-files-found: warn` у upload
+visibility, перенос самодостаточного блока N‑03 сразу после lint с `xvfb-run` и
+`bash -euo pipefail -c` (YAML и `bash -n` проверены, 34/34 шага уникальны),
+cross-check `voxy_cuda --features cuda` для Linux target зелёный; (3) тест
+`archive_antialiasing` пропускает runtime-проверку только при `Unsupported` у
+`MetalFx` с проверкой сохранения прежнего режима — локально на M4 Max 7/7 PASS со
+всеми 4 режимами без пропуска MetalFX, clippy `voxy_render --all-targets` зелёный.
+Удалённый повторный прогон GitHub Actions на этих правках **не выполнялся** (пуш без
+просьбы в `tmtl-goals` не делался); N‑03 в `IMPROVEMENTS.md` отмечена открытым
+блокером верификации до фактического прогона на GitHub Ubuntu runner.
+
+**Дополнение 23 декабря 2026 (tmtl-goals):** закрыт AIModule остаток `jump/ledge
+polygon portals` в auto-bake `SceneNavMesh` (ранее `ledge_drop_height` /
+`max_jump_across_distance` работали только на grid — см. `unity-parity-round-29`).
+В core `NavMesh` добавлен направленный `add_directed_portal` (не создаёт
+off-mesh `NavMeshLink` и не тратит квоту `MAX_LINKS_PER_POLYGON`), а в новом
+`navigation/navmesh/bake/portals.rs` генерируются односторонние спуски с уступа
+и прыжки через зазоры по тем же правилам `step_allowed`, что и в grid; waypoints
+лежат на плоскости целевого полигона. Проверки: `voxy_navigation` 50/50 PASS,
+все 2012 тестов `voxy_gameplay --lib` PASS, новые 2 bake-теста порталов PASS,
+clippy `--all-targets -D warnings` обоих крейтов и `voxy_depgraph` зелёные.
+Источник `docs/unity-parity-coverage-2026-12-19.md` синхронизирован (в AIModule
+«Остаётся» остался только `NavMeshData` pipeline). Правки локальные, не закоммичены.
+
 **СТАТУС ЦЕЛИ (tmtl-goals, 22 декабря 2026): 🔴 BLOCKED — фотореализм не достигнут, 0/8
 (после 72 раундов).** Три подряд раунда (70 frizz tune, 71 translucency/deep-shadow,
 72 per-strip width/clumping) — отрицательные результаты, все откачены к r69/v36
