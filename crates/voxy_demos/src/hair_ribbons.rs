@@ -1037,13 +1037,13 @@ mod tests {
         let wisp_cands: usize = hair.scalp_stubble.wisp_candidates.iter().sum();
         assert!(wisp_cands > 0 && wisp_n <= 2 * wisp_cands);
         assert!(hair.scalp_stubble.scalp_triangles >= 100);
-        // 2–5 stations per stub => 4–10 vertices per stub; 1–4 segments.
+        // Round-67/69: root micro-tufts + frizz live inside the stubble block
+        // too (tufts 2–3 segs, frizz 3–5 segs => 4–12 vertices per stub).
+        let n_all = n + hair.scalp_stubble.tuft_len() + hair.scalp_stubble.frizz_len();
         assert!(
-            verts >= 4 * n && verts <= 10 * n,
-            "stubble verts {verts} for {n} stubs"
+            verts >= 4 * n_all && verts <= 12 * n_all,
+            "stubble verts {verts} for {n_all} stubs"
         );
-        // Round-67: root micro-tufts live inside the stubble block too.
-        let n_all = n + hair.scalp_stubble.tuft_len();
         assert_eq!(idxs, 3 * verts - 6 * n_all, "stubble index/vertex relation");
         let guides: Vec<_> = (0..hair.system.rods().len())
             .map(|i| hair.guide(i))
@@ -1310,6 +1310,7 @@ mod tests {
             .chain(hair.scalp_stubble.halo_stubs())
             .chain(hair.scalp_stubble.escape_stubs())
             .chain(hair.scalp_stubble.tuft_stubs())
+            .chain(hair.scalp_stubble.frizz_stubs())
             .collect();
         let mut at = base;
         for stub in &stubs {
@@ -1415,6 +1416,7 @@ mod tests {
                 .chain(sb.fringe_stubs())
                 .chain(sb.halo_stubs())
                 .chain(sb.escape_stubs())
+                .chain(sb.frizz_stubs())
                 .map(|s| s.segments as usize + 1)
                 .sum();
             let wisp_actual = stubble_samples
@@ -2175,8 +2177,14 @@ mod tests {
             .iter()
             .map(|s| 2 * (s.segments as usize + 1))
             .sum();
-        // Round-67: root micro-tufts are appended after escape.
-        let escape_base = base + stub_verts - tuft_verts - escape_verts;
+        // Round-67/69: root micro-tufts + frizz are appended after escape.
+        let frizz_verts: usize = hair
+            .scalp_stubble
+            .frizz_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        let escape_base = base + stub_verts - tuft_verts - frizz_verts - escape_verts;
         let mut at = escape_base;
         let mut eye_hits = 0usize;
         let mut neck_hits = 0usize;
@@ -2332,8 +2340,8 @@ mod tests {
         }
         assert_eq!(
             at,
-            base + stub_verts - tuft_verts,
-            "escape stations cover stubble prefix (root tufts trail escape)"
+            base + stub_verts - tuft_verts - frizz_verts,
+            "escape stations cover stubble prefix (root tufts + frizz trail escape)"
         );
         assert_eq!(band_counts, [500, 500, 500], "escape band counts");
         assert!(tmax[0] - tmin[0] > 0.30, "front t range too narrow");
@@ -2540,7 +2548,14 @@ mod tests {
             .sum();
         // Order: stubs, baby, wisps, fringe, halo, escape, root tufts -> fringe starts
         // after the first three layers (before halo + trailing escape + tufts).
-        let fringe_base = base + stub_verts - tuft_verts - fringe_verts - escape_verts - halo_verts;
+        let frizz_verts: usize = hair
+            .scalp_stubble
+            .frizz_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        let fringe_base =
+            base + stub_verts - tuft_verts - frizz_verts - fringe_verts - escape_verts - halo_verts;
         let mut at = fringe_base;
         let mut lens = Vec::with_capacity(fringe.len());
         let mut rad_min = f32::INFINITY;
@@ -2675,9 +2690,9 @@ mod tests {
             "fringe stations cover the fringe prefix"
         );
         assert_eq!(
-            fringe_base + fringe_verts + halo_verts + escape_verts + tuft_verts,
+            fringe_base + fringe_verts + halo_verts + escape_verts + tuft_verts + frizz_verts,
             base + stub_verts,
-            "fringe + halo + escape (+ root tufts) cover the stubble suffix"
+            "fringe + halo + escape (+ root tufts + frizz) cover the stubble suffix"
         );
         let lmin = lens.iter().copied().fold(f32::INFINITY, f32::min);
         let lmax = lens.iter().copied().fold(0.0f32, f32::max);
@@ -2784,7 +2799,13 @@ mod tests {
             .map(|s| 2 * (s.segments as usize + 1))
             .sum();
         // Order: stubs, baby, wisps, fringe, halo, escape, root tufts.
-        let halo_base = base + stub_verts - tuft_verts - halo_verts - escape_verts;
+        let frizz_verts: usize = hair
+            .scalp_stubble
+            .frizz_stubs()
+            .iter()
+            .map(|s| 2 * (s.segments as usize + 1))
+            .sum();
+        let halo_base = base + stub_verts - tuft_verts - frizz_verts - halo_verts - escape_verts;
         let mut at = halo_base;
         let mut tmin = f32::INFINITY;
         let mut tmax = 0.0f32;
@@ -2917,7 +2938,7 @@ mod tests {
         }
         assert_eq!(at, halo_base + halo_verts);
         assert_eq!(
-            halo_base + halo_verts + escape_verts + tuft_verts,
+            halo_base + halo_verts + escape_verts + tuft_verts + frizz_verts,
             base + stub_verts
         );
         assert!(tmin >= 0.50 && tmax <= 0.98 && tmax - tmin > 0.35);
@@ -3634,6 +3655,114 @@ mod r67_root_tufts_tests {
             .collect();
         assert_eq!(a, b);
         // The tufts live inside the stubble block after the guide+fray vertices.
+        let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
+        assert_eq!(
+            mesh.vertices().len(),
+            hair.ribbon_vertex_count(RibbonDetail::Full) + sv
+        );
+        assert!(
+            mesh.vertices()
+                .iter()
+                .all(|v| v.position.iter().all(|x| x.is_finite()))
+        );
+    }
+}
+
+#[cfg(test)]
+mod r69_frizz_tests {
+    use super::*;
+
+    fn default_hair() -> FemaleHair {
+        let asset = voxy_render::ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            voxy_render::ObjLimits::default(),
+        )
+        .unwrap();
+        FemaleHair::new(asset.mesh.vertices(), asset.mesh.indices()).unwrap()
+    }
+
+    #[test]
+    fn frizz_is_deterministic_fine_wisp_class_and_counted() {
+        use super::scalp::FRIZZ_TARGET;
+        let hair = default_hair();
+        let frizz = hair.scalp_stubble.frizz_stubs();
+        let n = hair.scalp_stubble.frizz_len();
+        let (sv, si) = hair.stubble_counts();
+        println!("R69 FRIZZ default: frizz={n} stubble_verts={sv} stubble_idx={si}");
+        assert_eq!(FRIZZ_TARGET, 800);
+        assert_eq!(n, 800, "frizz strand count");
+        for t in frizz {
+            assert!(
+                (0.020..=0.100).contains(&t.length),
+                "frizz length {}",
+                t.length
+            );
+            assert!(
+                (0.000025..=0.00007).contains(&t.radius),
+                "frizz radius {}",
+                t.radius
+            );
+            assert!(
+                (3..=5).contains(&t.segments),
+                "frizz segments {}",
+                t.segments
+            );
+            assert!(
+                t.attach_t >= 0.32 && t.attach_t <= 0.98,
+                "frizz attach_t {}",
+                t.attach_t
+            );
+            assert!(t.dir.is_finite() && t.dir.length() > 0.5);
+            assert!(t.normal.is_finite() && t.normal.length() > 0.5);
+            assert!(t.pigment.iter().all(|v| v.is_finite()));
+            assert!(
+                (0.55..=0.82).contains(&t.exposure),
+                "frizz exposure {}",
+                t.exposure
+            );
+            assert_eq!(t.cluster_size, 1);
+            // No face/neck anchors (same strict boxes as halo).
+            let guide = hair.guide(t.guide as usize);
+            let anchor = scalp::guide_point_at(guide.solved.positions(), t.attach_t);
+            let ax = anchor.x.abs();
+            assert!(
+                !(anchor.y > 0.655 && anchor.y < 0.735 && anchor.z > 0.095 && ax < 0.062),
+                "frizz anchor in eye/nose box: {anchor:?}"
+            );
+            assert!(
+                !(anchor.y < 0.800 && anchor.z > 0.070 && ax < 0.060),
+                "frizz anchor in face box: {anchor:?}"
+            );
+        }
+        // Determinism.
+        let again = default_hair();
+        assert_eq!(again.scalp_stubble.frizz_len(), n);
+        let a: Vec<_> = frizz
+            .iter()
+            .map(|t| {
+                (
+                    t.guide,
+                    t.length.to_bits(),
+                    t.radius.to_bits(),
+                    t.curl.to_bits(),
+                )
+            })
+            .collect();
+        let b: Vec<_> = again
+            .scalp_stubble
+            .frizz_stubs()
+            .iter()
+            .map(|t| {
+                (
+                    t.guide,
+                    t.length.to_bits(),
+                    t.radius.to_bits(),
+                    t.curl.to_bits(),
+                )
+            })
+            .collect();
+        assert_eq!(a, b);
+        // The frizz layer sits inside the stubble block, after guide+fray verts.
         let mesh = hair.ribbons(Mat4::IDENTITY).unwrap();
         assert_eq!(
             mesh.vertices().len(),

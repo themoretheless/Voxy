@@ -95,7 +95,7 @@ const HAIR_SHADOW_POWER: f32 = 1.97; // round-52: was 1.22; >1 deepens occluded 
 // (arc < ~0.22, rootlet, fringe) get NO lift; exposed mid-lengths/ends (arc up to
 // 1) get a stronger lift plus a tight high-peak glint on the brightest exposed
 // strands. Shader-only; no post/geometry. See docs Round-52.
-const HAIR_HIGHLIGHT_LIFT: f32 = 1.172; // end-gated top lift (smoothstep .03..14 of linear strand luma)
+const HAIR_HIGHLIGHT_LIFT: f32 = 1.176; // end-gated top lift (smoothstep .03..14 of linear strand luma)
 const HAIR_END_GLINT: f32 = 4.62; // tight high-peak glint on exposed bright mid/ends
 const HAIR_END_ARC_START: f32 = 0.32; // arc gate start (roots excluded)
 const HAIR_END_ARC_FULL: f32 = 0.63; // arc gate full
@@ -107,12 +107,12 @@ const HAIR_HIGHLIGHT_DESAT: f32 = 0.55;
 // smoothly toward HAIR_ROLL_KNEE+HAIR_ROLL_WIDTH (hard-ish asymptote) so peak
 // display luma stays below ~.90 while mid/high tones (<knee) and bright>.65 are kept.
 const HAIR_ROLL_KNEE: f32 = 0.46;
-const HAIR_ROLL_WIDTH: f32 = 0.130;
+const HAIR_ROLL_WIDTH: f32 = 0.126;
 // Round-52 hotfix: mild in-shader upper-mid/highlight gain (above pivot 0.13 linear, ×1.04)
 // applied after the highlight lift/chroma nudge — raises p95/p99 & macro contrast while
 // leaving the deep shadows/p05/dark guard untouched. No global post change.
-const HAIR_MID_PIVOT: f32 = 0.057;
-const HAIR_MID_GAIN: f32 = 1.121; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
+const HAIR_MID_PIVOT: f32 = 0.054;
+const HAIR_MID_GAIN: f32 = 1.155; // whitening of the strongest lifted end highlights (drops warm-pink class on short parting strands)
 // Round-48 translucency & multiple-scattering approximation (analytic only:
 // no ray-traced transport / HDRI / strand self-shadow). Constants in shader.
 const HAIR_FWD_TRANSMIT_GAIN: f32 = 0.42; // coloured forward transmission (key+rim)

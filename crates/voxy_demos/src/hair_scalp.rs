@@ -47,6 +47,13 @@ const FRINGE_CANDIDATES: usize = 6000;
 /// and ends, swept outward/up/away with gentle arcs (no loops).
 pub(crate) const HALO_TARGET: usize = 900;
 const HALO_ATTEMPTS: usize = 30000;
+/// Round-69 frizz / fine escaping-strand extension of the halo+escape layers:
+/// long, very thin, light translucent flyaways on the outer/back/side lengths
+/// and ends (varied length 2–10 cm, varied curl/bend/sag), wisp class with a
+/// dark fine pigment (×0.62–0.92, exposure .55–.82) so they add thin dark
+/// halo/escape coverage + edge texture while staying below the white-wisp class.
+pub(crate) const FRIZZ_TARGET: usize = 800;
+const FRIZZ_ATTEMPTS: usize = 60000;
 
 /// One rest-space rootlet stub attached to a guide root.
 #[derive(Clone, Copy, Debug)]
@@ -110,6 +117,10 @@ pub(crate) struct ScalpStubble {
     /// outer/back/side lengths and ends (attach_t 0.5–0.98), ordered before
     /// `escape` (last) so existing stubble/escape offsets stay valid.
     halo: Vec<Stub>,
+    /// Round-69 frizz / fine escaping-strand extension of halo+escape (wisp
+    /// class; very thin, 2–10 cm, darker/translucent; anchored along the guide
+    /// length on outer/back/side lengths and ends). Appended after the tufts.
+    frizz: Vec<Stub>,
     /// Round-67 root-emergence micro-tufts (main class, anchored on the
     /// main stubble follicle anchors; seeded on the parting seam / crown whorl
     /// weighted anchors). Appended after `escape` in the stubble block.
@@ -1253,6 +1264,142 @@ impl ScalpStubble {
                 cluster_size: 1,
             });
         }
+        // Round-69 frizz / fine escaping-strand extension of halo+escape:
+        // long, very thin, light translucent flyaways on the outer/back/side
+        // lengths and ends (attach_t 0.32–0.98, many swept outward/away), so
+        // they reach the silhouette annulus. Wisp class; dark fine pigment
+        // ×0.62–0.92, exposure 0.55–0.82 (stays below the white-wisp class;
+        // the wgsl compensation recovers the bright/contrast margin). Face/ear/
+        // neck/front zones are rejected with the halo boxes; deterministic hash.
+        let mut frizz: Vec<Stub> = Vec::with_capacity(FRIZZ_TARGET);
+        let frizz_head = Vec3::new(0.0, 0.72, 0.055);
+        let mut frizz_attempt = 0usize;
+        while frizz.len() < FRIZZ_TARGET && frizz_attempt < FRIZZ_ATTEMPTS {
+            let i = frizz_attempt;
+            frizz_attempt += 1;
+            let g = ((h(0x4652, 31, i) * rest_guides.len() as f32).floor() as usize)
+                % rest_guides.len();
+            let pts = rest_guides[g];
+            if pts.len() < 2 {
+                continue;
+            }
+            // Long/medium guides only (frizz rides the outer hair lengths); no
+            // roots, so the crown/parting stays the r67 tuft layer's job.
+            let arc: f32 = pts
+                .windows(2)
+                .map(|w| {
+                    Vec3::from_array(w[0].map(|v| v as f32))
+                        .distance(Vec3::from_array(w[1].map(|v| v as f32)))
+                })
+                .sum();
+            if arc < 0.12 {
+                continue;
+            }
+            // Mix of mid-lengths and ends: t 0.32–0.98, biased toward the ends.
+            let t = 0.32 + 0.66 * h(0x4652, 12, i).powf(0.80);
+            let p = guide_point_at(pts, t);
+            let ax = p.x.abs();
+            // Round-69 face guard: frizz is a BACK/OUTER halo only. Reject the
+            // whole front half near the face (side/front locks can drift over
+            // the cheek): allow only back anchors (z<=.015) or the far side
+            // (|x|>=.085), then apply the strict halo face/ear/neck boxes.
+            if !(p.z <= 0.015 || ax >= 0.085) {
+                continue;
+            }
+            let eyenose = p.y > 0.655 && p.y < 0.735 && p.z > 0.095 && ax < 0.062;
+            let face = p.y < 0.800 && p.z > 0.070 && ax < 0.060;
+            let ear = ax > 0.058 && p.y > 0.680 && p.y < 0.760 && p.z > -0.030 && p.z < 0.035;
+            let neck = p.y < 0.710 && ax < 0.052 && p.z > 0.005;
+            if eyenose || face || ear || neck || p.y < 0.57 {
+                continue;
+            }
+            let outward = (p - frizz_head).normalize_or_zero();
+            let tangent = {
+                let u = t * (pts.len() - 1) as f32;
+                let i0 = (u.floor() as usize).min(pts.len() - 1);
+                let i1 = (i0 + 1).min(pts.len() - 1);
+                (Vec3::from_array(pts[i1].map(|v| v as f32))
+                    - Vec3::from_array(pts[i0].map(|v| v as f32)))
+                .normalize_or_zero()
+            };
+            let lateral = tangent.cross(outward).normalize_or_zero();
+            let rest_anchor = p
+                + outward * (0.0010 + 0.0032 * h(0x4652, 33, i))
+                + lateral * ((h(0x4652, 34, i) - 0.5) * 0.0050);
+            let offset = rest_anchor - p;
+            let hb = |stream: u32| h(0x4652, stream, i);
+            // Varied flyaway direction: outward radial + up + strong lateral/
+            // tangential scatter so curvature and reach vary (some stand off
+            // the mass, some hug the silhouette).
+            let raw = outward * (0.34 + 0.34 * hb(22))
+                + Vec3::new(0.0, 0.55 + 0.45 * hb(23), 0.0)
+                + tangent * ((hb(24) - 0.5) * 0.95)
+                + lateral * ((hb(25) - 0.5) * 0.70);
+            let sweep = {
+                let projected = raw - outward * raw.dot(outward);
+                let mut sw = if projected.length_squared() > 1e-8 {
+                    projected.normalize()
+                } else {
+                    (Vec3::Y - outward * outward.y).normalize_or_zero()
+                };
+                if sw.y < -0.20 {
+                    let alt = Vec3::Y - outward * outward.y;
+                    if alt.length_squared() > 1e-8 {
+                        sw = alt.normalize();
+                    }
+                }
+                // Keep the flyaway sweep from pointing forward (over the face).
+                if sw.z > 0.08 {
+                    sw.z = 0.08;
+                    sw = sw.normalize_or_zero();
+                }
+                sw
+            };
+            let side_dir = sweep.cross(outward).normalize_or_zero();
+            let angle = 0.42 + 0.78 * hb(26); // 24–69° off outward: flyaway splay
+            let dir = (outward * angle.cos() + sweep * angle.sin()).normalize_or_zero();
+            // Varied length 2–10 cm, long-biased for a real escaping halo.
+            let length = 0.020 + 0.080 * hb(13).powf(0.85);
+            let radius = 0.000025 + 0.000045 * hb(14); // 0.025–0.07 mm, very fine
+            let segments = 3 + (hb(15) * 2.999) as u8; // 3–5 segments
+            let bend = 0.12 + 0.34 * hb(16); // 0.12–0.46, varied curvature
+            let curl = (hb(17) - 0.5) * 1.7; // ±0.85 (some hooked/curled flyaways)
+            let sag = 0.02 + 0.14 * hb(18); // 0.02–0.16, floaty to slight droop
+            let fibre = (frizz.len() * 7 + 23) % crate::hair_parameters::FOLLOWERS_PER_GUIDE;
+            let base = crate::hair_parameters::hair_fibre_color(parameters, g, fibre, t);
+            // Fine dark translucent flyaways (×0.62–0.92 tone, exposure
+            // 0.55–0.82): they read as thin broken halo against the bright hair
+            // and stay below the white-wisp class (luma>0.50 & sat<0.25), so
+            // the annulus/rim white-wisp proxies do not rise; the wgsl comp
+            // recovers the bright/contrast margin the extra thin coverage costs.
+            let tone = 0.62 + 0.30 * hb(19);
+            let pigment = [
+                (base[0] * tone + 0.003).clamp(0.0, 1.0),
+                (base[1] * tone + 0.003).clamp(0.0, 1.0),
+                (base[2] * tone + 0.003).clamp(0.0, 1.0),
+            ];
+            let exposure = (0.55 + 0.27 * hb(20)).clamp(0.55, 0.82);
+            frizz.push(Stub {
+                guide: g as u16,
+                offset,
+                attach_t: t,
+                normal: outward,
+                sweep,
+                side: side_dir,
+                dir,
+                length,
+                radius,
+                bend,
+                curl,
+                sag,
+                pigment,
+                exposure,
+                segments: segments.clamp(3, 5),
+                candidate: 8_000_000 + i as u32,
+                cluster: 0,
+                cluster_size: 1,
+            });
+        }
         let tufts = super::root_tufts::build(&stubs);
         Self {
             stubs,
@@ -1261,6 +1408,7 @@ impl ScalpStubble {
             escape,
             fringe,
             halo,
+            frizz,
             tufts,
             scalp_triangles: tris.len(),
             candidates: selected_candidates,
@@ -1290,6 +1438,19 @@ impl ScalpStubble {
     #[allow(dead_code)]
     pub(crate) fn tuft_stubs(&self) -> &[Stub] {
         &self.tufts
+    }
+
+    /// Round-69 frizz / fine escaping-strand extension of halo+escape.
+    #[allow(dead_code)]
+    pub(crate) fn frizz_stubs(&self) -> &[Stub] {
+        &self.frizz
+    }
+
+    /// Round-69 frizz strand count (not in `len()`: that keeps the historical
+    /// stubble-layer count used by tests).
+    #[allow(dead_code)]
+    pub(crate) fn frizz_len(&self) -> usize {
+        self.frizz.len()
     }
 
     #[allow(dead_code)]
@@ -1347,6 +1508,7 @@ impl ScalpStubble {
             .chain(self.halo.iter())
             .chain(self.escape.iter())
             .chain(self.tufts.iter())
+            .chain(self.frizz.iter())
             .map(|s| 2 * (s.segments as usize + 1))
             .sum()
     }
@@ -1361,6 +1523,7 @@ impl ScalpStubble {
             .chain(self.halo.iter())
             .chain(self.escape.iter())
             .chain(self.tufts.iter())
+            .chain(self.frizz.iter())
             .map(|s| 6 * s.segments as usize)
             .sum()
     }
@@ -1378,6 +1541,7 @@ impl ScalpStubble {
             .chain(self.halo.iter())
             .chain(self.escape.iter())
             .chain(self.tufts.iter())
+            .chain(self.frizz.iter())
         {
             let segments = stub.segments as u32;
             for k in 0..segments {
@@ -1419,6 +1583,7 @@ impl ScalpStubble {
             .chain(self.halo.iter().map(|s| (s, 1.0)))
             .chain(self.escape.iter().map(|s| (s, 1.0)))
             .chain(self.tufts.iter().map(|s| (s, 0.0)))
+            .chain(self.frizz.iter().map(|s| (s, 1.0)))
         {
             let Some(rod) = rods.get(stub.guide as usize) else {
                 continue;

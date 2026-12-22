@@ -767,7 +767,7 @@ pub(super) fn compose_reference_board(
 
 /// Before/after sheet: round-35 portrait post (v2) vs round-36 depth-DOF post (v3)
 /// for the same frames (back, closeup) and presets.
-pub(super) fn compose_v33v34_sheet(
+pub(super) fn compose_v34v36_sheet(
     rows: &[ContactRow],
     columns: &[String],
     width: u32,
@@ -778,8 +778,8 @@ pub(super) fn compose_v33v34_sheet(
         columns,
         width,
         height,
-        "STUDIO LOOK-DEV V33 -> V34",
-        "ROUND 66 V33 / ROUND 67 V34 (ROOT-EMERGENCE MICRO-TUFTS: PARTING + CROWN) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
+        "STUDIO LOOK-DEV V34 -> V36",
+        "ROUND 68 V34 / ROUND 69 V36 (FLYAWAY / HALO EXTENSION: FRIZZ + FINE ESCAPING STRANDS) SOURCE-CHANGE PAIRS — JPEG-DOMAIN, NOT A POST A/B",
     )
 }
 

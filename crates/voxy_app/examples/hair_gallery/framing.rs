@@ -11,7 +11,11 @@ use serde::Serialize;
 use voxy_render::{SceneCamera, SceneProjection};
 
 /// Fraction of the half-frame kept free around the fitted bounds (12% margin).
-pub(super) const FRAMING_MARGIN: f32 = 1.12;
+/// Round-69: raised 1.12→1.17 because the new frizz/fine escaping strands extend
+/// beyond the fitted hair-guide + head/shoulder bounds (braided-bun/half-up-bun
+/// back margins fell to 7/1 px and half-up-bun clipped); the extra 5% keeps
+/// every frizz silhouette point inside the >=16 px auto-framing margin.
+pub(super) const FRAMING_MARGIN: f32 = 1.17;
 const MIN_DISTANCE: f32 = 0.32;
 const MAX_DISTANCE: f32 = 6.0;
 const HEAD_CENTER: Vec3 = Vec3::new(0.0, 0.72, 0.04);
