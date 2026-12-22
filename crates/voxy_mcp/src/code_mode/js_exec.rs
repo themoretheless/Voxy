@@ -293,7 +293,9 @@ fn spawn_node_sandbox() -> Result<
                     Ok(_) => {
                         let text = line.trim();
                         if !text.is_empty() {
-                            let mut guard = tail.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut guard = tail
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             guard.clear();
                             guard.extend(text.chars().take(512));
                         }
@@ -355,7 +357,7 @@ fn drive_rpc_loop<H: McpHandler>(
                 std::thread::sleep(Duration::from_millis(20));
                 let tail = stderr_tail
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
                 let mut message =
                     "Code Mode sandbox terminated unexpectedly before returning a result"
