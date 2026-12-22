@@ -320,8 +320,40 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (22 декабря 2026, раунд 70): не достигнут — 0 из 8 критериев
-приёмки.** **NEGATIVE RESULT — frizz tune (2 цикла) → NO MIDDLE TIER → REVERTED
+**Статус фотореализма (22 декабря 2026, раунд 71): не достигнут — 0 из 8 критериев
+приёмки.** **NEGATIVE RESULT — shader-only #4 translucency/deep-shadow tune
+(2 цикла) → REJECTED → REVERTED к r69/v36 (kept).** Попытка: cycle2
+FWD_TRANSMIT_GAIN .42→.465 (+10.7%), MS_WRAP_GAIN .322→.348 (+8.1%), VIS_FLOOR
+.233→.238, SHADOW_POWER 1.97→1.955 (cycle1 .50/.375/.242/1.93 overshot: p05
++1.5%, wolf 19,454/14.95 ✗). **v38 (cycle2) official:** **p05 .12683→.12817
+(+.00134 ✓), dark<.20 29.543→29.193% (−.35 pp ✓)**, contrast held (all .6030/
+base .6700/macro .5476 ✓), clip 873 ✓, dark 1,146 ✓, face max 18 ✓, coverage
+unchanged 42.730% ✓, hairline_tone hold (roi 2.431, annulus .6788, rim 1.1075,
+main_core 2.4929, wisp 39,697), bright .41125/.07375% ✓; **НО #4 proxies
+мимо на порядок** — rim mean luma .29672→.29740 лишь **+0.23%** (цель
++1.5–3%), R/B hair **+0.098%** (цель +.3–1.0%), edge/HF ≈×1.0; **и pink/wolf
+регрессировали:** crown 1,719→**1,879 (+9.31%)**, bubble-crown +12.22%,
+all-12 +0.41%, lower +0.96%, chignon-part +1.40%, wolf 19,146/.3820 (+.0163
+vs v18)/skin 14.77. FWD-only bump pushes wolf skin ~14.95 (>14.9) & pink
+further. **No safe lever → kept r69.** Reverted to r69 HEAD 5567aad8b (wgsl
+ee4669f8, binary == b7628e3a); gallery remerged with new tool **beec2429**
+(provenance 5c4c4fef, README 9732299b; minima unchanged .2428/.2658/.2428,
+bin b5eac762); Round-71 negative-result section + generator README note added.
+Tokens: docs fd595abc, provenance 9c508bd8; others = r69/r70 (rubric fe0afa20,
+README 3aca0657, summary 91f0a739, metrics 543f3ef1, report 4fc167e8, log
+68850842, binary b7628e3a, lookdev tool 4a2f9874); 46/46 sources, 154 outputs,
+0 mismatches, 38.41 MiB (40,272,267 B), tests 19,039/19,039 PASS. **All r69
+numbers stand** (annulus 26.76 in band; edge ×1.0908/HF ×1.0901; hairline_tone
+roi 2.4353, fringe 1.3441, annulus .6697, rim 1.0929, main_core 2.4601, wisp
+39,922; contrast .6034/.6701/.5481; bright .40675/.07195; clip 872; face 14;
+dark 1,155/878/215/crown 62/run 6; wolf 18,835/.3806/14.60; coverage 42.73%
+(+1.14 pp, 15 frames >4%); pink all-12 +0.83%/crown +2.44%/lower +1.50%/
+braid-part +4.36%; escape 29.49; evidence 38.41; gallery minima .2428/.2658/
+.2428, margins +.0328/+.0458/+.0428). **#4 remains Partial (analytic only);
+#3 Partial; #1/#2 Partial; #8 NOT met; 0/8.** Рубрика **0/8 met**, NOT
+photorealistic.
+
+**Ранее (22 декабря 2026, раунд 70): не достигнут — 0/8.** **NEGATIVE RESULT — frizz tune (2 цикла) → NO MIDDLE TIER → REVERTED
 к r69/v36 (kept).** Цель — срезать r69 coverage/pink overage, сохранив #3 gains.
 **cycle1** (frizz 650, тоньше .020–.05 мм, короче ≤9 см, tighter back/outer,
 lighter comp LIFT1.174/PIVOT.055/GAIN1.145/ROLL.128; binary 557cec49):
@@ -5995,6 +6027,25 @@ multiple scattering, калибровка по фотоэталонам (см. `
   --test server_auth` ×2 (flaky; both pass alone), `voxy_mcp --test
   code_mode` (external sandbox, same as r64/65); внешние leftover не входят.
   Остатки: см. рубрику, отчёт и раздел 4.1.
+- Сверка 22 декабря 2026 года, раунд 71 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **NEGATIVE RESULT — shader-only #4 translucency/deep-shadow tune, 2 cycles →
+  rejected → reverted to r69/v36**): (1) cycle2: FWD_TRANSMIT .42→.465,
+  MS_WRAP .322→.348, VIS_FLOOR .233→.238, SHADOW_POWER 1.97→1.955 (cycle1
+  .50/.375/.242/1.93 overshot: p05 +1.5%, wolf 19,454/14.95 ✗); (2) v38:
+  p05 .12683→.12817 ✓, dark<.20 29.543→29.193% (−.35pp ✓), contrast .6030/
+  .6700/.5476 ✓, clip 873, dark 1,146, face 18, coverage 42.730% unchanged,
+  hairline_tone hold (roi 2.431, annulus .6788, rim 1.1075, main_core 2.4929,
+  wisp 39,697), bright .41125/.07375 ✓; (3) #4 proxies tiny: rim mean luma
+  .29672→.29740 (+.23%), R/B +.098%, edge/HF ×1.0; pink/wolf regressed:
+  crown 1,719→1,879 (+9.31%), bubble-crown +12.22%, all-12 +0.41%, lower
+  +0.96%, wolf 19,146/.3820 (+.0163)/skin 14.77 → no safe lever → kept r69;
+  (4) reverted to r69 HEAD 5567aad8b; binary == b7628e3a; gallery remerged
+  tool beec2429/provenance 5c4c4fef/README 9732299b (minima .2428/.2658/
+  .2428, bin b5eac762); (5) docs fd595abc (r69 + Round-71 negative section),
+  provenance 9c508bd8; others r69/r70; 46/46 sources, 154 outputs, 0
+  mismatches, 38.41 MiB, tests 19,039/19,039 PASS; (6) all r69 numbers stand;
+  #4 Partial; #3 Partial; #1/#2 Partial; #8 NOT met; 0/8.
 - Сверка 22 декабря 2026 года, раунд 70 (цель «фотореалистичная генерация волос и
   причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
   **NEGATIVE RESULT — frizz tune 2 cycles → no middle tier → kept r69/v36**):

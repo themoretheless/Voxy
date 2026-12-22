@@ -1410,6 +1410,9 @@ def write_readme(
         "of photoreal quality; the sibling `rendering*` evidence carries BSDF calibration only."
     )
     lines.append(
+        "- **Round-71 (v38) shader-only #4 translucency/shadow tune — ATTEMPTED (cycle1 FWD .50/MS .375/floor .242/power 1.93 overshot wolf 19,454/14.95; cycle2 FWD .465/MS .348/floor .238/power 1.955 = official v38: p05 +.00134 ✓, dark<.20 −0.35pp ✓, contrast .6030/.6700/.5476 ✓, clip 873, BUT rim luma +0.23% (vs +1.5–3) & R/B +.10% (vs +.3–1) far short, crown pink +9.31% (bubble-crown +12.2%), wolf luma +.0163) → no safe #4 win → REJECTED → REVERTED to r69/v36** (wgsl ee4669f8, binary b7628e3a; r69 numbers stand); #4 Partial; 0/8."
+    )
+    lines.append(
         "- **Round-70 (v37) frizz tune — ATTEMPTED (cycle1 650 + lighter comp; cycle2 730+100 crown; coverage 0 frames >4% / +0.60–0.90pp; pink all-12 329,808–329,814; braid-part 14,280) but annulus thin fell to 26.07–26.19% (<26.5 band) & escape 29.09–29.28% (<29.4), no middle tier → REJECTED → REVERTED to r69/v36** (hair_scalp 80ec2ebc / hair_ribbons bf18a83f / wgsl ee4669f8 / framing d3ecc8bb / binary b7628e3a; r69 numbers stand); #3 Partial; 0/8."
     )
     lines.append(
