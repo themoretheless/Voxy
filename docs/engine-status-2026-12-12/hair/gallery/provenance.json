@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-22T07:28:16+04:00",
+  "generated_at": "2026-12-22T08:05:08+04:00",
   "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
-  "base_commit": "ba2062fb0e5f0c3dad15e131d2520a6e6027eb3c",
+  "base_commit": "7aef13a93527b9e11f0f56c5a03ea1934c9b0c9c",
   "working_tree": {
     "dirty": true,
-    "status_lines": 737,
-    "status_sha256": "78cdb48c504302cd07c9acb0488a52515f9c2b758db9ba1a364becbe5fec382c"
+    "status_lines": 477,
+    "status_sha256": "c7cd8f517385d66dc45646d24652f9d7bcf9a4db48b73835a823f49648f769cf"
   },
   "binary": "target/release/examples/hair_gallery",
   "binary_sha256": "b5eac762baf800b6a562b28100718ac0db767e1b0304c28a13a05797821ae4ee",
@@ -62,7 +62,7 @@
   },
   "schema_sha256": "582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a",
   "labels_sha256": "f0ff3494aab01e02ced3f40bc4e31bcac5d62d9bbb4c39a9034c6f2a8fb58f87",
-  "tool_sha256": "1a8b881089d7d6d2b333e26c7bc29dba2b3d4ff95a3537a7b528f9b826b1195a",
+  "tool_sha256": "99cd62b04d81a6995f278d46b4b013053af8409e2e176669a0e6ae72ad21fa71",
   "source_sha256": {
     "crates/voxy_demos/src/hair_generator.rs": "51088a99ea881d452851a35daa5f120fc74e0a355cb020d6fe92386e64eae42d",
     "crates/voxy_demos/src/hair_generator_tied.rs": "8f90f89b6b83e528d6a5336d28216313e90f71f2539c1b6e7998f29ddd058773",
@@ -104,7 +104,7 @@
     "crates/voxy_app/examples/hair_gallery/outputs.rs": "b2fefeeb156c5fceb1581b3f1210b3b55271f3b8cfd841de9a24adcad85bd0c8",
     "crates/voxy_app/examples/hair_gallery/util.rs": "bc2005d4496910aedf06f1dd1ca42b12fef9ec4f211797cb908c6b25482d5533",
     "crates/voxy_app/examples/hair_gallery/tests.rs": "96e720f1694b4b92e585e3b13247d75a7dadfb67103a72a0f6056c14946f1a23",
-    "tools/render_hair_gallery.py": "1a8b881089d7d6d2b333e26c7bc29dba2b3d4ff95a3537a7b528f9b826b1195a",
+    "tools/render_hair_gallery.py": "99cd62b04d81a6995f278d46b4b013053af8409e2e176669a0e6ae72ad21fa71",
     "tools/hair_gallery_compare.py": "bb9048855b13872f09d374785dbcf6f1e5234e767fd4ae9fe3a29088955a6bd4",
     "tools/render_hair_gallery_sharded.py": "ee8000683b14df5fbea2648ef268decff13309af04ea7ad905e3e34ae39f1b66"
   },
@@ -878,7 +878,7 @@
   "parallel_generation": {
     "harness": "tools/render_hair_gallery_sharded.py",
     "harness_sha256": "ee8000683b14df5fbea2648ef268decff13309af04ea7ad905e3e34ae39f1b66",
-    "harness_command": "/opt/homebrew/opt/python@3.15/bin/python3.15 /Users/themoretheless/Documents/Sources/voxy/tools/render_hair_gallery_sharded.py --out-dir docs/engine-status-2026-12-12/hair/gallery --jobs 4 --motion-profiles relaxed --motion-image-profiles relaxed --determinism-presets bob,curly,long-layers,braid,high-ponytail,french-braid",
+    "harness_command": "/opt/homebrew/opt/python@3.15/bin/python3.15 /Users/themoretheless/Documents/Sources/voxy/tools/render_hair_gallery_sharded.py --out-dir docs/engine-status-2026-12-12/hair/gallery --jobs 4 --motion-profiles relaxed --motion-image-profiles relaxed --determinism-presets bob,curly,long-layers,braid,high-ponytail,french-braid --reuse-shards",
     "jobs": 4,
     "shards": [
       {

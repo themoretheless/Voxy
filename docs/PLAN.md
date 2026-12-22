@@ -320,8 +320,40 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (22 декабря 2026, раунд 69): не достигнут — 0 из 8 критериев
-приёмки.** **#3 FLYAWAY/HALO EXTENSION — NEW `frizz` fine escaping-strand layer
+**Статус фотореализма (22 декабря 2026, раунд 70): не достигнут — 0 из 8 критериев
+приёмки.** **NEGATIVE RESULT — frizz tune (2 цикла) → NO MIDDLE TIER → REVERTED
+к r69/v36 (kept).** Цель — срезать r69 coverage/pink overage, сохранив #3 gains.
+**cycle1** (frizz 650, тоньше .020–.05 мм, короче ≤9 см, tighter back/outer,
+lighter comp LIFT1.174/PIVOT.055/GAIN1.145/ROLL.128; binary 557cec49):
+**coverage исправлен — count_over_4pct=0, strand 42.73→42.19% (+0.60 pp), pink
+all-12 330,464→329,808, braid-part 14,280 ✓; но annulus thin 26.76→26.07% ✗
+(<26.5), annulus edge ×1.0536, escape 29.09% ✗ (<29.4)**. **cycle2** (730 main
++ 100 dark crown frizz, ≤9.5 см; binary 588bae6c): coverage 0 frames >4%,
+strand 42.49% (+0.90 pp), annulus 26.19% ✗, edge ×1.0642, escape 29.28% ✗,
+pink all 329,814, crown 1,740, braid-part 14,280 ✓, lower 15,056; contrast
+.6022/.6683/.5474 ✓, bright .40525/.07095 ✓, clip 1,097, face 15, dark 1,157,
+wolf 18,596/.3798/14.52, hairline_tone hold. **Структурный trade-off: annulus
+≥26.5 требует ~800 strands/10 см (r69: 26.76%, coverage +1.14 pp, 15 frames
+>4%, pink +0.83%/+2.44%); coverage-safe 650–730 → annulus 26.07–26.19% &
+escape 29.09–29.28% → ни count, ни placement не дают обоих → kept r69.**
+Код/docs/evidence возвращены к r69 HEAD 7aef13a93; binary rebuilt == b7628e3a;
+gallery без изменений r69 (framing d3ecc8bb, bin b5eac762, tool 99cd62b0,
+provenance 22af3587, README 978729fe). **Round-70 negative-result секция в
+docs/hair-ribbons.md (c23eceba) + generator README note.** Tokens: docs
+c23eceba, summary 91f0a739, provenance bd295e77, logs/README e0a73bd6;
+rubric fe0afa20, README 3aca0657, metrics 543f3ef1, report 4fc167e8, log
+68850842, binary b7628e3a; 46/46 sources, 154 outputs, 0 mismatches, 38.41
+MiB (40,272,267 B), tests 19,039/19,039 PASS. **All r69 numbers stand**
+(annulus 26.76 in band; edge ×1.0908/HF ×1.0901; hairline_tone roi 2.4353,
+fringe 1.3441, annulus .6697, rim 1.0929, main_core 2.4601, wisp 39,922;
+contrast .6034/.6701/.5481; bright .40675/.07195; clip 872; face 14; dark
+1,155/878/215/crown 62/run 6; wolf 18,835/.3806/14.60; coverage 42.73%
+(+1.14 pp, 15 frames >4%); pink all-12 +0.83%/crown +2.44%/lower +1.50%/
+braid-part +4.36%; escape 29.49; evidence 38.41; gallery minima .2428/.2658/
+.2428, margins +.0328/+.0458/+.0428). **#3 Partial; #1/#2 Partial; #8 NOT
+met; 0/8.** Рубрика **0/8 met**, NOT photorealistic.
+
+**Ранее (22 декабря 2026, раунд 69): не достигнут — 0/8.** **#3 FLYAWAY/HALO EXTENSION — NEW `frizz` fine escaping-strand layer
 (800 dark back/outer strands, wisp class) + wgsl contrast/bright comp; landed
 with honest misses.** Sources: `hair_scalp.rs` **80ec2ebc** (new `frizz: Vec<Stub>`
 layer; FRIZZ_TARGET 800, 3–5 segs, 20–100 mm, radius .025–.07 mm, bend
@@ -5963,6 +5995,27 @@ multiple scattering, калибровка по фотоэталонам (см. `
   --test server_auth` ×2 (flaky; both pass alone), `voxy_mcp --test
   code_mode` (external sandbox, same as r64/65); внешние leftover не входят.
   Остатки: см. рубрику, отчёт и раздел 4.1.
+- Сверка 22 декабря 2026 года, раунд 70 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **NEGATIVE RESULT — frizz tune 2 cycles → no middle tier → kept r69/v36**):
+  (1) cycle1 frizz 650 (thinner .020–.05mm, shorter ≤9cm, tighter back/outer,
+  lighter comp LIFT1.174/PIVOT.055/GAIN1.145/ROLL.128; binary 557cec49):
+  coverage fixed — 0 frames >4%, strand 42.19% (+0.60 pp), pink all 329,808,
+  braid-part 14,280; but annulus 26.07% ✗ (<26.5), edge ×1.0536, escape
+  29.09% ✗; (2) cycle2 730+100 crown frizz (≤9.5cm; binary 588bae6c):
+  coverage 0 frames >4%, strand 42.49% (+0.90 pp), annulus 26.19% ✗, edge
+  ×1.0642, escape 29.28% ✗, pink all 329,814/crown 1,740, braid-part 14,280,
+  contrast .6022/.6683/.5474, bright .40525/.07095, clip 1,097, face 15,
+  dark 1,157, wolf 18,596/.3798/14.52; (3) structural trade-off: annulus
+  ≥26.5 needs ~800 strands/10cm → coverage +1.14pp/15 frames; coverage-safe
+  650–730 → annulus 26.07–26.19 & escape 29.09–29.28 → no middle → kept r69;
+  (4) reverted to r69 HEAD 7aef13a93; binary == b7628e3a; gallery unchanged
+  r69 (framing d3ecc8bb, bin b5eac762, tool 99cd62b0, provenance 22af3587,
+  README 978729fe); (5) docs c23eceba (r69 + Round-70 negative section),
+  summary 91f0a739, provenance bd295e77, logs/README e0a73bd6; others = r69;
+  46/46 sources, 154 outputs, 0 mismatches, 38.41 MiB, tests 19,039/19,039
+  PASS; (6) all r69 numbers stand; #3 Partial; #1/#2 Partial; #8 NOT met;
+  0/8; внешние leftover не входят. Остатки: см. рубрику, отчёт и раздел 4.1.
 - Сверка 22 декабря 2026 года, раунд 69 (цель «фотореалистичная генерация волос и
   причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
   **#3 flyaway/halo extension — NEW frizz layer (800 dark back/outer strands,

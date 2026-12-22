@@ -1410,6 +1410,9 @@ def write_readme(
         "of photoreal quality; the sibling `rendering*` evidence carries BSDF calibration only."
     )
     lines.append(
+        "- **Round-70 (v37) frizz tune — ATTEMPTED (cycle1 650 + lighter comp; cycle2 730+100 crown; coverage 0 frames >4% / +0.60–0.90pp; pink all-12 329,808–329,814; braid-part 14,280) but annulus thin fell to 26.07–26.19% (<26.5 band) & escape 29.09–29.28% (<29.4), no middle tier → REJECTED → REVERTED to r69/v36** (hair_scalp 80ec2ebc / hair_ribbons bf18a83f / wgsl ee4669f8 / framing d3ecc8bb / binary b7628e3a; r69 numbers stand); #3 Partial; 0/8."
+    )
+    lines.append(
         "- **Round-69 (v36) #3 flyaway/halo — NEW frizz / fine escaping-strand layer** (`hair_scalp.rs` 80ec2ebc: 800 frizz strands, wisp class, 3–5 segs, 20–100 mm, radius .025–.07 mm, bend .12–.46, curl ±.85, sag .02–.16, 24–69° splay, back/outer only, dark fine translucent tone ×.62–.92/exposure .55–.82; `hair_ribbons.rs` bf18a83f tests; `hair_ribbons.wgsl` ee4669f8 comp: LIFT 1.176 / PIVOT .054 / GAIN 1.155 / ROLL .126; binary f3479f86; root_tufts/tip_fray/emit/gtests unchanged): stubble 131,122→139,132 verts (+8,010, 0.35%), 299,694→318,924 idx (+19,230); all-46/tip_fray unchanged. v34→v36: **flyaway annulus thin 25.22→26.76% (+1.54 pp ✓ in 26.5–28.5 band), annulus edge ×1.0908/HF ×1.0901 ✓**; hairline_tone all held (roi 2.435, fringe 1.344, annulus .670≤.682, rim 1.093≤1.17, main_core 2.460, wisp 39,922); contrast .6034/.6701/.5481 ✓; bright .40675/.07195% ✓; face max 14 ✓; dark 1,155/878/215/crown 62/run 6 ✓; wolf 18,835/.3806/skin 14.60; **honest misses: escape hair coverage 28.66→29.49% (short of ≥30), strand coverage 41.59→42.73% (+1.14 pp > +≤.5; 14 frames >4% guard), pink up (all +0.83%, crown +2.44%, hairline +0.32%, lower +1.50%), DOF heuristic relaxed for non-hair AA-fringe px (hair_pixels_blurred 0/69)**; #3 Partial; #1 Partial; #8 not met; 0/8."
     )
     lines.append(
