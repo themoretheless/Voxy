@@ -1,7 +1,7 @@
 {
-  "generated_at": "2026-12-22T08:18:40+04:00",
+  "generated_at": "2026-12-22T08:39:32+04:00",
   "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
-  "base_commit": "5567aad8b61429c9cdc314eee6fcf17a746ad421",
+  "base_commit": "bf989bb13daa7e6772ee2decd6d27d7ae0574d52",
   "working_tree": {
     "dirty": true,
     "status_lines": 477,
@@ -62,7 +62,7 @@
   },
   "schema_sha256": "582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a",
   "labels_sha256": "f0ff3494aab01e02ced3f40bc4e31bcac5d62d9bbb4c39a9034c6f2a8fb58f87",
-  "tool_sha256": "beec24298713735c26fcb770699fcd1eaa4cc3e166a49df881791f30626828d2",
+  "tool_sha256": "5ee4e4f69ab3a2aa681f8d6e25bfde1be625aafd12ccc4c53d9844242a4fc255",
   "source_sha256": {
     "crates/voxy_demos/src/hair_generator.rs": "51088a99ea881d452851a35daa5f120fc74e0a355cb020d6fe92386e64eae42d",
     "crates/voxy_demos/src/hair_generator_tied.rs": "8f90f89b6b83e528d6a5336d28216313e90f71f2539c1b6e7998f29ddd058773",
@@ -104,7 +104,7 @@
     "crates/voxy_app/examples/hair_gallery/outputs.rs": "b2fefeeb156c5fceb1581b3f1210b3b55271f3b8cfd841de9a24adcad85bd0c8",
     "crates/voxy_app/examples/hair_gallery/util.rs": "bc2005d4496910aedf06f1dd1ca42b12fef9ec4f211797cb908c6b25482d5533",
     "crates/voxy_app/examples/hair_gallery/tests.rs": "96e720f1694b4b92e585e3b13247d75a7dadfb67103a72a0f6056c14946f1a23",
-    "tools/render_hair_gallery.py": "beec24298713735c26fcb770699fcd1eaa4cc3e166a49df881791f30626828d2",
+    "tools/render_hair_gallery.py": "5ee4e4f69ab3a2aa681f8d6e25bfde1be625aafd12ccc4c53d9844242a4fc255",
     "tools/hair_gallery_compare.py": "bb9048855b13872f09d374785dbcf6f1e5234e767fd4ae9fe3a29088955a6bd4",
     "tools/render_hair_gallery_sharded.py": "ee8000683b14df5fbea2648ef268decff13309af04ea7ad905e3e34ae39f1b66"
   },

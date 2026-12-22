@@ -320,8 +320,33 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (22 декабря 2026, раунд 71): не достигнут — 0 из 8 критериев
-приёмки.** **NEGATIVE RESULT — shader-only #4 translucency/deep-shadow tune
+**Статус фотореализма (22 декабря 2026, раунд 72): не достигнут — 0 из 8 критериев
+приёмки.** **NEGATIVE RESULT — #1 per-strip width/diameter heterogeneity + mild
+lock-wise clumping (low-risk geometry-attribute modulation) → REJECTED →
+REVERTED to r69/v36 (kept).** Same STRIPS=60/verts, `strip_width_class(guide,
+fibre, strips)` в `emit.rs`: 4 sub-lock'а/guide (8/8/7/7 пар), paired strips
+±d → width 0.82–1.18×, суммы conserved; cycle1 = v39 (emit.rs d0d7f33c,
+hair_ribbons.rs 57a408ad test-only, binary 5a077ad6): **strand_fineness
+edge ×0.9999, HF ×0.9999, LC ×1.0000, fine px ×0.9999, comps ×0.9991, density
+×0.9992, silhouette runs/row 22.7606→22.7569 flat, thin px flat** — image-flat
+на back/outer-гейте. Ladder: unrestricted width classes → **face max 137** ✗;
+front/temple-excluded → face 97/51/108 ✗; back/outer-far gating (root z≤.005
+или |x|≥.105) → face 18 ✓ но fineness flat; amplification 0.74–1.26× — всё
+равно flat. **Read:** strand_fineness/detail/closeup/back прокси доминируются
+near/front/temple/side локонами; менять их ширину ломает central-face luma
+guard (137→97), а face-safe back/outer — image-flat. **No safe variant → kept
+r69.** Reverted to r69 HEAD bf989bb13 (emit.rs 266bc2b5, hair_ribbons.rs
+bf18a83f, wgsl ee4669f8; binary == b7628e3a); gallery unchanged (bin b5eac762,
+tool **5ee4e4f6**, provenance eb1b4dd5, README c54ec408; minima .2428/.2658/
+.2428, margins +.0328/+.0458/+.0428); docs d25b20a4, provenance 12af83a8;
+others r69/r70; 46/46 sources, 154 outputs, 0 mismatches, 38.41 MiB, tests
+19,039/19,039 PASS. **All r69 numbers stand.** **#1 NOT advanced; #3 Partial;
+#4 Partial; #2 Partial; #8 NOT met; 0/8.** Рубрика **0/8 met**, NOT
+photorealistic. **Три подряд раунда (70/71/72) — попытки отклонены/откачены
+(kept r69): guard-envelope без запаса (contrast/bright/pink/wolf/coverage);
+фундаментальные блокеры #6/#8 вне hair-тюнинга.**
+
+**Ранее (22 декабря 2026, раунд 71): не достигнут — 0/8.** **NEGATIVE RESULT — shader-only #4 translucency/deep-shadow tune
 (2 цикла) → REJECTED → REVERTED к r69/v36 (kept).** Попытка: cycle2
 FWD_TRANSMIT_GAIN .42→.465 (+10.7%), MS_WRAP_GAIN .322→.348 (+8.1%), VIS_FLOOR
 .233→.238, SHADOW_POWER 1.97→1.955 (cycle1 .50/.375/.242/1.93 overshot: p05
@@ -6027,6 +6052,25 @@ multiple scattering, калибровка по фотоэталонам (см. `
   --test server_auth` ×2 (flaky; both pass alone), `voxy_mcp --test
   code_mode` (external sandbox, same as r64/65); внешние leftover не входят.
   Остатки: см. рубрику, отчёт и раздел 4.1.
+- Сверка 22 декабря 2026 года, раунд 72 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **NEGATIVE RESULT — #1 per-strip width heterogeneity + mild lock-wise
+  clumping → rejected → kept r69/v36**): (1) same STRIPS=60/verts;
+  strip_width_class(guide,fibre,strips) в emit.rs: 4 sub-lock/guide (8/8/7/7),
+  paired ±d → width 0.82–1.18×, conserved; cycle1 v39 (emit d0d7f33c,
+  hair_ribbons.rs 57a408ad test-only, binary 5a077ad6); (2) strand_fineness
+  edge ×.9999/HF ×.9999/LC ×1.0000/fine ×.9999/comps ×.9991/density ×.9992/
+  runs 22.7606→22.7569 flat; (3) ladder: unrestricted → face 137 ✗;
+  front/temple-excluded → face 97/51/108 ✗; back/outer gating → face 18 ✓
+  but flat; amplification 0.74–1.26× → flat; (4) read: proxies dominated by
+  near/front/temple/side locks; changing them breaks central-face guard;
+  back/outer flat; no safe variant → kept r69; (5) reverted to r69 HEAD
+  bf989bb13; binary == b7628e3a; gallery unchanged (bin b5eac762, tool
+  5ee4e4f6, provenance eb1b4dd5, README c54ec408); docs d25b20a4, provenance
+  12af83a8; others r69/r70; 46/46 sources, 154 outputs, 0 mismatches, 38.41
+  MiB, tests 19,039/19,039 PASS; (6) all r69 numbers stand; #1 NOT advanced;
+  #3/#4/#2 Partial; #8 NOT met; 0/8. **Три подряд раунда (70/71/72) —
+  попытки отклонены/откачены; guard-envelope насыщен; #6/#8 вне hair-тюнинга.**
 - Сверка 22 декабря 2026 года, раунд 71 (цель «фотореалистичная генерация волос и
   причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
   **NEGATIVE RESULT — shader-only #4 translucency/deep-shadow tune, 2 cycles →
