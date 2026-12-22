@@ -1069,11 +1069,11 @@ python3 tools/test_hair_lookdev.py                    # manifest/docs/diagnostic
   hair_generator_tests.rs f1b9da6a…, hair_ribbon_lod.rs 8d68c95d…,
   hair_ribbons/emit.rs 266bc2b5…, hair_ribbons/density.rs 449a45f9…,
   female_material.wgsl e7e3feba…, hair_generator.rs 51088a99…,
-  docs/hair-ribbons.md a97d810b… — includes the round-36…46 addenda).
+  docs/hair-ribbons.md 2cfbcea7… — includes the round-36…46 addenda).
   The full 46-preset gallery rebuild is task-231's own evidence; this directory is the
   selected studio look-dev refresh. task-231 gallery minima/floors are recorded in
   `docs/hair-ribbons.md` and lookdev provenance.
-- Evidence size: **39.51 MiB** (41,424,881 bytes; budget
+- Evidence size: **39.51 MiB** (41,424,938 bytes; budget
   37–40 MiB, task-235 target <= ~40 MiB, prefer 38–39.5).
 - Files are JPEG (base frames q91, macro/crown/hairline frames q83, sheets q92, reference
   boards q91, DOF diagnostics q90); `v33/` evidence is round-58 v33 q91 base/q83 macro, so the

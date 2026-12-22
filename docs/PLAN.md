@@ -1414,7 +1414,7 @@ closeup. **Guards (threshold-class shifts, НЕ геометрия)**: hairline 
 box MAD/255 0.000–1.080 (max 17), только тонкие flyaway-полосы над щекой (тот
 же класс, что v14, max меньше). **Look-dev v15**: 69 кадров, 30 v14 before в
 `v14/` + snapshot, `v14-v15-sheet`, 10 depth/CoC карт (5 ключей), 8 boards,
-5 sheets (ab-sheet retired), 44 sources/152 outputs, **39.53 MiB** (metrics
+5 sheets (ab-sheet retired), 44 sources/152 outputs, **39.51 MiB** (metrics
 сжаты в one-line JSON, −1.3 MiB для бюджета), `v13/` removed; **новые
 `translucency_diagnostics`** (52 кадра = 10 back+10 side+10 detail+10 closeup+
 5 macro-braid+5 macro-end+2 hairline; fixed v15 hair mask both decoded JPEGs;
@@ -4680,7 +4680,7 @@ multiple scattering, калибровка по фотоэталонам (см. `
   **92**; `<0.12` 1372→1269 / 303→293; face box MAD/255 0.000–1.080 (max 17), только
   тонкие flyaway над щекой; (3) **lookdev v15**: 69 кадров, 20 flat A/B, 30 v14
   before в `v14/` + snapshot, `v14-v15-sheet`, 10 depth/CoC карт (5 ключей),
-  8 boards, 5 sheets (ab-sheet retired), 44 sources/152 outputs, **39.53 MiB**
+  8 boards, 5 sheets (ab-sheet retired), 44 sources/152 outputs, **39.51 MiB**
   (metrics сжаты в one-line JSON, −1.3 MiB), `v13/` removed; **translucency_
   diagnostics** (52 кадра = 10 back+10 side+10 detail+10 closeup+5 macro-braid+
   5 macro-end+2 hairline; fixed v15 hair mask both JPEGs; HAIR / RIM/TIP ≤24 px /
@@ -4727,7 +4727,7 @@ multiple scattering, калибровка по фотоэталонам (см. `
   HDRI); #3 flyaways Partial (improved r47); #2 hairline Partial (fringe
   retained); #7 lighting Partially improved (task-228); strand detail Partial;
   head/skin/eyes Not met; reference match Not met; (7) **evidence**: lookdev
-  v15 — **39.53 MiB**: 69 кадров + 20 flat A/B + 30 v14 + 10 depth/CoC + 8
+  v15 — **39.51 MiB**: 69 кадров + 20 flat A/B + 30 v14 + 10 depth/CoC + 8
   boards + 5 sheets, 44 sources/152 outputs, selfcheck OK; тесты: lookdev
   **~10 219** (determinism rerun; translucency 52-frame recompute guard; fringe/
   flyaway/scalp/dark/wisp/escape/strand/lighting guards), Python gallery 41 +
@@ -5883,7 +5883,7 @@ multiple scattering, калибровка по фотоэталонам (см. `
   DOF 0, heavy 1.6–2.0%, all-46 unchanged; (5) gallery 0dea4136, minima
   .2721/.2880/.2721, margins +.0621/+.0680/+.0721, tool 5c4c4b98, 43 sources
   incl root_tufts; (6) lookdev v34: 69 frames, 30 v33 before in v33/, sheet
-  V33→V34/ROUND 66→67, 46/154, 39.53 MiB, tests 19,026/19,026, skip 19,017,
+  V33→V34/ROUND 66→67, 46/154, 39.51 MiB, tests 19,026/19,026, skip 19,017,
   binary 6e21f98c, lib 344, catalogue PASS; (7) verifier67 fixes: arith
   8,000/1,089/1.434/11,168/24,132; README labels; fmt/clippy (--no-deps 0);
   gallery root_tufts source; old hashes; binary 6e21f98c; 39.53; 46 sources;
