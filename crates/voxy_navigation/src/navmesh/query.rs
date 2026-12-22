@@ -5,7 +5,7 @@
 //! All queries consider only polygons allowed by the optional allow-list mask
 //! (`None` allows every polygon; a slice must have one entry per polygon or the
 //! query fails closed). Off-mesh links are traversal shortcuts only: they are
-//! never used by `sample_position`, `raycast` or `find_closest_edge`, and a
+//! never used by `sample_position`, `raycast`, `raycast_3d` or `find_closest_edge`, and a
 //! partial `path_status` endpoint is always a point on a polygon. Complete
 //! `path_status` results use the same cost/portal rules as `find_path`.
 
@@ -228,6 +228,146 @@ fn segment_polygon_interval(
     Some((lo, hi))
 }
 
+/// Parameter interval `[lo, hi]` in `[0, 1]` where the XZ projection of the
+/// segment lies inside the convex XZ outline of `polygon` (edges inclusive).
+/// Height is ignored: this is the horizontal footprint of the segment.
+fn segment_polygon_xz_interval(
+    polygon: &ValidatedPolygon,
+    from: Vec3d,
+    to: Vec3d,
+) -> Option<(f64, f64)> {
+    let count = polygon.vertices.len();
+    if count < 3 {
+        return None;
+    }
+    let mut mid_x = 0.0;
+    let mut mid_z = 0.0;
+    for vertex in &polygon.vertices {
+        mid_x += f64::from(vertex[0]);
+        mid_z += f64::from(vertex[2]);
+    }
+    let count_f = count as f64;
+    mid_x /= count_f;
+    mid_z /= count_f;
+    let dx = to.x - from.x;
+    let dz = to.z - from.z;
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    for edge in 0..count {
+        let (a, b) = edge_of(polygon, edge);
+        let ex = b.x - a.x;
+        let ez = b.z - a.z;
+        if (ex * ex + ez * ez).sqrt() <= f64::EPSILON {
+            continue;
+        }
+        let mid_cross = ex * (mid_z - a.z) - ez * (mid_x - a.x);
+        if mid_cross.abs() <= f64::EPSILON {
+            continue;
+        }
+        let sign = if mid_cross > 0.0 { 1.0 } else { -1.0 };
+        let start_val = sign * (ex * (from.z - a.z) - ez * (from.x - a.x));
+        let rate = sign * (ex * dz - ez * dx);
+        if rate > f64::EPSILON {
+            lo = lo.max(-start_val / rate);
+        } else if rate < -f64::EPSILON {
+            hi = hi.min(-start_val / rate);
+        } else if start_val < 0.0 {
+            return None;
+        }
+        if lo > hi + f64::EPSILON {
+            return None;
+        }
+    }
+    if hi < lo {
+        let middle = (lo + hi) * 0.5;
+        return Some((middle, middle));
+    }
+    Some((lo, hi))
+}
+
+/// Height on the polygon plane at horizontal coordinates `(x, z)`.
+/// Returns `None` for near-vertical polygons or non-finite heights.
+fn polygon_plane_y_at_xz(polygon: &ValidatedPolygon, x: f64, z: f64) -> Option<f64> {
+    let normal = polygon_normal(polygon);
+    if normal.y.abs() <= 1e-6 {
+        return None;
+    }
+    let first = point3(polygon.vertices[0]);
+    let y = first.y - (normal.x * (x - first.x) + normal.z * (z - first.z)) / normal.y;
+    y.is_finite().then_some(y)
+}
+
+/// Sub-interval of `[lo, hi]` (global segment parameter) on which the linear
+/// height difference `d(t)` (with values `d_lo`, `d_hi` at the endpoints) stays
+/// within `[-tolerance, tolerance]`. Exact for linear functions of `t`.
+fn linear_band_subinterval(
+    lo: f64,
+    hi: f64,
+    d_lo: f64,
+    d_hi: f64,
+    tolerance: f64,
+) -> Option<(f64, f64)> {
+    let span = hi - lo;
+    if span <= f64::EPSILON {
+        return (d_lo.abs() <= tolerance).then_some((lo, hi));
+    }
+    let slope = (d_hi - d_lo) / span;
+    let mut a = lo;
+    let mut b = hi;
+    if slope > f64::EPSILON {
+        a = a.max(lo + (-tolerance - d_lo) / slope);
+        b = b.min(lo + (tolerance - d_lo) / slope);
+    } else if slope < -f64::EPSILON {
+        b = b.min(lo + (-tolerance - d_lo) / slope);
+        a = a.max(lo + (tolerance - d_lo) / slope);
+    } else if d_lo.abs() > tolerance {
+        return None;
+    }
+    if b >= a - f64::EPSILON {
+        Some((a.max(lo), b.min(hi)))
+    } else {
+        None
+    }
+}
+
+/// Outward normal at an XZ footprint exit point `(x, z)` (or upward surface
+/// normal when the exit came from the height band rather than a boundary edge).
+fn raycast_xz_exit_normal(polygon: &ValidatedPolygon, x: f64, z: f64) -> [f64; 3] {
+    let count = polygon.vertices.len();
+    let mut mid_x = 0.0;
+    let mut mid_z = 0.0;
+    for vertex in &polygon.vertices {
+        mid_x += f64::from(vertex[0]);
+        mid_z += f64::from(vertex[2]);
+    }
+    let count_f = count as f64;
+    mid_x /= count_f;
+    mid_z /= count_f;
+    let mut best: Option<(f64, [f64; 3])> = None;
+    for edge in 0..count {
+        let (a, b) = edge_of(polygon, edge);
+        let ex = b.x - a.x;
+        let ez = b.z - a.z;
+        let edge_len = (ex * ex + ez * ez).sqrt();
+        if edge_len <= f64::EPSILON {
+            continue;
+        }
+        let mid_cross = ex * (mid_z - a.z) - ez * (mid_x - a.x);
+        if mid_cross.abs() <= f64::EPSILON {
+            continue;
+        }
+        let sign = if mid_cross > 0.0 { 1.0 } else { -1.0 };
+        let distance = (sign * (ex * (z - a.z) - ez * (x - a.x))).abs() / edge_len;
+        if distance <= QUERY_EPSILON
+            && best.is_none_or(|(best_distance, _)| distance < best_distance)
+        {
+            let outward = [sign * ez / edge_len, 0.0, -sign * ex / edge_len];
+            best = Some((distance, outward));
+        }
+    }
+    best.map_or_else(|| upward_normal(polygon), |(_, normal)| normal)
+}
+
 fn blocked_raycast(point: [f64; 3]) -> NavRaycastHit {
     NavRaycastHit {
         hit: true,
@@ -424,6 +564,124 @@ impl NavMesh {
         NavRaycastHit {
             hit: true,
             point,
+            normal,
+            distance: t * length,
+        }
+    }
+
+    /// Straight 3D surface raycast with vertical height tolerance (Unity-style
+    /// non-planar `NavMesh.Raycast` over sloped, stepped or offset surfaces).
+    ///
+    /// Unlike [`Self::raycast`] (which only accepts segments lying in polygon
+    /// planes), the XZ footprint of `from`..`to` is intersected with each
+    /// allowed convex polygon outline, and a candidate interval contributes
+    /// only where the query segment height stays within `max_height_delta`
+    /// (plus plane tolerance is not added) of the polygon plane height. Both
+    /// bounds are linear in `t`, so interval endpoints are exact. Intervals are
+    /// sorted deterministically and merged across gaps up to
+    /// [`QUERY_EPSILON`] world units. A fully covered segment returns `hit =
+    /// false` with `point = to` and `distance = |to - from|`. Otherwise `hit =
+    /// true`, `point` is the first uncovered point on the segment, `distance`
+    /// its 3D distance from `from` and `normal` is the crossed XZ boundary
+    /// normal (or upward surface normal when leaving a height band). Off-mesh
+    /// links are not part of coverage. Non-finite arguments, negative
+    /// `max_height_delta` or a malformed `allowed` mask fail closed (`hit =
+    /// true` at `from` with zero distance and normal).
+    #[must_use]
+    pub fn raycast_3d(
+        &self,
+        from: [f32; 3],
+        to: [f32; 3],
+        max_height_delta: f32,
+        allowed: Option<&[bool]>,
+    ) -> NavRaycastHit {
+        let start_point = if from.iter().all(|value| value.is_finite()) {
+            point3(from)
+        } else {
+            Vec3d {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            }
+        };
+        if !from.iter().all(|value| value.is_finite())
+            || !to.iter().all(|value| value.is_finite())
+            || !max_height_delta.is_finite()
+            || max_height_delta < 0.0
+            || !self.mask_valid(allowed)
+        {
+            return blocked_raycast(start_point.to_array());
+        }
+        let from = point3(from);
+        let to = point3(to);
+        let direction = to.sub(from);
+        let length = direction.length();
+        let tolerance = f64::from(max_height_delta);
+        let mut intervals: Vec<(f64, f64, usize)> = Vec::new();
+        for (index, polygon) in self.polygons.iter().enumerate() {
+            if !self.mask_allows(allowed, index) {
+                continue;
+            }
+            let Some((lo, hi)) = segment_polygon_xz_interval(polygon, from, to) else {
+                continue;
+            };
+            let lo_x = from.x + direction.x * lo;
+            let lo_z = from.z + direction.z * lo;
+            let hi_x = from.x + direction.x * hi;
+            let hi_z = from.z + direction.z * hi;
+            let (Some(y_lo), Some(y_hi)) = (
+                polygon_plane_y_at_xz(polygon, lo_x, lo_z),
+                polygon_plane_y_at_xz(polygon, hi_x, hi_z),
+            ) else {
+                continue;
+            };
+            let d_lo = from.y + direction.y * lo - y_lo;
+            let d_hi = from.y + direction.y * hi - y_hi;
+            if let Some((a, b)) = linear_band_subinterval(lo, hi, d_lo, d_hi, tolerance) {
+                intervals.push((a, b, index));
+            }
+        }
+        intervals.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then_with(|| b.1.total_cmp(&a.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        let horizontal = (direction.x * direction.x + direction.z * direction.z).sqrt();
+        let gap_tolerance = if horizontal > f64::EPSILON {
+            QUERY_EPSILON / horizontal
+        } else {
+            1.0
+        };
+        let mut covered = 0.0_f64;
+        let mut cover_polygon: Option<usize> = None;
+        let mut reached_end = false;
+        for &(lo, hi, index) in &intervals {
+            if hi < covered - gap_tolerance - f64::EPSILON {
+                continue;
+            }
+            if lo > covered + gap_tolerance {
+                break;
+            }
+            if hi > covered {
+                covered = hi;
+                cover_polygon = Some(index);
+            }
+            if covered >= 1.0 - gap_tolerance {
+                reached_end = true;
+                break;
+            }
+        }
+        if reached_end || covered >= 1.0 - gap_tolerance {
+            return clear_raycast(to.to_array(), length);
+        }
+        let t = covered.clamp(0.0, 1.0);
+        let point = from.add(direction.scale(t));
+        let normal = cover_polygon.map_or([0.0; 3], |index| {
+            raycast_xz_exit_normal(&self.polygons[index], point.x, point.z)
+        });
+        NavRaycastHit {
+            hit: true,
+            point: point.to_array(),
             normal,
             distance: t * length,
         }

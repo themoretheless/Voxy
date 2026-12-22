@@ -65,11 +65,28 @@ pub(crate) fn lock_authoring_file(scene: &Path) -> Result<File, String> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(path)
+        .open(&path)
         .map_err(|e| format!("open authoring lock for {}: {e}", scene.display()))?;
-    lock.try_lock()
-        .map_err(|e| format!("file busy {}: {e}", scene.display()))?;
+    try_lock_authoring(&lock).map_err(|e| format!("file busy {}: {e}", scene.display()))?;
     Ok(lock)
+}
+
+/// Retry brief `WouldBlock` windows caused by `flock` inheritance across
+/// concurrent `fork`/`posix_spawn` boundaries: a child shares the parent's open
+/// file description and keeps its exclusive `flock` alive until `exec` closes
+/// its `O_CLOEXEC` copy, which can briefly outlast the parent's unlock. Real
+/// cross-writer locks are held for the whole edit and still fail after the
+/// bounded deadline.
+fn try_lock_authoring(lock: &File) -> Result<(), std::fs::TryLockError> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    loop {
+        match lock.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            other => return other,
+        }
+    }
 }
 
 impl JournalRevision {
@@ -133,5 +150,37 @@ impl JournalGuard {
             revision.0 = None;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_lock_contention_resolves_but_held_lock_still_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "voxy-revision-lock-{}-{}",
+            std::process::id(),
+            getrandom::u64().unwrap()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let scene = dir.join("main.scene.json");
+
+        let first = lock_authoring_file(&scene).unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            drop(first);
+        });
+        let second =
+            lock_authoring_file(&scene).expect("short-lived contention must resolve within grace");
+        holder.join().unwrap();
+        drop(second);
+
+        let held = lock_authoring_file(&scene).unwrap();
+        let err = lock_authoring_file(&scene).unwrap_err();
+        assert!(err.contains("file busy"), "{err}");
+        drop(held);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

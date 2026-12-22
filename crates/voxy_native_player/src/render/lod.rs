@@ -1,10 +1,8 @@
 //! Static model LOD selection, budgeted residency and certified bundle upload
 //! for the standalone renderer.
 
-use super::{
-    DrawSlot, ModelKey, StandaloneGraphics, UploadedModel, UploadedPart, ViewSetup,
-    resolved_static_texture, select_model_part, upload_static_gltf_nodes,
-};
+use super::upload::{resolved_static_texture, select_model_part, upload_static_gltf_nodes};
+use super::{DrawSlot, ModelKey, StandaloneGraphics, UploadedModel, UploadedPart, ViewSetup};
 use crate::loader::lod::{LoadedLodTexture, StaticLodAsset};
 use crate::runtime::StandaloneRuntime;
 use glam::{Mat4, Vec3};
@@ -12,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use voxy_render::{
     LodPolicy, SceneCamera, SceneGeometry, SceneLodGeometry, SceneLodHistory, SceneMesh,
-    SceneRenderer, SceneTexture,
+    SceneRenderer, SceneTexture, SceneVisibilityMesh,
 };
 use voxy_scene::NodeId;
 
@@ -117,7 +115,7 @@ impl UploadedGeometry {
                                     camera,
                                     bounds,
                                     viewport,
-                                    MODEL_LOD_POLICY,
+                                    bundle.model_policy(),
                                     previous,
                                 )
                                 .ok()
@@ -139,8 +137,13 @@ impl UploadedGeometry {
         {
             if let Some(camera) = camera
                 && let Ok(bounds) = camera.lod_bounds(world, *min, *max)
-                && let Ok((_, geometry)) =
-                    bundle.select_with_history(camera, bounds, viewport, MODEL_LOD_POLICY, history)
+                && let Ok((_, geometry)) = bundle.select_with_history(
+                    camera,
+                    bounds,
+                    viewport,
+                    bundle.model_policy(),
+                    history,
+                )
             {
                 return geometry;
             }
@@ -403,6 +406,29 @@ pub(super) fn reconcile_lod_residency(
     (live, pending)
 }
 
+/// Upload exact geometry unless the process explicitly enables generated LODs.
+/// A small or ineligible mesh keeps its ordinary single-geometry allocation.
+pub(super) fn upload_geometry(
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    mesh: &SceneMesh,
+    automatic: bool,
+) -> Result<UploadedGeometry, String> {
+    if automatic
+        && LodPolicy::automatic().is_some()
+        && let Some(bundle) = renderer
+            .upload_streaming_auto_lod_mesh(device, mesh)
+            .map_err(|error| error.to_string())?
+    {
+        let (min, max) = mesh_bounds(mesh);
+        return Ok(UploadedGeometry::Lod { bundle, min, max });
+    }
+    renderer
+        .upload_mesh(device, mesh)
+        .map(|geometry| UploadedGeometry::Single(Arc::new(geometry)))
+        .map_err(|error| error.to_string())
+}
+
 pub(super) fn mesh_bounds(mesh: &SceneMesh) -> (Vec3, Vec3) {
     let mut min = Vec3::splat(f32::INFINITY);
     let mut max = Vec3::splat(f32::NEG_INFINITY);
@@ -484,6 +510,7 @@ pub(super) fn upload_static_lod(
                 parts: vec![UploadedPart {
                     local: Mat4::IDENTITY,
                     geometry: UploadedGeometry::Lod { bundle, min, max },
+                    visibility: SceneVisibilityMesh::new(mesh),
                     texture,
                 }],
                 animated: None,
@@ -534,6 +561,7 @@ pub(super) fn upload_static_lod(
         parts: vec![UploadedPart {
             local: Mat4::IDENTITY,
             geometry: UploadedGeometry::Lod { bundle, min, max },
+            visibility: SceneVisibilityMesh::new(&asset.mesh),
             texture,
         }],
         animated: None,

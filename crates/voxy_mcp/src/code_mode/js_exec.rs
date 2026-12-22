@@ -14,7 +14,7 @@ use crate::router::McpHandler;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{
     Arc, Mutex,
     mpsc::{self, RecvTimeoutError},
@@ -22,6 +22,8 @@ use std::sync::{
 use std::time::Duration;
 
 const POLL_QUANTUM_MS: u64 = 40;
+const MIN_NODE_MAJOR: u64 = 22;
+const MAX_NODE_STDERR_TAIL_CHARS: usize = 2048;
 
 const MAX_SANDBOX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -225,7 +227,9 @@ pub(crate) fn execute_js_script<H: McpHandler>(
     let tool_names: Vec<String> = handler.list_tools().into_iter().map(|t| t.name).collect();
     let mut tracker = ExecTracker::new(handler, stash, ctx.clone(), opts);
     tracker.check_alive()?;
-    let (child_guard, mut stdin, rx, stderr_tail) = spawn_node_sandbox()?;
+    let node_bin = configured_node_binary();
+    preflight_node_runtime(&node_bin)?;
+    let (mut child_guard, mut stdin, rx, stderr_tail) = spawn_node_sandbox(&node_bin)?;
     send_json_line(
         &mut stdin,
         &json!({
@@ -236,13 +240,112 @@ pub(crate) fn execute_js_script<H: McpHandler>(
         }),
     )?;
 
-    let result_val = drive_rpc_loop(&mut tracker, &mut stdin, &rx, &stderr_tail)?;
+    let result_val = drive_rpc_loop(
+        &mut tracker,
+        &mut stdin,
+        &rx,
+        &stderr_tail,
+        &mut child_guard.0,
+        &node_bin,
+    )?;
     drop(stdin);
     drop(child_guard);
     tracker.finish("typescript", result_val)
 }
 
-fn spawn_node_sandbox() -> Result<
+fn configured_node_binary() -> String {
+    std::env::var("VOXY_NODE_BIN")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "node".to_owned())
+}
+
+fn node_command(node_bin: &str) -> Command {
+    let mut command = Command::new(node_bin);
+    command.env_clear();
+    if let Ok(path) = std::env::var("PATH") {
+        command.env("PATH", path);
+    }
+    command
+}
+
+fn bounded_text_tail(text: &str) -> String {
+    let char_count = text.chars().count();
+    text.chars()
+        .skip(char_count.saturating_sub(MAX_NODE_STDERR_TAIL_CHARS))
+        .collect()
+}
+
+fn append_bounded_text_tail(tail: &mut String, text: &str) {
+    tail.push_str(text);
+    tail.push('\n');
+    if tail.chars().count() > MAX_NODE_STDERR_TAIL_CHARS {
+        let bounded = bounded_text_tail(tail);
+        *tail = bounded;
+    }
+}
+
+fn describe_exit_status(status: ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return format!("terminated by signal {signal}");
+        }
+    }
+    status.code().map_or_else(
+        || format!("exit status {status}"),
+        |code| format!("exit code {code}"),
+    )
+}
+
+fn preflight_node_runtime(node_bin: &str) -> Result<(), String> {
+    let output = node_command(node_bin)
+        .arg("--version")
+        .output()
+        .map_err(|error| {
+            format!(
+                "TypeScript Code Mode Node preflight could not execute configured binary \
+                 `{node_bin}`: {error}; Node.js >= {MIN_NODE_MAJOR} is required"
+            )
+        })?;
+    if !output.status.success() {
+        let status = describe_exit_status(output.status);
+        let stderr = bounded_text_tail(&String::from_utf8_lossy(&output.stderr));
+        return Err(format!(
+            "TypeScript Code Mode Node preflight failed for configured binary `{node_bin}`: \
+             {status}; stderr tail: {}",
+            stderr.trim()
+        ));
+    }
+
+    let version = String::from_utf8_lossy(&output.stdout);
+    let version = version.trim();
+    let major = version
+        .strip_prefix('v')
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|major| major.parse::<u64>().ok());
+    match major {
+        Some(major) if major >= MIN_NODE_MAJOR => Ok(()),
+        Some(_) => Err(format!(
+            "TypeScript Code Mode requires Node.js >= {MIN_NODE_MAJOR}: configured binary \
+             `{node_bin}` reports `{version}`"
+        )),
+        None => {
+            let stderr = bounded_text_tail(&String::from_utf8_lossy(&output.stderr));
+            Err(format!(
+                "TypeScript Code Mode Node preflight received an invalid --version response \
+                 from configured binary `{node_bin}`: `{}`; stderr tail: {}",
+                bounded_text_tail(version),
+                stderr.trim()
+            ))
+        }
+    }
+}
+
+fn spawn_node_sandbox(
+    node_bin: &str,
+) -> Result<
     (
         ChildGuard,
         ChildStdin,
@@ -251,15 +354,7 @@ fn spawn_node_sandbox() -> Result<
     ),
     String,
 > {
-    let node_bin = std::env::var("VOXY_NODE_BIN")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "node".to_owned());
-    let mut cmd = Command::new(&node_bin);
-    cmd.env_clear();
-    if let Ok(path) = std::env::var("PATH") {
-        cmd.env("PATH", path);
-    }
+    let mut cmd = node_command(node_bin);
     cmd.arg("--permission")
         .arg("--no-warnings")
         .arg("--max-old-space-size=128")
@@ -269,8 +364,11 @@ fn spawn_node_sandbox() -> Result<
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd.spawn().map_err(|e| {
-        format!("failed to spawn `{node_bin}` for TypeScript Code Mode ({e}); install Node.js >= 22 or pass `language: \"rush\"`")
+    let mut child = cmd.spawn().map_err(|error| {
+        format!(
+            "TypeScript Code Mode could not spawn configured Node binary `{node_bin}` \
+             after preflight: {error}"
+        )
     })?;
     let stdin = child
         .stdin
@@ -296,8 +394,7 @@ fn spawn_node_sandbox() -> Result<
                             let mut guard = tail
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            guard.clear();
-                            guard.extend(text.chars().take(512));
+                            append_bounded_text_tail(&mut guard, text);
                         }
                     }
                 }
@@ -342,7 +439,10 @@ fn drive_rpc_loop<H: McpHandler>(
     stdin: &mut ChildStdin,
     rx: &mpsc::Receiver<Result<String, String>>,
     stderr_tail: &Arc<Mutex<String>>,
+    child: &mut Child,
+    node_bin: &str,
 ) -> Result<Value, String> {
+    let mut saw_protocol_frame = false;
     loop {
         let remaining = tracker.remaining_timeout()?;
         let wait = remaining.min(Duration::from_millis(POLL_QUANTUM_MS));
@@ -351,20 +451,46 @@ fn drive_rpc_loop<H: McpHandler>(
             Ok(Err(err)) => return Err(err),
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => {
-                // The Node bootstrap can die before emitting a frame (e.g. a broken
-                // node binary / missing shared library). Give the stderr reader a
-                // moment to capture the last line so the failure is diagnosable.
-                std::thread::sleep(Duration::from_millis(20));
+                // Stdout EOF can race process exit and the stderr reader. Poll for
+                // a bounded interval so the diagnostic includes the real status.
+                let mut exit_status = None;
+                let mut status_error = None;
+                for _ in 0..5 {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            exit_status = Some(status);
+                            break;
+                        }
+                        Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                        Err(error) => {
+                            status_error = Some(error);
+                            break;
+                        }
+                    }
+                }
+                let status = if let Some(status) = exit_status {
+                    describe_exit_status(status)
+                } else if let Some(error) = status_error {
+                    format!("exit status unavailable: {error}")
+                } else {
+                    "exit status unavailable: process is still running".to_owned()
+                };
+                let phase = if saw_protocol_frame {
+                    "after protocol frames but before returning a result"
+                } else {
+                    "before the first protocol frame"
+                };
                 let tail = stderr_tail
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
-                let mut message =
-                    "Code Mode sandbox terminated unexpectedly before returning a result"
-                        .to_owned();
-                if !tail.is_empty() {
-                    message.push_str(": ");
-                    message.push_str(&tail);
+                let mut message = format!(
+                    "Code Mode Node sandbox exited {phase}: configured binary \
+                     `{node_bin}`, {status}"
+                );
+                if !tail.trim().is_empty() {
+                    message.push_str("; stderr tail: ");
+                    message.push_str(tail.trim());
                 }
                 return Err(message);
             }
@@ -374,6 +500,7 @@ fn drive_rpc_loop<H: McpHandler>(
         }
         let frame: SandboxFrame = serde_json::from_str(&raw_line)
             .map_err(|e| format!("malformed sandbox protocol frame: {e}"))?;
+        saw_protocol_frame = true;
         match frame {
             SandboxFrame::Log { text } => tracker.push_log(&text),
             SandboxFrame::Rpc { id, op, payload } => {
@@ -523,4 +650,96 @@ fn send_json_line<T: Serialize>(stdin: &mut ChildStdin, msg: &T) -> Result<(), S
         .and_then(|()| stdin.write_all(b"\n"))
         .and_then(|()| stdin.flush())
         .map_err(|e| format!("write to sandbox stdin failed: {e}"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch() -> Scratch {
+        let sequence = NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "voxy-node-preflight-{}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).expect("create isolated Node preflight scratch directory");
+        Scratch(path)
+    }
+
+    fn wrapper(scratch: &Scratch, source: &str) -> PathBuf {
+        let path = scratch.0.join("node-wrapper");
+        fs::write(&path, source).expect("write Node wrapper");
+        let mut permissions = fs::metadata(&path).expect("wrapper metadata").permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&path, permissions).expect("make wrapper executable");
+        path
+    }
+
+    fn missing_binary(scratch: &Scratch) -> PathBuf {
+        scratch.0.join("missing-node")
+    }
+
+    fn assert_configured_binary(error: &str, binary: &Path) {
+        assert!(
+            error.contains(&format!("configured binary `{}`", binary.display())),
+            "diagnostic should name only the configured binary: {error}"
+        );
+    }
+
+    #[test]
+    fn preflight_reports_missing_binary() {
+        let scratch = scratch();
+        let binary = missing_binary(&scratch);
+        let error = preflight_node_runtime(binary.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("could not execute"), "{error}");
+        assert_configured_binary(&error, &binary);
+    }
+
+    #[test]
+    fn preflight_rejects_node_older_than_22() {
+        let scratch = scratch();
+        let binary = wrapper(&scratch, "#!/bin/sh\nprintf '%s\\n' 'v20.19.0'\n");
+        let error = preflight_node_runtime(binary.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("requires Node.js >= 22"), "{error}");
+        assert!(error.contains("v20.19.0"), "{error}");
+        assert_configured_binary(&error, &binary);
+    }
+
+    #[test]
+    fn preflight_reports_wrapper_exit_and_bounded_stderr() {
+        let scratch = scratch();
+        let binary = wrapper(
+            &scratch,
+            "#!/bin/sh\nprintf '%s\\n' 'wrapper exploded' >&2\nexit 47\n",
+        );
+        let error = preflight_node_runtime(binary.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("exit code 47"), "{error}");
+        assert!(error.contains("wrapper exploded"), "{error}");
+        assert_configured_binary(&error, &binary);
+
+        let mut tail = String::new();
+        append_bounded_text_tail(&mut tail, &"x".repeat(MAX_NODE_STDERR_TAIL_CHARS * 2));
+        assert_eq!(tail.chars().count(), MAX_NODE_STDERR_TAIL_CHARS);
+    }
+
+    #[test]
+    fn preflight_accepts_supported_node_version() {
+        let scratch = scratch();
+        let binary = wrapper(&scratch, "#!/bin/sh\nprintf '%s\\n' 'v22.14.0'\n");
+        preflight_node_runtime(binary.to_str().unwrap()).expect("Node 22 must be accepted");
+    }
 }

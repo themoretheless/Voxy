@@ -397,7 +397,75 @@ fn wire_to_event(wire: Wire) -> Option<BackendEvent> {
     }
 }
 
+/// Serializes real `lldb` subprocesses across unit tests in this binary.
+///
+/// Real LLDB instances embed a Python driver and attach a debugserver; running
+/// several of them concurrently under full CPU load crashes LLDB or times out
+/// launches (stub drivers spawned via `spawn` do not take this lock). Reentrant
+/// for one thread because a test may shadow a `LldbBackend` binding while the
+/// first value is still alive until scope end.
+#[cfg(test)]
+mod real_lldb_serial {
+    use std::sync::{Condvar, Mutex};
+    use std::thread::ThreadId;
+
+    struct SerialState {
+        owner: Option<ThreadId>,
+        depth: usize,
+    }
+
+    static STATE: Mutex<SerialState> = Mutex::new(SerialState {
+        owner: None,
+        depth: 0,
+    });
+    static CV: Condvar = Condvar::new();
+
+    pub(super) struct RealLldbGuard;
+
+    pub(super) fn acquire() -> RealLldbGuard {
+        let current = std::thread::current().id();
+        let mut state = STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            match state.owner {
+                None => {
+                    state.owner = Some(current);
+                    state.depth = 1;
+                    return RealLldbGuard;
+                }
+                Some(owner) if owner == current => {
+                    state.depth += 1;
+                    return RealLldbGuard;
+                }
+                Some(_) => {
+                    state = CV
+                        .wait(state)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+            }
+        }
+    }
+
+    impl Drop for RealLldbGuard {
+        fn drop(&mut self) {
+            let mut state = STATE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.depth > 0 {
+                state.depth -= 1;
+            }
+            if state.depth == 0 {
+                state.owner = None;
+                CV.notify_one();
+            }
+        }
+    }
+}
+
 pub(crate) struct LldbBackend {
+    #[cfg(test)]
+    real_lldb_guard: Option<real_lldb_serial::RealLldbGuard>,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     receiver: Receiver<Wire>,
@@ -438,6 +506,8 @@ impl LldbBackend {
         root: &Path,
         kill: Option<Arc<KillSwitch>>,
     ) -> Result<Self, String> {
+        #[cfg(test)]
+        let guard = real_lldb_serial::acquire();
         let temp = unique_temp_dir()?;
         let result = (|| -> Result<Self, String> {
             fs::write(temp.join("voxy_lldb_driver.py"), LLDB_DRIVER)
@@ -459,6 +529,11 @@ impl LldbBackend {
         if result.is_err() {
             let _ = fs::remove_dir_all(&temp);
         }
+        #[cfg(test)]
+        let result = result.map(|mut backend| {
+            backend.real_lldb_guard = Some(guard);
+            backend
+        });
         result
     }
 
@@ -515,6 +590,8 @@ impl LldbBackend {
             }
         };
         let mut backend = Self {
+            #[cfg(test)]
+            real_lldb_guard: None,
             child: Some(child),
             stdin,
             receiver,

@@ -8,7 +8,7 @@ All Voxy MCP servers share `crates/voxy_mcp`:
 - **Protocol versions**: `"2025-11-25"`, `"2025-06-18"`, `"2025-03-26"`, `"2024-11-05"`.
 - **Transports**: `stdio` (default) and loopback-only `Streamable HTTP` (`--http 127.0.0.1:<port>` or `--http-port <port>`) with `Mcp-Session-Id`, SSE `Last-Event-ID` replay, LRU idle-session eviction, and JSON-RPC 2.0 batch request support (`1..=64` items).
 - **Servers**:
-  1. `voxy_mcp` (`voxy-engine`): 66 tools across `project`, `assets` (including persistent `.import.json` sidecar settings), `scene` (all 127 built-in component schemas + undo/redo/save/autosave recovery), `animation` (authored state-machine validate, layout, save and load), `prefabs` (create, instantiate, revert, apply), `play` (`HeadlessGame` ticks, input, snapshots, including manual UI text input/IME/caret, Shift/Ctrl modifiers and click-to-caret placement), `ui` (semantic inspect, edit and click plus live-editor status and commands), `package` (`.voxypkg`), `render` (`viewport_render_offscreen`, `editor_window_status`, `editor_window_capture`, `editor_window_command` including `apply_prefab` and `toggle_profiler`), and `world` (`world_create`, `world_open`, `world_inspect`, `world_edit`, `world_travel`, `world_save`, `world_close`, `world_profile`).
+  1. `voxy_mcp` (`voxy-engine`): the complete live `tools/list` catalog (paginated; count is read from the server rather than duplicated here) across `project`, `assets` (including persistent `.import.json` sidecar settings), `scene` (all built-in component schemas, checked against [the reviewed ID snapshot](../tools/component_schema_ids.json), plus undo/redo/save/autosave recovery), `animation` (authored state-machine validate, layout, save and load), `prefabs` (create, instantiate, revert, apply), `play` (`HeadlessGame` ticks, input, snapshots, including manual UI text input/IME/caret, Shift/Ctrl modifiers and click-to-caret placement), `ui` (semantic inspect, edit and click plus live-editor status and commands), `package` (`.voxypkg`), `render` (`viewport_render_offscreen`, `editor_window_status`, `editor_window_capture`, `editor_window_command` including `apply_prefab` and `toggle_profiler`), and `world` (`world_create`, `world_open`, `world_inspect`, `world_edit`, `world_travel`, `world_save`, `world_close`, `world_profile`).
   2. `scene_mcp` (`voxy-scene`): project scene authoring & offscreen preview MCP.
   3. `model_mcp` (`voxy-models`): body & surface-film parameters, live frame measurements, `film_state_request`/`film_state_get`, and live GPU viewer framebuffer capture (`viewer_capture_request`/`viewer_capture_get` for `surface_film` and `female_motion`).
   4. `street_mcp` (`voxy-street`): interactive warm `street_walk` session with structured telemetry, captures, and motion frequency analysis.
@@ -42,12 +42,15 @@ Build debug binaries and run the deterministic author-route suite (scratch copie
 
 ```bash
 cargo build --locked -p voxy_editor --bin voxy_mcp --bin voxy --bin voxy_editor
+python3 tools/component_schema_snapshot.py
 python3 tools/test_author_routes.py --profile debug
 python3 tools/test_ui_mcp.py --profile debug
 python3 tools/test_voxy_mcp.py --profile debug
 ```
 
-`test_author_routes.py` covers headless manual authoring (UI text edit, editable text input/caret/IME, Shift/Ctrl selection and clipboard, Shift+click, RTL/scrolled click-to-caret, Play keyboard/pointer input, pause/step stale checks, Play UI click/transition), component authoring (schema catalog 86), prefab override roundtrip, import settings, package export/play, OpenCLI/Code Mode routes, and a real live-editor window route (`editor_ui_inspect`/`editor_ui_action` press, replace/commit/cancel draft, drag, live `game_click`, `editor_window_command` play/pause/step/save/undo/redo/reload/capture, scripted `inspect.behavior_shortcut`/`inspect.mode` with `audio_reverb`/`audio_cone` toggles in Audio mode, plus OpenCLI `voxy editor`). Lighting color is scriptable through `inspect.lighting`, `color.preset.N` (5 presets) and `lighting.color.slider.N` (RGB sliders; press steps by 0.05), while RGB numeric fields remain at the existing indices. The live route needs a desktop session (or Xvfb on headless Linux); `test_voxy_mcp.py` covers stdio, Streamable HTTP, Code Mode + OpenCLI and a live window capture. Headless Shift/Ctrl selection, clipboard shortcuts and click-to-caret are asserted by the script; real native-window key handling and a live gamepad/IME device remain manual checks.
+`test_author_routes.py` covers headless manual authoring (UI text edit, editable text input/caret/IME, Shift/Ctrl selection and clipboard, Shift+click, RTL/scrolled click-to-caret, Play keyboard/pointer input, pause/step stale checks, Play UI click/transition), component authoring (the complete schema ID snapshot), prefab override roundtrip, import settings, package export/play, OpenCLI/Code Mode routes, and a real live-editor window route (`editor_ui_inspect`/`editor_ui_action` press, replace/commit/cancel draft, drag, live `game_click`, `editor_window_command` play/pause/step/save/undo/redo/reload/capture, scripted `inspect.behavior_shortcut`/`inspect.mode` with `audio_reverb`/`audio_cone` toggles in Audio mode, plus OpenCLI `voxy editor`). Lighting color is scriptable through `inspect.lighting`, `color.preset.N` (5 presets) and `lighting.color.slider.N` (RGB sliders; press steps by 0.05), while RGB numeric fields remain at the existing indices. The live route needs a desktop session (or Xvfb on headless Linux); `test_voxy_mcp.py` covers stdio, Streamable HTTP, Code Mode + OpenCLI and (when `voxy_editor` is present, and not `--headless`) a live window capture. Headless Shift/Ctrl selection, clipboard shortcuts and click-to-caret are asserted by the script; real native-window key handling and a live gamepad/IME device remain manual checks.
+
+Headless CI mode and Linux lane: both `test_voxy_mcp.py` and `test_author_routes.py` accept `--headless`. It never counts `live_editor` as passed — it prints `live_window NOT RUN` / `NOT RUN live_editor` and omits `voxy_editor` resolution — while `test_voxy_mcp.py --headless` additionally requires the `voxy` OpenCLI binary and fails if it is missing. In `.github/workflows/ci.yml`, the Linux `check` job runs `actions/setup-node@v4` with pinned Node `22.14.0`, a `node --version` / Node ≥ 22 preflight that exports `VOXY_NODE_BIN` from `command -v node`, builds `voxy_mcp` and `voxy` in debug, and runs the component-schema snapshot check, `test_voxy_mcp.py --profile debug --headless` and `test_author_routes.py --profile debug --headless` under Mesa software Vulkan (`WGPU_BACKEND: vulkan`, `LIBGL_ALWAYS_SOFTWARE=1`) with stdout/stderr teed to `target/mcp-ci/*.log` and uploaded even on failure. The live-editor route remains a separate desktop/Xvfb check (default runs of both scripts keep `live_editor` mandatory when requested); a non-run live window is never reported as passed.
 
 Lighting validation: `scene_apply` rejects invalid `editor.light.v1` (zero/nonfinite direction, intensity outside 0..10, color outside 0..1) before commit; `project_validate` reports invalid lights additively through `lightIssue` while preserving existing report fields. Lighting RGB is exposed as `Color R`/`Color G`/`Color B` text fields in the editor (with or without a shadow map), and MCP `op:light` accepts an optional `color` (omitted → white).
 
@@ -60,3 +63,32 @@ Audio source/listener authoring: `game.audio-source.v1` carries `reverb_send` (0
 Audio mixer ducking: `game.audio-mixer-duck.v1` is a sidechain rule between two distinct active mixer groups (`source_group`, `target_group`): `amount` 0..1 (default 0.5) is the maximum attenuation, `attack_seconds`/`release_seconds` 0..5 (defaults 0.1/0.3) are linear envelope durations and `enabled` defaults to true. While the source group has at least one audible voice (live, unpaused and unmuted source routed to it or a descendant), the target group's effective gain is multiplied by `1 - amount` after authored/snapshot/runtime-trim gain and the target's descendants inherit the factor; the source group is unchanged and multiple ducks on one target multiply. At most 64 uniquely named descriptors are allowed; both referenced groups must be active and distinct even for inactive/disabled descriptors. Duck envelopes advance by `synchronize_at` elapsed seconds, are exposed via `mixer_duck_*` getters and travel in the optional `mixer_runtime` checkpoint wire (legacy duck-free wires are byte-identical).
 
 2D triggers: `game.box-trigger-2d.v1` is an oriented trigger rectangle on a root node — the node's local `(x, y)` translation is the centre, X/Y scale multiplies `half_extents`, and Z rotation is the counter-clockwise angle in radians (same conventions as `game.rigid-body-2d.v1`); `enabled` defaults to true. `Scene2dTriggerTracker::update` reports `TriggerEvent` enter/exit transitions against active dynamic `RigidBody2D` body boxes only (static bodies excluded) using exact four-axis SAT (touching counts as overlap), exits before enters in `(trigger, collider)` order, with a `max_pairs` cap and durable `Scene2dTriggerCheckpoint` restore (absent/legacy state starts empty). Descriptors and transforms are validated even when inactive/disabled; a trigger node may not share a node with a 2D body. The tracker is API-only for now: hosts call `update` after `Scene2dPhysics::step` and dispatch events through their existing trigger path.
+
+## Metal terrain profiling
+
+Open a project and call `world_create` with seed 19 and radius 8. Call
+`world_inspect` with `verify: true` to check the published terrain against a
+full rebuild. Use the following arguments for `world_profile` on macOS.
+
+```json
+{"viewport":[1920,1080],"warmup":120,"frames":3600,"overview":true,"pipelined":true}
+```
+
+The default view follows the local camera. The optional overhead view rotates
+over the full 17×17 window and requires width ≥ height. The default queue
+waits for every submission. Pipelining allows two submissions in flight
+and drains the queue between warmup and measurement. The benchmark includes
+the initial fill and final drain of the measured queue.
+
+- `offscreenFps` is completed frames divided by measured wall time.
+- `completionIntervalMs` records elapsed time between observed completions.
+- `submitAndWaitMs` records per-frame latency including camera update, queue
+  time and the CPU wait. Overlapping latencies cannot be summed for throughput.
+- `voxelGpuMs` contains pass timestamps. Check `gpuComplete` and the sample count.
+- Upload, simulation, streaming and display are outside the measured loop.
+  The color attachment is render-only. No screenshots are produced.
+
+Run [the benchmark](../tools/benchmark_world_mcp.py) with `--overview --pipelined`
+and `--output` pointing to a new JSONL file. Adding `--baseline` with the same
+binary compares serial and pipelined runs in alternating order. Adding
+`--edited` checks excavation, placement, eviction and return before measurement.

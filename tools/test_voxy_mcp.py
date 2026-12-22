@@ -4,6 +4,7 @@ import argparse
 import base64
 import http.client
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+
+if __package__:
+    from .component_schema_snapshot import assert_component_schema_snapshot
+else:
+    from component_schema_snapshot import assert_component_schema_snapshot
 
 
 def write_sample_project_assets(proj_dir: Path):
@@ -55,7 +61,7 @@ def write_sample_project_assets(proj_dir: Path):
 
 
 class StdioClient:
-    def __init__(self, binary: Path, extra_args=None):
+    def __init__(self, binary: Path, extra_args=None, env=None):
         cmd = [str(binary)] + (extra_args or [])
         self.proc = subprocess.Popen(
             cmd,
@@ -64,6 +70,7 @@ class StdioClient:
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            env=env,
         )
         self.seq = 0
         self.notifications = []
@@ -215,7 +222,7 @@ def test_prefab_save(client, project):
     assert client.call("scene_get")["structuredContent"]["scene"] == edited["scene"]
 
 
-def test_stdio_full_suite(binary: Path, scratch: Path):
+def test_stdio_full_suite(binary: Path, scratch: Path, skip_live_window: bool = False):
     client = StdioClient(binary, ["--page-size", "5"])
     try:
         # 1. Pre-init, initialize, ping
@@ -266,7 +273,7 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
 
         # 4. Component schemas (all built-ins), resources, templates, completions, prompts
         schemas = client.call("component_schemas")["structuredContent"]
-        assert schemas["count"] == 127, schemas
+        assert_component_schema_snapshot(schemas)
         tpl_read = client.request("resources/read", {"uri": "voxy://schemas/component/game.character.v1"})["result"]
         assert "game.character.v1" in tpl_read["contents"][0]["text"]
         comp = client.request("completion/complete", {
@@ -444,7 +451,9 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
 
         # 10. Live voxy_editor window capture bridge test
         editor_bin = binary.with_name("voxy_editor.exe" if sys.platform == "win32" else "voxy_editor")
-        if editor_bin.is_file():
+        if skip_live_window:
+            print("live_window NOT RUN (--headless: live-editor requires separate desktop/Xvfb run)", flush=True)
+        elif editor_bin.is_file():
             ed_proc = subprocess.Popen(
                 [str(editor_bin), "--project", str(proj_dir / "project.voxy")],
                 stdout=subprocess.DEVNULL,
@@ -569,6 +578,10 @@ def test_streamable_http_suite(binary: Path, scratch: Path):
         proj_dir.parent.mkdir(parents=True, exist_ok=True)
         http_req(host, port, "POST", headers={"Mcp-Session-Id": sid, "Accept": "application/json"}, body={"jsonrpc": "2.0", "id": 2, "method": "resources/subscribe", "params": {"uri": "voxy://project/scene"}})
         http_req(host, port, "POST", headers={"Mcp-Session-Id": sid, "Accept": "application/json"}, body={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "project_create", "arguments": {"directory": str(proj_dir), "name": "HTTP Proj"}}})
+        st, _, body = http_req(host, port, "POST", headers={"Mcp-Session-Id": sid, "Accept": "application/json"}, body={"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "component_schemas", "arguments": {}}})
+        schema_response = json.loads(body)
+        assert st == 200 and schema_response["result"]["isError"] is False, schema_response
+        assert_component_schema_snapshot(schema_response["result"]["structuredContent"])
 
         # Bidirectional roots/list delivered via GET SSE and answered via POST 202
         st, _, body = http_req(host, port, "POST", headers={"Mcp-Session-Id": sid, "Accept": "application/json"}, body={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "client_bridge_probe", "arguments": {"action": "roots"}}})
@@ -606,7 +619,7 @@ def test_streamable_http_suite(binary: Path, scratch: Path):
             proc.wait()
 
 
-def test_codemode_and_opencli_suite(binary: Path, scratch: Path):
+def test_codemode_and_opencli_suite(binary: Path, scratch: Path, require_opencli: bool = False):
     scratch.mkdir(parents=True, exist_ok=True)
     proj_dir = scratch / "cm_proj"
     client = StdioClient(binary, ["--codemode"])
@@ -628,10 +641,16 @@ def test_codemode_and_opencli_suite(binary: Path, scratch: Path):
                 const info = await tools.project_info();
                 const schemas = await tools.component_schemas();
                 await voxy.stash.put("proj.name", info.name);
-                return { name: info.name, count: schemas.count };
+                return {
+                    name: info.name,
+                    count: schemas.count,
+                    schema_ids: schemas.schemas.map(entry => entry.schema),
+                };
             """,
         })["structuredContent"]
-        assert exec_ts["result"]["name"] == "CodeMode E2E" and exec_ts["result"]["count"] == 127, exec_ts
+        assert exec_ts["result"]["name"] == "CodeMode E2E", exec_ts
+        assert exec_ts["result"]["count"] == len(exec_ts["result"]["schema_ids"]), exec_ts
+        assert_component_schema_snapshot(exec_ts["result"]["schema_ids"])
 
         exec_rush = client.call("voxy_code_execute", {
             "language": "rush",
@@ -647,6 +666,8 @@ def test_codemode_and_opencli_suite(binary: Path, scratch: Path):
 
     suffix = ".exe" if sys.platform == "win32" else ""
     voxy_cli = binary.with_name(f"voxy{suffix}")
+    if require_opencli:
+        assert voxy_cli.is_file(), f"required OpenCLI binary is missing: {voxy_cli}"
     if voxy_cli.is_file():
         spec_out = scratch / "opencli.json"
         spec_run = json.loads(subprocess.check_output([str(voxy_cli), "spec", "-o", str(spec_out), "--compact"], text=True))
@@ -656,23 +677,69 @@ def test_codemode_and_opencli_suite(binary: Path, scratch: Path):
         png_out = scratch / "cli_shot.png"
         exp_run = json.loads(subprocess.check_output([str(voxy_cli), "export", str(proj_dir), "-o", str(png_out), "--width", "128", "--height", "128", "--compact"], text=True))
         assert exp_run["ok"] is True and png_out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        print("OpenCLI spec/check/export route PASS", flush=True)
+
+
+def test_codemode_early_exit_diagnostic(binary: Path, scratch: Path):
+    if sys.platform == "win32":
+        return
+    scratch.mkdir(parents=True, exist_ok=True)
+    wrapper = scratch / "node-early-exit"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        "if [ \"${1:-}\" = \"--version\" ]; then\n"
+        "    printf '%s\\n' 'v22.14.0'\n"
+        "    exit 0\n"
+        "fi\n"
+        "printf '%s\\n' 'sandbox bootstrap failed' >&2\n"
+        "exit 42\n",
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+    env = os.environ.copy()
+    env["VOXY_NODE_BIN"] = str(wrapper)
+    client = StdioClient(binary, ["--codemode"], env=env)
+    try:
+        client.request("initialize", {"protocolVersion": "2025-11-25"})
+        client.send_raw({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        result = client.call(
+            "voxy_code_execute",
+            {"language": "typescript", "code": "return null;"},
+            expect_error=True,
+        )
+        message = "\n".join(item.get("text", "") for item in result["content"])
+        assert "before the first protocol frame" in message, message
+        assert f"configured binary `{wrapper}`" in message, message
+        assert "exit code 42" in message, message
+        assert "sandbox bootstrap failed" in message, message
+    finally:
+        client.close()
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", default="release")
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="CI headless mode: do not launch voxy_editor live window (reported as NOT RUN) and require the voxy OpenCLI binary",
+    )
     args = parser.parse_args()
     suffix = ".exe" if sys.platform == "win32" else ""
     binary = ROOT / "target" / args.profile / f"voxy_mcp{suffix}"
     assert binary.is_file(), f"missing {binary}"
     scratch = Path(tempfile.mkdtemp(prefix="voxy-mcp-e2e-"))
     try:
-        test_stdio_full_suite(binary, scratch / "stdio")
+        test_stdio_full_suite(binary, scratch / "stdio", skip_live_window=args.headless)
         print("voxy_mcp stdio suite PASS")
         test_streamable_http_suite(binary, scratch / "http")
         print("voxy_mcp Streamable HTTP suite PASS")
-        test_codemode_and_opencli_suite(binary, scratch / "codemode")
+        test_codemode_and_opencli_suite(binary, scratch / "codemode", require_opencli=args.headless)
         print("voxy_mcp Code Mode + OpenCLI suite PASS")
+        test_codemode_early_exit_diagnostic(binary, scratch / "early_exit")
+        print("voxy_mcp Code Mode early-exit diagnostics PASS")
+        if args.headless:
+            print("HEADLESS SUMMARY: stdio (live window NOT RUN), HTTP, Code Mode + OpenCLI, early-exit PASS")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

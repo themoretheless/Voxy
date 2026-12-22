@@ -74,9 +74,12 @@ fn outer(x: i32) -> i32 {
 }
 
 fn slow() {
-    // A long, quiet sleep gives the test a wide pause window even when the
-    // machine is heavily loaded; the test pauses immediately after Running.
-    for _ in 0..300 {
+    // Wide window (up to 30 s) for hosts with heavy external CPU load; after
+    // the pause assertions the test writes `release-pause` for fast exit.
+    for _ in 0..3000 {
+        if std::path::Path::new("release-pause").exists() {
+            return;
+        }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
@@ -505,6 +508,7 @@ fn lldb_real_condition_false_skips_and_step_into_out_pause_work() {
     assert_eq!(stop.reason, StopReason::Pause);
     assert!(!stop.frames.is_empty());
 
+    fs::write(dir.join("release-pause"), b"1").expect("write release-pause marker");
     backend
         .command(DebugCommand::Continue)
         .expect("continue after pause");

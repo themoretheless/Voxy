@@ -3,6 +3,9 @@
 //! springs, contact wake and deterministic continuation.
 use super::*;
 use crate::oriented_3d::{ObbBody3D, StaticObb3D, quat_rotate};
+use crate::oriented_joints_3d::contacts::collect_contacts;
+use crate::oriented_joints_3d::sleep::wake_step;
+use crate::oriented_joints_3d::world::World;
 
 fn close(actual: f64, expected: f64, tolerance: f64, what: &str) {
     assert!(
@@ -595,4 +598,151 @@ fn mixed_floor_weld_cluster_with_zero_force_spring_sleeps_without_drift() {
     assert!(boxes[0].center.iter().all(|value| value.is_finite()));
     assert!(boxes[1].center.iter().all(|value| value.is_finite()));
     close(boxes[0].center[1], 0.5, 5e-3, "wide box rests on floor");
+}
+
+#[test]
+fn contact_held_mixed_cluster_wakes_after_rest_length_edit() {
+    let dt = 1.0 / 60.0;
+    let gravity = [0.0, -9.81, 0.0];
+    let floor = StaticObb3D::new_oriented(
+        [0.0, -0.25, 0.0],
+        [8.0, 0.25, 8.0],
+        [0.0, 0.0, 0.0, 1.0],
+        0.0,
+        0.7,
+    )
+    .expect("floor");
+    let statics = JointStatics3D {
+        obbs: std::slice::from_ref(&floor),
+        ..Default::default()
+    };
+    let wide = box_body([0.0, 0.5, 0.0], [2.0, 0.5, 0.5]);
+    let side = box_body([2.3, 0.8, 0.0], [0.3; 3]);
+    let make_joints = |rest_length: f64| {
+        [
+            OrientedJoint3D::from(FixedJoint3D::locked(
+                JointEndpoint::on_obb(0, [2.0, 0.3, 0.0]),
+                JointEndpoint::on_obb(1, [-0.3, 0.0, 0.0]),
+            )),
+            OrientedJoint3D::from(DistanceJoint3D::spring(
+                JointEndpoint::on_obb(1, [0.0; 3]),
+                JointEndpoint::world([2.3, 2.0, 0.0]),
+                rest_length,
+                100.0,
+                5.0,
+            )),
+        ]
+    };
+    // At rest the spring rest length (1.2) equals the anchor distance, so the
+    // side box adds no spring load to the floor-supported weld cluster.
+    let resting_joints = make_joints(1.2);
+    let mut boxes = [wide, side];
+    for _ in 0..30 {
+        step_with(&mut boxes, &statics, &resting_joints, gravity, dt);
+    }
+    assert!(
+        boxes[0].sleeping && boxes[1].sleeping,
+        "floor-weld cluster with zero-force spring should sleep: {:?}",
+        boxes.iter().map(|body| body.sleeping).collect::<Vec<_>>()
+    );
+    // The resting contact-held cluster must not wake on the wake pass while
+    // its spring stays at rest.
+    let mut world = {
+        let bodies = JointBodies3D {
+            obbs: &mut boxes,
+            ..Default::default()
+        };
+        World::build(&bodies, &statics, &resting_joints).expect("world")
+    };
+    let contacts = collect_contacts(&world, None).expect("contacts");
+    wake_step(&mut world, gravity, dt, &contacts).expect("wake");
+    assert!(
+        world.motions[1].sleeping && world.motions[2].sleeping,
+        "resting contact-held cluster must stay asleep"
+    );
+    // Shortening the rest length to 0.8 stretches the spring to 40 N upward,
+    // more than the 19.62 N weight the floor contacts can support: the
+    // contact-held cluster must wake in the wake pass.
+    let edited_joints = make_joints(0.8);
+    let mut world = {
+        let bodies = JointBodies3D {
+            obbs: &mut boxes,
+            ..Default::default()
+        };
+        World::build(&bodies, &statics, &edited_joints).expect("world")
+    };
+    let contacts = collect_contacts(&world, None).expect("contacts");
+    wake_step(&mut world, gravity, dt, &contacts).expect("wake");
+    assert!(
+        !world.motions[1].sleeping && !world.motions[2].sleeping,
+        "rest-length edit must wake the contact-held mixed cluster: {:?}",
+        world.motions[1..]
+            .iter()
+            .map(|motion| motion.sleeping)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn torque_only_spring_imbalance_wakes_sleeping_mixed_cluster() {
+    let dt = 1.0 / 60.0;
+    let gravity = [0.0, -9.81, 0.0];
+    let statics = JointStatics3D::default();
+    // Two welded boxes share one rigid cluster on the x axis. A centre spring
+    // carries both weights so the net cluster force is zero; two offset
+    // springs pull up on the left and down on the right, forming a couple with
+    // zero net force but nonzero net torque about the cluster centre of mass.
+    let mut boxes = [
+        box_body([-0.25, 1.0, 0.0], [0.25; 3]),
+        box_body([0.25, 1.0, 0.0], [0.25; 3]),
+    ];
+    boxes[0].sleeping = true;
+    boxes[1].sleeping = true;
+    let centre_rest = 1.0 - 2.0 * 9.81 / 100.0;
+    let couple_rest = 0.9;
+    let joints = [
+        OrientedJoint3D::from(FixedJoint3D::locked(
+            JointEndpoint::on_obb(0, [0.25, 0.0, 0.0]),
+            JointEndpoint::on_obb(1, [-0.25, 0.0, 0.0]),
+        )),
+        OrientedJoint3D::from(DistanceJoint3D::spring(
+            JointEndpoint::on_obb(0, [0.25, 0.0, 0.0]),
+            JointEndpoint::world([0.0, 2.0, 0.0]),
+            centre_rest,
+            100.0,
+            0.0,
+        )),
+        OrientedJoint3D::from(DistanceJoint3D::spring(
+            JointEndpoint::on_obb(0, [-0.25, 0.0, 0.0]),
+            JointEndpoint::world([-0.5, 2.0, 0.0]),
+            couple_rest,
+            100.0,
+            0.0,
+        )),
+        OrientedJoint3D::from(DistanceJoint3D::spring(
+            JointEndpoint::on_obb(1, [0.25, 0.0, 0.0]),
+            JointEndpoint::world([0.5, 0.0, 0.0]),
+            couple_rest,
+            100.0,
+            0.0,
+        )),
+    ];
+    let bodies = JointBodies3D {
+        obbs: &mut boxes,
+        ..Default::default()
+    };
+    let mut world = World::build(&bodies, &statics, &joints).expect("world");
+    assert!(
+        world.motions[1].sleeping && world.motions[2].sleeping,
+        "precondition: welded pair starts asleep"
+    );
+    wake_step(&mut world, gravity, dt, &[]).expect("wake");
+    assert!(
+        !world.motions[1].sleeping && !world.motions[2].sleeping,
+        "torque-only spring imbalance must wake the welded cluster: {:?}",
+        world.motions[1..]
+            .iter()
+            .map(|motion| motion.sleeping)
+            .collect::<Vec<_>>()
+    );
 }

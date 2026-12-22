@@ -170,7 +170,6 @@
     });
     let previous = null;
     let gameFocused = false;
-    let composing = false;        // IME composition owns the keyboard while true
     let gamepadAvailable = typeof navigator.getGamepads === "function";
     let selectedPad = null;
     let padNeedsNeutral = true;
@@ -180,10 +179,6 @@
     const keys = new Set();
     const pointers = new Map();
     let tap = null;
-    let uiPointer = null;        // active mouse/pen press over the scene canvas
-    let canceledPointer = null;  // press canceled by leaving the canvas
-    let suppressClick = false;   // swallow the click paired with a handled pointerup
-    let suppressClickTimer = 0;
     const controls = new Map([...touch.querySelectorAll("button")]
       .map(button => [button.dataset.code, button]));
 
@@ -211,12 +206,6 @@
       padX = 0;
       padZ = 0;
       padJump = false;
-      uiPointer = null;
-      canceledPointer = null;
-      suppressClick = false;
-      composing = false;
-      clearTimeout(suppressClickTimer);
-      suppressClickTimer = 0;
       engine.set_project_game_focus(false);
       keys.clear();
       clearTap();
@@ -358,6 +347,16 @@
       }
     }
 
+    // Wheel deltas use CSS pixels, lines or pages. Keep browser zoom
+    // shortcuts and unfocused canvases available for normal navigation.
+    canvas.addEventListener("wheel", event => {
+      if (!gameFocused || recovering || !gameName || event.ctrlKey || event.metaKey
+          || event.altKey || event.shiftKey || event.defaultPrevented) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientHeight / 40
+        : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 1 : 1 / 40;
+      if (engine.zoom_project_camera?.(-event.deltaY * unit)) event.preventDefault();
+    }, {passive: false});
+
     function activate(event) {
       if (event.target !== canvas || gameName === null || recovering || event.button !== 0) return;
       const bounds = canvas.getBoundingClientRect();
@@ -396,126 +395,20 @@
         if (pressed) activate(event);
       });
     }
-
-    // Mouse/pen hover and pressed state for scene UI. Touch keeps the tap path
-    // above so multi-finger touch controls and tap-to-activate are unchanged.
-    // The canvas is replaced during graphics recovery, so all listeners stay on
-    // the document and compare against the live `canvas` binding.
-    function suppressNextClick() {
-      suppressClick = true;
-      clearTimeout(suppressClickTimer);
-      suppressClickTimer = setTimeout(() => {
-        suppressClick = false;
-        suppressClickTimer = 0;
-      }, 0);
-    }
-    document.addEventListener("pointerdown", event => {
-      if (event.pointerType === "touch" || event.button !== 0 || event.target !== canvas
-          || gameName === null || recovering || uiPointer !== null) return;
-      canvas.focus({preventScroll:true});
-      canceledPointer = null;
-      suppressClick = false;
-      engine.project_game_pointer_down(event.clientX, event.clientY, event.shiftKey);
-      uiPointer = event.pointerId;
-    });
-    document.addEventListener("pointermove", event => {
-      if (event.pointerType === "touch" || event.target !== canvas
-          || gameName === null || recovering) return;
-      engine.project_game_pointer_move(event.clientX, event.clientY);
-    });
-    document.addEventListener("pointerout", event => {
-      if (event.pointerType === "touch" || event.target !== canvas) return;
-      if (uiPointer === event.pointerId) {
-        // Leaving the canvas cancels the press rather than releasing it.
-        uiPointer = null;
-        canceledPointer = event.pointerId;
-        engine.project_game_pointer_cancel();
-      } else if (uiPointer === null) {
-        engine.project_game_pointer_leave();
-      }
-    });
-    document.addEventListener("pointerup", event => {
-      if (event.pointerType === "touch") return;
-      if (canceledPointer === event.pointerId) {
-        canceledPointer = null;
-        suppressNextClick();
-        return;
-      }
-      if (uiPointer !== event.pointerId) return;
-      uiPointer = null;
-      suppressNextClick();
-      if (event.target === canvas && gameName !== null && !recovering) {
-        engine.project_game_pointer_up(event.clientX, event.clientY);
-      } else {
-        engine.project_game_pointer_cancel();
-      }
-    });
-    document.addEventListener("pointercancel", event => {
-      if (event.pointerType === "touch") return;
-      if (uiPointer !== event.pointerId && canceledPointer !== event.pointerId) return;
-      uiPointer = null;
-      canceledPointer = null;
-      engine.project_game_pointer_cancel();
-      suppressNextClick();
-    });
-    // Wheel scrolling for scene UI. `deltaMode` (pixel/line/page) is normalized
-    // in Rust with the same CSS-to-backing-store scale as pointer coordinates.
-    // Only a wheel over the live canvas that a scroll container consumed is
-    // claimed, so browser zoom shortcuts and wheel input elsewhere keep their
-    // default behavior. The listener stays on the document because the canvas
-    // is replaced during graphics recovery.
-    document.addEventListener("wheel", event => {
-      if (event.target !== canvas || event.ctrlKey || event.metaKey
-          || gameName === null || recovering) return;
-      if (engine.project_game_pointer_wheel(event.clientX, event.clientY,
-            event.deltaX, event.deltaY, event.deltaMode)) {
-        event.preventDefault();
-      }
-    }, {passive: false});
     document.addEventListener("click", event => {
-      if (event.pointerType === "touch" || event.sourceCapabilities?.firesTouchEvents) return;
-      if (suppressClick) {
-        suppressClick = false;
-        clearTimeout(suppressClickTimer);
-        suppressClickTimer = 0;
-        return;
-      }
-      // Synthetic/keyboard clicks have no preceding pointer sequence.
-      activate(event);
+      if (event.pointerType !== "touch" && !event.sourceCapabilities?.firesTouchEvents) activate(event);
     });
 
     const uiCodes = new Set(["Tab", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
-    // `modifiers` bit set shared with `keyboard_input.rs`: Ctrl=1, Shift=2,
-    // Alt=4, Meta=8.
-    function keyModifiers(event) {
-      return (event.ctrlKey ? 1 : 0) | (event.shiftKey ? 2 : 0)
-        | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0);
-    }
-    // DOM keyboard edges go to scene UI first: focused text editing (typing,
-    // Backspace/Delete, caret/word movement, selection, Ctrl/Cmd editing and
-    // clipboard chords), Tab traversal, spatial navigation, slider adjust,
-    // Enter/Space activation and Escape cancellation. Only an edge the UI
-    // consumed prevents the browser default, so page shortcuts and WASD
-    // gameplay keep working when no scene UI owns the key.
     function dispatchKey(event) {
       const code = event.code;
       if (event.target !== canvas || gameName === null || recovering) return;
-      // IME composition edges belong to the input method; committed text
-      // arrives through `compositionend` below.
-      if (composing || event.isComposing || event.keyCode === 229) return;
-      const pressed = event.type === "keydown";
-      if (engine.project_game_ui_key(code, event.key, keyModifiers(event),
-            event.repeat, pressed)) {
-        event.preventDefault();
-        return;
-      }
-      // Escape with no scene-UI state keeps the page's existing "leave the
-      // canvas" behavior (focus the package picker, which resets game input).
-      if (code === "Escape" && pressed) {
+      if (code === "Escape" && event.type === "keydown") {
         input.focus({preventScroll: true});
         return;
       }
       if (!controls.has(code) && !uiCodes.has(code)) return;
+      const pressed = event.type === "keydown";
       if (pressed && (event.altKey || event.ctrlKey || event.metaKey)) return;
       if (event.repeat) {
         if (keys.has(code)) event.preventDefault();
@@ -530,57 +423,6 @@
 
     document.addEventListener("keydown", dispatchKey);
     document.addEventListener("keyup", dispatchKey);
-
-    // Clipboard events carry `clipboardData` only on the browser's own copy/
-    // cut/paste dispatch, so the keyboard router leaves Ctrl/Cmd+C/X/V to the
-    // browser and these listeners exchange text with the focused field.
-    function publishClipboard(event, text) {
-      if (event.clipboardData) {
-        event.clipboardData.setData("text/plain", text);
-      } else {
-        void navigator.clipboard?.writeText(text).catch(() => {});
-      }
-      event.preventDefault();
-    }
-    document.addEventListener("copy", event => {
-      if (event.target !== canvas || gameName === null || recovering) return;
-      const text = engine.project_game_ui_copy();
-      if (text === null || text === undefined) return;
-      publishClipboard(event, text);
-    });
-    document.addEventListener("cut", event => {
-      if (event.target !== canvas || gameName === null || recovering) return;
-      let text;
-      try {
-        text = engine.project_game_ui_cut();
-      } catch {
-        return;
-      }
-      if (text === null || text === undefined) return;
-      publishClipboard(event, text);
-    });
-    document.addEventListener("paste", event => {
-      if (event.target !== canvas || gameName === null || recovering) return;
-      if (event.clipboardData) {
-        if (engine.project_game_ui_paste(event.clipboardData.getData("text/plain") ?? "")) {
-          event.preventDefault();
-        }
-      } else if (navigator.clipboard?.readText) {
-        void navigator.clipboard.readText().then(text => {
-          if (gameName !== null && !recovering) engine.project_game_ui_paste(text ?? "");
-        }).catch(() => {});
-      }
-    });
-    // IME composition: committed text is content-filtered like typed text.
-    document.addEventListener("compositionstart", event => {
-      if (event.target === canvas) composing = true;
-    });
-    document.addEventListener("compositionend", event => {
-      if (event.target !== canvas) return;
-      composing = false;
-      if (gameName === null || recovering) return;
-      engine.project_game_ui_ime(event.data ?? "");
-    });
     document.addEventListener("focusin", syncFocus);
     document.addEventListener("focusout", event => {
       if (event.target === canvas && !recovering) resetInput();

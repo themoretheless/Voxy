@@ -55,6 +55,8 @@ try {
     'Array.from(window.testVmodel.engine.project_camera_target())');
   assert.deepEqual(cameraTarget, [0, 0, 0]);
   const state = JSON.parse(await evaluate('window.testVmodel.engine.project_game_state()'));
+  const visibility = process.env.VOXY_TEST_VISIBILITY === '1'
+    ? JSON.parse(await evaluate('window.testVmodel.engine.project_game_visibility()')) : null;
   const lod = state.lod;
   assert.ok(lod && Array.isArray(lod.instances), 'project state missing lod debug');
   const objectIds = state.objects.map(object => object.id);
@@ -102,6 +104,52 @@ try {
     poseMoved = captureData !== posedData;
   }
   assert.deepEqual(errors, []);
+  // Exercise the actual wheel handler. Leave browser zoom shortcuts alone.
+  if (visibility && mode === 'static') {
+    visibility.zoom = await evaluate(`(() => {
+      const element = document.querySelector('canvas');
+      const engine = window.testVmodel.engine;
+      element.focus();
+      function scroll(deltaY, deltaMode = 1, ctrlKey = false) {
+        const event = new WheelEvent('wheel', {deltaMode, deltaY, ctrlKey, cancelable: true});
+        element.dispatchEvent(event);
+        if (event.defaultPrevented === ctrlKey) throw Error('wheel routing');
+      }
+      function frame() {
+        if (!engine.render(0, element.width, element.height)) throw Error('missed zoom frame');
+        const visibility = JSON.parse(engine.project_game_visibility());
+        const lod = JSON.parse(engine.project_game_state()).lod.instances;
+        return {outside: visibility.view.outside, levels: Object.fromEntries(
+          lod.map(row => [row.object, row.selected]))};
+      }
+      scroll(20, 1, true);
+      const start = frame();
+      scroll(20);
+      scroll(600, 0);
+      const far = frame();
+      for (let i = 0; i < 35; i++) scroll(-40, 0);
+      return [start, far, frame()];
+    })()`);
+    assert.deepEqual(errors, []);
+  }
+  // Widen the frustum without advancing animation. The newly visible
+  // non-caster needs a first upload even when this tick was already drawn.
+  if (visibility && mode !== 'static') {
+    const sweep = await evaluate(`(() => {
+      const engine = window.testVmodel.engine;
+      const element = document.querySelector('canvas');
+      const [w, h] = [element.width, element.height];
+      function frame(width, height) {
+        element.width = width;
+        element.height = height;
+        if (!engine.render(0, width, height)) throw Error("missed validation frame");
+        return JSON.parse(engine.project_game_visibility());
+      }
+      return [frame(2048, 384), frame(2048, 384), frame(w, h)];
+    })()`);
+    visibility.resized = sweep;
+    assert.deepEqual(errors, []);
+  }
   writeFileSync(statePath, JSON.stringify({
     package: packageName,
     status,
@@ -112,6 +160,7 @@ try {
     models,
     objectIds,
     lod: state.lod,
+    ...(visibility && {visibility}),
     ...(mode !== 'static' ? {
       lodFirst,
       posedCapture: basename(posedCapture),

@@ -22,6 +22,7 @@ impl FrameReport {
         let info = target.adapter_info().clone();
         let world_samples = target.scene_sample_count();
         let png = self.image.as_ref().map(|_| target.png()).transpose()?;
+        let model_views = target.last_model_views().to_vec();
         let gpu = target.finish()?;
         if gpu.len() != count as usize
             || self.samples.len() != gpu.len()
@@ -56,6 +57,7 @@ impl FrameReport {
             "replay":self.observations, "audio_output":"offline",
             "timing":"One fixed 60 Hz simulation tick per rendered frame. Elapsed time includes final GPU completion. No display.",
             "elapsed_ms": elapsed,
+            "last_model_views": model_views,
             "gpu_scene_ms": statistics(gpu.clone()), "gpu_scene_samples_ms":gpu,
             "cpu_update_ms": metric(|s|s.update),
             "cpu_prepare_and_wait_ms": metric(|s|s.prepare),

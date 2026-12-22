@@ -11,6 +11,10 @@ workspace = true
 name = "sphere_contact"
 harness = false
 
+[[bench]]
+name = "sleep_wake"
+harness = false
+
 [features]
 default = []
 experimental-strand-fraction-reuse = []

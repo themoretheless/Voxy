@@ -1,14 +1,14 @@
 //! Editor-free GPU scene/UI renderer and PNG offscreen capture for `voxy_player`.
 
-use super::loader::{
-    StandaloneLight, StandaloneMaterial, load_optional_model_sidecar, lod::StaticLodAsset,
-};
+use super::loader::{StandaloneLight, StandaloneMaterial, load_optional_model_sidecar};
 use super::runtime::StandaloneRuntime;
 use glam::{Mat4, Vec2, Vec3};
 #[path = "render/lod.rs"]
 mod lod;
 #[path = "render/offscreen.rs"]
 mod offscreen;
+#[path = "render/upload.rs"]
+mod upload;
 pub use offscreen::{OffscreenRenderer, capture_offscreen_png};
 #[cfg(test)]
 #[path = "render/animation_reference.rs"]
@@ -33,20 +33,24 @@ mod ui_images;
 
 use lod::{
     DEFAULT_GEOMETRY_BUDGET_BYTES, LodViewKey, PRIMARY_VIEW, SECONDARY_VIEW, UploadedGeometry,
-    configured_geometry_budget, upload_static_lod,
+    configured_geometry_budget, upload_geometry, upload_static_lod,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
-use voxy_assets::{AssetId, AssetLocations, AssetSourceProvider, SourcePath};
-use voxy_gameplay::{UiControl, append_focus_ring, control_overlay_rects, prepare_ui_text};
-use voxy_model::{ImportedGltf, ModelAsset, ModelGeometry};
+use upload::upload_project_model;
 #[cfg(test)]
-use voxy_render::SceneVertex;
+use upload::{
+    resolved_animated_texture, resolved_static_texture, select_model_part, sidecar_node_local,
+};
+use voxy_gameplay::{UiControl, append_focus_ring, control_overlay_rects, prepare_ui_text};
+use voxy_model::{ModelAsset, ModelGeometry};
+#[cfg(test)]
+use voxy_render::{ObjAsset, ObjLimits, SceneVertex};
 use voxy_render::{
-    ObjAsset, ObjLimits, OrbitView, RenderOutcome, SceneCamera, SceneDraw, SceneGeometry,
-    SceneLodHistory, SceneMesh, SceneProjection, SceneRenderer, SceneTexture, SceneTransform,
-    UiTextDraw,
+    OrbitView, RenderOutcome, SceneCamera, SceneDraw, SceneGeometry, SceneLodHistory, SceneMesh,
+    SceneProjection, SceneRenderer, SceneTexture, SceneTransform, SceneVisibility,
+    SceneVisibilityMesh, UiTextDraw, VisibilityMask, VisibilityMode, VisibilityStats,
 };
 
 pub use voxy_render::LAMBERT_SCENE_SHADER as STANDALONE_MATERIAL_WGSL;
@@ -59,6 +63,7 @@ type ModelKey = (String, Option<u32>);
 struct UploadedPart {
     local: Mat4,
     geometry: UploadedGeometry,
+    visibility: SceneVisibilityMesh,
     texture: Option<Arc<SceneTexture>>,
 }
 
@@ -81,6 +86,17 @@ struct DrawSlot {
 }
 
 use voxy_gameplay::{UiElement, UiElementSnapshot, UiText};
+
+/// Per-view model work from the most recently prepared frame. Range-culled
+/// triangles are measured from the same draw descriptions used by the encoder.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct ModelViewTelemetry {
+    #[serde(flatten)]
+    pub visibility: VisibilityStats,
+    pub triangles_after_lod: u64,
+    pub triangles_submitted: u64,
+    pub draw_calls: usize,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Notice {
@@ -162,6 +178,7 @@ pub struct StandaloneGraphics {
     decal_geometries_secondary: Vec<decal::UploadedDecal>,
     decal_textures: decal::DecalTextures,
     skins: skin::Skins,
+    model_views: Vec<ModelViewTelemetry>,
 
     decal_transform: SceneTransform,
     decal_transform_secondary: SceneTransform,
@@ -275,6 +292,7 @@ impl StandaloneGraphics {
             decal_geometries_secondary: Vec::new(),
             decal_textures: Default::default(),
             skins: Default::default(),
+            model_views: Vec::new(),
 
             decal_transform,
             decal_transform_secondary,
@@ -424,6 +442,33 @@ impl StandaloneGraphics {
         runtime.render_worlds.clear();
         let views = lod::lod_views(&setup);
         let worlds = lod::scene_worlds(runtime, &self.slots)?;
+        let primary_visibility = model_visibility(
+            &self.models,
+            &self.slots,
+            &worlds,
+            setup.primary_vp,
+            setup.primary_viewport,
+        );
+        let secondary_visibility = secondary_vp.map(|vp| {
+            model_visibility(
+                &self.models,
+                &self.slots,
+                &worlds,
+                vp,
+                setup.secondary_viewport_size.unwrap_or([1, 1]),
+            )
+        });
+        let mut primary_telemetry = ModelViewTelemetry {
+            visibility: primary_visibility.stats,
+            ..ModelViewTelemetry::default()
+        };
+        let mut secondary_telemetry =
+            secondary_visibility
+                .as_ref()
+                .map(|mask| ModelViewTelemetry {
+                    visibility: mask.stats,
+                    ..ModelViewTelemetry::default()
+                });
         self.reconcile_lod(device, &worlds, &views)?;
         let mut world_draws = Vec::new();
         let mut secondary_draws = Vec::new();
@@ -451,6 +496,7 @@ impl StandaloneGraphics {
         )?;
         self.skins
             .select_lod(&self.renderer, device, &worlds, &views)?;
+        let mut model_index = 0;
         for (slot_index, slot) in self.slots.iter_mut().enumerate() {
             let Some(node_world) = worlds.get(slot_index).copied().flatten() else {
                 continue;
@@ -499,23 +545,37 @@ impl StandaloneGraphics {
                     if casts {
                         fog.add_caster(geometry, node_world)?;
                     }
-                    world_draws.push(SceneDraw {
-                        geometry,
-                        texture,
-                        transform: primary,
-                        overlay: false,
-                    });
+                    if primary_visibility.visible(model_index) {
+                        let draw = SceneDraw {
+                            geometry,
+                            texture,
+                            transform: primary,
+                            overlay: false,
+                        };
+                        record_model_draw(&self.renderer, &mut primary_telemetry, &draw);
+                        world_draws.push(draw);
+                    }
                     if let Some(transform) = secondary {
                         let secondary_geometry =
                             self.skins
                                 .geometry_for_view(slot_index, primitive, SECONDARY_VIEW)?;
-                        secondary_draws.push(SceneDraw {
-                            geometry: secondary_geometry,
-                            texture,
-                            transform,
-                            overlay: false,
-                        });
+                        if secondary_visibility
+                            .as_ref()
+                            .is_none_or(|mask| mask.visible(model_index))
+                        {
+                            let draw = SceneDraw {
+                                geometry: secondary_geometry,
+                                texture,
+                                transform,
+                                overlay: false,
+                            };
+                            if let Some(telemetry) = &mut secondary_telemetry {
+                                record_model_draw(&self.renderer, telemetry, &draw);
+                            }
+                            secondary_draws.push(draw);
+                        }
                     }
+                    model_index += 1;
                 }
                 continue;
             }
@@ -543,12 +603,16 @@ impl StandaloneGraphics {
                 if casts {
                     fog.add_caster(primary_geometry, world)?;
                 }
-                world_draws.push(SceneDraw {
-                    geometry: primary_geometry,
-                    texture: part.texture.as_deref().unwrap_or(&self.white_texture),
-                    transform: tf,
-                    overlay: false,
-                });
+                if primary_visibility.visible(model_index) {
+                    let draw = SceneDraw {
+                        geometry: primary_geometry,
+                        texture: part.texture.as_deref().unwrap_or(&self.white_texture),
+                        transform: tf,
+                        overlay: false,
+                    };
+                    record_model_draw(&self.renderer, &mut primary_telemetry, &draw);
+                    world_draws.push(draw);
+                }
                 if let Some(secondary_vp) = secondary_vp {
                     let secondary_camera = setup
                         .secondary_camera
@@ -576,13 +640,23 @@ impl StandaloneGraphics {
                         light_vec,
                         light_color,
                     )?;
-                    secondary_draws.push(SceneDraw {
-                        geometry: secondary_geometry,
-                        texture: part.texture.as_deref().unwrap_or(&self.white_texture),
-                        transform: secondary_tf,
-                        overlay: false,
-                    });
+                    if secondary_visibility
+                        .as_ref()
+                        .is_none_or(|mask| mask.visible(model_index))
+                    {
+                        let draw = SceneDraw {
+                            geometry: secondary_geometry,
+                            texture: part.texture.as_deref().unwrap_or(&self.white_texture),
+                            transform: secondary_tf,
+                            overlay: false,
+                        };
+                        if let Some(telemetry) = &mut secondary_telemetry {
+                            record_model_draw(&self.renderer, telemetry, &draw);
+                        }
+                        secondary_draws.push(draw);
+                    }
                 }
+                model_index += 1;
             }
         }
         self.decal_textures.refresh(
@@ -697,6 +771,9 @@ impl StandaloneGraphics {
                 &mut overlays,
             );
         }
+        self.model_views = Vec::with_capacity(1 + usize::from(secondary_telemetry.is_some()));
+        self.model_views.push(primary_telemetry);
+        self.model_views.extend(secondary_telemetry);
         Ok((
             &self.renderer,
             world_draws,
@@ -905,6 +982,55 @@ fn build_ui_text_draws(
         }
     }
     Ok(draws)
+}
+
+fn model_visibility(
+    models: &BTreeMap<ModelKey, UploadedModel>,
+    slots: &[DrawSlot],
+    worlds: &[Option<Mat4>],
+    view_projection: Mat4,
+    viewport: [u32; 2],
+) -> VisibilityMask {
+    let mut visibility = SceneVisibility::new(viewport, VisibilityMode::configured());
+    for (slot, node_world) in slots.iter().zip(worlds) {
+        let Some(node_world) = node_world else {
+            continue;
+        };
+        let Some(model) = models.get(&slot.asset) else {
+            continue;
+        };
+        if let Some(animated) = &model.animated {
+            // Deformed bounds are not available here: fail open instead of
+            // pretending that the bind pose covers the current animation.
+            for _ in &animated.primitives {
+                visibility.add_bounds(None, view_projection, 0);
+            }
+            continue;
+        }
+        for part in &model.parts {
+            // Textures may contain cutouts even when their authored material is
+            // nominally opaque. They remain frustum-tested but never occlude.
+            let opaque = part.texture.is_none();
+            visibility.add_static(
+                &part.visibility,
+                view_projection * *node_world * part.local,
+                opaque,
+                !part.geometry.is_lod(),
+            );
+        }
+    }
+    visibility.finish()
+}
+
+fn record_model_draw(
+    renderer: &SceneRenderer,
+    telemetry: &mut ModelViewTelemetry,
+    draw: &SceneDraw<'_>,
+) {
+    let (calls, triangles) = renderer.model_draw_work(draw);
+    telemetry.draw_calls += calls;
+    telemetry.triangles_after_lod += u64::from(draw.geometry.index_count() / 3);
+    telemetry.triangles_submitted += triangles;
 }
 
 struct ViewSetup {
@@ -1139,329 +1265,6 @@ fn model_part(graph: &voxy_scene::SceneGraph, owner: NodeId) -> Option<u32> {
         .ok()
         .flatten()
         .map(|part| part.node)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "model upload joins project inputs, simulation resources and GPU handles"
-)]
-fn upload_project_model(
-    provider: &AssetSourceProvider,
-    assets: &AssetLocations,
-    skin_resource: Option<&super::loader::models::Skin>,
-    lod_resource: Option<&Arc<StaticLodAsset>>,
-    key: &ModelKey,
-    renderer: &SceneRenderer,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-) -> Result<UploadedModel, String> {
-    let (model_id, selected) = key;
-    let source = assets
-        .source(&AssetId(model_id.to_owned()))
-        .ok_or_else(|| format!("unresolved model asset {model_id}"))?;
-    let ext = std::path::Path::new(source.as_str())
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if ext == "vmodel" {
-        if let Some(skin) = skin_resource {
-            let skinned_lod = skin
-                .skinned_lod
-                .clone()
-                .ok_or_else(|| format!("model {model_id}: missing certified skinned LOD source"))?;
-            let mut uploaded = upload_animated_model(
-                skin.asset.clone(),
-                &skin.images,
-                None,
-                renderer,
-                device,
-                queue,
-            )?;
-            uploaded.skinned_lod = Some(skinned_lod);
-            return Ok(uploaded);
-        }
-        if let Some(asset) = lod_resource {
-            return upload_static_lod(asset, *selected, renderer, device, queue);
-        }
-        let loaded = super::loader::lod::load_lod_model(provider, source)
-            .map_err(|error| format!("model {model_id}: {error}"))?;
-        return match loaded {
-            super::loader::lod::LoadedLodModel::Static(asset) => {
-                upload_static_lod(&asset, *selected, renderer, device, queue)
-            }
-            super::loader::lod::LoadedLodModel::Skinned(asset) => {
-                let mut uploaded = upload_animated_model(
-                    asset.model,
-                    &asset.images,
-                    None,
-                    renderer,
-                    device,
-                    queue,
-                )?;
-                uploaded.skinned_lod = Some(asset.lod);
-                Ok(uploaded)
-            }
-        };
-    }
-    let sidecar = load_optional_model_sidecar(provider, source)?;
-    if let Some(skin) = skin_resource {
-        return upload_animated_model(
-            skin.asset.clone(),
-            &skin.images,
-            sidecar,
-            renderer,
-            device,
-            queue,
-        );
-    }
-    if ext == "obj" {
-        if selected.is_some() {
-            return Err("model part selection requires a glTF hierarchy".into());
-        }
-        let limits = ObjLimits::default();
-        let raw = provider.read(&source.observation_id(), limits.source_bytes)?;
-        let text = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
-        let obj = ObjAsset::parse(text, limits).map_err(|e| e.to_string())?;
-        return upload_static_mesh(obj.mesh, sidecar, renderer, device);
-    }
-    upload_gltf_model(
-        provider, source, *selected, sidecar, renderer, device, queue,
-    )
-}
-
-fn upload_static_mesh(
-    mut mesh: SceneMesh,
-    sidecar: Option<super::loader::StandaloneModelImport>,
-    renderer: &SceneRenderer,
-    device: &wgpu::Device,
-) -> Result<UploadedModel, String> {
-    if let Some(cfg) = sidecar {
-        mesh = cfg.static_mesh(&mesh).map_err(|e| e.to_string())?;
-    }
-    let geometry = renderer
-        .upload_mesh(device, &mesh)
-        .map_err(|e| e.to_string())?;
-    Ok(UploadedModel {
-        animated: None,
-        animated_textures: Vec::new(),
-        skinned_lod: None,
-        parts: vec![UploadedPart {
-            local: Mat4::IDENTITY,
-            geometry: UploadedGeometry::Single(Arc::new(geometry)),
-            texture: None,
-        }],
-    })
-}
-
-fn upload_gltf_model(
-    provider: &AssetSourceProvider,
-    source: &SourcePath,
-    selected: Option<u32>,
-    sidecar: Option<super::loader::StandaloneModelImport>,
-    renderer: &SceneRenderer,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-) -> Result<UploadedModel, String> {
-    let (_, imported) = super::loader::models::read_gltf(provider, source)?;
-    match imported {
-        ImportedGltf::Static {
-            mesh,
-            mut nodes,
-            images,
-        } => {
-            if let Some(index) = selected {
-                let node = select_model_part(&mut nodes, index)?;
-                return upload_static_gltf_nodes(
-                    std::slice::from_ref(node),
-                    &images,
-                    sidecar,
-                    renderer,
-                    device,
-                    queue,
-                );
-            }
-            // Whole untextured models in Play use the importer's combined mesh.
-            // Its normals include the normalized inverse-transpose even for an
-            // identity node. Raw node normals can yield different final pixels.
-            if nodes.iter().all(|node| node.image.is_none()) {
-                return upload_static_mesh(mesh, sidecar, renderer, device);
-            }
-            upload_static_gltf_nodes(&nodes, &images, sidecar, renderer, device, queue)
-        }
-        ImportedGltf::Animated { .. } => {
-            Err("animated model was not admitted by simulation".into())
-        }
-    }
-}
-
-fn upload_animated_model(
-    parsed: Arc<ModelAsset>,
-    images: &[voxy_render::ImageAsset],
-    sidecar: Option<super::loader::StandaloneModelImport>,
-    renderer: &SceneRenderer,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-) -> Result<UploadedModel, String> {
-    let mut animated_textures = Vec::with_capacity(parsed.primitives.len());
-    for primitive in &parsed.primitives {
-        let Some((image_index, sampling, use_mips)) =
-            resolved_animated_texture(primitive, sidecar.as_ref())
-        else {
-            animated_textures.push(None);
-            continue;
-        };
-        let image = images
-            .get(image_index)
-            .ok_or("animated model texture image is missing")?;
-        let texture = if use_mips {
-            renderer.upload_image_mips(device, queue, &image.mip_chain(), sampling)
-        } else {
-            renderer.upload_image(device, queue, image, sampling)
-        }
-        .map_err(|e| e.to_string())?;
-        animated_textures.push(Some(Arc::new(texture)));
-    }
-    Ok(UploadedModel {
-        parts: Vec::new(),
-        animated: Some(parsed),
-        animated_textures,
-        skinned_lod: None,
-    })
-}
-
-fn select_model_part(
-    nodes: &mut [voxy_model::ImportedNode],
-    index: u32,
-) -> Result<&voxy_model::ImportedNode, String> {
-    let position = usize::try_from(index).map_err(|_| format!("missing model part {index}"))?;
-    // In-range non-mesh nodes (hierarchy containers/helpers) draw nothing,
-    // matching editor expanded hierarchies and browser part selection.
-    let node = nodes
-        .get_mut(position)
-        .ok_or_else(|| format!("missing model part {index}"))?;
-    // The scene hierarchy already applies this node's authored local transform.
-    node.parent = None;
-    node.local = Default::default();
-    Ok(node)
-}
-
-fn upload_static_gltf_nodes(
-    nodes: &[voxy_model::ImportedNode],
-    images: &[voxy_render::ImageAsset],
-    sidecar: Option<super::loader::StandaloneModelImport>,
-    renderer: &SceneRenderer,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-) -> Result<UploadedModel, String> {
-    let mut worlds: Vec<Mat4> = Vec::with_capacity(nodes.len());
-    let mut parts = Vec::new();
-    for node in nodes {
-        let local = match sidecar {
-            // The editor scales node offsets with the same sidecar; keep static
-            // glTF hierarchy placement identical between Play and standalone.
-            Some(cfg) => sidecar_node_local(node, cfg)?,
-            None => node.local.matrix().map_err(|e| e.to_string())?,
-        };
-        let world = node.parent.map_or(local, |p| worlds[p] * local);
-        worlds.push(world);
-        let Some(raw_mesh) = &node.mesh else {
-            continue;
-        };
-        let mesh = match sidecar {
-            Some(cfg) => cfg.static_mesh(raw_mesh).map_err(|e| e.to_string())?,
-            None => raw_mesh.clone(),
-        };
-        let geometry = renderer
-            .upload_mesh(device, &mesh)
-            .map(Arc::new)
-            .map_err(|e| e.to_string())?;
-        let texture = if let Some((img_idx, sampling, use_mips)) =
-            resolved_static_texture(node, sidecar.as_ref())
-            && let Some(img) = images.get(img_idx)
-        {
-            let texture = if use_mips {
-                renderer.upload_image_mips(device, queue, &img.mip_chain(), sampling)
-            } else {
-                renderer.upload_image(device, queue, img, sampling)
-            }
-            .map_err(|e| e.to_string())?;
-            Some(Arc::new(texture))
-        } else {
-            None
-        };
-        parts.push(UploadedPart {
-            local: world,
-            geometry: UploadedGeometry::Single(geometry),
-            texture,
-        });
-    }
-    Ok(UploadedModel {
-        parts,
-        animated: None,
-        animated_textures: Vec::new(),
-        skinned_lod: None,
-    })
-}
-
-/// Resolves one texture binding against optional model-wide/per-material sidecar settings.
-///
-/// `None` when the binding has no base-color image. With a sidecar the material key
-/// selects its override (field-by-field fallback to model-wide); without one the
-/// glTF-authored sampling is retained.
-fn resolved_texture_binding(
-    material: &str,
-    image: Option<usize>,
-    sampling: voxy_render::TextureSampling,
-    use_mips: bool,
-    sidecar: Option<&voxy_model::ModelImportConfig>,
-) -> Option<(usize, voxy_render::TextureSampling, bool)> {
-    let image = image?;
-    let texture = voxy_model::ModelTexture {
-        image,
-        sampling,
-        use_mips,
-    };
-    let texture = sidecar.map_or(texture, |cfg| cfg.resolve_texture(material, texture));
-    Some((texture.image, texture.sampling, texture.use_mips))
-}
-
-fn resolved_static_texture(
-    node: &voxy_model::ImportedNode,
-    sidecar: Option<&voxy_model::ModelImportConfig>,
-) -> Option<(usize, voxy_render::TextureSampling, bool)> {
-    resolved_texture_binding(
-        &node.material,
-        node.image,
-        node.sampling,
-        node.use_mips,
-        sidecar,
-    )
-}
-
-fn resolved_animated_texture(
-    primitive: &voxy_model::ModelPrimitive,
-    sidecar: Option<&voxy_model::ModelImportConfig>,
-) -> Option<(usize, voxy_render::TextureSampling, bool)> {
-    let texture = primitive.base_color_texture?;
-    resolved_texture_binding(
-        &primitive.material,
-        Some(texture.image),
-        texture.sampling,
-        texture.use_mips,
-        sidecar,
-    )
-}
-
-/// Applies the model sidecar to a static glTF node exactly like the editor:
-/// uniform scale on the offset, then the optional Y/Z swap.
-fn sidecar_node_local(
-    node: &voxy_model::ImportedNode,
-    cfg: super::loader::StandaloneModelImport,
-) -> Result<Mat4, String> {
-    let mut local = node.local;
-    local.translation = cfg.translation(local.translation);
-    local.matrix().map_err(|e| e.to_string())
 }
 
 /// Both native and offscreen presentation use integer viewports and apply the
@@ -1810,6 +1613,7 @@ mod lod_tests {
             parts: vec![UploadedPart {
                 local: Mat4::IDENTITY,
                 geometry: UploadedGeometry::Lod { bundle, min, max },
+                visibility: SceneVisibilityMesh::new(mesh),
                 texture: None,
             }],
             animated: None,

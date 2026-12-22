@@ -133,6 +133,19 @@ impl OffscreenRenderer {
         })
     }
 
+    /// Reuse one offscreen renderer for ordinary captured frames without timestamps.
+    /// # Errors
+    /// Rejects invalid dimensions, unavailable adapters and scene setup failures.
+    pub fn new(runtime: &mut StandaloneRuntime, size: [u32; 2]) -> Result<Self, String> {
+        Self::create(runtime, size, 0)
+    }
+
+    /// Model work for the most recently submitted frame, in view order.
+    #[must_use]
+    pub fn last_model_views(&self) -> &[super::ModelViewTelemetry] {
+        &self.gfx.model_views
+    }
+
     /// Prepare a fixed number of timed frames, optionally preceded by warmup.
     /// # Errors
     /// Rejects invalid dimensions or frame count, unsupported timestamps and setup failures.
@@ -291,7 +304,7 @@ pub fn capture_offscreen_png(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, String> {
-    let mut target = OffscreenRenderer::create(runtime, [width, height], 0)?;
+    let mut target = OffscreenRenderer::new(runtime, [width, height])?;
     target.submit(runtime, false)?;
     target.png()
 }

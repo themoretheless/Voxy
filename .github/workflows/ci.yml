@@ -66,6 +66,71 @@ jobs:
       - name: Build desktop entry points
         run: cargo build --locked -p voxy_editor --bin voxy_editor --bin voxy_game --bin voxy_server -p voxy_app --bin voxy_player --bin voxy_qualify
 
+      - name: Build documented visibility sweep
+        run: cargo build --locked -p voxy_native_player --example visibility_sweep
+
+      - name: Check visibility and LOD on Linux software Vulkan
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+          WINIT_UNIX_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -o pipefail
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a -s "-screen 0 1280x720x24" python3 tools/check_scene_visibility.py --binary target/debug/examples/visibility_sweep target/visibility-${{ github.run_id }}-${{ github.run_attempt }} 2>&1 | tee target/visibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+
+      - name: Upload visibility sweep evidence
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visibility-sweep-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/visibility-${{ github.run_id }}-${{ github.run_attempt }}/**/sweep.json
+            target/visibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          if-no-files-found: error
+
+      - name: Set up pinned Node for MCP Code Mode
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+
+      - name: Preflight Node for MCP Code Mode
+        if: runner.os == 'Linux'
+        run: |
+          node --version
+          node -e 'const major = Number(process.versions.node.split(".")[0]); if (major < 22) { console.error("Node >= 22 required, got " + process.version); process.exit(1); }'
+          echo "VOXY_NODE_BIN=$(command -v node)" >> "$GITHUB_ENV"
+
+      - name: Build MCP and OpenCLI debug binaries
+        if: runner.os == 'Linux'
+        run: cargo build --locked -p voxy_editor --bin voxy_mcp --bin voxy
+
+      - name: Run headless MCP, Code Mode and author routes
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+          WINIT_UNIX_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p target/mcp-ci
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          {
+            python3 tools/component_schema_snapshot.py --binary target/debug/voxy_mcp
+            python3 tools/test_voxy_mcp.py --profile debug --headless
+            python3 tools/test_author_routes.py --profile debug --headless
+          } 2>&1 | tee target/mcp-ci/headless-mcp-${{ github.run_id }}-${{ github.run_attempt }}.log
+
+      - name: Upload MCP headless diagnostics
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-headless-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/mcp-ci/*.log
+          if-no-files-found: ignore
+
       - name: Check template exports, Play, standalone and save continuation
         if: runner.os != 'Linux'
         run: python tools/qualify_desktop.py --output target/desktop-${{ github.run_id }}-${{ github.run_attempt }}

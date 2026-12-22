@@ -335,6 +335,54 @@ physics/anatomy/depgraph standalone — 132/0, 2/0, 4/0; их full-suite ENOENT 
 изолирован (вероятно, конкурентные внешние правки) — full workspace всё ещё
 НЕ green. Детали: `docs/hair-ribbons.md` → «Round-73 housekeeping».
 
+**tmtl-goals, 22–23 декабря 2026 (доводка целей сессии и проекта; рабочее
+дерево поверх `352c2007e`, без коммитов): full workspace suite ЗЕЛЁНЫЙ.**
+`cargo test --locked --workspace --lib --bins --tests --no-fail-fast`
+(`VOXY_NODE_BIN=/opt/homebrew/bin/node`) → **8 533 passed / 0 failed /
+453 ignored**, 121/121 binaries, `rc=0` (`target/workspace-tests-final2.log`),
+при внешнем `load average` 143–208 от чужих проектов; предыдущий прогон на том
+же коде дал 8 532 / 1 / 453 (единственное падение — timing-флейк живого
+серверного тика `server_auth scoped_unkeyed_server_snapshot_prediction_legacy_and_epoch_contract`,
+изолированно 10/10 PASS, код репликации не менялся). Все 9 падений базовой
+линии r73 (`physics_film` 2, `anatomy_tet` 2, `voxy_depgraph` 5) зелёные.
+Что исправлено в коде: (1) красный `clippy` в `HEAD` — `hair_scalp/fine.rs`
+`frizz` (113 строк > лимита 100) разделён выносом чистого хелпера
+`frizz_directions` без изменения арифметики и порядка хешей; (2) flaky
+`file busy … lock acquisition failed because the operation would block`
+(известен с r59, `PLAN.md:5852`): причина — наследование открытого lock-fd
+дочерним процессом на окне `fork`/`posix_spawn`→`exec` (общий open file
+description держит `flock` дольше родительского `close`), исправлено bounded
+retry 200 мс только на `WouldBlock` в `try_lock_authoring` для
+`lock_authoring_file` (`crates/voxy_editor/src/autosave/revision.rs`) — текст
+ошибки и `file busy` для реального держателя сохранены, добавлен регрессионный
+тест `transient_lock_contention_resolves_but_held_lock_still_fails`, тесты
+источников не ослаблялись; (3) красные под параллельной нагрузкой реальные
+LLDB-тесты `voxy_editor` — в `#[cfg(test)]` добавлена сериализация реальных
+процессов `lldb` на время их жизни (`lldb.rs`, python-стабы не затронуты),
+окно ожидания `wait_until` 6→30 с (`debug_view.rs`, проверки состояний
+прежние) и маркер `release-pause` в `slow()` вместо фиксированного 3-с окна
+(`debug_phase2_tests.rs`, assert'ы reason/exit/stdout прежние). Новая цель:
+непланарный 3D surface-raycast `NavMesh::raycast_3d` (`voxy_navigation/src/navmesh/query.rs`,
++2 теста, `voxy_navigation` 48/48 PASS) — закрыт остаток `straight-segment
+raycast`. Ворота: `cargo clippy --locked --workspace --all-targets -- -D warnings`
+PASS, `cargo fmt --all -- --check` OK, `voxy_depgraph` 18/18 PASS,
+`python3 tools/check_engine_boundaries.py` PASS (11 owners, 47 packages),
+python unittest 22/22 и 11/11 OK, `tools/photoreal-anatomy/verify.py` →
+`errors=0 warnings=4`. Синхронизированы `IMPROVEMENTS.md` (10/10 `[x]`: I‑01…I‑07 и N‑01…N‑03),
+`.github/workflows/ci.yml` + `docs/voxy-mcp.md` (N‑03 headless-режим MCP CI,
+живой `tools/list` 67 tools), `docs/scene-visibility.md` (реальные API камеры
+и фактические прогоны Chrome Canary `162.0.8231.0`: `test_web_vmodel.py` 6/6
+режимов PASS, `test_web_navigation.py` PASS `cross_backend_equal: true`) и
+дополнение от 22 декабря в `docs/unity-parity-coverage-2026-12-19.md`.
+Остаются 🔴 блокеры: невошедшая браузерная ветка 18 дек (`project_game_visibility`,
+`zoom_project_camera` отсутствуют в Rust/wasm и git refs, чужие незакоммиченные
+`web/game.html`/`web/tests/project-vmodel.mjs` без согласия владельца не
+перезаписывались), фотореализм волос 0/8 (`PLAN.md:386`) и анатомии
+(`docs/photoreal-anatomy-2026-12-16/BLOCKER.md`), аппаратные стенды/люди/HRTF,
+а также открытые не-чекбоксовые эпики ENG‑03…ENG‑12. Не запускались: удалённые
+GitHub Actions на Linux/Mesa, чистые ОС, аппаратные GPU, живой `live_editor`
+в headless-режиме.
+
 **СТАТУС ЦЕЛИ (tmtl-goals, 22 декабря 2026): 🔴 BLOCKED — фотореализм не достигнут, 0/8
 (после 72 раундов).** Три подряд раунда (70 frizz tune, 71 translucency/deep-shadow,
 72 per-strip width/clumping) — отрицательные результаты, все откачены к r69/v36

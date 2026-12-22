@@ -485,7 +485,9 @@ impl RustGame {
 /// Sleep helper for view tests waiting on the session worker.
 #[cfg(test)]
 pub(super) fn wait_until(mut check: impl FnMut() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    // Real LLDB/debugserver startup can exceed 6 s when the host runs heavy
+    // external builds (high load average); assertions on the reached state stay identical.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         if check() {
             return true;

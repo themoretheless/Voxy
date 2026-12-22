@@ -26,3 +26,11 @@ MCP-каталог **127** схем, `origin/main` на `3468e71b` (после �
 
 Каждый раунд имеет отчёт `docs/unity-parity-round-<N>-*.md`; подробности —
 в [status-документе](unity-parity-status-2026-12-18.md).
+
+## Дополнение от 22 декабря 2026 (tmtl-goals, вне снимка раунда 54)
+
+Проверено реальными тестами на текущем дереве (исходная таблица раунда 54 выше сохранена как исторический снимок):
+
+- **AIModule `web/no browser E2E` — закрыт.** Браузерный динамический E2E `tools/test_web_navigation.py` (`web/tests/project-navigation.mjs`) существует и повторно прогнан на Chrome Canary `162.0.8231.0` (`target/web-navigation-e2e`): WebGPU и WebGL проходят, `cross_backend_equal: true`. Проверены replan вокруг препятствия за спиной NPC без потери прогресса маршрута, detour при препятствии на пути, восстановление прямого маршрута при переносе в задний ряд, удаление препятствия и достижение цели.
+- **AIModule `straight-segment raycast` — реализован (planar + 3D surface).** `NavMesh::raycast` (планарный straight walkability raycast по выпуклым полигонам с allow-list маской) существует с раунда 7 (`628bca1e7`); 22 декабря добавлен непланарный 3D surface‑raycast `NavMesh::raycast_3d(from, to, max_height_delta, allowed)` (`crates/voxy_navigation/src/navmesh/query.rs`): пересечение XZ‑проекции сегмента с контуром полигона, точное линейное интервальное условие по допуску высоты `max_height_delta` (покрывает склоны и ступени, для которых планарный `raycast` возвращает `hit`), outward XZ‑нормаль границы или upward‑нормаль при выходе из полосы высот, игнор off‑mesh links, fail‑closed при NaN/отрицательном допуске/неверной длине маски. `cargo test -p voxy_navigation` — 48/48 PASS, clippy `-D warnings` чист.
+- **AIModule «Остаётся» с учётом дополнения:** `NavMeshData` pipeline; jump/ledge polygon portals (`max_jump_across_distance`/`ledge_drop` не создают polygon portals; off‑mesh links в сетке есть отдельно). Остальные строки «Остаётся» выше в этом проходе не переоценивались.

@@ -41,9 +41,11 @@ Covered routes
 Run with debug binaries::
 
     python3 tools/test_author_routes.py --profile debug
+    python3 tools/test_author_routes.py --profile debug --headless  # CI: 6 headless routes, live_editor NOT RUN
 
 Exit status is non-zero when any route fails. The live editor window route is
-mandatory on hosts with a desktop session; a connection failure is an explicit
+mandatory on hosts with a desktop session (omitted only with explicit
+``--headless``, where it is reported as NOT RUN rather than passed); a connection failure is an explicit
 test failure rather than a silent skip. The live window is launched always-on-top
 (``VOXY_UNATTENDED_WINDOW=1`` + ``VOXY_GAME_SMOKE_KEEP_VISIBLE=1``) so host
 focus/occlusion changes cannot freeze presentation; a bounded presentation-stall
@@ -64,8 +66,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 if __package__:
+    from .component_schema_snapshot import assert_component_schema_snapshot
     from .test_voxy_mcp import StdioClient
 else:
+    from component_schema_snapshot import assert_component_schema_snapshot
     from test_voxy_mcp import StdioClient
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -924,11 +928,9 @@ def route_component_authoring(mcp_binary, root):
     evidence = {}
     with mcp_client(mcp_binary) as (call, _transport):
         call("project_open", {"path": str(project / "project.voxy")})
-        schemas = {entry["schema"]: entry for entry in call("component_schemas")["schemas"]}
-        assert len(schemas) == 127, len(schemas)
-        for schema in ("game.character.v1", "game.decal-3d.v1", "game.ui-text-input.v1"):
-            assert schema in schemas, schema
-        evidence["schema_count"] = len(schemas)
+        schemas = call("component_schemas")
+        assert_component_schema_snapshot(schemas)
+        evidence["schema_count"] = schemas["count"]
 
         applied = call(
             "scene_apply",
@@ -2515,11 +2517,18 @@ def main():
     parser.add_argument("--binary", type=Path, default=None, help="Explicit voxy_mcp binary path")
     parser.add_argument("--editor", type=Path, default=None, help="Explicit voxy_editor binary path")
     parser.add_argument("--voxy", type=Path, default=None, help="Explicit voxy CLI binary path")
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Run only the six headless routes; live_editor is reported as NOT RUN and never counted as passed",
+    )
     args = parser.parse_args()
     suffix = ".exe" if sys.platform == "win32" else ""
     mcp_binary = resolve_binary(args.binary, args.profile, "voxy_mcp", suffix)
-    editor_binary = resolve_binary(args.editor, args.profile, "voxy_editor", suffix)
     voxy_binary = resolve_binary(args.voxy, args.profile, "voxy", suffix)
+    editor_binary = None
+    if not args.headless:
+        editor_binary = resolve_binary(args.editor, args.profile, "voxy_editor", suffix)
 
     scratch = Path(tempfile.mkdtemp(prefix="voxy-author-routes-"))
     results = {}
@@ -2531,11 +2540,19 @@ def main():
         ("asset_import_settings", lambda: route_asset_import_settings(mcp_binary, scratch)),
         ("package_play", lambda: route_package_play(mcp_binary, scratch)),
         ("opencli_headless", lambda: route_opencli_headless(voxy_binary, scratch)),
-        (
-            "live_editor",
-            lambda: route_live_editor(mcp_binary, editor_binary, voxy_binary, scratch),
-        ),
     ]
+    not_run = []
+    if args.headless:
+        not_run.append("live_editor")
+    else:
+        routes.append(
+            (
+                "live_editor",
+                lambda: route_live_editor(mcp_binary, editor_binary, voxy_binary, scratch),
+            )
+        )
+    for name in not_run:
+        print(f"NOT RUN {name} (--headless: live-editor requires separate desktop/Xvfb run)", flush=True)
     try:
         for name, run in routes:
             print(f"RUN  {name}", flush=True)
@@ -2555,7 +2572,7 @@ def main():
                 )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    print(f"SUMMARY: {len(results)} passed, {len(failures)} failed", flush=True)
+    print(f"SUMMARY: {len(results)} passed, {len(failures)} failed, {len(not_run)} not run", flush=True)
     if failures:
         print("FAILED: " + ", ".join(failures), flush=True)
         return 1

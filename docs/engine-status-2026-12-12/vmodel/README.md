@@ -749,9 +749,10 @@ report carries the runtime hashes above.
   keeps LOD. Raw OBJ without a `.vmodel` recipe stays untextured (white); OBJ
   material tint/base-color factors are not separately bound beyond vertex
   colors and the optional single texture. Per-part texture overrides use the
-  same single-image binding (no per-material archives). The editor still
-  uploads the unused whole LOD bundle for multi-material certified bases
-  (counted in the geometry budget) while drawing grouped base parts.
+  same single-image binding (no per-material archives). The editor skips
+  uploading the unused whole certified LOD bundle for grouped multi-material
+  bases (only per-node base geometry and the combined selection outline are
+  budgeted), while an explicit recipe `texture` keeps the whole LOD path.
 - Native real-adapter pixel coverage is the two `#[ignore]`d tests
   `offscreen_selected_model_parts_render_only_selected_nodes` and
   `offscreen_textured_certified_lod_and_per_part_lod_keep_bindings` (both pass

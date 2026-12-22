@@ -124,6 +124,46 @@ pub(super) fn halo(rest_guides: &[&[[f64; 3]]], parameters: &HairParameters) -> 
     halo
 }
 
+/// Flyaway sweep, side vector and strand direction (pure hash-driven geometry).
+fn frizz_directions(
+    outward: Vec3,
+    tangent: Vec3,
+    lateral: Vec3,
+    hb: &impl Fn(u32) -> f32,
+) -> (Vec3, Vec3, Vec3) {
+    // Varied flyaway direction: outward radial + up + strong lateral/
+    // tangential scatter so curvature and reach vary (some stand off
+    // the mass, some hug the silhouette).
+    let raw = outward * (0.34 + 0.34 * hb(22))
+        + Vec3::new(0.0, 0.55 + 0.45 * hb(23), 0.0)
+        + tangent * ((hb(24) - 0.5) * 0.95)
+        + lateral * ((hb(25) - 0.5) * 0.70);
+    let sweep = {
+        let projected = raw - outward * raw.dot(outward);
+        let mut sw = if projected.length_squared() > 1e-8 {
+            projected.normalize()
+        } else {
+            (Vec3::Y - outward * outward.y).normalize_or_zero()
+        };
+        if sw.y < -0.20 {
+            let alt = Vec3::Y - outward * outward.y;
+            if alt.length_squared() > 1e-8 {
+                sw = alt.normalize();
+            }
+        }
+        // Keep the flyaway sweep from pointing forward (over the face).
+        if sw.z > 0.08 {
+            sw.z = 0.08;
+            sw = sw.normalize_or_zero();
+        }
+        sw
+    };
+    let side_dir = sweep.cross(outward).normalize_or_zero();
+    let angle = 0.42 + 0.78 * hb(26); // 24–69° off outward: flyaway splay
+    let dir = (outward * angle.cos() + sweep * angle.sin()).normalize_or_zero();
+    (sweep, side_dir, dir)
+}
+
 /// Round-69 frizz / fine escaping-strand extension of halo+escape:
 /// long, very thin, dark translucent flyaways on the outer/back/side
 /// lengths and ends (wisp class; back/outer only; deterministic hash).
@@ -192,36 +232,7 @@ pub(super) fn frizz(rest_guides: &[&[[f64; 3]]], parameters: &HairParameters) ->
             + lateral * ((h(0x4652, 34, i) - 0.5) * 0.0050);
         let offset = rest_anchor - p;
         let hb = |stream: u32| h(0x4652, stream, i);
-        // Varied flyaway direction: outward radial + up + strong lateral/
-        // tangential scatter so curvature and reach vary (some stand off
-        // the mass, some hug the silhouette).
-        let raw = outward * (0.34 + 0.34 * hb(22))
-            + Vec3::new(0.0, 0.55 + 0.45 * hb(23), 0.0)
-            + tangent * ((hb(24) - 0.5) * 0.95)
-            + lateral * ((hb(25) - 0.5) * 0.70);
-        let sweep = {
-            let projected = raw - outward * raw.dot(outward);
-            let mut sw = if projected.length_squared() > 1e-8 {
-                projected.normalize()
-            } else {
-                (Vec3::Y - outward * outward.y).normalize_or_zero()
-            };
-            if sw.y < -0.20 {
-                let alt = Vec3::Y - outward * outward.y;
-                if alt.length_squared() > 1e-8 {
-                    sw = alt.normalize();
-                }
-            }
-            // Keep the flyaway sweep from pointing forward (over the face).
-            if sw.z > 0.08 {
-                sw.z = 0.08;
-                sw = sw.normalize_or_zero();
-            }
-            sw
-        };
-        let side_dir = sweep.cross(outward).normalize_or_zero();
-        let angle = 0.42 + 0.78 * hb(26); // 24–69° off outward: flyaway splay
-        let dir = (outward * angle.cos() + sweep * angle.sin()).normalize_or_zero();
+        let (sweep, side_dir, dir) = frizz_directions(outward, tangent, lateral, &hb);
         // Varied length 2–10 cm, long-biased for a real escaping halo.
         let length = 0.020 + 0.080 * hb(13).powf(0.85);
         let radius = 0.000025 + 0.000045 * hb(14); // 0.025–0.07 mm, very fine

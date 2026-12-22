@@ -20,10 +20,13 @@
 //!   the island is held (a fixed world/static joint anchor or a contact
 //!   supported and balanced body), every member is restful (non-jointed members
 //!   keep the support/hull rule; jointed members may hang from a held joint
-//!   chain), and any soft spring is balanced: per-member spring+gravity for
-//!   all-soft islands, or per unheld rigid cluster (gravity + spring forces;
-//!   rigid/world-anchor/contact-carried reactions excluded) for mixed
-//!   rigid+spring islands, plus the static-load probe.
+//!   chain), and any soft spring is balanced: per-member spring+gravity forces
+//!   and spring torque for all-soft islands, or per rigid cluster for mixed
+//!   rigid+spring islands (rigid world/static anchors carry any load; a
+//!   contact-held cluster must have its load inside the contact friction cone
+//!   with center of pressure inside the support hull; an unheld cluster must
+//!   have zero external force and torque about its center of mass), plus the
+//!   static-load probe.
 //!
 //! Sleep is immediate (zero-delay, deterministic): a restful island sleeps on
 //! the first tick where the criteria hold, with hysteresis from the skipped
@@ -321,28 +324,145 @@ fn rigid_joint_connects(joint: &ResolvedJoint) -> bool {
     }
 }
 
+/// One contact point touching a rigid cluster member, together with the world
+/// direction of the external load the contact can carry (the normal reaction
+/// sign resolved for the member's side) and the contact pair friction.
+#[derive(Clone, Copy)]
+struct ContactSupport {
+    point: [f64; 3],
+    load_direction: [f64; 3],
+    friction: f64,
+}
+
+/// Distance from `point` to the counter-clockwise convex hull (0 when inside).
+fn convex_hull_outside_distance(hull: &[[f64; 2]], point: [f64; 2]) -> f64 {
+    match hull.len() {
+        0 => f64::INFINITY,
+        1 => (point[0] - hull[0][0]).hypot(point[1] - hull[0][1]),
+        2 => {
+            let a = hull[0];
+            let b = hull[1];
+            let edge = [b[0] - a[0], b[1] - a[1]];
+            let length_sq = edge[0] * edge[0] + edge[1] * edge[1];
+            let parameter = if length_sq > 0.0 {
+                (((point[0] - a[0]) * edge[0] + (point[1] - a[1]) * edge[1]) / length_sq)
+                    .clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let closest = [a[0] + edge[0] * parameter, a[1] + edge[1] * parameter];
+            (point[0] - closest[0]).hypot(point[1] - closest[1])
+        }
+        _ => {
+            let mut outside = 0.0_f64;
+            for index in 0..hull.len() {
+                let a = hull[index];
+                let b = hull[(index + 1) % hull.len()];
+                let edge = [b[0] - a[0], b[1] - a[1]];
+                let relative = [point[0] - a[0], point[1] - a[1]];
+                let side = edge[0] * relative[1] - edge[1] * relative[0];
+                let length = edge[0].hypot(edge[1]);
+                if length > 0.0 && side < 0.0 {
+                    outside = outside.max(-side / length);
+                }
+            }
+            outside
+        }
+    }
+}
+
+/// Speed scale of the part of an external load on a contact-held cluster that
+/// its contact set cannot carry: force outside the friction cone, or center of
+/// pressure outside the contact support hull (torque imbalance). A rigid
+/// world/static anchor can carry any reaction and is skipped by the caller.
+fn contact_support_residual(
+    force: [f64; 3],
+    torque: [f64; 3],
+    com: [f64; 3],
+    supports: &[ContactSupport],
+    mass: f64,
+    radius: f64,
+    dt: f64,
+) -> f64 {
+    let radius = radius.max(1e-3);
+    let force_norm = norm(force);
+    let torque_speed = norm(torque) * dt / (mass * radius);
+    if !(force_norm.is_finite() && force_norm > 0.0) {
+        return torque_speed;
+    }
+    if supports.is_empty() {
+        return (force_norm * dt / mass).max(torque_speed);
+    }
+    let mut cone = [0.0_f64; 3];
+    let mut friction = 0.0_f64;
+    for support in supports {
+        friction = friction.max(support.friction);
+        let along = dot(force, support.load_direction);
+        if along > 0.0 {
+            cone = add(cone, scale(support.load_direction, along));
+        }
+    }
+    let cone_norm = norm(cone);
+    if !(cone_norm.is_finite() && cone_norm > 0.0) {
+        // Every contact would have to pull on the cluster to hold the load.
+        return force_norm * dt / mass;
+    }
+    let direction = scale(cone, cone_norm.recip());
+    let normal_load = dot(force, direction);
+    let tangential = sub(force, scale(direction, normal_load));
+    let mut residual = (norm(tangential) - friction * normal_load).max(0.0) * dt / mass;
+    // Center of pressure: where the net external force line crosses the plane
+    // through the COM perpendicular to the force. Its offset from `com` is
+    // `(F x torque) / |F|^2` and must lie inside the contact support hull.
+    let center_of_pressure = add(com, scale(cross(force, torque), dot(force, force).recip()));
+    if let Some((e1, e2)) = super::solver::gravity_plane_basis(force) {
+        let projected: Vec<[f64; 2]> = supports
+            .iter()
+            .map(|support| [dot(support.point, e1), dot(support.point, e2)])
+            .collect();
+        let hull = super::solver::convex_hull_2d(&projected);
+        let point = [dot(center_of_pressure, e1), dot(center_of_pressure, e2)];
+        let tolerance = 1e-6 * radius.max(1.0);
+        let outside = (convex_hull_outside_distance(&hull, point) - tolerance).max(0.0);
+        residual = residual.max(outside * force_norm * dt / (mass * radius));
+    } else {
+        residual = residual.max(torque_speed);
+    }
+    residual
+}
+
 /// Soft-spring balance check for an island: returns `true` when a soft spring
 /// attached to the island is not at equilibrium.
 ///
 /// Every spring force is evaluated at the current pose (including damping).
 /// For an island whose joints are all soft springs, each member without
-/// contact support must have its per-body spring+gravity acceleration (times
-/// `dt`) below [`SPRING_BALANCE_VELOCITY`], so a bob cannot sleep at the
-/// turning point of an oscillation or with an unbalanced extension. When the
-/// island also contains rigid joints, members are grouped into structural
-/// clusters over those rigid joints; a cluster held by a fixed world/static
-/// anchor or by contact support can carry reaction forces (including the weight
-/// of bodies rigidly attached to it and spring preload), so only each unheld
-/// cluster's external force sum (gravity on its members plus spring forces
-/// acting on them) is required to balance. Torque and internal rigid load paths
-/// are checked by the static-load probe at settle time. Returns `false` when
-/// no soft spring touches the island.
+/// contact support must have its per-body spring+gravity acceleration and its
+/// spring angular acceleration (rim speed, times `dt`) below
+/// [`SPRING_BALANCE_VELOCITY`], so a bob cannot sleep at the turning point of
+/// an oscillation, with an unbalanced extension, or under a pure spring couple.
+/// When the island also contains rigid joints, members are grouped into
+/// structural clusters over those rigid joints:
+///
+/// - A cluster held by a rigid fixed world/static anchor can carry arbitrary
+///   reaction force and torque, so it is skipped.
+/// - A cluster held only by contacts can carry the external gravity and spring
+///   load only when the load pushes into its contacts within the friction cone
+///   and its center of pressure lies inside the contact support hull; otherwise
+///   the contact-held cluster wakes (for example after a rest-length edit that
+///   lifts or tips it).
+/// - An unheld cluster must have zero net external force (gravity plus spring
+///   forces) and zero net spring torque about its center of mass; rigid
+///   reactions are internal and excluded because the free cluster would
+///   accelerate or spin as a whole.
+///
+/// Returns `false` when no soft spring touches the island.
 #[allow(clippy::too_many_lines)]
 fn island_spring_imbalance(
     world: &World,
     members: &[usize],
     gravity: [f64; 3],
     contact_supported: &[bool],
+    contacts: &[ContactConstraint],
     dt: f64,
 ) -> bool {
     let count = world.motions.len();
@@ -360,6 +480,7 @@ fn island_spring_imbalance(
         }
     }
     let mut body_forces = vec![[0.0_f64; 3]; count];
+    let mut body_torques = vec![[0.0_f64; 3]; count];
     for joint in &world.joints {
         let ResolvedKind::Distance {
             rest_length,
@@ -405,16 +526,19 @@ fn island_spring_imbalance(
         let force_a = scale(normal, force);
         if a != WORLD && member(a) {
             body_forces[a] = add(body_forces[a], force_a);
+            body_torques[a] = add(body_torques[a], cross(arm_a, force_a));
         }
         if b != WORLD && member(b) {
             body_forces[b] = sub(body_forces[b], force_a);
+            body_torques[b] = sub(body_torques[b], cross(arm_b, force_a));
         }
     }
     if !has_spring {
         return false;
     }
     if !has_rigid_joint {
-        // All-soft island: every unsupported member must be near force balance.
+        // All-soft island: every unsupported member must be near force and
+        // torque balance (a pure spring couple spins a free body).
         for &index in members {
             if contact_supported.get(index).copied().unwrap_or(false) {
                 continue;
@@ -428,19 +552,22 @@ fn island_spring_imbalance(
             if norm(acceleration) * dt > SPRING_BALANCE_VELOCITY {
                 return true;
             }
+            let angular_acceleration = motion.apply_inverse_inertia(body_torques[index]);
+            if norm(angular_acceleration) * dt * motion.sleep_radius > SPRING_BALANCE_VELOCITY {
+                return true;
+            }
         }
         return false;
     }
     // Mixed rigid/spring island: rigid joints group members into structural
-    // clusters, and a cluster held by a fixed world anchor or by contact
-    // support can carry arbitrary reaction forces (including the weight of
-    // bodies welded/hinged to it and any spring preload). For each unheld
-    // cluster the external force sum (gravity on its members plus spring forces
-    // acting on them) must balance; internal spring forces between members of
-    // the same cluster cancel, and rigid reactions are excluded because the
-    // cluster is free to accelerate as a whole. Torque and internal load paths
-    // are checked separately by the static-load probe at settle time.
-    let count = world.motions.len();
+    // clusters. A cluster with a rigid fixed world/static anchor can carry any
+    // reaction and is skipped. A contact-held cluster is checked against the
+    // contacts touching its members (friction cone and center of pressure
+    // inside the support hull), so a rest-length edit that lifts or tips it is
+    // detected while a genuinely supported load stays asleep. An unheld
+    // cluster must have zero net external force and zero net spring torque
+    // about its center of mass; internal spring forces and rigid reactions
+    // cancel within the cluster.
     let mut position = vec![usize::MAX; count];
     for (slot, &index) in members.iter().enumerate() {
         position[index] = slot;
@@ -484,18 +611,20 @@ fn island_spring_imbalance(
             _ => {}
         }
     }
-    let mut held = vec![false; cluster_count];
+    let mut cluster_anchored = vec![false; cluster_count];
+    let mut contact_held = vec![false; cluster_count];
     let mut total_mass = vec![0.0_f64; cluster_count];
-    let mut net_force = vec![[0.0_f64; 3]; cluster_count];
     let mut invalid_mass = vec![false; cluster_count];
-    for (slot, &index) in members.iter().enumerate() {
+    let mut weighted_com = vec![[0.0_f64; 3]; cluster_count];
+    for slot in 0..cluster_count {
         let root = find(&mut parent, slot);
-        if anchored[slot] || contact_supported.get(index).copied().unwrap_or(false) {
-            held[root] = true;
-        }
+        cluster_anchored[root] |= anchored[slot];
     }
     for (slot, &index) in members.iter().enumerate() {
         let root = find(&mut parent, slot);
+        if contact_supported.get(index).copied().unwrap_or(false) {
+            contact_held[root] = true;
+        }
         let motion = &world.motions[index];
         let mass = motion.inv_mass.recip();
         if !(mass.is_finite() && mass > 0.0) {
@@ -503,21 +632,100 @@ fn island_spring_imbalance(
             continue;
         }
         total_mass[root] += mass;
-        net_force[root] = add(net_force[root], body_forces[index]);
-        if !held[root] {
-            net_force[root] = add(net_force[root], scale(gravity, mass));
+        weighted_com[root] = add(weighted_com[root], scale(motion.com, mass));
+    }
+    let mut cluster_com = vec![[0.0_f64; 3]; cluster_count];
+    for root in 0..cluster_count {
+        if find(&mut parent, root) == root
+            && !invalid_mass[root]
+            && total_mass[root] > 0.0
+            && total_mass[root].is_finite()
+        {
+            cluster_com[root] = scale(weighted_com[root], total_mass[root].recip());
+        }
+    }
+    let mut net_force = vec![[0.0_f64; 3]; cluster_count];
+    let mut net_torque = vec![[0.0_f64; 3]; cluster_count];
+    let mut radius = vec![0.0_f64; cluster_count];
+    for (slot, &index) in members.iter().enumerate() {
+        let root = find(&mut parent, slot);
+        if invalid_mass[root] || total_mass[root] <= 0.0 || !total_mass[root].is_finite() {
+            continue;
+        }
+        let motion = &world.motions[index];
+        let mass = motion.inv_mass.recip();
+        let external_force = add(body_forces[index], scale(gravity, mass));
+        net_force[root] = add(net_force[root], external_force);
+        let arm = sub(motion.com, cluster_com[root]);
+        net_torque[root] = add(
+            net_torque[root],
+            add(body_torques[index], cross(arm, external_force)),
+        );
+        radius[root] = radius[root].max(norm(arm) + motion.sleep_radius);
+    }
+    let mut slot_root = vec![usize::MAX; count];
+    for (slot, &index) in members.iter().enumerate() {
+        slot_root[index] = find(&mut parent, slot);
+    }
+    let mut supports: Vec<Vec<ContactSupport>> = vec![Vec::new(); cluster_count];
+    for constraint in contacts {
+        let a = constraint.a;
+        let b = constraint.b;
+        let root_a = slot_root.get(a).copied().filter(|&root| root != usize::MAX);
+        let root_b = slot_root.get(b).copied().filter(|&root| root != usize::MAX);
+        for contact in constraint.points.iter().take(constraint.count) {
+            let point = contact.position;
+            if let Some(root) = root_a
+                && root_b != Some(root)
+                && (b == WORLD || contact_supported.get(b).copied().unwrap_or(false))
+            {
+                supports[root].push(ContactSupport {
+                    point,
+                    load_direction: constraint.normal,
+                    friction: constraint.friction,
+                });
+            }
+            if let Some(root) = root_b
+                && root_a != Some(root)
+                && (a == WORLD || contact_supported.get(a).copied().unwrap_or(false))
+            {
+                supports[root].push(ContactSupport {
+                    point,
+                    load_direction: scale(constraint.normal, -1.0),
+                    friction: constraint.friction,
+                });
+            }
         }
     }
     for root in 0..cluster_count {
-        if find(&mut parent, root) != root || held[root] {
+        if find(&mut parent, root) != root || cluster_anchored[root] {
             continue;
         }
         if invalid_mass[root] || total_mass[root] <= 0.0 || !total_mass[root].is_finite() {
             return true;
         }
-        let acceleration = scale(net_force[root], total_mass[root].recip());
-        if norm(acceleration) * dt > SPRING_BALANCE_VELOCITY {
-            return true;
+        let radius = radius[root].max(1e-3);
+        if contact_held[root] {
+            let residual = contact_support_residual(
+                net_force[root],
+                net_torque[root],
+                cluster_com[root],
+                &supports[root],
+                total_mass[root],
+                radius,
+                dt,
+            );
+            if residual > SPRING_BALANCE_VELOCITY {
+                return true;
+            }
+        } else {
+            let acceleration = scale(net_force[root], total_mass[root].recip());
+            if norm(acceleration) * dt > SPRING_BALANCE_VELOCITY {
+                return true;
+            }
+            if norm(net_torque[root]) * dt / (total_mass[root] * radius) > SPRING_BALANCE_VELOCITY {
+                return true;
+            }
         }
     }
     false
@@ -577,7 +785,7 @@ pub(crate) fn wake_step(
     // Soft-spring imbalance seeds per joint component.
     let (_, joint_members) = components(&adjacency, count);
     for members in &joint_members {
-        if island_spring_imbalance(world, members, gravity, &contact_supported, dt) {
+        if island_spring_imbalance(world, members, gravity, &contact_supported, contacts, dt) {
             for &index in members {
                 awake[index] = true;
             }
@@ -750,7 +958,7 @@ pub(crate) fn settle_jointed(
                 held = true;
             }
         }
-        if island_spring_imbalance(world, island, gravity, &supported, dt) {
+        if island_spring_imbalance(world, island, gravity, &supported, constraints, dt) {
             sleepable = false;
         }
         sleepable &= held && joint_settled_all;

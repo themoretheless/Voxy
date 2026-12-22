@@ -360,3 +360,116 @@ fn complete_status_matches_find_path_across_a_small_square_mesh() {
         }
     }
 }
+
+#[test]
+fn raycast_3d_handles_height_offset_terraces_and_planar_contrast() {
+    let mesh = strip();
+    let above_planar = mesh.raycast([0.5, 0.5, 0.5], [2.5, 0.5, 0.5], None);
+    assert!(
+        above_planar.hit,
+        "planar raycast rejects a ray 0.5 m above the floor"
+    );
+
+    let above_3d = mesh.raycast_3d([0.5, 0.5, 0.5], [2.5, 0.5, 0.5], 0.6, None);
+    assert!(!above_3d.hit);
+    assert!(close(above_3d.point, [2.5, 0.5, 0.5]));
+    assert_eq!(above_3d.normal, [0.0; 3]);
+    assert!((above_3d.distance - 2.0).abs() < 1e-9);
+
+    let too_low_delta = mesh.raycast_3d([0.5, 0.5, 0.5], [2.5, 0.5, 0.5], 0.4, None);
+    assert!(too_low_delta.hit);
+    assert!(close(too_low_delta.point, [0.5, 0.5, 0.5]));
+    assert_eq!(too_low_delta.distance, 0.0);
+
+    // Terrace B raised by 1 m adjacent to terrace A in XZ.
+    let terrace_b = NavPolygon {
+        vertices: vec![
+            [1.0, 1.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [2.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0],
+        ],
+    };
+    let stepped = NavMesh::new(vec![quad(0.0, 1.0, 0.0, 1.0), terrace_b], 4).unwrap();
+    // Ray from (0.25, 0, 0.5) to (1.75, 1, 0.5): ray_y = t, A height diff = t,
+    // B height diff = t - 1. With tol 0.4 intervals are [0, 0.4] and [0.6, 1].
+    let hit = stepped.raycast_3d([0.25, 0.0, 0.5], [1.75, 1.0, 0.5], 0.4, None);
+    assert!(hit.hit);
+    assert!(
+        close(hit.point, [0.85, 0.4, 0.5]),
+        "unexpected point {:?}",
+        hit.point
+    );
+    assert_eq!(hit.normal, [0.0, 1.0, 0.0]);
+    let expected_distance = 0.4 * 3.25_f32.sqrt() as f64;
+    assert!(
+        (hit.distance - expected_distance).abs() < 1e-6,
+        "distance {}",
+        hit.distance
+    );
+    assert_eq!(
+        hit,
+        stepped.raycast_3d([0.25, 0.0, 0.5], [1.75, 1.0, 0.5], 0.4, None)
+    );
+
+    let bridged = stepped.raycast_3d([0.25, 0.0, 0.5], [1.75, 1.0, 0.5], 0.55, None);
+    assert!(
+        !bridged.hit,
+        "0.55 delta bridges both terraces: {bridged:?}"
+    );
+}
+
+#[test]
+fn raycast_3d_handles_slopes_vertical_rays_masks_and_invalid_inputs() {
+    // Sloped ramp over x 0..2, y = 0.5 * x.
+    let ramp = NavPolygon {
+        vertices: vec![
+            [0.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [2.0, 1.0, 1.0],
+            [0.0, 0.0, 1.0],
+        ],
+    };
+    let mesh = NavMesh::new(vec![ramp], 4).unwrap();
+    let on_ramp = mesh.raycast_3d([0.2, 0.1, 0.5], [1.8, 0.9, 0.5], 0.01, None);
+    assert!(
+        !on_ramp.hit,
+        "ray following the ramp plane is clear: {on_ramp:?}"
+    );
+
+    // Vertical ray downward crossing the ramp plane at x = 0.5 (plane y = 0.25).
+    let vertical = mesh.raycast_3d([0.5, 1.0, 0.5], [0.5, -0.5, 0.5], 0.02, None);
+    assert!(
+        !vertical.hit,
+        "vertical ray intersects the ramp plane within tolerance: {vertical:?}"
+    );
+
+    // Segment whose XZ footprint crosses off-mesh gap.
+    let gap_mesh =
+        NavMesh::new(vec![quad(0.0, 1.0, 0.0, 1.0), quad(2.0, 3.0, 0.0, 1.0)], 4).unwrap();
+    let across_gap = gap_mesh.raycast_3d([0.5, 0.2, 0.5], [2.5, 0.2, 0.5], 0.5, None);
+    assert!(across_gap.hit);
+    assert!(
+        close(across_gap.point, [1.0, 0.2, 0.5]),
+        "gap exit point {:?}",
+        across_gap.point
+    );
+    assert_eq!(across_gap.normal, [1.0, 0.0, 0.0]);
+
+    let masked_start =
+        gap_mesh.raycast_3d([0.5, 0.2, 0.5], [2.5, 0.2, 0.5], 0.5, Some(&[false, true]));
+    assert!(masked_start.hit && masked_start.distance == 0.0);
+    assert!(close(masked_start.point, [0.5, 0.2, 0.5]));
+
+    for invalid in [
+        mesh.raycast_3d([0.5, 0.0, 0.5], [1.0, 0.0, 0.5], -0.1, None),
+        mesh.raycast_3d([0.5, 0.0, 0.5], [1.0, 0.0, 0.5], f32::NAN, None),
+        mesh.raycast_3d([f32::NAN, 0.0, 0.5], [1.0, 0.0, 0.5], 1.0, None),
+        mesh.raycast_3d([0.5, 0.0, 0.5], [1.0, 0.0, 0.5], 1.0, Some(&[true, false])),
+    ] {
+        assert!(
+            invalid.hit && invalid.distance == 0.0,
+            "fail-closed expected: {invalid:?}"
+        );
+    }
+}
