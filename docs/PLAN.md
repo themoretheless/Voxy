@@ -353,8 +353,8 @@ annulus .6603→**.6586%**, rim 1.1591→**1.1510%**, main_core 2.5452→**2.540
 macro .5482→**.5470 ✓**; bright **.40425%/.07025% ✓**; contrast −.02%, mean
 −.02%, p05 .1258, p95 .5006, p99 .5994, dark<.20 30.43%, bright 3.174%, clip
 1,743 (=; >0.95 28; lighting 38), sat +0.00%, R/B +0.00%, edge/HF
-×1.0003/×1.0003, overlap .9998; gap .6005/.6650/.5470, bright gap −9.677,
-dark gap −24.69, sat .8805, R/B .9751, overlap .3626. **Wolf** 18,009→
+×1.0003/×1.0003, overlap .9998; gap .6005/.6650/.5470, bright gap −9.676,
+dark gap −24.640, sat .8809, R/B .9755, overlap .3619. **Wolf** 18,009→
 17,984, luma .3780→.3779 (+.0122 vs v18), skin 14.27→14.25 ✓; **face MAD
 0/px>8 0 ✓**; **dark primary 1,094→1,158 (+5.85%; ≤1.25× cap 1,368 ✓),
 chignon 836→879, braid 201→218, crown 57→61, run 6 ✓**; coverage 41.56→
