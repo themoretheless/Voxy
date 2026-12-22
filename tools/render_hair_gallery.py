@@ -1410,6 +1410,9 @@ def write_readme(
         "of photoreal quality; the sibling `rendering*` evidence carries BSDF calibration only."
     )
     lines.append(
+        "- **Round-72 (v39) #1 per-strip width/diameter classes + lock-wise clumping — ATTEMPTED (same STRIPS 60; 0.82–1.18× strip width, 4 sub-locks, mean 1.0; back/outer-gated to keep face safe): official v39 strand_fineness FLAT (edge ×.9999, comps ×.9991, runs/row 22.757, thin px flat) — unrestricted/front-gated variants broke face (max 137 / 97–108), back/outer-only & amplified (.74–1.26×) are image-flat → no safe #1 gain → REJECTED → REVERTED to r69/v36** (emit.rs 266bc2b5 / binary b7628e3a; r69 numbers stand); #1 Partial; 0/8."
+    )
+    lines.append(
         "- **Round-71 (v38) shader-only #4 translucency/shadow tune — ATTEMPTED (cycle1 FWD .50/MS .375/floor .242/power 1.93 overshot wolf 19,454/14.95; cycle2 FWD .465/MS .348/floor .238/power 1.955 = official v38: p05 +.00134 ✓, dark<.20 −0.35pp ✓, contrast .6030/.6700/.5476 ✓, clip 873, BUT rim luma +0.23% (vs +1.5–3) & R/B +.10% (vs +.3–1) far short, crown pink +9.31% (bubble-crown +12.2%), wolf luma +.0163) → no safe #4 win → REJECTED → REVERTED to r69/v36** (wgsl ee4669f8, binary b7628e3a; r69 numbers stand); #4 Partial; 0/8."
     )
     lines.append(
