@@ -5705,6 +5705,18 @@ multiple scattering, калибровка по фотоэталонам (см. `
   ignored, 121 binaries; clippy external voxy_mcp; hair targets --no-deps
   clean; fmt 0; lookdev 18,901 PASS; внешние leftover не входят. Остатки: см.
   рубрику, отчёт и раздел 4.1.
+- Сверка 22 декабря 2026 года, раунд 66 (цель «фотореалистичная генерация волос и
+  причесок»; фотореализм НЕ достигнут, рубрика **0/8 met**; **denser
+  micro-filament strips — STRIPS 60→72 per guide, thinner filaments; v33
+  evidence**): новые `strand_fineness_diagnostics` (edge/HF/local contrast,
+  fine-structure px/components/density, silhouette runs/row, thin-extension
+  components; descriptive proxies, not a strand count); `tip_fray` re-baselined
+  на новой геометрии; v32→v33: contrast/mean/clip flat (0.37486/0.28161/
+  1,743 px), hairline targets fringe 1.3672, annulus .6610, hairline_roi
+  2.4246, rim 1.1593; main_core 2.5458/wisp 40,209 honest misses; wolf luma
+  +.0123 miss; face 9.0 ✓; 69 frames, all-46 re-derived; **lookdev
+  18,956/18,956 PASS**; 18,956 checks skip 18,892; binary 30d87036. Коммит
+  216118941 (PLAN-запись добавлена при tmtl-goals sync).
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во
