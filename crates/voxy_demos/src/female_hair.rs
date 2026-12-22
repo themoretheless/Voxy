@@ -595,28 +595,27 @@ impl FemaleHair {
         for _ in 0..4 {
             settle(&mut system)?;
         }
-        // A tight high ponytail can still be relaxing against the band.
-        // Continue the same zero-load solve only while it exceeds the
-        // runtime strain bound. Keep the best complete state on oscillation.
-        if hair_parameters.style == crate::hair_parameters::Hairstyle::HighPonytail {
-            let strain = |s: &HairSystem| {
-                s.rods()
-                    .iter()
-                    .map(HairRod::max_relative_stretch)
-                    .fold(0., f64::max)
-            };
-            let mut best = strain(&system);
-            if best >= 0.05 {
-                let mut trial = system.clone();
-                for _ in 0..8 {
-                    settle(&mut trial)?;
-                    let next = strain(&trial);
-                    if next < best {
-                        system.clone_from(&trial);
-                        best = next;
-                        if best < 0.05 {
-                            break;
-                        }
+        // A groom can still be relaxing here: a ponytail against its band, a plait
+        // against itself, swept bangs against the forehead. Continue
+        // the same zero-load solve only while it exceeds the runtime strain bound.
+        // Keep the best complete state on oscillation.
+        let strain = |s: &HairSystem| {
+            s.rods()
+                .iter()
+                .map(HairRod::max_relative_stretch)
+                .fold(0., f64::max)
+        };
+        let mut best = strain(&system);
+        if best >= 0.05 {
+            let mut trial = system.clone();
+            for _ in 0..8 {
+                settle(&mut trial)?;
+                let next = strain(&trial);
+                if next < best {
+                    system.clone_from(&trial);
+                    best = next;
+                    if best < 0.05 {
+                        break;
                     }
                 }
             }
