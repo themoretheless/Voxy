@@ -32,6 +32,21 @@ impl FemaleEyeSurface {
         frame: &EyeFrame,
         directional: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_shader(renderer, device, queue, frame, directional, |shader| shader)
+    }
+
+    /// [`Self::new`] for a host whose lights differ from the studio: `patch` edits the
+    /// generated WGSL before it is compiled, as hosts already do with the body material.
+    /// # Errors
+    /// Returns generation, upload and shader failures.
+    pub fn with_shader(
+        renderer: &SceneRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &EyeFrame,
+        directional: bool,
+        patch: impl FnOnce(String) -> String,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let eyes = GeneratedEyes::new(TEXTURE_SIZE)?;
         let upload = |texture, wrap_u| -> Result<SceneTexture, Box<dyn std::error::Error>> {
             let levels = eyes
@@ -54,7 +69,7 @@ impl FemaleEyeSurface {
         };
         let sclera = upload(EyeTexture::Sclera, TextureWrap::Repeat)?;
         let iris = upload(EyeTexture::Iris, TextureWrap::Clamp)?;
-        let shader = eyes.shader(directional);
+        let shader = patch(eyes.shader(directional));
         let mut geometries = Vec::new();
         for mesh in eyes.meshes(frame, None)? {
             let mut geometry = renderer.upload_mesh(device, &mesh)?;

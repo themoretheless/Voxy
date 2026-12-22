@@ -62,10 +62,7 @@ pub fn partition_globes(
     let mut body = Vec::new();
     let mut eyes = Vec::new();
     for triangle in mesh.indices().chunks_exact(3) {
-        let target = if triangle
-            .iter()
-            .all(|&index| is_eye_uv(mesh.vertices()[index as usize].uv))
-        {
+        let target = if is_globe_triangle(mesh, triangle) {
             &mut eyes
         } else {
             &mut body
@@ -83,6 +80,24 @@ pub fn partition_globes(
         Ok(split)
     };
     Ok((build(body)?, build(eyes)?))
+}
+
+/// `indices` of `mesh` without the legacy globe triangles, for hosts that draw
+/// generated eyes from an index partition of the character mesh.
+#[must_use]
+pub fn without_globes(mesh: &voxy_render::SceneMesh, indices: &[u32]) -> Vec<u32> {
+    indices
+        .chunks_exact(3)
+        .filter(|triangle| !is_globe_triangle(mesh, triangle))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+fn is_globe_triangle(mesh: &voxy_render::SceneMesh, triangle: &[u32]) -> bool {
+    triangle
+        .iter()
+        .all(|&index| is_eye_uv(mesh.vertices()[index as usize].uv))
 }
 
 pub fn center(x: f32) -> Vec3 {
@@ -294,6 +309,34 @@ mod tests {
         // The lower iris must not be overwritten by the scleral panel.
         assert_ne!(pixel(256, 384), pixel(256, 512 + 128));
         assert!(pixel(256, 384)[1] > pixel(256, 384)[0]);
+    }
+    #[test]
+    fn index_partitions_lose_only_whole_globe_triangles() {
+        let vertex = |uv| voxy_render::SceneVertex {
+            position: [0.; 3],
+            uv,
+            color: [1.; 4],
+        };
+        let mesh = voxy_render::SceneMesh::new(
+            vec![
+                vertex([0.2, 0.02]),
+                vertex([0.2, 0.03]),
+                vertex([0.25, 0.02]),
+                vertex([0.6, 0.5]),
+            ],
+            vec![0, 1, 2, 0, 1, 3, 3, 1, 0],
+        )
+        .unwrap();
+        assert_eq!(
+            without_globes(&mesh, mesh.indices()),
+            [0, 1, 3, 3, 1, 0],
+            "only the triangle with every vertex on the globe atlas goes"
+        );
+        assert_eq!(without_globes(&mesh, &[0, 1, 2]), [] as [u32; 0]);
+        assert_eq!(
+            partition_globes(&mesh).unwrap().0.indices(),
+            without_globes(&mesh, mesh.indices())
+        );
     }
     #[test]
     fn equator_keeps_a_single_material_and_continuous_sclera_coordinates() {

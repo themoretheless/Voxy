@@ -22,7 +22,10 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use glam::{Mat4, Vec2, Vec3};
 use voxy_core::{ChunkPos, VoxelPos};
-use voxy_demos::{female_complexion, female_demo::FemaleDemo, female_eyes, full_model_worker};
+use voxy_demos::{
+    female_complexion, female_demo::FemaleDemo, female_eye_occlusion::Quality,
+    female_eye_surface::FemaleEyeSurface, female_eyes, full_model_worker,
+};
 use voxy_render::{
     CameraView, RenderOutcome, Renderer, SceneCamera, SceneDraw, SceneGeometry, SceneProjection,
     SceneRenderer, SceneTexture, SceneTransform, TextureFilter, TextureSampling,
@@ -47,8 +50,31 @@ pub(crate) struct BunkerFemaleScene {
     pub hair_geometry: SceneGeometry,
     pub texture: SceneTexture,
     pub transform: SceneTransform,
+    pub eye: FemaleEyeSurface,
     pub world_pos: Vec3,
     pub world_yaw: f32,
+}
+
+/// Last line of the generated eye shader, where the tear film's reflection is added.
+const EYE_REFLECTION: &str =
+    "return base * (1.0 - fresnel) + studio(reflected, gloss, reflection_visibility) * fresnel;";
+
+/// The generated eye under the bunker lights: the gain the legacy bunker eye used and
+/// the chest flashlight's catchlight on the tear film, hidden where the lids close.
+fn bunker_eye_shader(shader: String) -> String {
+    assert!(
+        shader.contains(EYE_REFLECTION),
+        "the generated eye shader no longer ends with its tear-film reflection"
+    );
+    shader.replace(
+        EYE_REFLECTION,
+        "let flash_dir = normalize(in.to_camera + vec3<f32>(0.05, -0.03, 0.0)); \
+         let flash_threshold = inverseSqrt(1.0 + 0.075 * 0.075); \
+         let flash_catch = 34.0 * openness \
+             * smoothstep(flash_threshold - 0.004, flash_threshold + 0.004, dot(reflected, flash_dir)); \
+         return base * 1.18 * (1.0 - fresnel) \
+             + (studio(reflected, gloss, reflection_visibility) + vec3<f32>(flash_catch)) * fresnel;",
+    )
 }
 
 impl BunkerFemaleScene {
@@ -63,7 +89,7 @@ impl BunkerFemaleScene {
         model.preview_pose(0.35);
 
         let scene_renderer = renderer.create_hdr_scene_renderer();
-        // Enhance the skin/eye/hair shaders for the HDR tactical bunker lighting:
+        // Enhance the skin and hair shaders for the HDR tactical bunker lighting:
         // combine the overcast skylight shaft with the operator's tactical LED flashlight
         // (aligned with `+Z` in character model space, producing realistic corneal catchlights,
         // epidermal subsurface wrap, and dual-lobe wet/sebaceous specular highlights).
@@ -81,11 +107,6 @@ impl BunkerFemaleScene {
              let hdr_skin = texel.rgb * in.color.rgb * (0.55 * diffuse_ratio + overcast_amb + 0.85 * flash_diff * flash_rgb) \
                  + vec3<f32>(1.0, 0.97, 0.93) * (0.70 * highlight + 1.45 * flash_spec * flash_atten) * visibility; \
              return vec4<f32>(hdr_skin, 1.0);",
-        ).replace(
-            "return vec4<f32>(pigment*irradiance*transmission+vec3<f32>(reflection),1.0);",
-            "let flash_dir = normalize(in.to_camera + vec3<f32>(0.05, -0.03, 0.0)); \
-             let flash_catch = corneal_catchlight(eye_normal, view, flash_dir, 0.075, 34.0) * visibility; \
-             return vec4<f32>(pigment * irradiance * transmission * 1.18 + vec3<f32>(reflection + flash_catch), 1.0);",
         ).replace(
             "let color=texel.rgb*in.color.rgb*pigmentation*areola_tint*(diffuse/max(original,0.2))\n            +vec3<f32>(1.0,0.96,0.92)*specular;\n        return vec4<f32>(color,alpha);",
             "let flash_dir = normalize(in.to_camera + vec3<f32>(0.08, -0.05, 0.0)); \
@@ -107,6 +128,17 @@ impl BunkerFemaleScene {
         let mesh = model.mesh().map_err(|e| format!("model.mesh(): {e}"))?;
         let (body_indices, hair_indices) =
             full_model_worker::partition_hair(&mesh).map_err(|e| format!("partition_hair: {e}"))?;
+        // Generated eyes replace the legacy globes, as in female_render.
+        let body_indices = female_eyes::without_globes(&mesh, &body_indices);
+        let mut eye = FemaleEyeSurface::with_shader(
+            &scene_renderer,
+            device,
+            queue,
+            &model.eye_frame(),
+            false,
+            bunker_eye_shader,
+        )?;
+        eye.update(queue, &model.eye_frame(), &mesh)?;
         let mut partitions = scene_renderer
             .upload_shared_mesh_partitions(device, &mesh)
             .map_err(|e| format!("upload_shared_mesh_partitions: {e}"))?;
@@ -155,6 +187,7 @@ impl BunkerFemaleScene {
             hair_geometry,
             texture,
             transform,
+            eye,
             world_pos: Vec3::new(15.65, 15.82, 9.92),
             world_yaw: std::f32::consts::PI - 0.12,
         })
@@ -175,8 +208,13 @@ impl BunkerFemaleScene {
             let mesh = self.model.mesh()?;
             let (body_indices, hair_indices) = full_model_worker::partition_hair(&mesh)?;
             self.body_geometry.update(queue, &mesh)?;
-            self.body_geometry
-                .update_index_partition(queue, &body_indices)?;
+            self.body_geometry.update_index_partition(
+                queue,
+                &female_eyes::without_globes(&mesh, &body_indices),
+            )?;
+            let eye_frame = self.model.eye_frame();
+            self.eye.shade(&eye_frame, &mesh, Quality::REALTIME);
+            self.eye.pose(queue, &eye_frame)?;
             self.hair_geometry
                 .update_index_partition(queue, &hair_indices)?;
         }
@@ -204,8 +242,8 @@ impl BunkerFemaleScene {
         Ok(())
     }
 
-    pub fn draws(&self) -> [SceneDraw<'_>; 2] {
-        [
+    pub fn draws(&self) -> Vec<SceneDraw<'_>> {
+        let mut draws = vec![
             SceneDraw {
                 geometry: &self.body_geometry,
                 texture: &self.texture,
@@ -218,7 +256,9 @@ impl BunkerFemaleScene {
                 transform: &self.transform,
                 overlay: false,
             },
-        ]
+        ];
+        self.eye.append_draws(&self.transform, &mut draws);
+        draws
     }
 }
 
