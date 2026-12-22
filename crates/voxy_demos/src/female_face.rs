@@ -290,6 +290,16 @@ impl LidContour {
         std::array::from_fn(|axis| edges[index][axis] * (1. - t) + edges[index + 1][axis] * t)
     }
 }
+/// Extra vertical travel that shuts the lids at the canthi, where the aperture contour
+/// runs out before the rims reach the closure line. Skin beside the line is drawn onto
+/// it by a map that keeps its order in height; open lids are left alone.
+fn canthus_seal(p: Vec3, from_line: f32, blink: f32) -> f32 {
+    let x = p.x.abs();
+    let inner = smooth(0.0203, 0.0213, x) * (1. - smooth(0.0245, 0.0280, x));
+    let outer = smooth(0.0425, 0.0440, x) * (1. - smooth(0.0455, 0.0470, x));
+    let near = (-(from_line / 0.0009).powi(2)).exp() * smooth(0.112, 0.118, p.z);
+    -0.95 * from_line * near * inner.max(outer) * smooth(0.6, 1., blink)
+}
 /// Forward motion of closed lid skin at the canthi, where the thick lid margins would
 /// otherwise meet around an open pit. Skin near the closure line is drawn most of the
 /// way out to the depth of the lids beside it, so layers keep their order.
@@ -302,7 +312,7 @@ fn canthus_fill(p: Vec3, from_line: f32, z: f32) -> f32 {
     } else {
         0.1284 - 1.5 * (x - 0.0435)
     };
-    let near = (-(from_line / 0.0010).powi(2)).exp() * smooth(0.119, 0.1235, p.z);
+    let near = (-(from_line / 0.0016).powi(2)).exp() * smooth(0.119, 0.1235, p.z);
     0.85 * (depth - z).clamp(0., 0.004) * near * inner.max(outer)
 }
 pub fn deform_with_contour(
@@ -423,7 +433,12 @@ fn deform_with_contour_impl(
                 } else {
                     closure
                 };
-                (target - p.y) * lid * narrowed * horizontal
+                let shift = (target - p.y) * lid * narrowed * horizontal;
+                if p.x * side > 0. {
+                    shift + canthus_seal(p, p.y + shift - closure, blink)
+                } else {
+                    shift
+                }
             } else {
                 (seam - p.y) * lid * narrowed
             };
@@ -909,6 +924,64 @@ pub mod tests {
         assert!(!triangles_cross(a, b.map(|p| p + Vec3::X * 2.)));
         assert!(!triangles_cross(a, a));
         assert!(!triangles_cross(a, [Vec3::ZERO, Vec3::X, Vec3::Z]));
+    }
+    #[test]
+    fn closed_lids_leave_at_most_a_hairline_between_them() {
+        use glam::Vec2;
+        const CELL_M: f32 = 0.00005;
+        let asset = ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            ObjLimits::default(),
+        )
+        .unwrap();
+        let rest = asset.mesh.vertices();
+        let contour = LidContour::new(rest, asset.mesh.indices());
+        let mut posed = rest.to_vec();
+        let pose = FacePose {
+            blink: 1.,
+            ..Default::default()
+        };
+        deform_with_contour(&mut posed, rest.len(), pose, Some(&contour));
+        // Front view of the skin around the closure line, both eyes, as covered cells.
+        let (columns, rows) = (570_usize, 120_usize);
+        let origin = Vec2::new(0.0195, 0.7065);
+        let mut covered = vec![false; 2 * columns * rows];
+        for ids in asset.mesh.indices().chunks_exact(3) {
+            let skin = ids.iter().all(|&i| {
+                let p = rest[i as usize].position;
+                (0.014..0.052).contains(&p[0].abs())
+                    && (0.694..0.735).contains(&p[1])
+                    && p[2] >= 0.118
+            });
+            if !skin {
+                continue;
+            }
+            let side = usize::from(rest[ids[0] as usize].position[0] < 0.);
+            let [a, b, c]: [Vec2; 3] = std::array::from_fn(|k| {
+                let p = posed[ids[k] as usize].position;
+                (Vec2::new(p[0].abs(), p[1]) - origin) / CELL_M
+            });
+            let area = (b - a).perp_dot(c - a);
+            if area == 0. {
+                continue;
+            }
+            let low = a.min(b).min(c).floor().max(Vec2::ZERO);
+            let high = a.max(b).max(c).ceil();
+            for row in low.y as usize..rows.min(high.y.max(0.) as usize) {
+                for column in low.x as usize..columns.min(high.x.max(0.) as usize) {
+                    let q = Vec2::new(column as f32 + 0.5, row as f32 + 0.5);
+                    let u = (b - q).perp_dot(c - q) / area;
+                    let v = (c - q).perp_dot(a - q) / area;
+                    if u >= 0. && v >= 0. && u + v <= 1. {
+                        covered[(side * rows + row) * columns + column] = true;
+                    }
+                }
+            }
+        }
+        let open = covered.iter().filter(|&&cell| !cell).count() as f32;
+        let open_mm2 = open * (CELL_M * 1000.).powi(2);
+        // Without the seal the canthi alone leave about 1 mm2 of the socket in view.
+        assert!(open_mm2 < 0.65, "{open_mm2} mm2 open between closed lids");
     }
     #[test]
     #[ignore = "writes strict transverse skin intersection measurements"]

@@ -170,13 +170,18 @@ impl EyeTissue {
             }
             let sign = SIDES[margin.side];
             let eye = Eye::new(sign, pose);
+            let closed = smooth(0.5, 1., pose.blink_for_side(sign));
             let mut grid = Vec::with_capacity(SECTIONS * COLUMNS);
             for (i, line) in lines.into_iter().enumerate() {
                 let along = i as f32 / (SECTIONS - 1) as f32;
                 let taper = smooth(0., 0.12, along) * (1. - smooth(0.90, 1., along));
                 let height = MENISCUS_HEIGHT_M[usize::from(margin.upper)] * (0.35 + 0.65 * taper);
                 // Both ends sink into the lid instead of stopping in the open.
-                let sink = if margin.upper { Vec3::Y } else { Vec3::NEG_Y } * 0.0005 * (1. - taper);
+                // Closed margins meet in a pit at the inner canthus; there the strip
+                // withdraws further, so only skin folds show.
+                let depth =
+                    0.0005 * (1. - taper) + 0.0009 * closed * (1. - smooth(0., 0.18, along));
+                let sink = if margin.upper { Vec3::Y } else { Vec3::NEG_Y } * depth;
                 let line = line.map(|point| point + sink);
                 grid.extend(eye.margin_section(line, margin.upper, height));
             }
