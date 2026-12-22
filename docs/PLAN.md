@@ -320,8 +320,42 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
 рендера, конструктора и доказательной галереи.
 
-**Статус фотореализма (22 декабря 2026, раунд 67): не достигнут — 0 из 8 критериев
-приёмки.** **NEW GEOMETRY LAYER — parting/crown ROOT-EMERGENCE micro-tufts
+**Статус фотореализма (22 декабря 2026, раунд 68): не достигнут — 0 из 8 критериев
+приёмки.** **NEGATIVE RESULT — попытка расширить root-tuft слой + компенсация
+контраста/яркости (sel .14→.18, 1 405 selected / 2 015 tufts, +14 428 verts /
++31 188 idx, tone .50–.66, len ≤13.5 mm, wgsl END_GLINT 4.54 / MID_PIVOT .055 /
+MID_GAIN 1.147 / ROLL_WIDTH .124) → REJECTED → REVERTED to r67/v34.** Официальные
+v35 числа: contrast/bright восстановились (base .6650→.6671, all .6005→.6024,
+macro .5470→.5497; bright .4055/.0713; clip 1 743→1 487), **но pink
+регрессировал/не изменился**: crown 1 678→1 704 (+1.5%), all-12 327 743→
+327 748 (flat), hairline 242 394→242 450, parting_root pink 9.7425→9.795
+(+0.54%), hairline_roi 2.42→2.44, rim 1.14→1.17, annulus +1.16%; dark
+primary 1 158→1 246 (+7.6%, ≤1 368 cap но >1 200 target), chignon 937, braid
+231, crown 78, run 7; parting_root edge +0.83%, HF +0.87%, comps 969→993
+(+2.52%); high-pony-crown всё ещё flat. Arc-gated / thin_px-gated компенсации
+убивали восстановление contrast (base ×.9997); без компенсации sel .18 →
+base ~.6645 (<.665 guard) & bright ~.402; тёмные/длинные tufts не спасли pink
+(локальный chignon-macro-part hit: pink 23.23→22.38% −3.66%, edge ×1.0155,
+dark-stroke px +8.47%, comps≥4 +6.17%, но crown whorl ROI доминируется
+плотными волосами). **No safe sel .15–.21 → reverted; все r67/v34 числа
+стоят** (contrast .6005/.6650/.5470; bright .40425/.07025; clip 1 743;
+dark 1 158/879/218/crown 61/run 6; wolf 17 984/.3779/14.25; face 0; crown
+1 678; all-12 327 743; parting_root pink 9.7425, edge +1.02%, HF +1.07%,
+comps 969.0; hairline_roi 2.4198, fringe 1.3691, annulus .6586, rim 1.1510;
+coverage 41.59%; high-pony-crown flat; evidence 39.51 MiB; tests 19 026/
+19 026; binary 6e21f98c; gallery bin 0dea4136, tool fc8e761e, minima
+.2721/.2880/.2721, margins +.0621/+.0680/+.0710). Sources reverted: root_tufts
+954e6134, hair_scalp 9909e0b6, hair_ribbons b5c97f4c, wgsl 414f79b0, tip_fray
+da358f05, emit 266bc2b5, gtests f1b9da6a. Docs: negative-result section в
+`docs/hair-ribbons.md` (6c6404e4) + generator README note; lookdev README/
+rubric/report остаются r67/v34 текстами (числа — r67). Final tokens: docs
+6c6404e4, summary 4ee5429f, provenance 16529c4c, gallery README ceb23a03,
+gallery provenance bf8dc581, gallery tool fc8e761e; rubric cc3b7330, README
+2ce4d869, metrics 5712deae, report 3d4fd1cd, log db8c22ab, binary 6e21f98c,
+lookdev tool 23687030, test tool 213335a1. **#2 Partial; #1 Partial; #8 NOT
+met; 0/8.** Рубрика **0/8 met**, NOT photorealistic.
+
+**Ранее (22 декабря 2026, раунд 67): не достигнут — 0/8.** **NEW GEOMETRY LAYER — parting/crown ROOT-EMERGENCE micro-tufts
 (rubric #2; bounded; landed).** Новый `hair_ribbons/root_tufts.rs` **954e6134**
 + `hair_scalp.rs` **9909e0b6** (tufts field/chains) + `hair_ribbons.rs`
 **b5c97f4c** (mod + R67 tests); wgsl 414f79b0, tip_fray da358f05, emit
@@ -5860,6 +5894,30 @@ multiple scattering, калибровка по фотоэталонам (см. `
   --test server_auth` ×2 (flaky; both pass alone), `voxy_mcp --test
   code_mode` (external sandbox, same as r64/65); внешние leftover не входят.
   Остатки: см. рубрику, отчёт и раздел 4.1.
+- Сверка 22 декабря 2026 года, раунд 68 (цель «фотореалистичная генерация волос и
+  причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
+  **NEGATIVE RESULT — root-tuft extension + contrast/bright compensation tried →
+  rejected → reverted to r67/v34**): (1) attempted: sel .14→.18 (1 405
+  selected / 2 015 tufts / +14 428 verts / +31 188 idx; tone .50–.66; len
+  ≤13.5 mm) + wgsl comp END_GLINT 4.54 / MID_PIVOT .055 / MID_GAIN 1.147 /
+  ROLL_WIDTH .124 (root_tufts 44d43554 / dfd789ef, wgsl 9d23322c, binaries
+  5564772f / 9bd64106); (2) v35 official: contrast/bright recovered (base
+  .6671, all .6024, macro .5497; bright .4055/.0713; clip 1 487) but pink
+  regressed/flat (crown 1 678→1 704 +1.5%, all-12 327 743→327 748 flat,
+  hairline 242 450, parting_root 9.795 +0.54%, hairline_roi 2.44, rim 1.17,
+  annulus +1.16%), dark primary 1 246 (+7.6%), crown 78, run 7, high-pony
+  crown flat; (3) levers: arc/thin_px-gated comp killed contrast (base
+  ×.9997); no comp → base ~.6645 (<.665) & bright ~.402; darker/longer tufts
+  no rescue (local chignon-macro-part hit but crown whorl ROI flat);
+  (4) reverted all code/docs/evidence to r67 HEAD 3bbe57fe1; binary
+  6e21f98c == r67; r67 numbers stand; (5) docs: Round-68 negative-result
+  section in docs/hair-ribbons.md (6c6404e4) + generator README note;
+  lookdev README/rubric/report remain r67/v34 texts; (6) tokens: docs
+  6c6404e4, summary 4ee5429f, provenance 16529c4c, gallery README ceb23a03,
+  gallery provenance bf8dc581, gallery tool fc8e761e; others = r67; 46/46
+  sources, 154 outputs, 0 mismatches, 39.51 MiB, 19 026/19 026 PASS; gallery
+  test OK; (7) #2 Partial; #1 Partial; #8 NOT met; 0/8; внешние leftover не
+  входят. Остатки: см. рубрику, отчёт и раздел 4.1.
 - Сверка 22 декабря 2026 года, раунд 67 (цель «фотореалистичная генерация волос и
   причесок»; 2 агента-исполнителя; фотореализм НЕ достигнут, рубрика **0/8 met**;
   **NEW GEOMETRY LAYER — parting/crown root-emergence micro-tufts (rubric #2);
