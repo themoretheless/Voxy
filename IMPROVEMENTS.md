@@ -160,7 +160,7 @@ oriented-joint sleep/wake, Code Mode и `.github/workflows/ci.yml`.
     assertions, затем bench по образцу существующих `crates/physics/benches/`;
     оптимизации принимать только по сопоставимому release A/B.
 
-- [ ] [N-03] [P1] Включить MCP и Code Mode маршруты в воспроизводимую CI-среду — 🔴 БЛОКЕР ВЕРИФИКАЦИИ (реализация и локальные проверки готовы; фактический прогон на GitHub Ubuntu runner требует пуша `ci.yml`, а пуш без просьбы в `tmtl-goals` не выполнялся)
+- [x] [N-03] [P1] Включить MCP и Code Mode маршруты в воспроизводимую CI-среду
   - **Место:** `.github/workflows/ci.yml:63-85`,
     `tools/test_voxy_mcp.py:609-675`, `tools/test_author_routes.py`.
   - **Зачем:** эти Python-наборы сейчас не входят в CI workflow, а локальный
@@ -194,9 +194,17 @@ oriented-joint sleep/wake, Code Mode и `.github/workflows/ci.yml`.
     45-минутного `cargo test`, не исполнились ни разу. По факту шаги N‑03 перенесены
     сразу после `Lint workspace all targets` (до полного `cargo test`) и блок
     запуска завёрнут в `xvfb-run` + `bash -euo pipefail -c` (проверены YAML и
-    `bash -n`). На Linux Mesa Vulkan локально не запускалось (нет Linux GPU/хоста);
-    фактический прогон N‑03 на GitHub Ubuntu runner ожидает пуша этих правок —
-    поэтому статус открыт с блокером верификации. Документация: `docs/voxy-mcp.md`.
+    `bash -n`). Фактический прогон на GitHub Ubuntu runner выполнен 23 декабря
+    2026 в CI run `51205556933` (коммит `00eed5378`): шаги 12–16 (`Set up pinned
+    Node` 22.14.0, preflight, сборка debug `voxy_mcp`/`voxy`, `Run headless MCP,
+    Code Mode and author routes` под `xvfb-run`, upload диагностики) завершились
+    `success`. Артефакт `mcp-headless-linux-51205556933-1`: component schema
+    snapshot PASS (127 IDs), `test_voxy_mcp.py` headless summary PASS (stdio,
+    HTTP, Code Mode + OpenCLI, early-exit), `test_author_routes.py` —
+    `SUMMARY: 6 passed, 0 failed, 1 not run` (`ALL AUTHOR ROUTES PASS`), где
+    единственный `NOT RUN` — `live_editor` (ожидаемо вне `--headless`). N‑03
+    закрыта; `live_editor` остаётся отдельной desktop/Xvfb‑проверкой.
+    Документация: `docs/voxy-mcp.md`.
 
 ## Границы анализа
 

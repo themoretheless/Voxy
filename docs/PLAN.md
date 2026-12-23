@@ -403,9 +403,19 @@ cross-check `voxy_cuda --features cuda` для Linux target зелёный; (3) 
 `archive_antialiasing` пропускает runtime-проверку только при `Unsupported` у
 `MetalFx` с проверкой сохранения прежнего режима — локально на M4 Max 7/7 PASS со
 всеми 4 режимами без пропуска MetalFX, clippy `voxy_render --all-targets` зелёный.
-Удалённый повторный прогон GitHub Actions на этих правках **не выполнялся** (пуш без
-просьбы в `tmtl-goals` не делался); N‑03 в `IMPROVEMENTS.md` отмечена открытым
-блокером верификации до фактического прогона на GitHub Ubuntu runner.
+Повторный прогон на GitHub Actions выполнен в рамках `tmtl-push-or-clear`:
+первые два пуша вскрыли ещё платформенные `unused-imports`/`dead_code` в тестах
+`voxy_render` (`far_lod.rs`, `bodycam_photoreal_tests.rs`) и `voxy_editor`
+(`debug_phase2_tests.rs`, `gdb.rs`, `lldb.rs`) на Linux/Windows, исправленные
+точечными `#[cfg(...)]` под реальные целевые ОС вызовов (`67c713f89`,
+`93b690b9a`, `00eed5378` с `rustfmt`). Итоговый прогон на `00eed5378`:
+lint `Lint workspace all targets` зелёный на Ubuntu, Windows и macOS, а шаг N‑03
+`Run headless MCP, Code Mode and author routes` на `ubuntu-latest` в run
+`51205556933` (шаги 12–16) фактически выполнен со статусом `success`:
+по артефакту `mcp-headless-linux-51205556933-1` schema snapshot PASS (127 IDs),
+`test_voxy_mcp.py --headless` все наборы PASS, `test_author_routes.py --headless`
+`6 passed, 0 failed, 1 not run` (`NOT RUN` только `live_editor`). N‑03 в
+`IMPROVEMENTS.md` закрыта (`[x]`).
 
 **Дополнение 23 декабря 2026 (tmtl-goals):** закрыт AIModule остаток `jump/ledge
 polygon portals` в auto-bake `SceneNavMesh` (ранее `ledge_drop_height` /
