@@ -17,7 +17,9 @@ pub use bodycam::{
     brown_conrady_barrel_undistort, circle_of_confusion_px, natural_vignette_cos4_gain,
 };
 mod camera;
+mod pipeline_count;
 mod planar_capture;
+pub use pipeline_count::scene_pipelines_compiled;
 pub use planar_capture::{
     PLANAR_REFLECTION_CLIP_SHADER, PLANAR_REFLECTION_FRESNEL_SHADER,
     PLANAR_REFLECTION_ROUGH_SHADER, PLANAR_REFLECTION_SURFACE_SHADER, PlanarReflectionCapture,

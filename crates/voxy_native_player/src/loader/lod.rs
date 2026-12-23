@@ -3,10 +3,11 @@
 //! The recipe and certificate validation mirrors the editor importer so a model
 //! certified in the editor renders with the same error bounds in a packaged game.
 use super::load_optional_model_sidecar;
+use super::store::ReadSource;
 use glam::Mat4;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use voxy_assets::{AssetSourceProvider, SourcePath};
+use voxy_assets::SourcePath;
 use voxy_model::{
     ImportedGltf, ImportedNode, LodModelRecipe, ModelAsset, ModelGeometry, ModelImportConfig,
     ModelLimits, StaticTextureBinding, import_project_gltf, recipe_texture_binding,
@@ -87,6 +88,17 @@ pub(crate) struct StaticLodAsset {
     pub sidecar: Option<Box<ModelImportConfig>>,
 }
 
+impl StaticLodAsset {
+    pub(super) fn pixel_bytes(&self) -> usize {
+        self.images
+            .iter()
+            .chain(self.texture.iter().map(|texture| &texture.image))
+            .chain(self.part_textures.values().map(|texture| &texture.image))
+            .map(|image| image.rgba().len())
+            .sum()
+    }
+}
+
 /// A validated skinned LOD base: decoded animated model and certified variants.
 #[derive(Debug)]
 pub(crate) struct SkinnedLodAsset {
@@ -139,10 +151,7 @@ fn extension(source: &SourcePath) -> String {
         .to_ascii_lowercase()
 }
 
-fn load_base(
-    provider: &AssetSourceProvider,
-    base_source: &SourcePath,
-) -> Result<LoadedBase, String> {
+fn load_base(provider: &impl ReadSource, base_source: &SourcePath) -> Result<LoadedBase, String> {
     let extension = extension(base_source);
     if !matches!(extension.as_str(), "obj" | "gltf" | "glb") {
         return Err("certified LOD model base must be OBJ, glTF or GLB".into());
@@ -235,7 +244,7 @@ fn apply_texture_sidecar(model: &mut ModelAsset, cfg: ModelImportConfig) {
 }
 
 fn load_recipe_context(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     source: &SourcePath,
 ) -> Result<RecipeContext, String> {
     // `import::load_from` observes the recipe-source sidecar before decoding the
@@ -291,7 +300,7 @@ fn load_recipe_context(
 }
 
 fn read_recipe_texture(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     source: &SourcePath,
     sidecar: Option<&ModelImportConfig>,
 ) -> Result<LoadedLodTexture, String> {
@@ -309,7 +318,7 @@ fn read_recipe_texture(
 }
 
 fn finish_static_asset(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     context: RecipeContext,
     base: BaseAsset,
 ) -> Result<StaticLodAsset, String> {
@@ -389,7 +398,7 @@ fn finish_static_asset(
 }
 
 fn finish_skinned_asset(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     context: RecipeContext,
     mut model: ModelAsset,
     images: Vec<ImageAsset>,
@@ -475,7 +484,7 @@ fn finish_skinned_asset(
 /// animated bases, invalid certificates and base-position mismatches.
 #[cfg(test)]
 pub(crate) fn load_static_lod_model(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     source: &SourcePath,
 ) -> Result<StaticLodAsset, String> {
     let context = load_recipe_context(provider, source)?;
@@ -493,7 +502,7 @@ pub(crate) fn load_static_lod_model(
 /// Rejects malformed/oversized recipes, unsupported versions, missing or
 /// unsupported bases, invalid certificates, palette failures and source mismatches.
 pub(crate) fn load_lod_model(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     source: &SourcePath,
 ) -> Result<LoadedLodModel, String> {
     let context = load_recipe_context(provider, source)?;
@@ -802,7 +811,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
-    use voxy_assets::{FileInputs, PROJECT_PACKAGE_LIMITS, ResourcePackage};
+    use voxy_assets::{AssetSourceProvider, FileInputs, PROJECT_PACKAGE_LIMITS, ResourcePackage};
     use voxy_model::NormalImportMode;
 
     const SIZE: f32 = 2.0;

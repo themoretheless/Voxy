@@ -365,6 +365,7 @@ impl TextureBlit {
             label: Some("processed color blit"),
             source: wgpu::ShaderSource::Wgsl(expanded),
         });
+        crate::pipeline_count::note();
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("processed color blit"),
             layout: Some(&pipeline_layout),
@@ -571,6 +572,7 @@ impl StorageColorBlit {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
+        crate::pipeline_count::note();
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("resident color composition"),
             layout: Some(&pipeline_layout),

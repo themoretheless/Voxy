@@ -160,6 +160,45 @@ pub struct SceneGeometry {
 
 static NEXT_GEOMETRY_IDENTITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+const TEXTURE_BAND_BYTES: usize = 2 * 1024 * 1024;
+
+/// The queue is locked for each copy. Bands let a thread that draws take its
+/// turn while another one uploads a large image.
+fn write_level(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    mip_level: u32,
+    width: u32,
+    rgba: &[u8],
+) -> Result<(), SceneError> {
+    let row = width as usize * 4;
+    let rows = (TEXTURE_BAND_BYTES / row).max(1);
+    for (band, bytes) in rgba.chunks(row * rows).enumerate() {
+        let y = u32::try_from(band * rows).map_err(|_| SceneError::InvalidTexture)?;
+        let height = u32::try_from(bytes.len() / row).map_err(|_| SceneError::InvalidTexture)?;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level,
+                origin: wgpu::Origin3d { x: 0, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row as u32),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn next_geometry_identity() -> u64 {
     NEXT_GEOMETRY_IDENTITY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
@@ -965,26 +1004,9 @@ impl super::SceneRenderer {
                 crate::ComputeError::MemoryBudget => SceneError::MemoryBudget,
                 _ => SceneError::InvalidTexture,
             })?;
-        for (level, &(w, h, rgba)) in levels.iter().enumerate() {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: u32::try_from(level).map_err(|_| SceneError::InvalidTexture)?,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: Some(h),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
+        for (level, &(w, _, rgba)) in levels.iter().enumerate() {
+            let level = u32::try_from(level).map_err(|_| SceneError::InvalidTexture)?;
+            write_level(queue, &texture, level, w, rgba)?;
         }
         self.bind_image(
             device,
@@ -1162,5 +1184,69 @@ impl super::SceneRenderer {
             buffer,
             bind_group,
         })
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod band_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn an_image_larger_than_a_band_arrives_whole() {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        // Three bands, the last one partial.
+        let (width, height) = (1024_u32, 1100_u32);
+        let rgba: Vec<u8> = (0..width * height)
+            .flat_map(|texel| texel.wrapping_mul(2_654_435_761).to_le_bytes())
+            .collect();
+        assert!(rgba.len() > 2 * TEXTURE_BAND_BYTES);
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        write_level(&queue, &texture, 0, width, &rgba).unwrap();
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: rgba.len() as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+            },
+            size,
+        );
+        queue.submit([encoder.finish()]);
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let read = buffer.slice(..).get_mapped_range().unwrap();
+        assert_eq!(read.len(), rgba.len());
+        let wrong = read.iter().zip(&rgba).position(|(read, sent)| read != sent);
+        assert_eq!(wrong, None);
     }
 }

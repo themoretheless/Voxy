@@ -93,11 +93,11 @@ impl ShadowMap {
     pub(crate) fn belongs_to(&self, device: &wgpu::Device) -> bool {
         &self.device == device
     }
-    /// Create single-sample conventional depth, cleared to 1 and using Less.
-    /// The map is retained until explicitly replaced; no automatic resizing.
-    /// # Errors
-    /// Rejects zero dimensions or dimensions exceeding device texture limits.
-    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Result<Self, SceneError> {
+    fn depth(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> Result<(wgpu::Texture, wgpu::TextureView), SceneError> {
         let limit = device.limits().max_texture_dimension_2d;
         if width == 0 || height == 0 || width > limit || height > limit {
             return Err(SceneError::InvalidGeometry);
@@ -119,6 +119,29 @@ impl ShadowMap {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Ok((texture, view))
+    }
+
+    /// An independent map of another size sharing this one's compiled pipeline.
+    /// # Errors
+    /// Rejects zero dimensions or dimensions exceeding device texture limits.
+    pub fn with_size(&self, width: u32, height: u32) -> Result<Self, SceneError> {
+        let (texture, view) = Self::depth(&self.device, width, height)?;
+        Ok(Self {
+            device: self.device.clone(),
+            texture,
+            view,
+            layout: self.layout.clone(),
+            pipeline: self.pipeline.clone(),
+        })
+    }
+
+    /// Create single-sample conventional depth, cleared to 1 and using Less.
+    /// The map is retained until explicitly replaced; no automatic resizing.
+    /// # Errors
+    /// Rejects zero dimensions or dimensions exceeding device texture limits.
+    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Result<Self, SceneError> {
+        let (texture, view) = Self::depth(device, width, height)?;
         let layout = voxy_gpu_core::BindGroupLayoutBuilder::new(Some("shadow light transform"))
             .uniform_buffer_sized(0, wgpu::ShaderStages::VERTEX, Some(64))
             .build(device);
@@ -132,6 +155,7 @@ impl ShadowMap {
             source: wgpu::ShaderSource::Wgsl(include_str!("shadow_depth.wgsl").into()),
         });
         let attributes = wgpu::vertex_attr_array![0 => Float32x3];
+        crate::pipeline_count::note();
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("opaque shadow depth"),
             layout: Some(&pipeline_layout),

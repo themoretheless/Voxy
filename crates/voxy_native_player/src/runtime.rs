@@ -2,9 +2,12 @@
 
 #[path = "runtime/checkpoint.rs"]
 mod checkpoint;
+mod prepare;
+pub use prepare::SCENE_STACK_BYTES;
+pub(crate) use prepare::Upcoming;
 
 use super::loader::{
-    LoadedPlayerProject, SCENE_CAPACITY, build_liquid_runtime, load_scene_audio_clips,
+    LoadedPlayerProject, SCENE_CAPACITY, build_liquid_runtime, store::ResourceStore,
 };
 use glam::{Vec2, Vec3};
 use std::collections::BTreeMap;
@@ -293,6 +296,9 @@ pub struct StandaloneRuntime {
     pub video: voxy_gameplay::SceneVideoRuntime,
     pub animations: voxy_model_runtime::AnimationRuntime,
     pub(super) models: super::loader::models::ModelResources,
+    /// Decoded inputs kept for later scenes of the same project.
+    resources: ResourceStore,
+    preparation: prepare::Preparation,
     pub particles: ParticleSystem,
     pub decals: SceneDecals,
     pub camera_shake: CameraShake,
@@ -450,7 +456,9 @@ impl StandaloneRuntime {
         project: LoadedPlayerProject,
         enable_slots: bool,
     ) -> Result<Self, String> {
-        let mut runtime = Self::build_for_loaded(registry, project, enable_slots)?;
+        let mut resources = ResourceStore::default();
+        let mut runtime = Self::build_for_loaded(registry, project, enable_slots, &mut resources)?;
+        runtime.resources = resources;
         runtime.sync_and_mix_audio(0, None)?;
         Ok(runtime)
     }
@@ -466,6 +474,7 @@ impl StandaloneRuntime {
         let project = LoadedPlayerProject::open(&self.target, &registry)?;
         let mut reloaded = Self::load(slot, project, registry).map_err(|e| e.to_string())?;
         reloaded.target.clone_from(&self.target);
+        reloaded.preparation.enable_like(&self.preparation);
         Ok(reloaded)
     }
 
@@ -479,6 +488,7 @@ impl StandaloneRuntime {
         let project = LoadedPlayerProject::open(&self.target, &registry)?;
         let mut reloaded = Self::load_bytes(bytes, project, registry).map_err(|e| e.to_string())?;
         reloaded.target.clone_from(&self.target);
+        reloaded.preparation.enable_like(&self.preparation);
         Ok(reloaded)
     }
 
@@ -490,11 +500,17 @@ impl StandaloneRuntime {
         registry: ComponentRegistry,
         mut project: LoadedPlayerProject,
         enable_slots: bool,
+        resources: &mut ResourceStore,
     ) -> Result<Self, String> {
+        resources.begin_scene();
         let resource_revision = enable_slots
-            .then(|| checkpoint::project_key(&project, &project.active_scene_path))
-            .transpose()
-            .map_err(|e| e.to_string())?;
+            .then(|| {
+                let scene = &project.active_scene_path;
+                resources.project_key(&project.provider, scene, || {
+                    checkpoint::project_key(&project, scene).map_err(|e| e.to_string())
+                })
+            })
+            .transpose()?;
         validate_and_prepare_routes(&mut project.loaded)?;
         let mut navigation_budget = SupportQueryBudget::new(65_536).map_err(|e| e.to_string())?;
         let navigation = NavigationRuntime::from_scene_with_active_bake(
@@ -512,7 +528,7 @@ impl StandaloneRuntime {
             validate_game_descriptors(&project.loaded.graph, 128).map_err(|e| e.to_string())?;
         }
         apply_host_startup_locale(&mut project.loaded)?;
-        let models = super::loader::models::ModelResources::load(&mut project)?;
+        let models = super::loader::models::ModelResources::load(&mut project, resources)?;
         let physics = init_character_physics(&project.loaded.graph)?;
         let physics_2d =
             Scene2dPhysics::build(&project.loaded.graph, 256).map_err(|e| e.to_string())?;
@@ -549,7 +565,7 @@ impl StandaloneRuntime {
             .map(|(_, cam)| cam.clone());
         let simulation = SceneSimulation::new(&project.loaded.graph, simulation_limits())
             .map_err(|e| e.to_string())?;
-        let audio_clips = load_scene_audio_clips(
+        let audio_clips = resources.scene_clips(
             &project.provider,
             &project.assets,
             &project.loaded.graph,
@@ -566,6 +582,8 @@ impl StandaloneRuntime {
             animation_time: 0.0,
             animations: Default::default(),
             models,
+            resources: ResourceStore::default(),
+            preparation: Default::default(),
             physics,
             physics_2d,
             animation_2d,
@@ -907,6 +925,7 @@ impl StandaloneRuntime {
         viewport: Vec2,
         audio_out: Option<&OutputConnection>,
     ) -> Result<u32, String> {
+        prepare::Preparation::update(self);
         for res in self
             .ui_actions
             .dispatch(&self.project.loaded.graph, self.simulation.commands())
@@ -1267,8 +1286,25 @@ impl StandaloneRuntime {
         Ok(())
     }
 
+    /// Build and upload the scenes this one names on other threads, so that
+    /// entering them fits into a frame. For hosts that present frames.
+    /// Simulation does not depend on it.
+    pub fn prepare_ahead(&mut self) {
+        self.preparation.enable();
+    }
+
+    /// Scenes that finished preparing while this one runs.
+    pub(crate) fn upcoming(&self) -> impl Iterator<Item = &std::sync::Arc<Upcoming>> {
+        self.preparation.upcoming()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish_preparation(&mut self) {
+        prepare::Preparation::finish(self);
+    }
+
     pub fn transition_to_scene(&mut self, scene_rel: &str) -> Result<(), String> {
-        let loaded = self.project.load_scene(scene_rel, &self.registry)?;
+        let prepared = self.preparation.take(scene_rel, &mut self.resources);
         // Session state owned by the launch target and the player, not by the scene:
         // a transition must not drop them, or F9 (`reloaded_slot`) loses its target and
         // held controls freeze until the next physical key edge.
@@ -1278,19 +1314,17 @@ impl StandaloneRuntime {
         let prev_transitions = self.scene_transitions;
         let prev_rms = self.audio_rms;
         let prev_samples = self.audio_samples;
-        let next_project = LoadedPlayerProject {
-            descriptor: self.project.descriptor.clone(),
-            assets: self.project.assets.clone(),
-            provider: self.project.provider.clone(),
-            packaged: None,
-            active_scene_path: scene_rel.to_owned(),
-            loaded,
+        let built = match prepared {
+            Some(runtime) => Ok(runtime),
+            None => Self::build_for_loaded(
+                self.registry.clone(),
+                self.project.source().open(scene_rel, &self.registry)?,
+                self.resource_revision.is_some(),
+                &mut self.resources,
+            ),
         };
-        let mut rebuilt = Self::build_for_loaded(
-            self.registry.clone(),
-            next_project,
-            self.resource_revision.is_some(),
-        )?;
+        self.resources.trim();
+        let mut rebuilt = built?;
         rebuilt.ticks = prev_ticks;
         rebuilt.scene_transitions = prev_transitions.saturating_add(1);
         rebuilt.audio_rms = prev_rms;
@@ -1302,7 +1336,8 @@ impl StandaloneRuntime {
             .restore_checkpoint(&prev_input)
             .map_err(|e| e.to_string())?;
         rebuilt.sync_and_mix_audio(0, None)?;
-        rebuilt.project.packaged = self.project.packaged.take();
+        rebuilt.resources = std::mem::take(&mut self.resources);
+        rebuilt.preparation = std::mem::take(&mut self.preparation);
         *self = rebuilt;
         Ok(())
     }

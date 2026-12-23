@@ -73,37 +73,64 @@ pub fn load_scene_clips(
     rate: u32,
     mut read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
 ) -> Result<SceneClips, String> {
+    load_scene_clips_with(scene, |id, recipe| {
+        load_clip(assets, id, recipe, rate, &mut read)
+    })
+}
+
+/// Resolve the scene's active audio recipes through a host-owned clip source.
+/// The PCM budget covers the scene whether a clip was decoded now or earlier.
+/// # Errors
+/// Rejects invalid audio descriptors, failed clips and excess PCM.
+pub fn load_scene_clips_with(
+    scene: &SceneGraph,
+    mut load: impl FnMut(&AssetId, Option<&str>) -> Result<voxy_audio::Clip, String>,
+) -> Result<SceneClips, String> {
     let snapshot = crate::extract_scene_audio(scene, 128).map_err(|e| e.to_string())?;
     let mut clips = BTreeMap::new();
     let mut remaining = crate::SceneAudioSnapshot::MAX_CLIP_FRAMES;
     for (id, recipe) in snapshot.import_recipes().map_err(|e| e.to_string())? {
-        let path = assets
-            .source(&id)
-            .ok_or_else(|| format!("missing audio asset {}", id.0))?;
-        let settings = if let Some(cfg_asset) = &recipe {
-            let cfg_path = assets
-                .source(&AssetId(cfg_asset.clone()))
-                .ok_or_else(|| format!("missing audio settings {cfg_asset}"))?;
-            let raw = read(&cfg_path.observation_id(), 4096)?;
-            crate::AudioImportConfig::from_json(&raw)
-                .and_then(|cfg| cfg.settings(rate))
-                .map_err(|e| e.to_string())?
-        } else {
-            crate::AudioImportSettings {
-                target_rate: rate,
-                max_input_bytes: 8 * 1024 * 1024,
-                max_frames: 480_000,
-                max_filter_evaluations: 480_000 * 65,
-            }
-        };
-        let imported = crate::import_wav_asset(path.observation_id(), settings, &mut read)
-            .map_err(|e| e.to_string())?;
+        let clip = load(&id, recipe.as_deref())?;
         remaining = remaining
-            .checked_sub(imported.value().frame_count())
+            .checked_sub(clip.frame_count())
             .ok_or("play audio PCM budget exceeded")?;
-        clips.insert(id.0, imported.value().clone());
+        clips.insert(id.0, clip);
     }
     Ok(clips)
+}
+
+/// Decode one audio asset with its optional import recipe.
+/// # Errors
+/// Rejects unresolved sources, invalid recipes and undecodable audio.
+pub fn load_clip(
+    assets: &AssetLocations,
+    id: &AssetId,
+    recipe: Option<&str>,
+    rate: u32,
+    mut read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
+) -> Result<voxy_audio::Clip, String> {
+    let path = assets
+        .source(id)
+        .ok_or_else(|| format!("missing audio asset {}", id.0))?;
+    let settings = if let Some(cfg_asset) = recipe {
+        let cfg_path = assets
+            .source(&AssetId(cfg_asset.to_owned()))
+            .ok_or_else(|| format!("missing audio settings {cfg_asset}"))?;
+        let raw = read(&cfg_path.observation_id(), 4096)?;
+        crate::AudioImportConfig::from_json(&raw)
+            .and_then(|cfg| cfg.settings(rate))
+            .map_err(|e| e.to_string())?
+    } else {
+        crate::AudioImportSettings {
+            target_rate: rate,
+            max_input_bytes: 8 * 1024 * 1024,
+            max_frames: 480_000,
+            max_filter_evaluations: 480_000 * 65,
+        }
+    };
+    let imported = crate::import_wav_asset(path.observation_id(), settings, &mut read)
+        .map_err(|e| e.to_string())?;
+    Ok(imported.value().clone())
 }
 
 /// Resolve all authored liquid sources and attach body-only scenes to the same solver.

@@ -28,7 +28,7 @@ pub(super) struct Scene<'a> {
 
 #[derive(Default)]
 pub(super) struct Skins {
-    skinner: Option<SceneSkinner>,
+    skinner: Option<Arc<SceneSkinner>>,
     owners: Vec<Owner>,
     resident: u64,
     budget: u64,
@@ -102,11 +102,34 @@ impl Backend {
     }
 }
 
+fn skinner(
+    renderer: &SceneRenderer,
+    backend: Backend,
+) -> Result<Option<Arc<SceneSkinner>>, String> {
+    if backend == Backend::Cpu {
+        return Ok(None);
+    }
+    match SceneSkinner::new(renderer) {
+        Ok(skinner) => Ok(Some(Arc::new(skinner))),
+        Err(SceneSkinError::Unsupported) if backend == Backend::Auto => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Both skinning programs, compiled before any scene asks for them. A host
+/// without them reports the reason when a scene first needs one.
+pub(super) fn compile(renderer: &SceneRenderer) -> Option<Arc<SceneSkinner>> {
+    let compiled = skinner(renderer, Backend::configured().ok()?).ok()??;
+    compiled.warm_morph();
+    Some(compiled)
+}
+
 impl Skins {
     pub fn build(
         renderer: &SceneRenderer,
         slots: &[DrawSlot],
         models: &Models,
+        compiled: &mut Option<Arc<SceneSkinner>>,
     ) -> Result<Self, String> {
         if !models.values().any(|m| m.animated.is_some()) {
             return Ok(Self::default());
@@ -114,9 +137,15 @@ impl Skins {
         let budget = std::env::var("VOXY_GPU_GEOMETRY_BUDGET_BYTES")
             .map_or(Ok(256 * 1024 * 1024), |s| s.parse::<u64>())
             .map_err(|e| e.to_string())?;
-        Self::upload(renderer, slots, models, budget, Backend::configured()?)
+        let backend = Backend::configured()?;
+        if compiled.is_none() {
+            *compiled = skinner(renderer, backend)?;
+        }
+        let skinner = compiled.clone().filter(|_| backend != Backend::Cpu);
+        Self::upload_with(renderer, slots, models, budget, backend, skinner)
     }
 
+    #[cfg(test)]
     fn upload(
         renderer: &SceneRenderer,
         slots: &[DrawSlot],
@@ -124,15 +153,18 @@ impl Skins {
         budget: u64,
         backend: Backend,
     ) -> Result<Self, String> {
-        let skinner = if backend == Backend::Cpu {
-            None
-        } else {
-            match SceneSkinner::new(renderer) {
-                Ok(skinner) => Some(skinner),
-                Err(SceneSkinError::Unsupported) if backend == Backend::Auto => None,
-                Err(error) => return Err(error.to_string()),
-            }
-        };
+        let skinner = skinner(renderer, backend)?;
+        Self::upload_with(renderer, slots, models, budget, backend, skinner)
+    }
+
+    fn upload_with(
+        renderer: &SceneRenderer,
+        slots: &[DrawSlot],
+        models: &Models,
+        budget: u64,
+        backend: Backend,
+        skinner: Option<Arc<SceneSkinner>>,
+    ) -> Result<Self, String> {
         let mut sources = BTreeMap::new();
         let mut owners = Vec::with_capacity(slots.len());
         let mut resident = 0;
@@ -317,7 +349,7 @@ impl Skins {
             live = live.saturating_add(owner.current.baked_bytes);
         }
         let budget = self.budget;
-        let skinner = self.skinner.as_ref();
+        let skinner = self.skinner.as_deref();
         for (slot, owner) in self.owners.iter_mut().enumerate() {
             let Some(source) = owner.skinned_lod.clone() else {
                 continue;

@@ -1,4 +1,5 @@
 //! Share one decoded revision between fixed-step model playback and uploads.
+use super::store::{DecodedModel, ReadSource, Recorder, ResourceStore};
 use super::{LoadedPlayerProject, StandaloneLocomotion, StandaloneModelPart};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,7 +21,7 @@ pub(crate) struct Skin {
 }
 
 pub(crate) fn read_gltf(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     source: &SourcePath,
 ) -> Result<(Vec<u8>, ImportedGltf), String> {
     let raw = provider.read(&source.observation_id(), 16 * 1024 * 1024)?;
@@ -48,10 +49,44 @@ pub(crate) fn parse_skin(raw: &[u8], buffers: &[Vec<u8>]) -> Result<Arc<ModelAss
     .map_err(|e| e.to_string())
 }
 
-#[derive(Debug, Default)]
+impl Skin {
+    pub(super) fn pixel_bytes(&self) -> usize {
+        self.images.iter().map(|image| image.rgba().len()).sum()
+    }
+}
+
+fn decode_lod(reader: &impl ReadSource, source: &SourcePath) -> Result<DecodedModel, String> {
+    Ok(match super::lod::load_lod_model(reader, source)? {
+        super::lod::LoadedLodModel::Static(asset) => DecodedModel::StaticLod(Arc::new(*asset)),
+        super::lod::LoadedLodModel::Skinned(skinned) => DecodedModel::Skin(Arc::new(Skin {
+            asset: skinned.model,
+            images: skinned.images,
+            skinned_lod: Some(skinned.lod),
+        })),
+    })
+}
+
+fn decode_playback(reader: &impl ReadSource, source: &SourcePath) -> Result<DecodedModel, String> {
+    let raw = reader.read(&source.observation_id(), 16 * 1024 * 1024)?;
+    let imported = voxy_model::import_playback_gltf::<Box<dyn std::error::Error>>(&raw, |uri| {
+        let sibling = source.sibling(uri)?;
+        Ok(reader.read(&sibling.observation_id(), 16 * 1024 * 1024)?)
+    })
+    .map_err(|e| e.to_string())?;
+    let Some(ImportedGltf::Animated { buffers, images }) = imported else {
+        return Ok(DecodedModel::Static);
+    };
+    Ok(DecodedModel::Skin(Arc::new(Skin {
+        asset: parse_skin(&raw, &buffers)?,
+        images,
+        skinned_lod: None,
+    })))
+}
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ModelResources {
     pub revisions: BTreeMap<AssetId, Arc<ModelAsset>>,
-    skins: BTreeMap<String, Skin>,
+    skins: BTreeMap<String, Arc<Skin>>,
     static_lods: BTreeMap<AssetId, Arc<super::lod::StaticLodAsset>>,
 }
 
@@ -94,6 +129,7 @@ fn validate_model_parts(
     assets: &AssetLocations,
     graph: &SceneGraph,
     models: &ModelResources,
+    store: &mut ResourceStore,
 ) -> Result<(), String> {
     for (owner, part) in graph.components::<StandaloneModelPart>() {
         if part.node == u32::MAX {
@@ -115,7 +151,7 @@ fn validate_model_parts(
             .and_then(|extension| extension.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let nodes = if extension == "vmodel" {
+        let nodes: usize = if extension == "vmodel" {
             let Some(static_lod) = models.static_lods.get(&asset) else {
                 return Err(format!(
                     "model {model}: missing certified static LOD source"
@@ -124,23 +160,30 @@ fn validate_model_parts(
             if !static_lod.from_gltf {
                 return Err("model part selection requires a glTF hierarchy".into());
             }
-            static_lod.nodes.clone()
+            static_lod.nodes.len()
         } else if extension == "obj" {
             return Err("model part selection requires a glTF hierarchy".into());
         } else if matches!(extension.as_str(), "gltf" | "glb") {
-            let (_, imported) = read_gltf(provider, source)?;
-            match imported {
-                ImportedGltf::Static { nodes, .. } => nodes,
-                ImportedGltf::Animated { .. } => {
+            if let Some(&count) = store.hierarchies.get(&asset, provider) {
+                count
+            } else {
+                let reader = Recorder::new(provider);
+                let (_, imported) = read_gltf(&reader, source)?;
+                let ImportedGltf::Static { nodes, .. } = imported else {
                     return Err("animated models require a whole-model owner".into());
-                }
+                };
+                store
+                    .hierarchies
+                    .insert(asset, nodes.len(), reader.finish(), 0);
+                nodes.len()
             }
         } else {
             return Err(format!(
                 "model part selection requires OBJ, glTF or GLB base for {model}"
             ));
         };
-        if voxy_model::select_static_part(&nodes, part.node).is_err() {
+        // Same admission as `voxy_model::select_static_part`: any existing node.
+        if part.node as usize >= nodes {
             return Err(format!("missing model part {}", part.node));
         }
     }
@@ -148,11 +191,10 @@ fn validate_model_parts(
 }
 
 impl ModelResources {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "static and skinned .vmodel resources join the animated publication pass"
-    )]
-    pub fn load(project: &mut LoadedPlayerProject) -> Result<Self, String> {
+    pub fn load(
+        project: &mut LoadedPlayerProject,
+        store: &mut ResourceStore,
+    ) -> Result<Self, String> {
         let mut models = Self::default();
         let graph = &mut project.loaded.graph;
         let bindings: Vec<_> = graph
@@ -175,85 +217,56 @@ impl ModelResources {
                 .and_then(|extension| extension.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if extension == "vmodel" {
-                let loaded = super::lod::load_lod_model(&project.provider, source)
-                    .map_err(|error| format!("model {}: {error}", id.0))?;
-                match loaded {
-                    super::lod::LoadedLodModel::Static(static_asset) => {
-                        if sources.contains(id) {
-                            return Err("Retarget source needs an animation rig.".into());
-                        }
-                        if visible.contains(id) {
-                            models
-                                .static_lods
-                                .insert(id.clone(), Arc::new(*static_asset));
-                        }
-                    }
-                    super::lod::LoadedLodModel::Skinned(skinned) => {
-                        models.revisions.insert(id.clone(), skinned.model.clone());
-                        if visible.contains(id) {
-                            for image in &skinned.images {
-                                retained_pixels = retained_pixels
-                                    .checked_add(image.rgba().len())
-                                    .filter(|&n| n <= 256 * 1024 * 1024)
-                                    .ok_or("Model texture budget exceeded.")?;
-                            }
-                            models.skins.insert(
-                                id.0.clone(),
-                                Skin {
-                                    asset: skinned.model,
-                                    images: skinned.images,
-                                    skinned_lod: Some(skinned.lod),
-                                },
-                            );
-                        }
-                    }
-                }
-                continue;
-            }
             if extension == "obj" {
                 if sources.contains(id) {
                     return Err("Retarget source needs an animation rig.".into());
                 }
                 continue;
             }
-            let raw = project
-                .provider
-                .read(&source.observation_id(), 16 * 1024 * 1024)?;
-            let imported =
-                voxy_model::import_playback_gltf::<Box<dyn std::error::Error>>(&raw, |uri| {
-                    let sibling = source.sibling(uri)?;
-                    Ok(project
-                        .provider
-                        .read(&sibling.observation_id(), 16 * 1024 * 1024)?)
-                })
-                .map_err(|e| e.to_string())?;
-            let Some(ImportedGltf::Animated { buffers, images }) = imported else {
-                if sources.contains(id) {
+            let decoded = if let Some(decoded) = store.models.get(id, &project.provider) {
+                decoded.clone()
+            } else {
+                store.check()?;
+                let reader = Recorder::new(&project.provider);
+                let decoded = if extension == "vmodel" {
+                    decode_lod(&reader, source).map_err(|e| format!("model {}: {e}", id.0))?
+                } else {
+                    decode_playback(&reader, source)?
+                };
+                // A retarget source nobody draws would only retain its images.
+                if visible.contains(id) {
+                    let inputs = reader.finish();
+                    let bytes = decoded.retained_bytes(&inputs);
+                    store
+                        .models
+                        .insert(id.clone(), decoded.clone(), inputs, bytes);
+                }
+                decoded
+            };
+            match decoded {
+                DecodedModel::Static if sources.contains(id) => {
                     return Err(format!("{} has no animation rig.", id.0));
                 }
-                continue;
-            };
-            let asset = parse_skin(&raw, &buffers)?;
-            models.revisions.insert(id.clone(), asset.clone());
-            if visible.contains(id) {
-                for image in &images {
-                    retained_pixels = retained_pixels
-                        .checked_add(image.rgba().len())
-                        .filter(|&n| n <= 256 * 1024 * 1024)
-                        .ok_or("Model texture budget exceeded.")?;
+                DecodedModel::StaticLod(_) if sources.contains(id) => {
+                    return Err("Retarget source needs an animation rig.".into());
                 }
-                models.skins.insert(
-                    id.0.clone(),
-                    Skin {
-                        asset,
-                        images,
-                        skinned_lod: None,
-                    },
-                );
+                DecodedModel::Static => {}
+                DecodedModel::StaticLod(asset) => {
+                    models.static_lods.insert(id.clone(), asset);
+                }
+                DecodedModel::Skin(skin) => {
+                    models.revisions.insert(id.clone(), skin.asset.clone());
+                    if visible.contains(id) {
+                        retained_pixels = retained_pixels
+                            .checked_add(skin.pixel_bytes())
+                            .filter(|&n| n <= 256 * 1024 * 1024)
+                            .ok_or("Model texture budget exceeded.")?;
+                        models.skins.insert(id.0.clone(), skin);
+                    }
+                }
             }
         }
-        validate_model_parts(&project.provider, &project.assets, graph, &models)?;
+        validate_model_parts(&project.provider, &project.assets, graph, &models, store)?;
         // The durable string stays identical to Play. Checkpointing projects
         // the typed runtime mirror back out of the portable document.
         for (node, asset) in bindings {
@@ -309,7 +322,7 @@ impl ModelResources {
         Ok(())
     }
 
-    pub fn get(&self, asset: &str) -> Option<&Skin> {
+    pub fn get(&self, asset: &str) -> Option<&Arc<Skin>> {
         self.skins.get(asset)
     }
     pub(crate) fn static_lod(&self, asset: &str) -> Option<&Arc<super::lod::StaticLodAsset>> {

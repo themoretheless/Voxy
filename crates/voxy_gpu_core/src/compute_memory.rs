@@ -69,6 +69,55 @@ fn retire_resource(owner: &Arc<Inner>, resource: ManagedResource) {
     }
 }
 
+/// Capacity charged before its resources exist. Creating them needs no lock, so
+/// one thread's large copy never stalls another, and a failed creation returns
+/// the capacity instead of poisoning the shared accounting.
+struct Reservation<'a> {
+    owner: &'a Inner,
+    bytes: u64,
+    buffers: usize,
+    textures: usize,
+}
+impl<'a> Reservation<'a> {
+    fn new(
+        owner: &'a Inner,
+        bytes: u64,
+        buffers: usize,
+        textures: usize,
+    ) -> Result<Self, ComputeError> {
+        let mut state = owner.state.lock().expect("compute memory state poisoned");
+        if bytes > state.max_bytes || state.stats.allocated_bytes > state.max_bytes - bytes {
+            return Err(ComputeError::MemoryBudget);
+        }
+        state.ever_allocated |= buffers + textures > 0;
+        state.stats.allocated_bytes += bytes;
+        state.stats.allocated_buffers += buffers;
+        state.stats.allocated_textures += textures;
+        Ok(Self {
+            owner,
+            bytes,
+            buffers,
+            textures,
+        })
+    }
+    /// The created resources carry the charge from here on.
+    fn commit(self) {
+        std::mem::forget(self);
+    }
+}
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .owner
+            .state
+            .lock()
+            .expect("compute memory state poisoned");
+        state.stats.allocated_bytes -= self.bytes;
+        state.stats.allocated_buffers -= self.buffers;
+        state.stats.allocated_textures -= self.textures;
+    }
+}
+
 #[derive(Debug)]
 struct Inner {
     device: wgpu::Device,
@@ -261,10 +310,7 @@ impl ComputeMemoryBudget {
             }
             bytes = bytes.checked_add(size).ok_or(ComputeError::InvalidBuffer)?;
         }
-        let mut state = self.0.state.lock().expect("compute memory state poisoned");
-        if bytes > state.max_bytes || state.stats.allocated_bytes > state.max_bytes - bytes {
-            return Err(ComputeError::MemoryBudget);
-        }
+        let reserved = Reservation::new(&self.0, bytes, descriptors.len(), 0)?;
         let buffers: Vec<_> = descriptors
             .iter()
             .map(|descriptor| {
@@ -286,9 +332,7 @@ impl ComputeMemoryBudget {
                 }
             })
             .collect();
-        state.ever_allocated |= !descriptors.is_empty();
-        state.stats.allocated_bytes += bytes;
-        state.stats.allocated_buffers += descriptors.len();
+        reserved.commit();
         Ok(buffers
             .into_iter()
             .map(|buffer| ComputeStorage {
@@ -314,14 +358,9 @@ impl ComputeMemoryBudget {
                 "BC texture compression feature unavailable".into(),
             ));
         }
-        let mut state = self.0.state.lock().expect("compute memory state poisoned");
-        if bytes > state.max_bytes || state.stats.allocated_bytes > state.max_bytes - bytes {
-            return Err(ComputeError::MemoryBudget);
-        }
+        let reserved = Reservation::new(&self.0, bytes, 0, 1)?;
         let texture = self.0.device.create_texture(descriptor);
-        state.ever_allocated = true;
-        state.stats.allocated_bytes += bytes;
-        state.stats.allocated_textures += 1;
+        reserved.commit();
         Ok(Arc::new(ManagedTexture {
             owner: self.0.clone(),
             texture: Some(texture),
@@ -817,6 +856,20 @@ mod tests {
         assert_eq!(budget.stats().retired_buffers, 2);
         budget.discard_retired().unwrap();
         assert_eq!(budget.stats(), ComputeMemoryStats::default());
+    }
+    #[test]
+    fn a_creation_that_panics_returns_its_capacity_and_poisons_nothing() {
+        let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let budget = ComputeMemoryBudget::configure(&device, 8).unwrap();
+        let worker = budget.clone();
+        let created = std::thread::spawn(move || {
+            let _reserved = Reservation::new(&worker.0, 8, 1, 0).unwrap();
+            assert_eq!(worker.stats().allocated_bytes, 8);
+            panic!("the device refused");
+        });
+        assert!(created.join().is_err());
+        assert_eq!(budget.stats(), ComputeMemoryStats::default());
+        drop(budget.allocate_storage("after", &[0; 8]).unwrap());
     }
     #[test]
     fn shared_limit_retains_retired_charge_after_last_owner() {

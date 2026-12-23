@@ -53,7 +53,7 @@ use resources::{
     scene_memory_error,
 };
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct PreparedScenePipelines {
     solid_opaque: wgpu::RenderPipeline,
     world: wgpu::RenderPipeline,
@@ -162,6 +162,11 @@ pub struct SceneRenderer {
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
     )>,
+    /// The Lambert variant not in use: direct while shadowed, or the reverse.
+    lambert_spare: Option<(String, PreparedScenePipelines)>,
+    /// One layout object for every directional shadow attached to this renderer,
+    /// so a pipeline compiled ahead of its shadow map stays compatible.
+    lambert_shadow_layout: Option<wgpu::BindGroupLayout>,
     ui_label_rgba: std::sync::Mutex<UiLabelRgbaCache>,
     ui_label_draws: std::sync::Mutex<UiLabelDrawCache>,
 }
@@ -194,6 +199,43 @@ impl SceneRenderer {
     #[must_use]
     pub fn compute_memory_budget(&self) -> &crate::ComputeMemoryBudget {
         &self.compute_memory_budget
+    }
+
+    /// The device every resource of this renderer belongs to.
+    #[must_use]
+    pub const fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// A handle for uploading meshes and textures from another thread. Its
+    /// resources are interchangeable with this renderer's own. It draws with
+    /// the pipelines of this moment and without shadows, environment or MSAA.
+    #[must_use]
+    pub fn upload_handle(&self) -> Self {
+        Self {
+            identity: self.identity.clone(),
+            lighting_revision: self.lighting_revision,
+            device: self.device.clone(),
+            compute_memory_budget: self.compute_memory_budget.clone(),
+            reverse_z: self.reverse_z,
+            solid_opaque_pipeline: self.solid_opaque_pipeline.clone(),
+            world_pipeline: self.world_pipeline.clone(),
+            overlay_pipeline: self.overlay_pipeline.clone(),
+            transparent_pipeline: self.transparent_pipeline.clone(),
+            transform_layout: self.transform_layout.clone(),
+            texture_layout: self.texture_layout.clone(),
+            color_format: self.color_format,
+            shader_source: String::new(),
+            lambert_geometry: self.lambert_geometry,
+            shader_revision: self.shader_revision,
+            shadow: None,
+            environment: None,
+            msaa_pipelines: None,
+            lambert_spare: None,
+            lambert_shadow_layout: None,
+            ui_label_rgba: Default::default(),
+            ui_label_draws: Default::default(),
+        }
     }
 
     fn resource_device(&self, supplied: &wgpu::Device) -> Result<&wgpu::Device, SceneError> {
@@ -299,6 +341,8 @@ impl SceneRenderer {
             shadow,
             environment: None,
             msaa_pipelines: None,
+            lambert_spare: None,
+            lambert_shadow_layout: None,
             ui_label_rgba: std::sync::Mutex::new(UiLabelRgbaCache::default()),
             ui_label_draws: std::sync::Mutex::new(UiLabelDrawCache::default()),
         }
@@ -764,6 +808,7 @@ impl SceneRenderer {
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
     ) {
+        crate::pipeline_count::note();
         Self::create_shader_pipelines_with_tangents(
             device,
             format,

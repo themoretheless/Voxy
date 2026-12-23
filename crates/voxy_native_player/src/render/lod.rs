@@ -199,6 +199,25 @@ impl UploadedModel {
         bytes
     }
 
+    /// Geometry and textures held while no scene draws this model.
+    pub(super) fn resident_bytes(&self) -> u64 {
+        let mut seen = BTreeSet::new();
+        let textures: u64 = self
+            .parts
+            .iter()
+            .filter_map(|part| part.texture.as_ref())
+            .chain(self.animated_textures.iter().flatten())
+            .filter(|texture| seen.insert(Arc::as_ptr(texture)))
+            .map(|texture| texture.allocation_bytes())
+            .sum();
+        self.geometry_bytes() + textures
+    }
+
+    /// Return to the freshly uploaded state: only the base level is resident.
+    pub(super) fn release_lod_levels(&mut self) {
+        self.evict_unrequested(&BTreeSet::new());
+    }
+
     fn bundle_allocation_bytes(&self) -> u64 {
         self.parts
             .iter()

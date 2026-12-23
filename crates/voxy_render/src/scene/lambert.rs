@@ -49,6 +49,68 @@ impl SceneRenderer {
         ))
     }
 
+    fn lambert_shadow_layout(&mut self) -> wgpu::BindGroupLayout {
+        self.lambert_shadow_layout
+            .get_or_insert_with(|| {
+                ShadowBindings::layout(&self.device, wgpu::ShaderStages::FRAGMENT)
+            })
+            .clone()
+    }
+
+    fn scene_pipelines(&self) -> super::PreparedScenePipelines {
+        super::PreparedScenePipelines {
+            solid_opaque: self.solid_opaque_pipeline.clone(),
+            world: self.world_pipeline.clone(),
+            overlay: self.overlay_pipeline.clone(),
+            transparent: self.transparent_pipeline.clone(),
+            msaa: self.msaa_pipelines.clone(),
+        }
+    }
+
+    /// A spare compiled before four-sample output was enabled is not usable.
+    fn take_lambert_spare(&mut self, source: &str) -> Option<super::PreparedScenePipelines> {
+        self.lambert_spare
+            .take_if(|(spare, pipelines)| {
+                spare == source && pipelines.msaa.is_some() == self.msaa_pipelines.is_some()
+            })
+            .map(|(_, pipelines)| pipelines)
+    }
+
+    /// Compile the shadowed variant of the active Lambert material before a
+    /// scene needs it, so attaching a shadow map later only creates bindings.
+    /// Call after enabling four-sample output. Drawing is unaffected.
+    ///
+    /// # Errors
+    /// Rejects an incompatible material and failed shader compilation.
+    pub async fn prepare_lambert_shadows(
+        &mut self,
+        material: &str,
+    ) -> Result<(), SceneShaderError> {
+        if self.shadow.is_some() || self.environment.is_some() || self.shader_source != material {
+            return Err(SceneShaderError(
+                "expected the active unshadowed Lambert material".into(),
+            ));
+        }
+        let source = shader(material, self.device.adapter_info().backend)?;
+        if self
+            .lambert_spare
+            .as_ref()
+            .is_some_and(|(spare, pipelines)| {
+                *spare == source && pipelines.msaa.is_some() == self.msaa_pipelines.is_some()
+            })
+        {
+            return Ok(());
+        }
+        let layout = self.lambert_shadow_layout();
+        if let Some(pipelines) = self
+            .prepare_scene_pipelines(&source, Some(&layout), None)
+            .await?
+        {
+            self.lambert_spare = Some((source, pipelines));
+        }
+        Ok(())
+    }
+
     /// Attach one shared shadow or one per viewport in draw order. Pass the
     /// same unmodified Lambert material and None to restore the unshadowed path.
     /// A new immutable uniform snapshot preserves already recorded frames.
@@ -89,7 +151,8 @@ impl SceneRenderer {
             let mut binding = if let Some(existing) = &self.shadow {
                 existing.snapshot(&self.device, first, settings)
             } else {
-                ShadowBindings::new(&self.device, first, settings)
+                let layout = self.lambert_shadow_layout();
+                ShadowBindings::with_layout(&self.device, first, settings, layout)
             }
             .map_err(|e| SceneShaderError(e.to_string()))?;
             for map in rest {
@@ -101,10 +164,21 @@ impl SceneRenderer {
         } else {
             (None, material.to_owned())
         };
-        let pipelines = self
-            .prepare_scene_pipelines(&source, candidate.as_ref().map(|b| &b.layout), None)
-            .await?;
-        self.install_scene_pipelines(source, pipelines);
+        if source != self.shader_source {
+            let pipelines = match self.take_lambert_spare(&source) {
+                Some(ready) => Some(ready),
+                None => {
+                    self.prepare_scene_pipelines(
+                        &source,
+                        candidate.as_ref().map(|b| &b.layout),
+                        None,
+                    )
+                    .await?
+                }
+            };
+            self.lambert_spare = Some((self.shader_source.clone(), self.scene_pipelines()));
+            self.install_scene_pipelines(source, pipelines);
+        }
         self.lambert_geometry = material == super::LAMBERT_SCENE_SHADER;
         self.shadow = candidate;
         self.lighting_revision += 1;

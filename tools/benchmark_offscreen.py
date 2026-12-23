@@ -72,14 +72,18 @@ def measure(args, game, players):
         for j, player in order:
             name = "AB"[j] + str(i + 1)
             report = folder / (name + ".json")
+            load_before = os.getloadavg()[0]
             run(player, name, "--offscreen-report", report, "--warmup", str(warmup),
                 "--frames", str(frames))
             data = json.loads(report.read_bytes())
+            playback.require_release(data, args.allow_debug)
             item = validate(data, tape, warmup, baseline, hardware=not args.allow_software)
             qa.same_slot(folder / "reference.slot", folder / (name + ".slot"))
             for k in ("adapter", "backend", "driver", "driver_info", "device_type"):
                 qa.require(metadata.setdefault(k, data[k]) == data[k], "device changed")
-            item.update(name=name, trace_sha256=qa.digest(report))
+            item.update(name=name, build_profile=data.get("build_profile"),
+                        load_average=[load_before, os.getloadavg()[0]],
+                        transition_frames=len(data.get("transition_frames", [])), trace_sha256=qa.digest(report))
             launches.append(item)
             print(game, name, "GPU p50, p99", item["gpu_scene_ms"]["p50"],
                   item["gpu_scene_ms"]["p99"], "late GPU frames", item["gpu_over_budget"], flush=True)
@@ -110,6 +114,8 @@ def main():
     parser.add_argument("--games", nargs="+", choices=qa.GAMES, default=list(qa.GAMES))
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--allow-software", action="store_true", help="functional smoke only")
+    parser.add_argument("--allow-debug", action="store_true",
+                        help="accept unoptimised or unlabelled players; not a performance result")
     args = parser.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)

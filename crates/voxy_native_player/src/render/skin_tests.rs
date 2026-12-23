@@ -871,6 +871,41 @@ fn write_skinned_project_files(root: &Path, glb: Vec<u8>, archive: Vec<u8>) {
 
 #[test]
 #[ignore = "requires a real GPU adapter"]
+fn animated_models_and_programs_survive_a_scene_change_with_identical_frames() {
+    for write in [write_skinned_project, write_morph_project] {
+        let dir = TempDir::new("scene-change");
+        write(&dir.0);
+        let registry = build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&dir.0, &registry).unwrap();
+        let mut runtime = StandaloneRuntime::start(registry, project, false).unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, [480, 270]).unwrap();
+        let mut decoded = None;
+        for _ in 0..3 {
+            runtime
+                .advance(crate::runtime::FIXED_DT, glam::Vec2::new(480., 270.), None)
+                .unwrap();
+            let mut fresh = OffscreenRenderer::create_for_test(&mut runtime, [480, 270]).unwrap();
+            let before = voxy_render::scene_pipelines_compiled();
+            target.submit(&mut runtime, false).unwrap();
+            assert_eq!(voxy_render::scene_pipelines_compiled(), before);
+            fresh.submit(&mut runtime, false).unwrap();
+            let same = target.png().unwrap() == fresh.png().unwrap();
+            assert!(same, "reused resources changed the image");
+
+            let gfx = target.graphics();
+            assert!(gfx.skins.skinner.is_some(), "expected GPU skinner");
+            let model = gfx.models.values().next().unwrap();
+            let asset = model.animated.clone().unwrap();
+            let texture_count = model.animated_textures.len();
+            assert_eq!(texture_count, asset.primitives.len());
+            assert!(Arc::ptr_eq(decoded.get_or_insert(asset.clone()), &asset));
+            runtime.transition_to_scene("main.scene.json").unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a real GPU adapter"]
 fn offscreen_skinned_lod_selects_evicts_falls_back_and_recovers() {
     let dir = TempDir::new("offscreen");
     write_skinned_project(&dir.0);

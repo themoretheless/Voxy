@@ -34,6 +34,7 @@ pub(crate) fn one_cell_visits(samples: u32) -> u64 {
     2 + 2 * u64::from(samples)
 }
 
+use transport::FogProgram;
 pub use transport::{FogFrame, FogTransport};
 
 use crate::{
@@ -114,6 +115,7 @@ pub struct SceneFogPass {
     transport: FogTransport,
     display: TextureBlit,
     depth_resolve: Option<wgpu::RenderPipeline>,
+    shadowed: Option<FogProgram>,
 }
 
 fn error(e: impl ToString) -> RendererError {
@@ -127,20 +129,83 @@ impl SceneFogPass {
         format: wgpu::TextureFormat,
         material: &str,
     ) -> Result<Self, RendererError> {
-        let mut renderer = SceneRenderer::new(device, wgpu::TextureFormat::Rgba16Float);
-        renderer
-            .reload_shader(device, material)
-            .await
-            .map_err(error)?;
+        let hdr = wgpu::TextureFormat::Rgba16Float;
+        // The built-in material needs no throwaway default pipelines first.
+        let renderer = if material == crate::LAMBERT_SCENE_SHADER {
+            SceneRenderer::new_lambert(device, hdr)
+        } else {
+            let mut renderer = SceneRenderer::new(device, hdr);
+            renderer
+                .reload_shader(device, material)
+                .await
+                .map_err(error)?;
+            renderer
+        };
         Ok(Self {
             renderer,
-            transport: FogTransport::create(device, None, None)
-                .await
-                .map_err(error)?,
+            transport: FogTransport::unshadowed(device).await.map_err(error)?,
             display: TextureBlit::tone_mapped(device, format, 1.)
                 .ok_or_else(|| error("invalid fog display exposure"))?,
             depth_resolve: None,
+            shadowed: None,
         })
+    }
+
+    /// Compile every variant a scene can later ask for: four-sample output,
+    /// surface shadows and shadowed scattering. Afterwards this pass only
+    /// allocates targets and bindings.
+    /// # Errors
+    /// Fails on an incompatible material or shader validation.
+    pub async fn prepare_variants(
+        &mut self,
+        device: &wgpu::Device,
+        material: &str,
+        msaa4: bool,
+    ) -> Result<(), RendererError> {
+        if msaa4 {
+            self.renderer.enable_msaa4(device).await.map_err(error)?;
+            self.depth_resolve
+                .get_or_insert_with(|| depth_pipeline(device));
+        }
+        self.renderer
+            .prepare_lambert_shadows(material)
+            .await
+            .map_err(error)?;
+        self.shadowed_program(device).await?;
+        Ok(())
+    }
+
+    async fn shadowed_program(
+        &mut self,
+        device: &wgpu::Device,
+    ) -> Result<&FogProgram, RendererError> {
+        if self.shadowed.is_none() {
+            let layout = crate::shadow_visibility::ShadowBindings::layout(
+                device,
+                wgpu::ShaderStages::COMPUTE,
+            );
+            self.shadowed = Some(
+                FogProgram::compile(device, Some(layout))
+                    .await
+                    .map_err(error)?,
+            );
+        }
+        self.shadowed
+            .as_ref()
+            .ok_or_else(|| error("missing shadowed fog program"))
+    }
+
+    /// Scattering visibility from one directional map, reusing the compiled program.
+    /// # Errors
+    /// Rejects foreign maps, invalid projections and failed compilation.
+    pub async fn directional_transport(
+        &mut self,
+        device: &wgpu::Device,
+        map: &crate::ShadowMap,
+        settings: crate::ShadowSettings,
+    ) -> Result<FogTransport, RendererError> {
+        let program = self.shadowed_program(device).await?;
+        FogTransport::from_shadowed_program(device, program, map, settings).map_err(error)
     }
 
     /// Keep the opaque HDR source and scattering on the same directional map.
@@ -288,6 +353,7 @@ impl SceneFogPass {
 }
 
 fn depth_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
+    crate::pipeline_count::note();
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("nearest scene depth"),
         source: wgpu::ShaderSource::Wgsl(include_str!("scene_fog_depth.wgsl").into()),

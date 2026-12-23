@@ -1321,7 +1321,7 @@ impl ApplicationHandler for WindowedPlayer {
 fn main() {
     let worker = std::thread::Builder::new()
         .name("voxy-player-main".into())
-        .stack_size(16 * 1024 * 1024)
+        .stack_size(voxy_native_player::runtime::SCENE_STACK_BYTES)
         .spawn(run_main)
         .expect("spawn voxy_player main worker");
     worker.join().expect("voxy_player main worker panicked");
@@ -1362,6 +1362,7 @@ fn run_main() {
         if cli.headless || cli.capture.is_some() {
             return run_headless_or_capture(&cli, runtime, slots.as_ref());
         }
+        runtime.prepare_ahead();
         if cli.profile.offscreen {
             let report = cli
                 .profile

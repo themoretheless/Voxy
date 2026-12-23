@@ -40,7 +40,8 @@ mod rigid_frame;
 mod scene_2d;
 mod scene_resources;
 pub use scene_resources::{
-    SceneClips, SceneFonts, load_scene_clips, load_scene_fonts, load_scene_liquid, scene_font_ids,
+    SceneClips, SceneFonts, load_clip, load_scene_clips, load_scene_clips_with, load_scene_fonts,
+    load_scene_liquid, scene_font_ids,
 };
 mod scene_streaming;
 mod scene_switch;

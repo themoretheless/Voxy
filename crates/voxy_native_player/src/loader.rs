@@ -5,7 +5,8 @@
 pub(crate) mod lod;
 #[path = "loader/models.rs"]
 pub(crate) mod models;
-use std::collections::BTreeMap;
+#[path = "loader/store.rs"]
+pub(crate) mod store;
 use std::path::{Path, PathBuf};
 use voxy_assets::{
     AssetId, AssetLocations, AssetSourceProvider, FileInputs, PROJECT_PACKAGE_LIMITS,
@@ -84,7 +85,7 @@ pub struct LoadedPlayerProject {
     pub descriptor: ProjectDescriptor,
     pub assets: AssetLocations,
     pub provider: AssetSourceProvider,
-    pub packaged: Option<InMemoryPackagedProject>,
+    pub packaged: Option<std::sync::Arc<InMemoryPackagedProject>>,
     pub active_scene_path: String,
     pub loaded: LoadedScene,
 }
@@ -130,7 +131,7 @@ impl LoadedPlayerProject {
             descriptor,
             assets,
             provider,
-            packaged: Some(packaged),
+            packaged: Some(packaged.into()),
             active_scene_path,
             loaded,
         })
@@ -181,13 +182,73 @@ impl LoadedPlayerProject {
         scene_rel: &str,
         registry: &ComponentRegistry,
     ) -> Result<LoadedScene, String> {
-        let source = SourcePath::new(scene_rel.to_owned()).map_err(|e| e.to_string())?;
-        if let Some(packaged) = &self.packaged {
-            let (_, loaded) = packaged.load_packaged_scene(&source, registry, MAX_DOC_BYTES)?;
-            return Ok(loaded);
-        }
-        load_scene_from_provider(&self.provider, &self.assets, &source, registry)
+        load_scene(
+            self.packaged.as_deref(),
+            &self.provider,
+            &self.assets,
+            scene_rel,
+            registry,
+        )
     }
+
+    /// Everything but the running scene.
+    pub(crate) fn source(&self) -> ProjectSource {
+        ProjectSource {
+            descriptor: self.descriptor.clone(),
+            assets: self.assets.clone(),
+            provider: self.provider.clone(),
+            packaged: self.packaged.clone(),
+        }
+    }
+}
+
+/// A project without a scene. Another thread may open scenes from it.
+#[derive(Clone, Debug)]
+pub(crate) struct ProjectSource {
+    descriptor: ProjectDescriptor,
+    assets: AssetLocations,
+    provider: AssetSourceProvider,
+    pub(crate) packaged: Option<std::sync::Arc<InMemoryPackagedProject>>,
+}
+
+impl ProjectSource {
+    pub(crate) fn open(
+        &self,
+        scene_rel: &str,
+        registry: &ComponentRegistry,
+    ) -> Result<LoadedPlayerProject, String> {
+        let loaded = load_scene(
+            self.packaged.as_deref(),
+            &self.provider,
+            &self.assets,
+            scene_rel,
+            registry,
+        )?;
+        let source = self.clone();
+        Ok(LoadedPlayerProject {
+            descriptor: source.descriptor,
+            assets: source.assets,
+            provider: source.provider,
+            packaged: source.packaged,
+            active_scene_path: scene_rel.to_owned(),
+            loaded,
+        })
+    }
+}
+
+fn load_scene(
+    packaged: Option<&InMemoryPackagedProject>,
+    provider: &AssetSourceProvider,
+    assets: &AssetLocations,
+    scene_rel: &str,
+    registry: &ComponentRegistry,
+) -> Result<LoadedScene, String> {
+    let source = SourcePath::new(scene_rel.to_owned()).map_err(|e| e.to_string())?;
+    if let Some(packaged) = packaged {
+        let (_, loaded) = packaged.load_packaged_scene(&source, registry, MAX_DOC_BYTES)?;
+        return Ok(loaded);
+    }
+    load_scene_from_provider(provider, assets, &source, registry)
 }
 
 fn resolve_launch_path(path: &Path) -> Result<PathBuf, String> {
@@ -265,8 +326,8 @@ fn load_scene_from_provider(
         .map_err(|e| e.to_string())
 }
 
-pub fn load_optional_model_sidecar(
-    provider: &AssetSourceProvider,
+pub(crate) fn load_optional_model_sidecar(
+    provider: &impl store::ReadSource,
     source: &SourcePath,
 ) -> Result<Option<StandaloneModelImport>, String> {
     let sidecar =
@@ -277,15 +338,6 @@ pub fn load_optional_model_sidecar(
     StandaloneModelImport::from_json(&bytes)
         .map(Some)
         .map_err(|e| format!("model sidecar: {e}"))
-}
-
-pub fn load_scene_audio_clips(
-    provider: &AssetSourceProvider,
-    assets: &AssetLocations,
-    scene: &voxy_scene::SceneGraph,
-    rate: u32,
-) -> Result<BTreeMap<String, voxy_audio::Clip>, String> {
-    voxy_gameplay::load_scene_clips(assets, scene, rate, |id, limit| provider.read(id, limit))
 }
 
 pub fn build_liquid_runtime(
@@ -384,7 +436,7 @@ mod audio_import_tests {
         recipe: Option<&str>,
         frames: u32,
         bus: u16,
-    ) -> Result<BTreeMap<String, voxy_audio::Clip>, String> {
+    ) -> Result<std::collections::BTreeMap<String, voxy_audio::Clip>, String> {
         let mut scene = voxy_scene::SceneGraph::new(2);
         let mut assets = AssetLocations::new(2, 4096);
         for (index, (name, settings)) in [("tone", None), (second, recipe)].into_iter().enumerate()
@@ -433,7 +485,7 @@ mod audio_import_tests {
             )?
             .into(),
         );
-        load_scene_audio_clips(&provider, &assets, &scene, 48000)
+        store::ResourceStore::default().scene_clips(&provider, &assets, &scene, 48000)
     }
     #[test]
     fn shared_clip_requires_one_recipe_even_when_inactive() {

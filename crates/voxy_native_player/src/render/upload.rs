@@ -6,9 +6,10 @@ use super::{
     upload_static_lod,
 };
 use crate::loader::lod::StaticLodAsset;
+use crate::loader::store::ReadSource;
 use glam::Mat4;
 use std::sync::Arc;
-use voxy_assets::{AssetId, AssetLocations, AssetSourceProvider, SourcePath};
+use voxy_assets::{AssetId, AssetLocations, SourcePath};
 use voxy_model::{ImportedGltf, ModelAsset};
 use voxy_render::{ObjAsset, ObjLimits, SceneMesh, SceneRenderer, SceneVisibilityMesh};
 
@@ -17,9 +18,9 @@ use voxy_render::{ObjAsset, ObjLimits, SceneMesh, SceneRenderer, SceneVisibility
     reason = "model upload joins project inputs, simulation resources and GPU handles"
 )]
 pub(super) fn upload_project_model(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     assets: &AssetLocations,
-    skin_resource: Option<&crate::loader::models::Skin>,
+    skin_resource: Option<&Arc<crate::loader::models::Skin>>,
     lod_resource: Option<&Arc<StaticLodAsset>>,
     key: &ModelKey,
     renderer: &SceneRenderer,
@@ -126,7 +127,7 @@ fn upload_static_mesh(
 }
 
 fn upload_gltf_model(
-    provider: &AssetSourceProvider,
+    provider: &impl ReadSource,
     source: &SourcePath,
     selected: Option<u32>,
     sidecar: Option<crate::loader::StandaloneModelImport>,

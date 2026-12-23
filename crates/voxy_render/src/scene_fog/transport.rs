@@ -15,11 +15,18 @@ const SOURCE: &str = concat!(
     include_str!("../scene_fog_output.wgsl"),
 );
 
+/// Compiled integration program, independent of any shadow map or light.
+#[derive(Clone, Debug)]
+pub(super) struct FogProgram {
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+    shadow_layout: Option<wgpu::BindGroupLayout>,
+}
+
 #[derive(Debug)]
 pub struct FogTransport {
     device: wgpu::Device,
-    pipeline: wgpu::ComputePipeline,
-    layout: wgpu::BindGroupLayout,
+    program: FogProgram,
     shadow: Option<ShadowBindings>,
     direction: Option<[f32; 3]>,
 }
@@ -42,38 +49,10 @@ impl FogFrame {
     }
 }
 
-impl FogTransport {
-    pub async fn with_directional_shadow(
+impl FogProgram {
+    pub(super) async fn compile(
         device: &wgpu::Device,
-        map: &ShadowMap,
-        settings: ShadowSettings,
-    ) -> Result<Self, ComputeError> {
-        let direction = directional_shadow_direction(settings)?;
-        let bindings =
-            ShadowBindings::with_visibility(device, map, settings, wgpu::ShaderStages::COMPUTE)
-                .map_err(|e| ComputeError::Validation(e.to_string()))?;
-        Self::create(device, Some(bindings), direction).await
-    }
-
-    pub fn update_directional_shadow(
-        &mut self,
-        map: &ShadowMap,
-        settings: ShadowSettings,
-    ) -> Result<(), ComputeError> {
-        let old = self.shadow.as_ref().ok_or(ComputeError::Unsupported)?;
-        let direction = directional_shadow_direction(settings)?;
-        let next = old
-            .snapshot(&self.device, map, settings)
-            .map_err(|e| ComputeError::Validation(e.to_string()))?;
-        self.shadow = Some(next);
-        self.direction = direction;
-        Ok(())
-    }
-
-    pub(super) async fn create(
-        device: &wgpu::Device,
-        shadow: Option<ShadowBindings>,
-        direction: Option<[f32; 3]>,
+        shadow_layout: Option<wgpu::BindGroupLayout>,
     ) -> Result<Self, ComputeError> {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let stage = wgpu::ShaderStages::COMPUTE;
@@ -98,8 +77,8 @@ impl FogTransport {
             .build(device);
         let mut groups = vec![Some(&layout)];
         let mut source = SOURCE.replace("storage, read_write", "storage, read");
-        if let Some(snapshot) = &shadow {
-            groups.push(Some(&snapshot.layout));
+        if let Some(shadow) = &shadow_layout {
+            groups.push(Some(shadow));
             source = source.replace(
                 "fn solid_visibility(world:vec3<f32>)->f32 {return 1.0;}",
                 "fn solid_visibility(world:vec3<f32>)->f32 {return shadow_visibility(world);}",
@@ -115,6 +94,7 @@ impl FogTransport {
             bind_group_layouts: &groups,
             immediate_size: 0,
         });
+        crate::pipeline_count::note();
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("fog display"),
             layout: Some(&pipeline_layout),
@@ -127,12 +107,75 @@ impl FogTransport {
             return Err(ComputeError::Validation(e.to_string()));
         }
         Ok(Self {
-            device: device.clone(),
             pipeline,
             layout,
-            shadow,
+            shadow_layout,
+        })
+    }
+}
+
+impl FogTransport {
+    pub async fn with_directional_shadow(
+        device: &wgpu::Device,
+        map: &ShadowMap,
+        settings: ShadowSettings,
+    ) -> Result<Self, ComputeError> {
+        let direction = directional_shadow_direction(settings)?;
+        let layout = ShadowBindings::layout(device, wgpu::ShaderStages::COMPUTE);
+        let bindings = ShadowBindings::with_layout(device, map, settings, layout.clone())
+            .map_err(|e| ComputeError::Validation(e.to_string()))?;
+        Ok(Self {
+            device: device.clone(),
+            program: FogProgram::compile(device, Some(layout)).await?,
+            shadow: Some(bindings),
             direction,
         })
+    }
+
+    /// Bind a map to a program compiled earlier. Nothing is compiled here.
+    pub(super) fn from_shadowed_program(
+        device: &wgpu::Device,
+        program: &FogProgram,
+        map: &ShadowMap,
+        settings: ShadowSettings,
+    ) -> Result<Self, ComputeError> {
+        let layout = program
+            .shadow_layout
+            .clone()
+            .ok_or(ComputeError::Unsupported)?;
+        let direction = directional_shadow_direction(settings)?;
+        let bindings = ShadowBindings::with_layout(device, map, settings, layout)
+            .map_err(|e| ComputeError::Validation(e.to_string()))?;
+        Ok(Self {
+            device: device.clone(),
+            program: program.clone(),
+            shadow: Some(bindings),
+            direction,
+        })
+    }
+
+    pub(super) async fn unshadowed(device: &wgpu::Device) -> Result<Self, ComputeError> {
+        Ok(Self {
+            device: device.clone(),
+            program: FogProgram::compile(device, None).await?,
+            shadow: None,
+            direction: None,
+        })
+    }
+
+    pub fn update_directional_shadow(
+        &mut self,
+        map: &ShadowMap,
+        settings: ShadowSettings,
+    ) -> Result<(), ComputeError> {
+        let old = self.shadow.as_ref().ok_or(ComputeError::Unsupported)?;
+        let direction = directional_shadow_direction(settings)?;
+        let next = old
+            .snapshot(&self.device, map, settings)
+            .map_err(|e| ComputeError::Validation(e.to_string()))?;
+        self.shadow = Some(next);
+        self.direction = direction;
+        Ok(())
     }
 
     pub(super) fn encode(
@@ -162,12 +205,12 @@ impl FogTransport {
             .texture_view(1, targets.color.view())
             .texture_view(2, &targets.depth)
             .texture_view(3, output.view())
-            .build(&self.device, &self.layout);
+            .build(&self.device, &self.program.layout);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("fog display"),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.program.pipeline);
         pass.set_bind_group(0, &bindings, &[]);
         if let Some(snapshot) = &self.shadow {
             pass.set_bind_group(1, &snapshot.group, &[]);

@@ -156,7 +156,8 @@ fn prepare(
         return Err("checkpoint project or resource revision mismatch".into());
     }
     let authored = project.load_scene(&slot.scene_path, &registry)?;
-    let clips = load_scene_audio_clips(
+    let mut resources = ResourceStore::default();
+    let clips = resources.scene_clips(
         &project.provider,
         &project.assets,
         &authored.graph,
@@ -260,7 +261,7 @@ fn prepare(
         |id| project.loaded.resolve(id),
         &mut navigation_budget,
     )?;
-    let models = super::super::loader::models::ModelResources::load(&mut project)?;
+    let models = super::super::loader::models::ModelResources::load(&mut project, &mut resources)?;
     let animations = voxy_model_runtime::AnimationRuntime::restore_portable(
         &project.loaded.graph,
         |id| project.loaded.reserved_node(id),
@@ -284,6 +285,8 @@ fn prepare(
         simulation,
         animation_time: f32::from_bits(slot.animation_time),
         models,
+        resources,
+        preparation: Default::default(),
         animations,
         physics,
         physics_2d,

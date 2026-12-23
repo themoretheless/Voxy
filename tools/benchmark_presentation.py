@@ -25,6 +25,12 @@ def repeated(game, cycles):
     return dict(tape, events=events, samples=samples, ticks=period * (cycles + 1)), period
 
 
+def require_release(report, allow_debug=False):
+    """Debug timings once reached the performance notes without a label."""
+    qa.require(allow_debug or report.get("build_profile") == "release",
+               "performance runs need a release player that reports its build profile")
+
+
 def summarize(report, frames, warmup):
     qa.require(report["presented"] == warmup + frames and report["samples"] == frames
                and report["warmup"] == warmup and report["initial_tick"] == 0
@@ -73,9 +79,11 @@ def measure(args, game):
             for mode in (("fifo", "immediate") if repeat % 2 == 0 else ("immediate", "fifo")):
                 label = f"{repeat}-{mode}"
                 path = folder / (label + ".json")
+                load_before = os.getloadavg()[0]
                 run(label, "--frame-report", path, "--gpu-timing", "--warmup", str(warmup),
                     "--frames", str(frames), *(["--unthrottled"] if mode == "immediate" else []))
                 report = json.loads(path.read_bytes())
+                require_release(report, args.allow_debug)
                 allowed = ("Immediate", "Mailbox") if mode == "immediate" else ("Fifo",)
                 qa.require(report["present_mode"] in allowed, "requested presentation mode unavailable")
                 qa.require(baseline["sceneTransitions"] == report["scene_transitions"],
@@ -83,7 +91,9 @@ def measure(args, game):
                 qa.compare(baseline["replay"], report["replay"], label)
                 qa.same_slot(folder / "reference.slot", folder / (label + ".slot"))
                 result = summarize(report, frames, warmup)
-                result.update(name=label, raw_sha256=qa.digest(path))
+                result.update(name=label, build_profile=report.get("build_profile"),
+                              load_average=[load_before, os.getloadavg()[0]],
+                              transition_frames=len(report.get("transition_frames", [])), raw_sha256=qa.digest(path))
                 launches.append(result)
                 print(game, label, result["display"].get("visible"), "/", frames,
                       "p99 GPU", result["gpu_scene_ms"]["p99"], "budget", result["budget_met"], flush=True)
@@ -107,6 +117,8 @@ def main():
     parser.add_argument("--games", nargs="+", choices=qa.GAMES, default=list(qa.GAMES))
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--require-budget", action="store_true")
+    parser.add_argument("--allow-debug", action="store_true",
+                        help="accept unoptimised or unlabelled players; not a performance result")
     args = parser.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)

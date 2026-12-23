@@ -9,6 +9,7 @@ mod lod;
 mod offscreen;
 #[path = "render/upload.rs"]
 mod upload;
+mod uploads;
 pub use offscreen::{OffscreenRenderer, capture_offscreen_png};
 #[cfg(test)]
 #[path = "render/animation_reference.rs"]
@@ -20,6 +21,8 @@ mod draw_transform;
 use draw_transform::DrawTransform;
 #[path = "render/fog.rs"]
 mod fog;
+#[path = "render/models.rs"]
+mod models;
 #[path = "render/particle_mesh.rs"]
 mod particle_mesh;
 #[path = "render/skin.rs"]
@@ -38,7 +41,6 @@ use lod::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
-use upload::upload_project_model;
 #[cfg(test)]
 use upload::{
     resolved_animated_texture, resolved_static_texture, select_model_part, sidecar_node_local,
@@ -57,7 +59,7 @@ pub use voxy_render::LAMBERT_SCENE_SHADER as STANDALONE_MATERIAL_WGSL;
 
 use voxy_scene::NodeId;
 
-type ModelKey = (String, Option<u32>);
+pub(crate) type ModelKey = (String, Option<u32>);
 
 #[derive(Debug)]
 struct UploadedPart {
@@ -160,9 +162,10 @@ pub fn overlay_line(
 pub struct StandaloneGraphics {
     pub renderer: SceneRenderer,
     fog: Option<fog::State>,
-    shadow: Option<std::sync::Arc<voxy_render::ShadowMap>>,
+    shadow: fog::DirectShadow,
     white_texture: SceneTexture,
     models: BTreeMap<ModelKey, UploadedModel>,
+    residency: models::Residency,
     slots: Vec<DrawSlot>,
     lod_history: BTreeMap<LodViewKey, SceneLodHistory>,
     geometry_budget: Option<u64>,
@@ -178,6 +181,7 @@ pub struct StandaloneGraphics {
     decal_geometries_secondary: Vec<decal::UploadedDecal>,
     decal_textures: decal::DecalTextures,
     skins: skin::Skins,
+    skinner: Option<Arc<voxy_render::SceneSkinner>>,
     model_views: Vec<ModelViewTelemetry>,
 
     decal_transform: SceneTransform,
@@ -259,6 +263,22 @@ impl StandaloneGraphics {
     ) -> Result<Self, String> {
         pollster::block_on(renderer.reload_shader(device, STANDALONE_MATERIAL_WGSL))
             .map_err(|e| e.to_string())?;
+        // Scenes choose shadows, fog and skinning. Compile all of them while
+        // loading, so that no scene change compiles inside a frame. A device
+        // that lacks one reports it when a scene actually needs it. GL cannot
+        // translate the fog program and aborts, so it still compiles on demand.
+        let ahead = device.adapter_info().backend != wgpu::Backend::Gl;
+        if ahead {
+            let _ = pollster::block_on(renderer.prepare_lambert_shadows(STANDALONE_MATERIAL_WGSL));
+        }
+        let shadow = fog::DirectShadow {
+            program: voxy_render::ShadowMap::new(device, 1, 1).map_err(|e| e.to_string())?,
+            map: None,
+        };
+        let fog = ahead
+            .then(|| fog::State::compile(device, &renderer).ok())
+            .flatten();
+        let skinner = ahead.then(|| skin::compile(&renderer)).flatten();
         let white_texture = renderer
             .upload_texture(device, queue, 1, 1, &[255; 4])
             .map_err(|e| e.to_string())?;
@@ -273,10 +293,11 @@ impl StandaloneGraphics {
             .map_err(|e| e.to_string())?;
         let mut gfx = Self {
             renderer,
-            fog: None,
-            shadow: None,
+            fog,
+            shadow,
             white_texture,
             models: BTreeMap::new(),
+            residency: Default::default(),
             slots: Vec::new(),
             lod_history: BTreeMap::new(),
             geometry_budget: None,
@@ -292,6 +313,7 @@ impl StandaloneGraphics {
             decal_geometries_secondary: Vec::new(),
             decal_textures: Default::default(),
             skins: Default::default(),
+            skinner,
             model_views: Vec::new(),
 
             decal_transform,
@@ -323,15 +345,19 @@ impl StandaloneGraphics {
             return Ok(());
         }
         self.loaded_scene = None;
-        self.models.clear();
         self.slots.clear();
         self.lod_history.clear();
-
         self.skins = Default::default();
         self.ui_text_draws.clear();
         self.ui_geometry = None;
         self.ui_cache = ui_cache::UiCache::default();
-        self.ui_image_textures = ui_images::UiImageTextures::default();
+        self.residency.switch(
+            &mut self.models,
+            model_keys(graph),
+            runtime,
+            &self.renderer,
+            queue,
+        )?;
         for (owner, model_id) in graph.components::<String>() {
             let part = model_part(graph, owner);
             // Expanded-hierarchy containers (`u32::MAX`) own children that draw
@@ -340,19 +366,6 @@ impl StandaloneGraphics {
                 continue;
             }
             let key = (model_id.clone(), part);
-            if !self.models.contains_key(&key) {
-                let uploaded = upload_project_model(
-                    &runtime.project.provider,
-                    &runtime.project.assets,
-                    runtime.models.get(model_id),
-                    runtime.models.static_lod(model_id),
-                    &key,
-                    &self.renderer,
-                    device,
-                    queue,
-                )?;
-                self.models.insert(key.clone(), uploaded);
-            }
             let part_count = self.models[&key].parts.len();
             let mut transforms = Vec::with_capacity(part_count);
             let mut secondary = Vec::with_capacity(part_count);
@@ -387,7 +400,8 @@ impl StandaloneGraphics {
                     .into(),
             });
         }
-        self.skins = skin::Skins::build(&self.renderer, &self.slots, &self.models)?;
+        self.skins =
+            skin::Skins::build(&self.renderer, &self.slots, &self.models, &mut self.skinner)?;
         if self.geometry_budget.is_none() && self.models.values().any(UploadedModel::has_lod) {
             self.geometry_budget = Some(configured_geometry_budget()?);
         }
@@ -418,6 +432,8 @@ impl StandaloneGraphics {
         String,
     > {
         self.sync_scene(device, queue, runtime)?;
+        self.residency
+            .prepare(&self.models, runtime, &self.renderer, queue);
         let viewport = self
             .ui_viewport
             .unwrap_or_else(|| Vec2::new(size[0].max(1) as f32, size[1].max(1) as f32));
@@ -1257,6 +1273,15 @@ fn particle_trail_quads(
     }
     keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
     keyed.into_iter().map(|(_, quad)| quad).collect()
+}
+
+/// Every model, or selected part of one, that a scene draws.
+pub(crate) fn model_keys(graph: &voxy_scene::SceneGraph) -> std::collections::BTreeSet<ModelKey> {
+    graph
+        .components::<String>()
+        .map(|(owner, id)| (id.clone(), model_part(graph, owner)))
+        .filter(|(_, part)| *part != Some(u32::MAX))
+        .collect()
 }
 
 fn model_part(graph: &voxy_scene::SceneGraph, owner: NodeId) -> Option<u32> {

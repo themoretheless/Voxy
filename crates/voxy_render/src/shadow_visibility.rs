@@ -59,9 +59,13 @@ impl ShadowBindings {
         settings: ShadowSettings,
         visibility: wgpu::ShaderStages,
     ) -> Result<Self, SceneError> {
-        if !map.belongs_to(device) {
-            return Err(SceneError::DeviceMismatch);
-        }
+        Self::with_layout(device, map, settings, Self::layout(device, visibility))
+    }
+    /// The binding ABI alone, for compiling a pipeline before any map exists.
+    pub(crate) fn layout(
+        device: &wgpu::Device,
+        visibility: wgpu::ShaderStages,
+    ) -> wgpu::BindGroupLayout {
         let bindings = [
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -95,11 +99,10 @@ impl ShadowBindings {
         } else {
             2
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene shadow visibility"),
             entries: &bindings[..count],
-        });
-        Self::with_layout(device, map, settings, layout)
+        })
     }
     /// New immutable settings/map snapshot with the exact cached pipeline ABI.
     pub(crate) fn snapshot(
@@ -110,7 +113,7 @@ impl ShadowBindings {
     ) -> Result<Self, SceneError> {
         Self::with_layout(device, map, settings, self.layout.clone())
     }
-    fn with_layout(
+    pub(crate) fn with_layout(
         device: &wgpu::Device,
         map: &ShadowMap,
         settings: ShadowSettings,

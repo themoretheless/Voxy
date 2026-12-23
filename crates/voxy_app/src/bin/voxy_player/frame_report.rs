@@ -37,6 +37,7 @@ pub(super) struct FrameReport {
     retries: u32,
     last_outcome: Option<RenderOutcome>,
     measured_retries: u32,
+    last_transitions: u64,
     last_present: Instant,
     samples: Vec<Frame>,
     pub(super) gpu_timing: bool,
@@ -51,7 +52,16 @@ struct Frame {
     prepare: f64,
     submit: f64,
     acquire: f64,
+    /// The simulation replaced the active scene during this frame.
+    transition: bool,
 }
+
+/// Timings from unoptimised builds must stay distinguishable from release ones.
+const BUILD_PROFILE: &str = if cfg!(debug_assertions) {
+    "debug"
+} else {
+    "release"
+};
 
 fn statistics(mut data: Vec<f64>) -> Value {
     data.sort_unstable_by(f64::total_cmp);
@@ -60,6 +70,15 @@ fn statistics(mut data: Vec<f64>) -> Value {
         "p50": percentile(50_usize), "p95": percentile(95), "p99": percentile(99),
         "max": data.last(), "mean": data.iter().sum::<f64>() / data.len() as f64,
     })
+}
+
+/// Indices into the measured samples, so the warmup is already excluded.
+fn transition_frames(samples: &[Frame]) -> Vec<usize> {
+    samples
+        .iter()
+        .enumerate()
+        .filter_map(|(index, frame)| frame.transition.then_some(index))
+        .collect()
 }
 
 fn display_evidence(times: &[Option<f64>], warmup: u32) -> Value {
@@ -194,6 +213,7 @@ impl FrameOptions {
             retries: 0,
             last_outcome: None,
             measured_retries: 0,
+            last_transitions: 0,
             last_present: Instant::now(),
             samples: Vec::with_capacity(count as usize),
             gpu_timing: self.gpu_timing,
@@ -315,6 +335,8 @@ impl FrameReport {
         mut frame: Frame,
         now: Instant,
     ) -> Result<bool, String> {
+        frame.transition = runtime.scene_transitions != self.last_transitions;
+        self.last_transitions = runtime.scene_transitions;
         if self.completed >= self.warmup {
             frame.interval = now.duration_since(self.last_present).as_secs_f64() * 1000.;
             self.samples.push(frame);
@@ -382,7 +404,7 @@ impl FrameReport {
         let info = surface.adapter_info();
         let metric = |get: fn(&Frame) -> f64| statistics(self.samples.iter().map(get).collect());
         let report = json!({
-            "version": 1,
+            "version": 1, "build_profile": BUILD_PROFILE,
             "project": runtime.project.descriptor.name, "scene":runtime.project.active_scene_path,
             "adapter": info.name, "backend": format!("{:?}", info.backend),
             "device_type": format!("{:?}", info.device_type),
@@ -409,6 +431,11 @@ impl FrameReport {
             "surface_acquire_ms": metric(|s|s.acquire),
             "cpu_submit_excluding_acquire_ms": metric(|s|(s.submit - s.acquire).max(0.0)),
             "intervals_ms": self.samples.iter().map(|s| s.interval).collect::<Vec<_>>(),
+            "cpu_update_samples_ms": self.samples.iter().map(|s| s.update).collect::<Vec<_>>(),
+            "cpu_prepare_samples_ms": self.samples.iter().map(|s| s.prepare).collect::<Vec<_>>(),
+            "cpu_submit_samples_ms": self.samples.iter().map(|s| s.submit).collect::<Vec<_>>(),
+            "surface_acquire_samples_ms": self.samples.iter().map(|s| s.acquire).collect::<Vec<_>>(),
+            "transition_frames": transition_frames(&self.samples),
         });
         let bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
         voxy_assets::save_atomic_new_file(&self.path, &bytes, 8 * 1024 * 1024)

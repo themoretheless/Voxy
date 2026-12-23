@@ -116,6 +116,7 @@ impl SceneSkinner {
             label: Some("scene skeletal deformation"),
             source: wgpu::ShaderSource::Wgsl(include_str!("skinning.wgsl").into()),
         });
+        crate::pipeline_count::note();
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("scene skeletal deformation"),
             layout: None,
@@ -143,6 +144,13 @@ impl SceneSkinner {
         self.upload_source_internal(mesh, None, live, budget)
     }
 
+    /// Compile the morph variant now instead of at its first posed frame.
+    pub fn warm_morph(&self) {
+        if self.supports_morph() {
+            self.morph_pipeline();
+        }
+    }
+
     #[must_use]
     pub fn supports_morph(&self) -> bool {
         self.device.limits().max_storage_buffers_per_shader_stage >= 6
@@ -164,6 +172,7 @@ impl SceneSkinner {
 
     fn morph_pipeline(&self) -> &wgpu::ComputePipeline {
         self.morph_pipeline.get_or_init(|| {
+            crate::pipeline_count::note();
             let shader = self
                 .device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
