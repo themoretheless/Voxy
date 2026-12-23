@@ -900,11 +900,25 @@ fn serve(listener: TcpListener, endpoint: Arc<Endpoint>) -> io::Result<()> {
     Ok(())
 }
 
+fn main() -> Result<()> {
+    // Windows reserves only 1 MiB of stack for the main thread by default,
+    // which debug package/scene loading can overflow before READY. Run the
+    // entry point logic on a worker thread with an explicit stack budget.
+    let worker = std::thread::Builder::new()
+        .name("voxy-server-main".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| run_main().map_err(|error| error.to_string()))?;
+    worker
+        .join()
+        .map_err(|_| "voxy_server main worker thread panicked")?
+        .map_err(Into::into)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "CLI entry parses scoped/legacy/auth/session/epoch flags and starts the endpoint"
 )]
-fn main() -> Result<()> {
+fn run_main() -> Result<()> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     #[cfg(feature = "remote-sessions")]
     if arguments.first().is_some_and(|a| a == "--connect") {

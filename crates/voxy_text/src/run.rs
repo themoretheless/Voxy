@@ -2466,10 +2466,15 @@ mod tests {
         let clicks = run.caret_click_boundaries(rtl_first).unwrap();
         assert!(x_at(&clicks, 6).iter().any(|x| close(*x, exact[&6])));
         assert!(x_at(&clicks, 7).iter().any(|x| close(*x, exact[&7])));
-        // The prior LTR-start candidate (0) survives; the stale RTL-neighbour
-        // edge is now byte 6's exact space edge instead of byte 7.
-        assert!(x_at(&base, 7).iter().any(|x| close(*x, 0.0)));
-        assert!(x_at(&clicks, 7).iter().any(|x| close(*x, 0.0)));
+        // The prior LTR-start candidate survives; the stale RTL-neighbour edge
+        // is now byte 6's exact space edge instead of byte 7. Derive the LTR
+        // run's visual left edge from `base` (smallest x here) instead of 0.0:
+        // the first glyph's left edge can carry a small positive font bearing.
+        let ltr_start = x_at(&base, 7)
+            .into_iter()
+            .min_by(f32::total_cmp)
+            .expect("prior byte 7 run candidates");
+        assert!(x_at(&clicks, 7).iter().any(|x| close(*x, ltr_start)));
         assert!(
             x_at(&clicks, 7).iter().all(|x| !close(*x, exact[&6])),
             "byte 7 must not keep the stale neighbour edge {:?}",

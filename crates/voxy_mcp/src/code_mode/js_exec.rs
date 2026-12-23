@@ -266,7 +266,31 @@ fn node_command(node_bin: &str) -> Command {
     if let Ok(path) = std::env::var("PATH") {
         command.env("PATH", path);
     }
+    // Windows OpenSSL/CNG crypto initialization in Node fails its CSPRNG
+    // assertion on `node -e` unless `SystemRoot`/`windir` are present (running
+    // only `node --version` in preflight succeeds without them).
+    #[cfg(windows)]
+    for key in ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT"] {
+        if let Ok(value) = std::env::var(key) {
+            command.env(key, value);
+        }
+    }
     command
+}
+
+#[cfg(test)]
+mod command_env_tests {
+    use super::*;
+
+    #[test]
+    fn node_command_forwards_bootstrap_os_env_without_parent_leaks() {
+        let command = node_command("node");
+        let keys: Vec<std::ffi::OsString> = command.get_envs().map(|(key, _)| key.into()).collect();
+        assert!(keys.iter().any(|key| key == "PATH"));
+        #[cfg(windows)]
+        assert!(keys.iter().any(|key| key == "SystemRoot"));
+        assert!(!keys.iter().any(|key| key == "HOME" || key == "USERPROFILE"));
+    }
 }
 
 fn bounded_text_tail(text: &str) -> String {

@@ -1478,13 +1478,8 @@ pub(crate) fn create_sibling_lock(path: &Path) -> io::Result<SiblingLock> {
     let bytes = encode_sibling_lock_token(&token, pid, created);
     // Scope the file handle so it closes before the lock is returned; explicit
     // drop is unnecessary and would trip clippy::drop_non_drop on wasm stubs.
-    let result = {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        file.write_all(&bytes).and_then(|()| file.flush())
-    };
+    let result = crate::sibling_lock_open::open_new_lock_file(path)
+        .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.flush()));
     if let Err(source) = result {
         let _ = std::fs::remove_file(path);
         return Err(source);

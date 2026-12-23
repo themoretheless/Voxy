@@ -89,6 +89,7 @@ mod replication_identity;
 mod replication_identity_authority;
 mod replication_session;
 mod replication_session_auth;
+mod sibling_lock_open;
 pub use replication::{
     AuthenticatedPredictionClient, PredictionClient, PredictionUpdate, SceneDeltaStreamError,
     SceneSnapshotDelta, SnapshotBaseline, SnapshotRollbackBuffer, SnapshotUpdate, TickSnapshot,

@@ -2124,29 +2124,32 @@ mod tests {
             return;
         };
         let fixture = prepared_caret_fixture("abc אבג", &font).unwrap();
-        let origin_of = |cluster: usize| {
-            fixture
-                .origins
-                .iter()
-                .find(|(byte, _)| *byte == cluster)
-                .unwrap()
-                .1
-        };
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&fixture.scene, [200.0, 100.0]).unwrap();
-        ui.set_text_caret_layout(fixture.owner, fixture.layout);
-        assert_caret_clicks(
-            &mut ui,
-            fixture.owner,
-            "abc אבג",
-            &[
-                (0.5, 0),
-                (fixture.advance - 0.5, 4),
-                (origin_of(4) + 0.25, 6),
-                (origin_of(6) + 0.25, 8),
-                (origin_of(8) + 0.25, 4),
-            ],
+        ui.set_text_caret_layout(fixture.owner, fixture.layout.clone());
+        // Every published boundary whose x coordinate is unique (not a shared
+        // direction-boundary tie) must resolve to its exact logical byte at
+        // distance 0. Deriving the points from the layout itself avoids
+        // hardcoding font-specific glyph advances or side bearings.
+        let mut clicks: Vec<(f32, usize)> = Vec::new();
+        for &(byte, x) in &fixture.layout.boundaries {
+            let same_x = fixture
+                .layout
+                .boundaries
+                .iter()
+                .filter(|(_, other_x)| other_x.to_bits() == x.to_bits())
+                .count();
+            if same_x == 1 {
+                clicks.push((x, byte));
+            }
+        }
+        assert!(
+            clicks.len() >= 4,
+            "prepared layout exposes unambiguous edges"
         );
+        clicks.push((0.5, 0));
+        clicks.push((fixture.advance - 0.5, 4));
+        assert_caret_clicks(&mut ui, fixture.owner, "abc אבג", &clicks);
     }
     #[test]
     fn prepared_rtl_omitted_space_clicks_match_drawn_positions() {

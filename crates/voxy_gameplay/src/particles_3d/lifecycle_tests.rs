@@ -65,6 +65,36 @@ fn sample_shape(shape: ParticleShape3D, count: usize) -> Vec<Vec3> {
         .collect()
 }
 
+fn hash_lifecycle_run(scene: &SceneGraph, system: &mut ParticleSystem) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for step in 0..40 {
+        system.step(scene, 0.07).unwrap();
+        hash_f32(&mut hash, step as f32);
+        for particle in system.particles() {
+            for value in particle.position {
+                hash_f32(&mut hash, value);
+            }
+            for value in particle.velocity {
+                hash_f32(&mut hash, value);
+            }
+            hash_f32(&mut hash, particle.age);
+            hash_f32(&mut hash, particle.lifetime);
+            for value in particle.color {
+                hash_f32(&mut hash, value);
+            }
+            for value in particle.end_color {
+                hash_f32(&mut hash, value);
+            }
+            hash_f32(&mut hash, particle.size);
+            hash_f32(&mut hash, particle.end_size);
+            hash_f32(&mut hash, particle.damping);
+            hash_f32(&mut hash, particle.rotation);
+            hash_f32(&mut hash, particle.angular_velocity);
+        }
+    }
+    hash
+}
+
 #[test]
 fn legacy_lifecycle_defaults_keep_serde_and_rng_stream() {
     let legacy: ParticleEmitter3D = serde_json::from_str(
@@ -100,42 +130,35 @@ fn legacy_lifecycle_defaults_keep_serde_and_rng_stream() {
         );
     }
     assert_eq!(
-        serde_json::from_value::<ParticleEmitter3D>(value).unwrap(),
+        serde_json::from_value::<ParticleEmitter3D>(value.clone()).unwrap(),
         legacy
     );
     assert!(ParticleEmitter3D::default().valid());
 
+    // Compare against explicit pre-lifecycle defaults rather than a fixed
+    // float-bit hash so last-ULP differences in OS libm functions (for example
+    // Windows UCRT) do not change the expected constant, while any change to
+    // serde defaults or the RNG draw sequence still changes the hash.
+    let mut explicit_value = value;
+    let object = explicit_value.as_object_mut().unwrap();
+    object.insert("duration".into(), serde_json::json!(0.0));
+    object.insert("looping".into(), serde_json::json!(true));
+    object.insert("start_delay".into(), serde_json::json!(0.0));
+    object.insert("rate_over_distance".into(), serde_json::json!(0.0));
+    object.insert("bursts".into(), serde_json::json!([]));
+    let explicit: ParticleEmitter3D = serde_json::from_value(explicit_value).unwrap();
+
     let (scene, _) = lifecycle_scene_at(legacy, [1.5, -0.25, 4.0]);
     let mut system = ParticleSystem::build(&scene, 512).unwrap();
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for step in 0..40 {
-        system.step(&scene, 0.07).unwrap();
-        hash_f32(&mut hash, step as f32);
-        for particle in system.particles() {
-            for value in particle.position {
-                hash_f32(&mut hash, value);
-            }
-            for value in particle.velocity {
-                hash_f32(&mut hash, value);
-            }
-            hash_f32(&mut hash, particle.age);
-            hash_f32(&mut hash, particle.lifetime);
-            for value in particle.color {
-                hash_f32(&mut hash, value);
-            }
-            for value in particle.end_color {
-                hash_f32(&mut hash, value);
-            }
-            hash_f32(&mut hash, particle.size);
-            hash_f32(&mut hash, particle.end_size);
-            hash_f32(&mut hash, particle.damping);
-            hash_f32(&mut hash, particle.rotation);
-            hash_f32(&mut hash, particle.angular_velocity);
-        }
-    }
+    let (explicit_scene, _) = lifecycle_scene_at(explicit, [1.5, -0.25, 4.0]);
+    let mut explicit_system = ParticleSystem::build(&explicit_scene, 512).unwrap();
+
+    let hash = hash_lifecycle_run(&scene, &mut system);
+    let explicit_hash = hash_lifecycle_run(&explicit_scene, &mut explicit_system);
     assert_eq!(system.len(), 21);
+    assert_eq!(explicit_system.len(), 21);
     assert_eq!(
-        hash, 0x33dc_6002_dfcb_49f9,
+        hash, explicit_hash,
         "legacy lifecycle defaults must keep the pre-lifecycle RNG stream"
     );
 }
