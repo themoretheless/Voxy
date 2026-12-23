@@ -427,6 +427,9 @@ mod tests {
 
     #[test]
     fn gpu_lighting_skylight_unobstructed() {
+        // Mesa/Vulkan loader multi-instance creation in one process is not
+        // thread-safe on CI software Vulkan (SIGSEGV in parallel runs).
+        let _vulkan_guard = crate::vulkan_device_test_lock();
         let instance = wgpu::Instance::default();
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
@@ -458,6 +461,9 @@ mod tests {
 
     #[test]
     fn gpu_lighting_block_emission_spreads() {
+        // Mesa/Vulkan loader multi-instance creation in one process is not
+        // thread-safe on CI software Vulkan (SIGSEGV in parallel runs).
+        let _vulkan_guard = crate::vulkan_device_test_lock();
         let instance = wgpu::Instance::default();
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
@@ -499,6 +505,9 @@ mod tests {
 
     #[test]
     fn gpu_lighting_skylight_preserved_when_block_emission_present() {
+        // Mesa/Vulkan loader multi-instance creation in one process is not
+        // thread-safe on CI software Vulkan (SIGSEGV in parallel runs).
+        let _vulkan_guard = crate::vulkan_device_test_lock();
         let instance = wgpu::Instance::default();
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))

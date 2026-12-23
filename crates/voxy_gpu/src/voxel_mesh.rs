@@ -459,6 +459,9 @@ mod tests {
 
     #[test]
     fn gpu_voxel_mesh_single_voxel() {
+        // Mesa/Vulkan loader multi-instance creation in one process is not
+        // thread-safe on CI software Vulkan (SIGSEGV in parallel runs).
+        let _vulkan_guard = crate::vulkan_device_test_lock();
         let instance = wgpu::Instance::default();
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
@@ -495,6 +498,9 @@ mod tests {
 
     #[test]
     fn gpu_voxel_mesh_solid_cube() {
+        // Mesa/Vulkan loader multi-instance creation in one process is not
+        // thread-safe on CI software Vulkan (SIGSEGV in parallel runs).
+        let _vulkan_guard = crate::vulkan_device_test_lock();
         let instance = wgpu::Instance::default();
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
@@ -536,6 +542,9 @@ mod tests {
 
     #[test]
     fn gpu_voxel_pipeline_end_to_end() {
+        // Mesa/Vulkan loader multi-instance creation in one process is not
+        // thread-safe on CI software Vulkan (SIGSEGV in parallel runs).
+        let _vulkan_guard = crate::vulkan_device_test_lock();
         let instance = wgpu::Instance::default();
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))

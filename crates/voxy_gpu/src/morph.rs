@@ -252,6 +252,9 @@ mod tests {
 
     #[test]
     fn gpu_morph_deform_on_device() {
+        // Mesa/Vulkan loader multi-instance creation in one process is not
+        // thread-safe on CI software Vulkan (SIGSEGV in parallel runs).
+        let _vulkan_guard = crate::vulkan_device_test_lock();
         let instance = wgpu::Instance::default();
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
