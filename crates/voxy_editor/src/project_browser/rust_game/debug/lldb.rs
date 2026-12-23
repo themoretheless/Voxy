@@ -486,7 +486,7 @@ pub(crate) struct LldbBackend {
 }
 
 impl LldbBackend {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn new(program: &Path, root: &Path) -> Result<Self, String> {
         Self::new_impl(program, root, None)
     }

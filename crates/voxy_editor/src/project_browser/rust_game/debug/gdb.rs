@@ -821,7 +821,7 @@ impl GdbBackend {
         Ok(backend)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn with_command(command: Command, root: &Path) -> Result<Self, String> {
         Self::spawn(command, root, None)
     }

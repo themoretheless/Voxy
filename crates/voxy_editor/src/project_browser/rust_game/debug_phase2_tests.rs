@@ -10,12 +10,11 @@ use super::*;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::sync::Arc;
 
 static PHASE2_SERIAL: AtomicU64 = AtomicU64::new(0);
 
@@ -23,6 +22,7 @@ fn phase2_serial() -> u64 {
     PHASE2_SERIAL.fetch_add(1, Ordering::Relaxed)
 }
 
+#[cfg(target_os = "macos")]
 const FIXTURE: &str = r#"use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -61,6 +61,7 @@ fn main() {
 }
 "#;
 
+#[cfg(target_os = "macos")]
 const STEP_FIXTURE: &str = r#"#[inline(never)]
 fn inner(x: i32) -> i32 {
     let doubled = x * 2;
@@ -93,10 +94,12 @@ fn main() {
 }
 "#;
 
+#[cfg(target_os = "macos")]
 fn is_main_function(function: &str) -> bool {
     function == "main" || function.ends_with("::main")
 }
 
+#[cfg(target_os = "macos")]
 fn phase2_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "voxy-debug-p2-{tag}-{}-{}",

@@ -451,6 +451,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU8;
+    #[cfg(target_os = "macos")]
     use std::sync::Arc;
 
     use voxy_mesher::{ChunkMesh, FaceDir, LocalAabb, MaterialId, Quad, QuadDiagonal, RenderLayer};

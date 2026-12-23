@@ -2,13 +2,19 @@
 //! render-scale upscale, near-PBR LOD, quality presets (high/balanced/performance) and
 //! near-shader offscreen cost. Kept out of `far_lod.rs` to respect the 1500-line budget.
 
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
 use std::time::Instant;
 
+#[cfg(target_os = "macos")]
 use voxy_core::f16_to_f32;
 
+#[cfg(target_os = "macos")]
 use super::super::camera_math::perspective_camera_view_projection;
+#[cfg(target_os = "macos")]
 use super::super::*;
+#[cfg(target_os = "macos")]
 use super::far_mesh;
 
 #[cfg(target_os = "macos")]
