@@ -853,6 +853,27 @@ fn remote(
     remote_with_env(client_dir, address, args, &[])
 }
 
+fn wait_for_tick_above(
+    probe_dir: &Path,
+    address: SocketAddr,
+    min_exclusive_tick: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (status, stdout, stderr) = remote(probe_dir, address, &["watch", "1", "0"])?;
+        assert!(status.success(), "warmup watch failed: {stderr}");
+        let value: serde_json::Value = serde_json::from_str(stdout.trim())?;
+        if value["tick"].as_u64().ok_or("missing warmup tick")? > min_exclusive_tick {
+            return Ok(());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "server tick did not exceed {min_exclusive_tick}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn remote_with_env(
     client_dir: &Path,
     address: SocketAddr,
@@ -2365,6 +2386,13 @@ fn scoped_tls_remote_watch_epoch_persistence_resync_and_old_epoch_rejection()
     assert!(!watermark_path.exists());
 
     let (server, address) = start_server(&package, &["--tls", server_dir_text, "--epoch", "41"])?;
+    // `VOXY SERVER READY` is printed before the first simulation tick, so an
+    // immediate watch on a loaded runner can observe tick 0. Warm the server
+    // past tick 0 with a throwaway client so `client_dir` still persists epoch
+    // and first watermark from the watched snapshot below.
+    let warmup_dir = root.path().join("epoch41-warmup");
+    write_client_identity(&warmup_dir, Some(&key_hex))?;
+    wait_for_tick_above(&warmup_dir, address, 0)?;
     let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
     assert!(status.success(), "scoped epoch-41 watch failed: {stderr}");
     let first: serde_json::Value = serde_json::from_str(stdout.trim())?;
