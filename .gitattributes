@@ -1,6 +1,7 @@
 
-# REACLIB records preserve fixed-width source fields.
+# REACLIB records preserve fixed-width source fields and LF for `\n` fixtures.
 crates/physics/tests/data/*.reaclib whitespace=-blank-at-eol
+*.reaclib text eol=lf
 
 # Preserve raw diagnostic output and external patch context verbatim.
 artifacts/**/*.log -whitespace

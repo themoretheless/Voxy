@@ -60,10 +60,13 @@ pub(crate) fn kill_pid(pid: u32) {
 
 #[cfg(unix)]
 pub(crate) fn kill_group(pid: u32) {
+    // `kill -KILL -- -PGID` is rejected by dash's builtin (`Illegal number: -`),
+    // which broke process-group termination under `/bin/sh` on Ubuntu. Passing
+    // `-s KILL` keeps `--` unambiguous for both dash and bash-compatible sh.
     let _ = std::process::Command::new("sh")
         .args([
             "-c",
-            "kill -KILL -- \"$1\" 2>/dev/null",
+            "kill -s KILL -- \"$1\" 2>/dev/null",
             "sh",
             &format!("-{pid}"),
         ])
@@ -71,6 +74,37 @@ pub(crate) fn kill_group(pid: u32) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn kill_group_terminates_posix_process_group() {
+        let mut child = Command::new("sh")
+            .args(["-c", "exec sleep 30"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .expect("spawn group leader");
+        super::kill_group(child.id());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut exited = child.try_wait().expect("try_wait").is_some();
+        while !exited && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            exited = child.try_wait().expect("try_wait").is_some();
+        }
+        if !exited {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        assert!(exited, "kill_group did not kill process group leader");
+    }
 }
 
 #[cfg(not(unix))]

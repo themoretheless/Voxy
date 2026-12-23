@@ -102,7 +102,7 @@ jobs:
         run: cargo check --locked -p voxy_cuda --features cuda --lib
 
       - name: Run workspace unit, binary, and integration tests
-        run: cargo test --locked --workspace --lib --bins --tests
+        run: cargo test --locked --workspace --lib --bins --tests --no-fail-fast
 
       - name: Build desktop entry points
         run: cargo build --locked -p voxy_editor --bin voxy_editor --bin voxy_game --bin voxy_server -p voxy_app --bin voxy_player --bin voxy_qualify
