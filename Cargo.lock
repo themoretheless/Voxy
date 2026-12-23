@@ -4107,7 +4107,6 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "getrandom 0.3.4",
- "gif",
  "glam",
  "gltf",
  "image",
@@ -4129,6 +4128,7 @@ dependencies = [
  "voxy_model",
  "voxy_model_runtime",
  "voxy_player",
+ "voxy_presentation",
  "voxy_render",
  "voxy_runtime",
  "voxy_scene",
@@ -4293,7 +4293,6 @@ dependencies = [
 name = "voxy_native_player"
 version = "0.1.0"
 dependencies = [
- "gif",
  "glam",
  "image",
  "pollster 1.0.1",
@@ -4308,6 +4307,7 @@ dependencies = [
  "voxy_model",
  "voxy_model_runtime",
  "voxy_player",
+ "voxy_presentation",
  "voxy_render",
  "voxy_scene",
  "voxy_text",
@@ -4334,6 +4334,23 @@ dependencies = [
  "voxy_scene",
  "winit",
  "xkbcommon-dl",
+]
+
+[[package]]
+name = "voxy_presentation"
+version = "0.1.0"
+dependencies = [
+ "gif",
+ "glam",
+ "pollster 1.0.1",
+ "serde_json",
+ "thiserror 2.0.20",
+ "voxy_assets",
+ "voxy_gameplay",
+ "voxy_render",
+ "voxy_scene",
+ "voxy_text",
+ "wgpu",
 ]
 
 [[package]]
@@ -4563,10 +4580,10 @@ dependencies = [
  "voxy_mesher",
  "voxy_model",
  "voxy_player",
+ "voxy_presentation",
  "voxy_render",
  "voxy_runtime",
  "voxy_scene",
- "voxy_text",
  "voxy_world",
  "wasm-bindgen",
  "wasm-bindgen-futures",

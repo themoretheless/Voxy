@@ -348,6 +348,62 @@ mod tests {
 
     #[test]
     #[ignore = "requires a real GPU adapter"]
+    fn a_restored_session_keeps_programs_and_unchanged_models_with_identical_frames() {
+        let root = std::env::temp_dir().join(format!("voxy-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        copy(&project(), &root);
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = crate::loader::LoadedPlayerProject::open(&root, &registry).unwrap();
+        let mut runtime = StandaloneRuntime::start(registry, project, true).unwrap();
+        runtime.target.clone_from(&root);
+        let slot = runtime.save_bytes().unwrap();
+        // Restore from another scene, as a player often does.
+        runtime.transition_to_scene("aftermath.scene.json").unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, VIEWPORT).unwrap();
+        frame(&mut target, &mut runtime);
+        let mut meshes = geometry(&target);
+        for round in 0..2 {
+            let mut restored = runtime.reloaded_slot_bytes(&slot).unwrap();
+            let before = scene_pipelines_compiled();
+            target.reload(&runtime, &restored).unwrap();
+            assert_eq!(scene_pipelines_compiled(), before, "round {round}");
+            let mut fresh = OffscreenRenderer::create_for_test(&mut restored, VIEWPORT).unwrap();
+            assert_eq!(
+                frame(&mut target, &mut restored),
+                frame(&mut fresh, &mut restored)
+            );
+            for (key, mesh) in geometry(&target) {
+                let old = meshes.insert(key.clone(), mesh);
+                assert!(round == 0 || old == Some(mesh), "uploaded {key:?} twice");
+            }
+            runtime = restored;
+        }
+
+        // Rebinding an asset id must not bring back what it used to name. The
+        // slot then belongs to another project, so restore one saved after it.
+        let manifest = std::fs::read_to_string(root.join("assets.json")).unwrap();
+        let edited = manifest.replace("models/sandstone.glb", "models/planks-copy.glb");
+        assert_ne!(edited, manifest);
+        let models = root.join("models");
+        std::fs::copy(models.join("planks.glb"), models.join("planks-copy.glb")).unwrap();
+        std::fs::write(root.join("assets.json"), edited).unwrap();
+        assert!(runtime.reloaded_slot_bytes(&slot).is_err());
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = crate::loader::LoadedPlayerProject::open(&root, &registry).unwrap();
+        let rebound = StandaloneRuntime::start(registry, project, true).unwrap();
+        let slot = rebound.save_bytes().unwrap();
+        let before = frame(&mut target, &mut runtime);
+        let mut restored = runtime.reloaded_slot_bytes(&slot).unwrap();
+        target.reload(&runtime, &restored).unwrap();
+        let mut fresh = OffscreenRenderer::create_for_test(&mut restored, VIEWPORT).unwrap();
+        let after = frame(&mut target, &mut restored);
+        assert_eq!(after, frame(&mut fresh, &mut restored));
+        assert_ne!(after, before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
     fn an_edited_model_is_uploaded_again_and_an_idle_one_may_be_dropped() {
         let root = std::env::temp_dir().join(format!("voxy-residency-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

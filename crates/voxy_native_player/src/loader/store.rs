@@ -46,12 +46,16 @@ pub(crate) struct Inputs {
     bytes: u64,
 }
 
-impl Inputs {
+impl voxy_presentation::Provenance for Inputs {
+    type Project = AssetSourceProvider;
     fn current(&self, provider: &AssetSourceProvider) -> bool {
         self.sources
             .iter()
             .all(|input| stamp(provider, &input.id, input.limit).is_ok_and(|s| s == input.stamp))
     }
+}
+
+impl Inputs {
     /// Encoded bytes read while building the resource.
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
@@ -114,178 +118,8 @@ impl ReadSource for Recorder<'_> {
     }
 }
 
-#[derive(Clone, Debug)]
-struct Entry<V> {
-    value: V,
-    inputs: Inputs,
-    bytes: u64,
-    scene: u64,
-}
-
-/// Keyed resources with a byte bound on the ones the current scene ignores.
-#[derive(Clone, Debug)]
-pub(crate) struct Cache<K, V> {
-    entries: BTreeMap<K, Entry<V>>,
-    /// Scenes count in twos. A resource prepared ahead takes the odd number in
-    /// between: idle, yet wanted sooner than what the last scene left behind.
-    scene: u64,
-}
-
-impl<K, V> Default for Cache<K, V> {
-    fn default() -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            scene: 2,
-        }
-    }
-}
-
-impl<K: Ord + Clone, V> Cache<K, V> {
-    /// Start resolving another scene. Entries it does not touch become idle.
-    pub(crate) fn begin_scene(&mut self) {
-        self.scene += 2;
-    }
-
-    pub(crate) fn insert(&mut self, key: K, value: V, inputs: Inputs, bytes: u64) {
-        self.insert_at(self.scene, key, value, inputs, bytes);
-    }
-
-    /// Keep a resource prepared for a later scene.
-    pub(crate) fn insert_idle(&mut self, key: K, value: V, inputs: Inputs, bytes: u64) {
-        self.insert_at(self.scene - 1, key, value, inputs, bytes);
-    }
-
-    fn insert_at(&mut self, scene: u64, key: K, value: V, inputs: Inputs, bytes: u64) {
-        self.entries.insert(
-            key,
-            Entry {
-                value,
-                inputs,
-                bytes,
-                scene,
-            },
-        );
-    }
-
-    /// An entry whose sources are unchanged. A stale one is dropped.
-    pub(crate) fn get(&mut self, key: &K, provider: &AssetSourceProvider) -> Option<&V> {
-        if !self.entries.get(key)?.inputs.current(provider) {
-            self.entries.remove(key);
-            return None;
-        }
-        let entry = self.entries.get_mut(key)?;
-        entry.scene = self.scene;
-        Some(&entry.value)
-    }
-
-    /// An entry as it is, without checking or marking it.
-    pub(crate) fn peek(&self, key: &K) -> Option<&V> {
-        self.entries.get(key).map(|entry| &entry.value)
-    }
-
-    /// Like [`Self::get`], but moves the resource and its provenance out.
-    pub(crate) fn take(&mut self, key: &K, provider: &AssetSourceProvider) -> Option<(V, Inputs)> {
-        let entry = self.entries.remove(key)?;
-        entry
-            .inputs
-            .current(provider)
-            .then_some((entry.value, entry.inputs))
-    }
-
-    /// Evict idle entries, longest unused first, until they fit the budget.
-    pub(crate) fn trim(&mut self, budget: u64) {
-        let mut idle: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| entry.scene < self.scene)
-            .map(|(key, entry)| (entry.scene, key.clone(), entry.bytes))
-            .collect();
-        let mut held: u64 = idle.iter().map(|(_, _, bytes)| bytes).sum();
-        idle.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        for (_, key, bytes) in idle {
-            if held <= budget {
-                break;
-            }
-            held -= bytes;
-            self.entries.remove(&key);
-        }
-    }
-
-    /// Adopt what a prepared scene uses. An equal entry keeps its identity.
-    fn absorb(&mut self, used: Self) {
-        for (key, entry) in used.entries {
-            match self.entries.get_mut(&key) {
-                Some(own) if own.inputs == entry.inputs => {
-                    own.scene = own.scene.max(self.scene - 1);
-                }
-                _ => self.insert_idle(key, entry.value, entry.inputs, entry.bytes),
-            }
-        }
-    }
-
-    /// Entries the current scene asked for.
-    fn used(&self) -> Self
-    where
-        V: Clone,
-    {
-        let used = |(_, entry): &(&K, &Entry<V>)| entry.scene == self.scene;
-        Self {
-            entries: self
-                .entries
-                .iter()
-                .filter(used)
-                .map(|(key, entry)| (key.clone(), entry.clone()))
-                .collect(),
-            scene: self.scene,
-        }
-    }
-
-    /// Make the entries of a scene that starts now the current ones.
-    fn enter(&mut self, used: Self) {
-        self.begin_scene();
-        for (key, entry) in used.entries {
-            self.insert(key, entry.value, entry.inputs, entry.bytes);
-        }
-    }
-
-    /// Bytes that `scenes` keep alive beyond the current one.
-    fn pinned<'a>(&self, scenes: impl Iterator<Item = &'a Self>) -> u64
-    where
-        K: 'a,
-        V: 'a,
-    {
-        let entries: BTreeMap<_, _> = scenes.flat_map(|scene| &scene.entries).collect();
-        let current = |key: &K| self.entries.get(key).is_some_and(|e| e.scene == self.scene);
-        let extra = entries.iter().filter(|(key, _)| !current(key));
-        extra.map(|(_, entry)| entry.bytes).sum()
-    }
-
-    fn bytes(&self) -> u64 {
-        self.entries.values().map(|entry| entry.bytes).sum()
-    }
-
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&V) -> bool) {
-        self.entries.retain(|_, entry| keep(&entry.value));
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
-        self.entries.keys()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-}
+/// Resources kept while the project files they came from are unchanged.
+pub(crate) type Cache<K, V> = voxy_presentation::SceneCache<K, V, Inputs>;
 
 /// What a scene's model reference decodes to for simulation.
 #[derive(Clone, Debug)]
@@ -335,6 +169,15 @@ impl ResourceStore {
         Ok(())
     }
 
+    /// A copy for the same project read again: whole scenes are checked anew.
+    pub(crate) fn reopened(&self) -> Self {
+        Self {
+            package_keys: BTreeMap::new(),
+            cancelled: None,
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn begin_scene(&mut self) {
         self.models.begin_scene();
         self.hierarchies.begin_scene();
@@ -379,6 +222,11 @@ impl ResourceStore {
     pub(crate) fn pinned<'a>(&self, scenes: impl Iterator<Item = &'a Self> + Clone) -> u64 {
         self.models.pinned(scenes.clone().map(|s| &s.models))
             + self.clips.pinned(scenes.map(|s| &s.clips))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decoded_clips(&self) -> Vec<voxy_audio::Clip> {
+        self.clips.values().cloned().collect()
     }
 
     pub(crate) fn bytes(&self) -> u64 {

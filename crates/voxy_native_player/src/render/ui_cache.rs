@@ -1,10 +1,14 @@
-//! Keep only the last successful HUD submission. A full comparison also covers
-//! font choice, live edits, clipping, alignment, colors, focus and tooltip state.
-//! Scene changes discard both entries before any new fonts or owners are used.
+//! Uploads each part of the HUD again only when its own inputs change: labels,
+//! images, rectangles and the tooltip. A failed tooltip stays hidden until it
+//! changes. A scene change discards every part before any new fonts or owners
+//! are used.
 use super::*;
+use voxy_gameplay::UiCaretOverlay;
+use voxy_presentation::{Cached, HudImages, HudText, TextLayer, label_glyph_draws, label_layers};
 
 use voxy_gameplay::{SceneUiSnapshot, UiTooltipView};
-use voxy_render::{Sprite, SpriteBatch, UiQuad, upload_ui_quads, upload_ui_rects};
+use voxy_presentation::{TexturedMesh, particle_sprite_quads, particle_trail_quads};
+use voxy_render::{UiQuad, upload_ui_quads, upload_ui_rects};
 
 type UiRect = ([f32; 4], [f32; 4]);
 
@@ -18,11 +22,8 @@ fn flat_quad(rect: UiRect) -> UiQuad {
 
 #[derive(PartialEq)]
 struct Labels {
-    viewport: Vec2,
-    snapshot: SceneUiSnapshot,
+    text: HudText,
     controls: bool,
-    cursor: Option<(voxy_scene::NodeId, usize)>,
-    tooltip: Option<UiTooltipView>,
 }
 
 impl Labels {
@@ -32,17 +33,10 @@ impl Labels {
             .rebind_overlay
             .clone()
             .or_else(|| runtime.ui.snapshot_with_text())?;
-        let tooltip = if controls {
-            None
-        } else {
-            runtime.ui.tooltip().cloned()
-        };
+        let cursor = runtime.ui.focused_text_display_cursor();
         Some(Self {
-            viewport,
-            snapshot,
+            text: HudText::new(snapshot, cursor, viewport),
             controls,
-            cursor: runtime.ui.focused_text_display_cursor(),
-            tooltip,
         })
     }
 }
@@ -50,23 +44,27 @@ impl Labels {
 #[derive(Default)]
 pub(super) struct UiCache {
     labels: Option<Labels>,
-    caret: Option<text_overlay::CaretLayout>,
+    caret: Option<UiCaretOverlay>,
     geometry: Option<(Vec2, Vec<UiQuad>)>,
-    /// Cached textured 9-slice UI image draws keyed by viewport and snapshot.
-    pub(super) images: Option<(Vec2, SceneUiSnapshot, Vec<ui_images::UploadedUiImage>)>,
+    /// Textured 9-slice draws of the UI images.
+    pub(super) images: Cached<HudImages, Vec<ui_images::UploadedUiImage>>,
     /// Depth-sorted particle batches for the current frame: trail and billboard
     /// quads plus, last, the mesh-renderer triangle batch.
     pub(super) particle_images: Option<Vec<ui_images::UploadedUiImage>>,
-    // Draw above all game labels and below player notices.
-    pub(super) tooltip: Option<(SceneGeometry, UiTextDraw)>,
+    tooltip: Cached<(Vec2, UiTooltipView), Option<(SceneGeometry, UiTextDraw)>>,
 }
 
 impl UiCache {
     pub(super) fn clear_text(&mut self) {
         self.labels = None;
         self.caret = None;
-        self.images = None;
-        self.tooltip = None;
+        self.images.clear();
+        self.tooltip.clear();
+    }
+
+    /// Drawn above all game labels and below player notices.
+    pub(super) fn tooltip(&self) -> Option<&(SceneGeometry, UiTextDraw)> {
+        self.tooltip.get()?.as_ref()
     }
 }
 
@@ -120,7 +118,7 @@ impl StandaloneGraphics {
         let runs = prepare_ui_text(&snapshot, |_| Some(&runtime.controls_font))
             .map_err(|error| error.to_string())?;
         let run = runs.first().ok_or("empty player notice")?;
-        let label = build_ui_text_draw(
+        let label = label_glyph_draws(
             &self.renderer,
             surface.device(),
             surface.queue(),
@@ -128,6 +126,7 @@ impl StandaloneGraphics {
             element,
             viewport,
         )?
+        .pop()
         .ok_or("empty player notice draw")?;
         let background = upload_ui_rects(
             &self.renderer,
@@ -161,7 +160,8 @@ impl StandaloneGraphics {
             return Ok(None);
         };
         let element = &snapshot.elements[0];
-        let label = build_ui_text_draw(&self.renderer, device, queue, &run, element, viewport)?;
+        let label =
+            label_glyph_draws(&self.renderer, device, queue, &run, element, viewport)?.pop();
         let background = upload_ui_rects(
             &self.renderer,
             device,
@@ -208,20 +208,21 @@ impl StandaloneGraphics {
             .rebind_overlay
             .as_ref()
             .or_else(|| runtime.ui.snapshot());
-        let particle_keys = ui_images::particle_texture_keys(&runtime.particles);
+        let particle_keys = voxy_presentation::particle_texture_keys(&runtime.particles);
         if snapshot.is_none() && particle_keys.is_empty() {
-            self.ui_image_textures = ui_images::UiImageTextures::default();
-            self.ui_cache.images = None;
+            self.ui_image_textures.clear();
+            self.ui_cache.images.clear();
             self.ui_cache.particle_images = None;
             return Ok(());
         }
         // UI images and particle billboards share the same decoded texture
         // cache, source-stamp reloading, count/byte budgets and white fallback.
         let mut keys = snapshot
-            .map(ui_images::ui_image_texture_keys)
+            .map(voxy_presentation::ui_image_texture_keys)
             .unwrap_or_default();
         keys.extend(particle_keys);
-        self.ui_image_textures.refresh_keys(
+        ui_images::refresh_textures(
+            &mut self.ui_image_textures,
             &self.renderer,
             device,
             queue,
@@ -230,20 +231,13 @@ impl StandaloneGraphics {
         )?;
         match snapshot {
             Some(snapshot) => {
-                let cached =
-                    self.ui_cache
-                        .images
-                        .as_ref()
-                        .is_some_and(|(cached_viewport, cached, _)| {
-                            *cached_viewport == viewport && cached == snapshot
-                        });
-                if !cached {
-                    let images =
-                        ui_images::upload_ui_images(&self.renderer, device, snapshot, viewport)?;
-                    self.ui_cache.images = Some((viewport, snapshot.clone(), images));
-                }
+                self.ui_cache
+                    .images
+                    .update(HudImages::new(snapshot, viewport), |_| {
+                        ui_images::upload_ui_images(&self.renderer, device, snapshot, viewport)
+                    })?;
             }
-            None => self.ui_cache.images = None,
+            None => self.ui_cache.images.clear(),
         }
         // Mirror `overlay_rects`: particle billboards and trails are only part
         // of the regular HUD overlay when no rebind overlay is active and a UI
@@ -295,68 +289,79 @@ impl StandaloneGraphics {
             return Ok(());
         };
         if self.ui_viewport.is_some() && !labels.controls {
-            labels.snapshot.apply_input_hints_with_extras(
+            labels.text.snapshot.apply_input_hints_with_extras(
                 &runtime.project.loaded.graph,
                 runtime.ui.localized_extras(),
                 voxy_gameplay::UiHintSource::Gestures,
             );
         }
+        self.update_tooltip(device, queue, runtime, viewport);
         if self.ui_cache.labels.as_ref() == Some(&labels) {
             return Ok(());
         }
-        let mut draws: Vec<super::UiTextOverlayLayer> = Vec::new();
+        let mut draws: Vec<TextLayer> = Vec::new();
         let mut caret = None;
-        let snapshot = &labels.snapshot;
-        if snapshot
-            .elements
-            .iter()
-            .any(|e| e.descriptor.text.is_some())
-        {
+        let HudText {
+            snapshot, cursor, ..
+        } = &labels.text;
+        if !snapshot.elements.is_empty() {
             let runs = voxy_gameplay::prepare_ui_text_at_cursor(
                 snapshot,
                 |id| runtime.display_font(id),
-                labels.cursor,
+                *cursor,
             )
             .map_err(|error| error.to_string())?;
             for label in &runs {
-                if !labels.controls && labels.cursor.is_some_and(|(owner, _)| owner == label.owner)
-                {
-                    caret = Some(text_overlay::CaretLayout::new(label));
+                if !labels.controls && cursor.is_some_and(|(owner, _)| owner == label.owner) {
+                    caret = Some(UiCaretOverlay::new(label));
                 }
                 let element = snapshot
                     .elements
                     .iter()
                     .find(|e| e.owner == label.owner)
                     .ok_or("stale UI text owner")?;
-                draws.extend(
-                    build_ui_text_draws(&self.renderer, device, queue, label, element, viewport)?
-                        .into_iter()
-                        .map(super::UiTextOverlayLayer::Text),
-                );
-                // Underline/strikethrough quads paint after this label's main
-                // pass (and after any bold copy), before the next label's
-                // layers, through the untextured white fallback.
-                let rects = super::ui_text_decoration_rects(label, element);
-                if !rects.is_empty()
-                    && let Some(geometry) =
-                        upload_ui_rects(&self.renderer, device, viewport, &rects)?
-                {
-                    draws.push(super::UiTextOverlayLayer::Quads(geometry));
-                }
+                draws.extend(label_layers(
+                    &self.renderer,
+                    device,
+                    queue,
+                    label,
+                    element,
+                    viewport,
+                )?);
             }
         }
-        self.ui_cache.tooltip = labels.tooltip.as_ref().and_then(|tip| {
-            self.tooltip_draw(device, queue, viewport, runtime, tip)
-                .unwrap_or_else(|error| {
-                    eprintln!("voxy_player: tooltip unavailable: {error}");
-                    None
-                })
-        });
         // Commit only after the last dependent upload succeeds.
         self.ui_text_draws = draws;
         self.ui_cache.caret = caret;
         self.ui_cache.labels = Some(labels);
         Ok(())
+    }
+
+    fn update_tooltip(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        runtime: &StandaloneRuntime,
+        viewport: Vec2,
+    ) {
+        let tip = runtime.ui.tooltip();
+        let Some(tip) = tip.filter(|_| runtime.rebind_overlay.is_none()) else {
+            self.ui_cache.tooltip.clear();
+            return;
+        };
+        let mut tooltip = std::mem::take(&mut self.ui_cache.tooltip);
+        let Ok(()) = tooltip.update((viewport, tip.clone()), |(viewport, tip)| {
+            // A failed tooltip stays hidden until it changes: retrying it every
+            // frame would only repeat the message.
+            Ok::<_, std::convert::Infallible>(
+                self.tooltip_draw(device, queue, *viewport, runtime, tip)
+                    .unwrap_or_else(|error| {
+                        eprintln!("voxy_player: tooltip unavailable: {error}");
+                        None
+                    }),
+            )
+        });
+        self.ui_cache.tooltip = tooltip;
     }
 }
 
@@ -396,7 +401,7 @@ fn notice_snapshot(notice: Notice, viewport: Vec2) -> Result<SceneUiSnapshot, St
 fn overlay_rects(
     runtime: &StandaloneRuntime,
     viewport: Vec2,
-    caret: Option<&text_overlay::CaretLayout>,
+    caret: Option<&UiCaretOverlay>,
     skip_particle_sprites: bool,
 ) -> Result<Vec<UiQuad>, String> {
     if let Some(overlay) = &runtime.rebind_overlay {
@@ -418,238 +423,66 @@ fn overlay_rects(
     let graph = &runtime.project.loaded.graph;
     let mut rects = Vec::new();
     for elem in &snap.elements {
-        if let Some(clip) = elem.clip {
-            if elem.descriptor.color[3] > 0.0 {
-                rects.push(UiQuad {
-                    rect: clip,
-                    color: elem.descriptor.color,
-                    rotation: 0.0,
-                });
-            }
-            if let Ok(Some(control)) = graph.component::<UiControl>(elem.owner) {
-                let state = runtime
-                    .ui
-                    .control_value(elem.owner)
-                    .unwrap_or((control.value, control.checked));
-                let mut control_rects = Vec::new();
-                append_control_rects(
-                    &mut control_rects,
-                    control,
-                    state,
-                    elem.indicator_clip(clip),
-                    elem.enabled,
-                );
-                rects.extend(control_rects.into_iter().map(flat_quad));
-            }
-        }
+        let control = graph.component::<UiControl>(elem.owner).ok().flatten();
+        let control = control.map(|control| {
+            let state = runtime.ui.control_value(elem.owner);
+            (*control, state.unwrap_or((control.value, control.checked)))
+        });
+        rects.extend(
+            element_overlay_rects(elem, control)
+                .into_iter()
+                .map(flat_quad),
+        );
     }
     if !runtime.particles.is_empty() {
         let vp = compute_view_projection_for(runtime.shaken_view().as_ref(), viewport)?;
-        // Textured trails, and every trail of a mesh-renderer system, are
-        // emitted as sprite batches by `particle_quad_batches` (before the
-        // billboards), so only untextured trails of a non-mesh system stay in
-        // the legacy overlay geometry. Drawing them first keeps trails behind
-        // the particle heads.
-        let batched_trails =
-            runtime.particles.has_textured_trails() || runtime.particles.has_mesh_particles();
-        if !(skip_particle_sprites && batched_trails) {
+        if !(skip_particle_sprites && trails_are_batched(&runtime.particles)) {
             let trails = runtime.particles.trail_strips();
             rects.extend(particle_trail_quads(&trails, vp, viewport));
         }
         if !skip_particle_sprites {
-            rects.extend(particle_sprites_for_system(
-                &runtime.particles,
-                vp,
-                viewport,
-            ));
+            rects.extend(particle_sprite_quads(&runtime.particles, vp, viewport));
         }
     }
-    if let Some(owner) = runtime.ui.focused_owner()
-        && let Some(element) = snap.elements.iter().find(|element| element.owner == owner)
-        && let Some(clip) = element.clip
-    {
-        let mut focus = Vec::new();
-        append_focus_ring(&mut focus, clip);
-        rects.extend(focus.into_iter().map(flat_quad));
-    }
-    if let Some(caret) = caret {
-        let mut caret_rects = Vec::new();
-        caret.append(&mut caret_rects, &runtime.ui);
-        rects.extend(caret_rects.into_iter().map(flat_quad));
-    }
-    for (_, rect, color) in voxy_gameplay::scrollbar_rects(snap, &runtime.project.loaded.graph) {
-        rects.push(flat_quad((rect, color)));
-    }
+    rects.extend(
+        hud_focus_rects(snap, &runtime.ui, caret, graph)
+            .into_iter()
+            .map(flat_quad),
+    );
     Ok(rects)
 }
 
-/// One painter-ordered particle quad (billboard or trail segment) with its
-/// optional texture attachment. `sort` carries the emitter's sort mode and
-/// sorting fudge (and the live particle index for deterministic ties).
-struct ParticleQuad {
-    sort: voxy_gameplay::ParticleSortItem,
-    texture: Option<String>,
-    uv: [f32; 4],
-    quad: UiQuad,
+/// Whether [`particle_quad_batches`] also paints the ribbons. Otherwise they
+/// are part of the HUD geometry, which is drawn earlier.
+fn trails_are_batched(particles: &voxy_gameplay::ParticleSystem) -> bool {
+    particles.has_textured_trails() || particles.has_mesh_particles()
 }
 
-/// Sorts globally into painter order (per-particle renderer sort mode / fudge,
-/// legacy far-to-near for defaults) and coalesces contiguous runs sharing one
-/// texture key. `texture: None` runs draw through the shared cache's white
-/// fallback.
-fn particle_quad_runs(
-    mut keyed: Vec<ParticleQuad>,
-    viewport: Vec2,
-) -> Result<Vec<ui_images::UiImageBatch>, String> {
-    voxy_gameplay::sort_particles(&mut keyed, |quad| quad.sort);
-    let mut batches = Vec::new();
-    let mut start = 0;
-    while start < keyed.len() {
-        let texture = keyed[start].texture.as_deref();
-        let mut end = start + 1;
-        while end < keyed.len() && keyed[end].texture.as_deref() == texture {
-            end += 1;
-        }
-        let mut batch = SpriteBatch::new(end - start);
-        for item in &keyed[start..end] {
-            let mut sprite = Sprite::from_logical_rect(
-                Vec2::new(item.quad.rect[0], item.quad.rect[1]),
-                Vec2::new(item.quad.rect[2], item.quad.rect[3]),
-                viewport,
-                item.quad.color,
-            )
-            .map_err(|error| error.to_string())?;
-            sprite.rotation = item.quad.rotation;
-            sprite.uv_min = Vec2::new(item.uv[0], item.uv[1]);
-            sprite.uv_max = Vec2::new(item.uv[2], item.uv[3]);
-            batch.push(sprite).map_err(|error| error.to_string())?;
-        }
-        batches.push(ui_images::UiImageBatch {
-            texture: keyed[start].texture.clone(),
-            mesh: batch.mesh().map_err(|error| error.to_string())?,
-        });
-        start = end;
-    }
-    Ok(batches)
-}
-
-/// Depth-sorted, texture-coalesced particle quad batches plus the mesh
-/// triangle batch for systems that leave the legacy untextured path.
-///
-/// Returns `None` when no live billboard, trail or mesh-renderer particle
-/// needs the batch path so the caller keeps the legacy untextured
-/// `ui_geometry` sprite path bit-for-bit. Otherwise textured trail batches
-/// come first (trails always paint behind billboard heads), built from the
-/// system's captured trail settings through the shared
-/// [`voxy_gameplay::particle_trail_strip_quads`] geometry: each strip carries
-/// its U span — stretched across the whole strip or tiled and split at tile
-/// boundaries — and its logical texture key. Untextured trails mixed into the
-/// same frame use `[0, 0, 1, 1]` UVs and a `None` key.
-///
-/// Then every visible billboard (including untextured ones, which coalesce
-/// into a `None`-texture batch drawn with the white fallback) is emitted in
-/// the same far-to-near painter order as `particle_sprites`. Quads are split
-/// into contiguous runs that share one texture key; `SpriteBatch` carries the
-/// per-quad UV rectangle, rotation and interpolated tint.
-///
-/// Finally, mesh-renderer particles — which never produce billboard quads —
-/// contribute depth-sorted, texture-coalesced triangle batches appended
-/// **last**, after every trail and billboard batch, mirroring the editor
-/// overlay. Sorted mesh particles are split into contiguous runs sharing one
-/// `ParticleSystem::particle_mesh_texture` key: a textured mesh particle
-/// carries its per-vertex template UVs and a `Some(key)` batch (resolved
-/// through the shared texture cache, white fallback on a missing key with the
-/// UVs and tint retained), while the legacy untextured path keeps
-/// `texture: None` and `uv = [0, 0]`. Template UVs take precedence over
-/// `texture_sheet` frames, which are billboard-only. A mesh system with
-/// untextured billboards/trails also enters this path: those sprites become
-/// `None`-key runs whose geometry stays bit-identical to the legacy quad
-/// geometry, so the mesh triangles can paint on top of them.
+/// Particle draws for a system the plain HUD geometry cannot show. `None`
+/// means nothing is textured and there are no mesh particles, so the HUD
+/// geometry already holds every particle.
 fn particle_quad_batches(
     particles: &voxy_gameplay::ParticleSystem,
     view_projection: Mat4,
     viewport: Vec2,
-) -> Result<Option<Vec<ui_images::UiImageBatch>>, String> {
-    let textured_particles = particles.has_textured_particles();
-    let textured_trails = particles.has_textured_trails();
-    let mesh_particles = particles.has_mesh_particles();
-    if !textured_particles && !textured_trails && !mesh_particles {
+) -> Result<Option<Vec<TexturedMesh>>, String> {
+    let trails = if trails_are_batched(particles) {
+        particles.trail_strips()
+    } else if particles.has_textured_particles() {
+        Vec::new()
+    } else {
         return Ok(None);
-    }
-    let mut batches = Vec::new();
-    // Trails travel through this path when they are textured (legacy
-    // behaviour) and whenever a mesh emitter is present: the whole particle
-    // overlay is then batched here so the mesh triangles can paint last.
-    if textured_trails || mesh_particles {
-        let trails = particles.trail_strips();
-        let mut keyed = Vec::new();
-        let mut sort_index = 0_usize;
-        for trail in &trails {
-            let settings = particles.trail_texture_settings(trail.particle_index);
-            let texture = settings.as_ref().map(|settings| settings.texture.clone());
-            for quad in voxy_gameplay::particle_trail_strip_quads(
-                trail,
-                settings.as_ref(),
-                view_projection,
-                viewport,
-            ) {
-                keyed.push(ParticleQuad {
-                    sort: voxy_gameplay::ParticleSortItem::by_distance(sort_index, quad.depth),
-                    texture: texture.clone(),
-                    uv: quad.uv,
-                    quad: UiQuad {
-                        rect: quad.rect,
-                        color: quad.color,
-                        rotation: quad.rotation,
-                    },
-                });
-                sort_index += 1;
-            }
-        }
-        batches.extend(particle_quad_runs(keyed, viewport)?);
-    }
-    let mut keyed = Vec::with_capacity(particles.len());
-    for (index, particle) in particles.particles().iter().enumerate() {
-        // Mesh-renderer particles never produce billboard quads; their
-        // projected triangles are appended after every sprite batch below.
-        // The particle's trails still take the trail path above.
-        if particles.particle_is_mesh(index) {
-            continue;
-        }
-        let renderer = particles.particle_renderer(index).unwrap_or_default();
-        let Some((depth, quad)) =
-            particle_billboard_for(particle, renderer, view_projection, viewport)
-        else {
-            continue;
-        };
-        let (texture, uv) = match particles.sprite_frame(index) {
-            Some(uv) => (particles.particle_texture(index).map(str::to_owned), uv),
-            None => (None, [0.0, 0.0, 1.0, 1.0]),
-        };
-        keyed.push(ParticleQuad {
-            sort: voxy_gameplay::ParticleSortItem::new(index, depth, particle.age, renderer),
-            texture,
-            uv,
-            quad,
-        });
-    }
-    batches.extend(particle_quad_runs(keyed, viewport)?);
-    // The mesh triangle batches paint last (the editor overlay order): after
-    // every trail and billboard batch, coalesced by texture key.
-    for batch in super::particle_mesh::particle_mesh_batches(particles, view_projection, viewport)?
-    {
-        batches.push(ui_images::UiImageBatch {
-            texture: batch.texture,
-            mesh: batch.mesh,
-        });
-    }
-    Ok(Some(batches))
+    };
+    voxy_presentation::particle_batches(particles, &trails, view_projection, viewport)
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::loader::{LoadedPlayerProject, build_player_registry};
+    use voxy_render::{Sprite, SpriteBatch};
 
     #[test]
     fn player_notices_fit_small_windows_without_game_fonts_or_actions() {
@@ -737,9 +570,7 @@ mod tests {
                 ui.focused_text_display_cursor(),
             )
             .unwrap();
-            text_overlay::CaretLayout::new(
-                labels.iter().find(|label| label.owner == owner).unwrap(),
-            )
+            UiCaretOverlay::new(labels.iter().find(|label| label.owner == owner).unwrap())
         };
         let layout = make(&runtime.ui);
         let mut rects = vec![];
@@ -829,6 +660,7 @@ mod tests {
         let viewport = Vec2::new(viewport[0], viewport[1]);
         let labels = Labels::current(&runtime, viewport).unwrap();
         let element = labels
+            .text
             .snapshot
             .elements
             .iter()
@@ -847,9 +679,9 @@ mod tests {
             placeholder_color
         );
         let runs = voxy_gameplay::prepare_ui_text_at_cursor(
-            &labels.snapshot,
+            &labels.text.snapshot,
             |id| runtime.ui_fonts.get(id),
-            labels.cursor,
+            labels.text.cursor,
         )
         .unwrap();
         let run = runs.iter().find(|run| run.owner == owner).unwrap();
@@ -873,6 +705,7 @@ mod tests {
         assert_eq!(runtime.ui.text_cursor(owner), Some(0));
         let focused = Labels::current(&runtime, viewport).unwrap();
         let element = focused
+            .text
             .snapshot
             .elements
             .iter()
@@ -882,9 +715,9 @@ mod tests {
         assert_eq!(element.descriptor.text.as_ref().unwrap().content, "");
         assert_eq!(runtime.ui.text_input_display(owner).as_deref(), Some(""));
         let runs = voxy_gameplay::prepare_ui_text_at_cursor(
-            &focused.snapshot,
+            &focused.text.snapshot,
             |id| runtime.ui_fonts.get(id),
-            focused.cursor,
+            focused.text.cursor,
         )
         .unwrap();
         let run = runs.iter().find(|run| run.owner == owner).unwrap();
@@ -898,6 +731,7 @@ mod tests {
         runtime.ui.focus_text(None);
         let labels = Labels::current(&runtime, viewport).unwrap();
         let element = labels
+            .text
             .snapshot
             .elements
             .iter()
@@ -918,6 +752,7 @@ mod tests {
         let make = || Labels::current(&runtime, viewport).unwrap();
         let original = make();
         let id = original
+            .text
             .snapshot
             .elements
             .iter()
@@ -929,7 +764,7 @@ mod tests {
         changed.controls = true;
         assert!(changed != original);
         let mut changed = make();
-        changed.snapshot.elements[id]
+        changed.text.snapshot.elements[id]
             .descriptor
             .text
             .as_mut()
@@ -938,7 +773,7 @@ mod tests {
             .push('A');
         assert!(changed != original);
         let mut changed = make();
-        changed.snapshot.elements[id]
+        changed.text.snapshot.elements[id]
             .descriptor
             .text
             .as_mut()
@@ -946,28 +781,22 @@ mod tests {
             .color[3] = 0.125;
         assert!(changed != original);
         let mut changed = make();
-        changed.snapshot.elements[id].clip.as_mut().unwrap()[2] *= 0.5;
+        changed.text.snapshot.elements[id].clip.as_mut().unwrap()[2] *= 0.5;
         assert!(changed != original);
         let mut changed = make();
-        let label = &mut changed.snapshot.elements[id];
+        let label = &mut changed.text.snapshot.elements[id];
         label.text_align = match label.text_align {
             voxy_gameplay::UiTextAlign::End => voxy_gameplay::UiTextAlign::Start,
             _ => voxy_gameplay::UiTextAlign::End,
         };
         assert!(changed != original);
         let mut changed = make();
-        changed.snapshot.elements[id].text_shadow = Some(voxy_gameplay::UiTextShadow::default());
+        changed.text.snapshot.elements[id].text_shadow =
+            Some(voxy_gameplay::UiTextShadow::default());
         assert!(changed != original);
         let mut changed = make();
-        changed.snapshot.elements[id].text_outline = Some(voxy_gameplay::UiTextOutline::default());
-        assert!(changed != original);
-        let mut changed = make();
-        changed.tooltip = Some(UiTooltipView {
-            owner: changed.snapshot.elements[id].owner,
-            text: "TEST".into(),
-            font: "test".into(),
-            anchor: [50., 30., 15., 20.],
-        });
+        changed.text.snapshot.elements[id].text_outline =
+            Some(voxy_gameplay::UiTextOutline::default());
         assert!(changed != original);
     }
 
@@ -981,23 +810,41 @@ mod tests {
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
         let mut gfx = StandaloneGraphics::build(&device, &queue, renderer, &runtime).unwrap();
-        let mut prepare = |gfx: &mut StandaloneGraphics, size| {
-            gfx.prepare_draws(&device, &queue, &mut runtime, size, &mut None)
+        let prepare = |gfx: &mut StandaloneGraphics, runtime: &mut StandaloneRuntime, size| {
+            gfx.prepare_draws(&device, &queue, runtime, size, &mut None)
                 .unwrap();
             let text_vertices = match &gfx.ui_text_draws[0] {
-                UiTextOverlayLayer::Text(draw) => Arc::clone(&draw.geometry.vertices),
-                UiTextOverlayLayer::Quads(geometry) => Arc::clone(&geometry.vertices),
+                TextLayer::Glyphs(draw) => Arc::clone(&draw.geometry.vertices),
+                TextLayer::Quads(geometry) => Arc::clone(&geometry.vertices),
             };
             (
                 Arc::clone(&gfx.ui_geometry.as_ref().unwrap().vertices),
                 text_vertices,
             )
         };
-        let first = prepare(&mut gfx, [960, 540]);
-        let repeat = prepare(&mut gfx, [960, 540]);
+        let first = prepare(&mut gfx, &mut runtime, [960, 540]);
+        let repeat = prepare(&mut gfx, &mut runtime, [960, 540]);
         assert!(Arc::ptr_eq(&first.0, &repeat.0));
         assert!(Arc::ptr_eq(&first.1, &repeat.1));
-        let resized = prepare(&mut gfx, [1280, 720]);
+
+        // A panel without text changes the rectangles, not the labels.
+        let graph = &mut runtime.project.loaded.graph;
+        let panel = graph
+            .active_components::<voxy_gameplay::UiElement>()
+            .find(|(_, element)| element.text.is_none() && element.color[3] > 0.0)
+            .map(|(owner, element)| (owner, element.clone()));
+        let (owner, mut element) = panel.expect("the sample HUD has a plain panel");
+        element.color[0] = 1.0 - element.color[0];
+        graph.insert_component(owner, element).unwrap();
+        runtime
+            .ui
+            .refresh(&runtime.project.loaded.graph, [960., 540.])
+            .unwrap();
+        let recolored = prepare(&mut gfx, &mut runtime, [960, 540]);
+        assert!(!Arc::ptr_eq(&first.0, &recolored.0));
+        assert!(Arc::ptr_eq(&first.1, &recolored.1));
+
+        let resized = prepare(&mut gfx, &mut runtime, [1280, 720]);
         assert!(!Arc::ptr_eq(&first.0, &resized.0));
         assert!(!Arc::ptr_eq(&first.1, &resized.1));
     }
@@ -1075,6 +922,12 @@ mod tests {
             batch.push(sprite).unwrap();
         }
         batch.mesh().unwrap()
+    }
+
+    /// Position in logical pixels of the 100x100 test viewport.
+    fn px(vertex: &voxy_render::SceneVertex) -> [f32; 2] {
+        let [x, y, _] = vertex.position;
+        [(x + 1.0) * 50.0, (1.0 - y) * 50.0]
     }
 
     /// Builds a scene from `(emitter JSON, translation, has mesh template)`
@@ -1250,7 +1103,7 @@ mod tests {
             assert_eq!(quad[0].color, quad[3].color, "constant alpha trail");
         }
         assert_eq!(
-            ui_images::particle_texture_keys(&system)
+            voxy_presentation::particle_texture_keys(&system)
                 .into_iter()
                 .collect::<Vec<_>>(),
             vec!["fx/sprite".to_owned(), "fx/trail".to_owned()]
@@ -1360,7 +1213,7 @@ mod tests {
         assert!(system.is_empty());
         assert!(!system.has_textured_trails());
         assert_eq!(
-            ui_images::particle_texture_keys(&system)
+            voxy_presentation::particle_texture_keys(&system)
                 .into_iter()
                 .collect::<Vec<_>>(),
             vec!["fx/sprite".to_owned(), "fx/trail".to_owned()]
@@ -1439,7 +1292,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let legacy = particle_sprites(plain.particles(), Mat4::IDENTITY, Vec2::new(100.0, 100.0));
+        let legacy = particle_sprite_quads(&plain, Mat4::IDENTITY, Vec2::new(100.0, 100.0));
         assert_eq!(legacy.len(), 1);
         assert_eq!(legacy[0].rect, [45.0, 45.0, 10.0, 10.0]);
 
@@ -1504,7 +1357,7 @@ mod tests {
         assert!(system.is_empty());
         assert!(!system.has_textured_particles());
         assert_eq!(
-            ui_images::particle_texture_keys(&system)
+            voxy_presentation::particle_texture_keys(&system)
                 .into_iter()
                 .collect::<Vec<_>>(),
             vec!["fx/preload".to_owned()]
@@ -1691,7 +1544,7 @@ mod tests {
         assert_eq!(batches.len(), 2);
         // Equal depths keep index order: fx/small (24 px floor) then fx/large.
         assert_eq!(batches[0].texture.as_deref(), Some("fx/small"));
-        let span = |batch: &ui_images::UiImageBatch| {
+        let span = |batch: &TexturedMesh| {
             let mut min = f32::INFINITY;
             let mut max = f32::NEG_INFINITY;
             for vertex in batch.mesh.vertices() {
@@ -1712,7 +1565,7 @@ mod tests {
         assert!(system.has_mesh_particles());
         assert!(!system.has_textured_particles());
         assert!(
-            particle_sprites_for_system(&system, Mat4::IDENTITY, viewport).is_empty(),
+            particle_sprite_quads(&system, Mat4::IDENTITY, viewport).is_empty(),
             "mesh particles never become billboard quads"
         );
         let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
@@ -1727,8 +1580,8 @@ mod tests {
         assert_eq!(batches[0].mesh.indices(), &[0, 1, 2]);
         let expected = [[50.0, 50.0], [60.0, 50.0], [50.0, 40.0]];
         for (vertex, [x, y]) in batches[0].mesh.vertices().iter().zip(expected) {
-            assert!((vertex.position[0] - x).abs() <= 1.0e-4, "{vertex:?}");
-            assert!((vertex.position[1] - y).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((px(vertex)[0] - x).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((px(vertex)[1] - y).abs() <= 1.0e-4, "{vertex:?}");
             assert_eq!(vertex.position[2], 0.0);
             // No template uvs and no emitter texture: legacy [0, 0] kept.
             assert_eq!(vertex.uv, [0.0, 0.0]);
@@ -1737,11 +1590,6 @@ mod tests {
                 voxy_gameplay::ParticleEmitter3D::default().color
             );
         }
-        let direct =
-            super::super::particle_mesh::particle_mesh_batches(&system, Mat4::IDENTITY, viewport)
-                .unwrap();
-        assert_eq!(direct.len(), 1);
-        assert_eq!(mesh_bits(&direct[0].mesh), mesh_bits(&batches[0].mesh));
 
         // A texture on a mesh-only emitter does not switch to the textured
         // billboard path: the same single `None` mesh batch is produced.
@@ -1768,16 +1616,9 @@ mod tests {
                 .is_none(),
             "no mesh particles -> the untouched legacy untextured path"
         );
-        let legacy = particle_sprites(plain.particles(), Mat4::IDENTITY, viewport);
-        assert_eq!(legacy.len(), 1);
         assert_eq!(
-            particle_sprites_for_system(&plain, Mat4::IDENTITY, viewport),
-            legacy
-        );
-        assert!(
-            super::super::particle_mesh::particle_mesh_batches(&plain, Mat4::IDENTITY, viewport)
-                .unwrap()
-                .is_empty()
+            particle_sprite_quads(&plain, Mat4::IDENTITY, viewport).len(),
+            1
         );
     }
 
@@ -1796,10 +1637,10 @@ mod tests {
 
         // The billboard path still sees exactly the one billboard quad and
         // its bytes equal the legacy helper over the same particles.
-        let legacy_quads = particle_sprites(billboard_only.particles(), Mat4::IDENTITY, viewport);
+        let legacy_quads = particle_sprite_quads(&billboard_only, Mat4::IDENTITY, viewport);
         assert_eq!(legacy_quads.len(), 1);
         assert_eq!(
-            particle_sprites_for_system(&mixed, Mat4::IDENTITY, viewport),
+            particle_sprite_quads(&mixed, Mat4::IDENTITY, viewport),
             legacy_quads,
             "the mesh particle contributes no billboard quad"
         );
@@ -1823,8 +1664,8 @@ mod tests {
         // Mesh emitter at x = 0.5: template 0.2 at size 1 -> screen 75..85.
         let expected = [[75.0, 50.0], [85.0, 50.0], [75.0, 40.0]];
         for (vertex, [x, y]) in batches[1].mesh.vertices().iter().zip(expected) {
-            assert!((vertex.position[0] - x).abs() <= 1.0e-4, "{vertex:?}");
-            assert!((vertex.position[1] - y).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((px(vertex)[0] - x).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((px(vertex)[1] - y).abs() <= 1.0e-4, "{vertex:?}");
         }
 
         // No mesh particles -> the old untextured path is used unchanged.
@@ -1893,7 +1734,7 @@ mod tests {
         ]);
         assert!(system.has_textured_particles());
         assert!(system.has_mesh_particles());
-        let sprites = particle_sprites_for_system(&system, Mat4::IDENTITY, viewport);
+        let sprites = particle_sprite_quads(&system, Mat4::IDENTITY, viewport);
         assert_eq!(sprites.len(), 1, "only the billboard particle is a quad");
         assert_eq!(sprites[0].rect[2], 10.0);
 
@@ -1912,8 +1753,8 @@ mod tests {
         }
         let expected = [[50.0, 50.0], [60.0, 50.0], [50.0, 40.0]];
         for (vertex, [x, y]) in batches[1].mesh.vertices().iter().zip(expected) {
-            assert!((vertex.position[0] - x).abs() <= 1.0e-4, "{vertex:?}");
-            assert!((vertex.position[1] - y).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((px(vertex)[0] - x).abs() <= 1.0e-4, "{vertex:?}");
+            assert!((px(vertex)[1] - y).abs() <= 1.0e-4, "{vertex:?}");
         }
     }
 
@@ -2024,7 +1865,7 @@ mod tests {
         for (batch, center_x) in batches.iter().zip([75.0, 50.0, 25.0]) {
             assert_eq!(batch.mesh.vertices().len(), 3);
             assert_eq!(batch.mesh.indices(), &[0, 1, 2]);
-            assert!((batch.mesh.vertices()[0].position[0] - center_x).abs() < 1.0e-4);
+            assert!((px(&batch.mesh.vertices()[0])[0] - center_x).abs() < 1.0e-4);
             for (vertex, uv) in
                 batch
                     .mesh
@@ -2036,7 +1877,7 @@ mod tests {
             }
         }
         assert_eq!(
-            ui_images::particle_texture_keys(&system)
+            voxy_presentation::particle_texture_keys(&system)
                 .into_iter()
                 .collect::<Vec<_>>(),
             vec!["fx/a".to_owned(), "fx/b".to_owned()]
@@ -2067,9 +1908,9 @@ mod tests {
 
         // Missing key: the batch keeps the key and template UVs; the shared
         // texture cache resolves an unknown key to the white fallback (see
-        // `ui_images::tests::missing_particle_texture_keys_stay_on_the_white_fallback`).
+        // `voxy_presentation::TextureCache::texture`).
         let system = uv_mesh_system(&[(missing, [0.0, 0.0, 0.5])]);
-        assert!(ui_images::particle_texture_keys(&system).contains("fx/missing"));
+        assert!(voxy_presentation::particle_texture_keys(&system).contains("fx/missing"));
         let batches = particle_quad_batches(&system, Mat4::IDENTITY, viewport)
             .unwrap()
             .unwrap();

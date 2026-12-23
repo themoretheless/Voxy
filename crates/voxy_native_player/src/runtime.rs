@@ -467,15 +467,8 @@ impl StandaloneRuntime {
     /// completed frame. The caller swaps it in together with rebuilt render and
     /// audio resources, so a failed rebuild cannot leave mismatched state.
     pub fn reloaded_slot(&self, slot: &Path) -> Result<Self, String> {
-        if self.target.as_os_str().is_empty() {
-            return Err("player target path is not set".into());
-        }
-        let registry = self.registry.clone();
-        let project = LoadedPlayerProject::open(&self.target, &registry)?;
-        let mut reloaded = Self::load(slot, project, registry).map_err(|e| e.to_string())?;
-        reloaded.target.clone_from(&self.target);
-        reloaded.preparation.enable_like(&self.preparation);
-        Ok(reloaded)
+        let bytes = voxy_player::desktop::slots::read_game_file(slot)?;
+        self.reloaded_slot_bytes(&bytes)
     }
 
     /// Same reload contract as [`Self::reloaded_slot`] for bytes already read
@@ -486,7 +479,15 @@ impl StandaloneRuntime {
         }
         let registry = self.registry.clone();
         let project = LoadedPlayerProject::open(&self.target, &registry)?;
-        let mut reloaded = Self::load_bytes(bytes, project, registry).map_err(|e| e.to_string())?;
+        // The store knows a resource by its asset id, which another manifest
+        // may bind elsewhere. Changed files are noticed by their stamps.
+        let resources = if project.assets == self.project.assets {
+            self.resources.reopened()
+        } else {
+            ResourceStore::default()
+        };
+        let mut reloaded = Self::load_bytes_with(bytes, project, registry, resources)
+            .map_err(|e| e.to_string())?;
         reloaded.target.clone_from(&self.target);
         reloaded.preparation.enable_like(&self.preparation);
         Ok(reloaded)

@@ -1,18 +1,17 @@
 //! Runtime extraction for the shared HDR scene fog pass. No authoring data or
 //! callbacks are needed after the project/scene is loaded.
-use super::super::loader::{StandaloneShadow, StandaloneShadowCaster};
 use super::{
     STANDALONE_MATERIAL_WGSL, SceneCamera, SceneDraw, SceneGeometry, SceneRenderer,
     StandaloneLight, StandaloneRuntime, ViewSetup,
 };
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
+use voxy_presentation::{FogScene, active_shadow, casts_shadow, has_lit_receiver};
 use voxy_render::{
-    DirectionalScatteringOptions, ExtinctionGridView, RendererError, SceneView, ShadowMap,
-    ShadowSettings,
+    RendererError, SceneView, ShadowMap, ShadowSettings,
     scene_fog::{FogFrame, FogSampling, FogTargets, FogTransport, FogView, SceneFogPass},
 };
-use voxy_scene::{FogBounds, FogVolume, NodeId, SceneGraph};
+use voxy_scene::{FogVolume, NodeId, SceneGraph};
 
 struct Shadow {
     map: Arc<ShadowMap>,
@@ -81,32 +80,23 @@ impl State {
 pub(crate) struct Frame<'a> {
     state: &'a State,
     cameras: [Option<SceneCamera>; 2],
-    volume: FogVolume,
-    bounds: FogBounds,
-    scattering: Option<DirectionalScatteringOptions>,
+    scene: FogScene,
     casters: Vec<(&'a SceneGeometry, Mat4)>,
     frames: Vec<FogFrame>,
 }
 
 fn shadow_config(
     scene: &SceneGraph,
-    owner: NodeId,
-    direction: Vec3,
     device: &wgpu::Device,
 ) -> Result<Option<(u32, ShadowSettings)>, String> {
-    let config = scene
-        .component::<StandaloneShadow>(owner)
-        .map_err(|e| e.to_string())?;
-    if let Some(config) = config.filter(|c| c.enabled) {
-        let settings = config.settings(direction)?;
-        let size = config.resolution;
-        if size > device.limits().max_texture_dimension_2d {
-            return Err("shadow resolution exceeds GPU texture capacity".into());
-        }
-        Ok(Some((size, settings)))
-    } else {
-        Ok(None)
+    let Some((camera, direction)) = active_shadow(scene).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let settings = camera.settings(Vec3::from_array(direction))?;
+    if camera.resolution > device.limits().max_texture_dimension_2d {
+        return Err("shadow resolution exceeds GPU texture capacity".into());
     }
+    Ok(Some((camera.resolution, settings)))
 }
 
 pub(crate) struct Passes<'a> {
@@ -119,10 +109,7 @@ impl<'a> Passes<'a> {
     pub(super) fn casts(&self, scene: &SceneGraph, node: NodeId) -> Result<bool, String> {
         Ok(
             (self.direct.is_some() || self.fog.as_ref().is_some_and(|f| f.state.shadow.is_some()))
-                && scene
-                    .component::<StandaloneShadowCaster>(node)
-                    .map_err(|e| e.to_string())?
-                    .is_some_and(|c| c.enabled),
+                && casts_shadow(scene, node).map_err(|e| e.to_string())?,
         )
     }
     pub(super) fn add_caster(
@@ -166,24 +153,14 @@ pub(super) fn prepare<'a>(
         size,
     )?;
     let scene = &runtime.project.loaded.graph;
-    let config = if fog.is_none()
-        && let Some((owner, light)) = scene.active_components::<StandaloneLight>().next()
-    {
-        shadow_config(scene, owner, Vec3::from_array(light.direction), device)?
+    let config = if fog.is_none() {
+        shadow_config(scene, device)?
     } else {
         None
     };
     // Unlit meshes can cast onto other models. They never receive direct
     // light themselves. Fog has its own scattering receiver regardless.
-    let config = config.filter(|_| {
-        scene.active_components::<String>().any(|(node, _)| {
-            scene
-                .component::<super::StandaloneMaterial>(node)
-                .ok()
-                .flatten()
-                .is_none_or(|m| m.lit)
-        })
-    });
+    let config = config.filter(|_| has_lit_receiver(scene));
     let Some((size, settings)) = config else {
         if plain.is_some() {
             pollster::block_on(renderer.set_lambert_shadows(STANDALONE_MATERIAL_WGSL, None))
@@ -221,28 +198,15 @@ pub(super) fn prepare<'a>(
     })
 }
 
-fn lighting(
+/// Keeps the shadow map of a fogged scene in step with its light.
+fn update_shadow(
     pass: &mut SceneFogPass,
     shadow_program: &ShadowMap,
     scene: &SceneGraph,
-    volume: FogVolume,
     device: &wgpu::Device,
     shadow: &mut Option<Shadow>,
-) -> Result<Option<DirectionalScatteringOptions>, String> {
-    // Only a light authored in the scene scatters. A default material-preview
-    // light must not illuminate the medium in an otherwise unlit scene.
-    let Some((owner, light)) = scene.active_components::<StandaloneLight>().next() else {
-        *shadow = None;
-        return Ok(None);
-    };
-    let direction = Vec3::from_array(light.direction);
-    if !direction.is_finite()
-        || direction.length_squared() <= 1e-8
-        || !(0. ..=10.).contains(&light.intensity)
-    {
-        return Err("invalid presentation light".into());
-    }
-    if let Some((size, settings)) = shadow_config(scene, owner, direction, device)? {
+) -> Result<(), String> {
+    if let Some((size, settings)) = shadow_config(scene, device)? {
         if let Some(current) = shadow.as_mut().filter(|s| s.map.texture().width() == size) {
             current
                 .transport
@@ -266,13 +230,7 @@ fn lighting(
     } else {
         *shadow = None;
     }
-    Ok(Some(DirectionalScatteringOptions {
-        direction_to_light: light.direction,
-        irradiance_rgb: light.irradiance(),
-        albedo: volume.single_scattering_albedo,
-        asymmetry: volume.asymmetry,
-        samples: volume.samples,
-    }))
+    Ok(())
 }
 
 fn overlay_depth(device: &wgpu::Device, [w, h]: [u32; 2]) -> wgpu::TextureView {
@@ -310,7 +268,11 @@ fn prepare_fog<'a>(
         .simulation
         .render_world_cached(scene, &mut runtime.render_worlds, owner)
         .map_err(|e| e.to_string())?;
-    let bounds = volume.world_bounds(world).map_err(|e| e.to_string())?;
+    let fog = FogScene {
+        volume: *volume,
+        bounds: volume.world_bounds(world).map_err(|e| e.to_string())?,
+        light: StandaloneLight::active(scene).map(|(_, light)| light),
+    };
     let sampling = FogSampling {
         msaa4: renderer.supports_msaa4(),
         xray: false,
@@ -323,10 +285,7 @@ fn prepare_fog<'a>(
         voxy_render::scene_fog::validate_volume_view(
             [w, size[1]],
             device.limits().max_storage_buffer_binding_size,
-            scene
-                .active_components::<StandaloneLight>()
-                .next()
-                .map(|_| volume.samples),
+            fog.light.map(|_| volume.samples),
         )
         .map_err(|e| e.to_string())?;
     }
@@ -355,11 +314,10 @@ fn prepare_fog<'a>(
             state.targets.push(Arc::new(target));
         }
     }
-    let scattering = lighting(
+    update_shadow(
         &mut state.pass,
         shadow_program,
         scene,
-        *volume,
         device,
         &mut state.shadow,
     )?;
@@ -371,9 +329,7 @@ fn prepare_fog<'a>(
     Ok(Some(Frame {
         state,
         cameras: [Some(setup.primary_camera), setup.secondary_camera],
-        volume: *volume,
-        bounds,
-        scattering,
+        scene: fog,
         casters: Vec::new(),
         frames: Vec::new(),
     }))
@@ -424,13 +380,8 @@ impl Frame<'_> {
                     region: view.viewport,
                     camera,
                     draws: view.draws,
-                    grid: ExtinctionGridView {
-                        origin: self.bounds.origin,
-                        spacing: self.bounds.extent,
-                        shape: [1; 3],
-                        extinction_m_inverse: &[self.volume.extinction_m_inverse],
-                    },
-                    scattering: self.scattering,
+                    grid: self.scene.grid(),
+                    scattering: self.scene.scattering(),
                     shadow_transport: state.shadow.as_ref().map(|s| &s.transport),
                 },
             ))?);
@@ -455,6 +406,7 @@ impl Frame<'_> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::loader::{StandaloneShadow, StandaloneShadowCaster};
     use crate::render::OffscreenRenderer;
     use std::hash::{Hash as _, Hasher as _};
 
@@ -540,6 +492,45 @@ pub(super) mod tests {
                 Some(again),
                 "shadows had no effect"
             );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn a_moved_light_compiles_nothing_and_matches_a_fresh_renderer() {
+        for clear in [false, true] {
+            let mut runtime = start(&project());
+            if clear {
+                runtime.transition_to_scene("aftermath.scene.json").unwrap();
+            }
+            cast_shadows(&mut runtime);
+            // The example is authored unlit, which only fog scattering ignores.
+            let graph = &mut runtime.project.loaded.graph;
+            let models: Vec<_> = graph.components::<String>().map(|(node, _)| node).collect();
+            for node in models {
+                graph
+                    .insert_component(node, crate::loader::StandaloneMaterial::default())
+                    .unwrap();
+            }
+            let mut target = OffscreenRenderer::create_for_test(&mut runtime, VIEWPORT).unwrap();
+            let mut last = frame(&mut target, &mut runtime);
+            for direction in [[0.5, 0.8, 0.3], [-0.6, 0.7, 0.2]] {
+                let graph = &mut runtime.project.loaded.graph;
+                let (sun, light) = graph.active_components::<StandaloneLight>().next().unwrap();
+                let light = StandaloneLight {
+                    direction,
+                    ..*light
+                };
+                graph.insert_component(sun, light).unwrap();
+                // Creating a renderer also refreshes the UI snapshot both draw from.
+                let mut fresh = OffscreenRenderer::create_for_test(&mut runtime, VIEWPORT).unwrap();
+                let before = voxy_render::scene_pipelines_compiled();
+                let moved = frame(&mut target, &mut runtime);
+                assert_eq!(voxy_render::scene_pipelines_compiled(), before);
+                assert_eq!(moved, frame(&mut fresh, &mut runtime), "clear {clear}");
+                assert_ne!(moved, last, "the light had no effect, clear {clear}");
+                last = moved;
+            }
         }
     }
 }

@@ -21,6 +21,8 @@ mod cpu_morph;
 pub(super) use cpu_morph::prepare_cpu_morph;
 mod skinned_lod;
 pub(super) use skinned_lod::prepare_skinned_lod;
+mod store;
+pub(super) use store::{ModelStore, SceneModels};
 
 fn decode_gltf(
     package: &ResourcePackage,
@@ -74,25 +76,49 @@ pub(super) fn load_animation_source(
 
 // Depth precision is optional. It cannot reduce the existing GPU mesh
 // allowance or make a formerly valid package fail to load.
-pub(super) struct UploadBudget {
-    pub(super) geometry: u64,
+#[derive(Clone, Copy)]
+struct UploadBudget {
+    geometry: u64,
     bounds: u64,
+    /// A mesh went without depth bounds because they were used up.
+    bounds_skipped: bool,
+    /// Estimated CPU memory the models keep: twice their encoded buffers.
+    decoded: u64,
 }
 
 impl UploadBudget {
-    pub(super) fn new() -> Self {
+    fn new() -> Self {
         Self {
             geometry: GEOMETRY_BYTES,
             bounds: 2 * 1024 * 1024,
+            bounds_skipped: false,
+            decoded: 0,
         }
+    }
+
+    fn charge(&mut self, bytes: u64) -> Result<(), JsValue> {
+        self.geometry = self
+            .geometry
+            .checked_sub(bytes)
+            .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+        Ok(())
+    }
+
+    fn keep_decoded(&mut self, encoded: usize) {
+        self.decoded += encoded as u64 * 2;
     }
 
     fn depth_bounds(&mut self, mesh: &SceneMesh) -> Option<voxy_render::SceneDepthBounds> {
         if self.bounds == 0 {
+            self.bounds_skipped = true;
             return None;
         }
         let bounds = voxy_render::SceneDepthBounds::new(mesh);
-        self.bounds = self.bounds.checked_sub(bounds.allocation_bytes())?;
+        let Some(left) = self.bounds.checked_sub(bounds.allocation_bytes()) else {
+            self.bounds_skipped = true;
+            return None;
+        };
+        self.bounds = left;
         Some(bounds)
     }
 }
@@ -103,10 +129,7 @@ fn upload_geometry(
     mesh: &SceneMesh,
     remaining: &mut UploadBudget,
 ) -> Result<Rc<StaticPart>, JsValue> {
-    remaining.geometry = remaining
-        .geometry
-        .checked_sub(SceneRenderer::mesh_allocation_bytes(mesh))
-        .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+    remaining.charge(SceneRenderer::mesh_allocation_bytes(mesh))?;
     let bounds = remaining.depth_bounds(mesh);
     let geometry = renderer.upload_mesh(device, mesh).map_err(error)?;
     Ok(Rc::new(StaticPart { geometry, bounds }))
@@ -116,7 +139,7 @@ fn upload_animated(
     model: ModelAsset,
     textures: &mut ProjectTextures<'_>,
     remaining_geometry: &mut UploadBudget,
-    skinner: &mut Option<SceneSkinner>,
+    skinner: &mut Option<Rc<SceneSkinner>>,
 ) -> Result<ProjectModel, JsValue> {
     let needs_skinner = model.has_morph()
         || model
@@ -126,7 +149,7 @@ fn upload_animated(
     let mut cpu_fallback = false;
     if needs_skinner && skinner.is_none() {
         match SceneSkinner::new(textures.renderer) {
-            Ok(created) => *skinner = Some(created),
+            Ok(created) => *skinner = Some(Rc::new(created)),
             Err(SceneSkinError::Unsupported) => {
                 // WebGL/no-compute backends bake skinned and morph parts on the CPU.
                 cpu_fallback = true;
@@ -222,7 +245,7 @@ pub(super) fn empty_part_model() -> ProjectModel {
 /// The scene object's own world transform replaces the glTF node's local
 /// transform, matching expanded hierarchies in the editor and the native
 /// player; selected parts intentionally use base node geometry without LOD.
-pub(super) fn upload_static_node_part(
+fn upload_static_node_part(
     node: &voxy_model::ImportedNode,
     sidecar: Option<&ModelImportConfig>,
     images: &[voxy_render::ImageAsset],
@@ -275,7 +298,7 @@ fn read_sidecar(
     clippy::too_many_arguments,
     reason = "package, source path, part selection, renderer/device/queue, budget and skinner are all required"
 )]
-pub(super) fn load_model(
+fn load_model(
     package: &ResourcePackage,
     source: &SourcePath,
     part: Option<u32>,
@@ -283,7 +306,7 @@ pub(super) fn load_model(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     remaining_geometry: &mut UploadBudget,
-    skinner: &mut Option<SceneSkinner>,
+    skinner: &mut Option<Rc<SceneSkinner>>,
 ) -> Result<ProjectModel, JsValue> {
     let extension = std::path::Path::new(source.as_str())
         .extension()
@@ -387,6 +410,8 @@ pub(super) fn load_model(
                 return Err(error("animated models require a whole-model owner"));
             }
             let model = parse_animated(&bytes, &buffers)?;
+            remaining_geometry
+                .keep_decoded(bytes.len() + buffers.iter().map(Vec::len).sum::<usize>());
             let mut textures = ProjectTextures::new(renderer, device, queue, &images, sidecar);
             return upload_animated(model, &mut textures, remaining_geometry, skinner);
         }
@@ -405,7 +430,7 @@ pub(super) fn load_model(
 /// Groups textured static glTF/GLB nodes into per-node base draws. Used for
 /// whole models with mixed/multiple textures (including multi-material
 /// certified bases, where a single certified mesh cannot carry all textures).
-pub(super) fn upload_static_gltf_nodes(
+fn upload_static_gltf_nodes(
     nodes: Vec<voxy_model::ImportedNode>,
     images: &[voxy_render::ImageAsset],
     sidecar: Option<ModelImportConfig>,

@@ -51,7 +51,8 @@ fn original_probe_interpolation_words_are_preserved() -> Result<(), Box<dyn std:
     }
     let grid = crate::probe_gi::ProbeGrid {
         origin: [0., 0., 0., 1.],
-        spacing: [1., 1., 1., 0.],
+        // The last value is the brightness the shader multiplies by.
+        spacing: [1., 1., 1., 1.],
         dims: [4, 3, 5, 0],
     };
     let source = format!(

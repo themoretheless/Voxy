@@ -1,5 +1,6 @@
 use crate::{SceneError, ShadowMap};
 use glam::Mat4;
+use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::util::DeviceExt;
 /// Fixed square percentage-closer kernels, measured in shadow-map texels.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -44,6 +45,11 @@ pub(crate) struct ShadowBindings {
     pub(crate) group: wgpu::BindGroup,
     uniform: wgpu::Buffer,
     pub(crate) extra_views: Vec<wgpu::BindGroup>,
+    /// What this snapshot shows, to recognize a request for the same one.
+    values: [f32; 20],
+    maps: Vec<wgpu::TextureView>,
+    /// `update` overwrote the uniform, so `values` no longer describes it.
+    rewritten: AtomicBool,
 }
 impl ShadowBindings {
     pub(crate) fn new(
@@ -113,6 +119,29 @@ impl ShadowBindings {
     ) -> Result<Self, SceneError> {
         Self::with_layout(device, map, settings, self.layout.clone())
     }
+    /// A snapshot of these maps, one per viewport in draw order, or `None`
+    /// when this one already shows exactly them with the same settings.
+    pub(crate) fn rebind<'m>(
+        &self,
+        device: &wgpu::Device,
+        maps: impl IntoIterator<Item = &'m ShadowMap, IntoIter: Clone>,
+        settings: ShadowSettings,
+    ) -> Result<Option<Self>, SceneError> {
+        let mut maps = maps.into_iter();
+        let values = settings.values()?;
+        if !self.rewritten.load(Ordering::Relaxed)
+            && bytemuck::bytes_of(&values) == bytemuck::bytes_of(&self.values)
+            && maps.clone().map(ShadowMap::view).eq(&self.maps)
+        {
+            return Ok(None);
+        }
+        let first = maps.next().ok_or(SceneError::InvalidGeometry)?;
+        let mut next = self.snapshot(device, first, settings)?;
+        for map in maps {
+            next.add_view(device, map)?;
+        }
+        Ok(Some(next))
+    }
     pub(crate) fn with_layout(
         device: &wgpu::Device,
         map: &ShadowMap,
@@ -134,6 +163,9 @@ impl ShadowBindings {
             group,
             uniform,
             extra_views: Vec::new(),
+            values,
+            maps: vec![map.view().clone()],
+            rewritten: AtomicBool::new(false),
         })
     }
     pub(crate) fn add_view(
@@ -146,6 +178,7 @@ impl ShadowBindings {
         }
         self.extra_views
             .push(Self::group(device, map, &self.uniform, &self.layout));
+        self.maps.push(map.view().clone());
         Ok(())
     }
     fn group(
@@ -196,7 +229,9 @@ impl ShadowBindings {
         queue: &wgpu::Queue,
         settings: ShadowSettings,
     ) -> Result<(), SceneError> {
-        queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&settings.values()?));
+        let values = settings.values()?;
+        self.rewritten.store(true, Ordering::Relaxed);
+        queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&values));
         Ok(())
     }
 }

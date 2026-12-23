@@ -254,13 +254,13 @@ impl App {
             .play
             .particles
             .as_ref()
-            .map(super::particles::particle_texture_keys)
+            .map(voxy_presentation::particle_texture_keys)
             .unwrap_or_default();
         let mut particle_batches = Vec::new();
         if let Some(system) = self.play.particles.as_ref() {
             let trails = system.trail_strips();
             for (_, region, view_projection, _) in &views {
-                particle_batches.extend(super::particles::build_overlay_batches(
+                particle_batches.extend(voxy_presentation::particle_batches(
                     system,
                     &trails,
                     *view_projection,
@@ -328,7 +328,7 @@ impl App {
                     .upload_mesh(&graphics.device, &batch.mesh)?;
                 graphics
                     .particle_batches
-                    .push(super::particles::UploadedParticleBatch {
+                    .push(super::textures::UploadedParticleBatch {
                         texture: batch.texture.clone(),
                         geometry,
                     });
@@ -564,10 +564,11 @@ impl App {
                         std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
                             graphics
                                 .renderer
-                                .create_transform(&graphics.device, instance.world)?,
+                                .create_transform(&graphics.device, instance.world)?
+                                .into(),
                         ),
                     };
-                    transform.update(&graphics.queue, view_projection * instance.world)?;
+                    transform.update_camera(&graphics.queue, view_projection * instance.world)?;
                     let material = styles
                         .materials
                         .get(&instance.owner)
@@ -575,15 +576,13 @@ impl App {
                         .unwrap_or_default();
                     let light = material.direct_light(styles.light);
                     receives_light |= light[3] > 0.;
-                    transform.update_scene_material(
+                    let light_color = material.light_color(styles.light);
+                    transform.update_material(
                         &graphics.queue,
                         instance.world,
                         material.tint,
                         light,
-                    )?;
-                    transform.update_scene_light_color(
-                        &graphics.queue,
-                        material.light_color(styles.light),
+                        light_color,
                     )?;
                     if let Some(model) = graphics.models.get(&instance.component.asset) {
                         for part in &model.whole_parts {
@@ -596,19 +595,18 @@ impl App {
                                 std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
                                     graphics
                                         .renderer
-                                        .create_transform(&graphics.device, world)?,
+                                        .create_transform(&graphics.device, world)?
+                                        .into(),
                                 ),
                             };
-                            part_transform.update(&graphics.queue, view_projection * world)?;
-                            part_transform.update_scene_material(
+                            part_transform
+                                .update_camera(&graphics.queue, view_projection * world)?;
+                            part_transform.update_material(
                                 &graphics.queue,
                                 world,
                                 material.tint,
                                 light,
-                            )?;
-                            part_transform.update_scene_light_color(
-                                &graphics.queue,
-                                material.light_color(styles.light),
+                                light_color,
                             )?;
                         }
                     }
@@ -680,17 +678,23 @@ impl App {
             }
             graphics.lod_pending = pending;
             graphics.residency_cache.geometry_live = live;
-            super::decals::refresh_textures(
-                graphics,
+            graphics.decal_textures.refresh(
+                &graphics.renderer,
+                &graphics.device,
+                &graphics.queue,
                 &self.authoring.authoring_project,
-                &self.scene,
+                &voxy_presentation::decal_texture_keys(&self.scene),
             )?;
-            graphics.decal_geometries.clear();
-            for &(view, _, view_projection, ref camera) in &views {
-                let eye = camera.as_ref().map(|camera| camera.eye);
-                let groups =
-                    super::decals::build_mesh_groups(&self.scene, self.play.decals.as_ref(), eye)?;
-                super::decals::upload_groups(graphics, view, groups, view_projection)?;
+            let decal_quads = super::decals::decal_quads(&self.scene, self.play.decals.as_ref())?;
+            graphics
+                .decals
+                .retain(|view, _| views.iter().any(|(id, ..)| id == view));
+            for &(view, _, view_projection, camera) in &views {
+                let (renderer, device) = (&graphics.renderer, &graphics.device);
+                let pass = graphics.decals.entry(view).or_default();
+                let eye = camera.map(|camera| camera.eye);
+                pass.update(renderer, device, decal_quads.clone(), eye)?;
+                pass.update_camera(renderer, device, &graphics.queue, view_projection)?;
             }
             if grid_visible {
                 for &(view, region, projection, camera) in &views {
@@ -741,7 +745,7 @@ impl App {
                             draws.push(SceneDraw {
                                 geometry,
                                 texture,
-                                transform: &graphics.transforms[&(view, instance.owner)],
+                                transform: graphics.transforms[&(view, instance.owner)].uniform(),
                                 overlay: false,
                             });
                         }
@@ -763,7 +767,7 @@ impl App {
                                 texture: model.animated_textures[primitive]
                                     .as_deref()
                                     .unwrap_or(&graphics.texture),
-                                transform: &graphics.transforms[&(view, instance.owner)],
+                                transform: graphics.transforms[&(view, instance.owner)].uniform(),
                                 overlay: false,
                             });
                         }
@@ -798,7 +802,7 @@ impl App {
                             draws.push(SceneDraw {
                                 geometry,
                                 texture: texture.unwrap_or(&graphics.texture),
-                                transform: &graphics.transforms[&(view, instance.owner)],
+                                transform: graphics.transforms[&(view, instance.owner)].uniform(),
                                 overlay: false,
                             });
                             continue;
@@ -826,7 +830,7 @@ impl App {
                                         .texture
                                         .as_deref()
                                         .unwrap_or(&graphics.texture),
-                                    transform,
+                                    transform: transform.uniform(),
                                     overlay: false,
                                 });
                             }
@@ -863,7 +867,7 @@ impl App {
                         draws.push(SceneDraw {
                             geometry,
                             texture: texture.unwrap_or(&graphics.texture),
-                            transform: &graphics.transforms[&(view, instance.owner)],
+                            transform: graphics.transforms[&(view, instance.owner)].uniform(),
                             overlay: false,
                         });
                     }
@@ -896,7 +900,7 @@ impl App {
                             draws.push(SceneDraw {
                                 geometry: outline,
                                 texture: &graphics.texture,
-                                transform,
+                                transform: transform.uniform(),
                                 overlay: true,
                             });
                         }
@@ -943,19 +947,9 @@ impl App {
                         overlay: false,
                     });
                 }
-                if let Some(groups) = graphics.decal_geometries.get(&view)
-                    && let Some(transform) = graphics.decal_transforms.get(&view)
-                {
-                    for (texture, geometry) in groups {
-                        draws.push(SceneDraw {
-                            geometry,
-                            texture: graphics
-                                .decal_textures
-                                .texture(texture.as_deref(), &graphics.texture),
-                            transform,
-                            overlay: false,
-                        });
-                    }
+                if let Some(decals) = graphics.decals.get(&view) {
+                    let textures = &graphics.decal_textures.cache;
+                    draws.extend(decals.draws(|key| textures.texture(key, &graphics.texture)));
                 }
                 view_draws.push(draws);
                 view_casters.push(casters);
@@ -988,6 +982,7 @@ impl App {
                     geometry: &batch.geometry,
                     texture: graphics
                         .particle_textures
+                        .cache
                         .texture(batch.texture.as_deref(), &graphics.texture),
                     transform: &graphics.panel_transform,
                     overlay: true,
@@ -1151,7 +1146,7 @@ impl App {
                     self.live_pacing.stop();
                 }
             }
-            let outcome = if let Some((_, volume, bounds)) = styles.fog.first() {
+            let outcome = if let Some(&(_, volume, bounds)) = styles.fog.first() {
                 if styles.fog.len() != 1 {
                     return Err("multiple overlapping fog volumes are not yet composed".into());
                 }
@@ -1173,6 +1168,11 @@ impl App {
                         format,
                     ))?);
                 }
+                let fog_scene = voxy_presentation::FogScene {
+                    volume,
+                    bounds,
+                    light: styles.light,
+                };
                 let device = graphics.device.clone();
                 let other = graphics
                     .geometry_bytes()
@@ -1228,9 +1228,7 @@ impl App {
                         &views,
                         &view_draws,
                         &overlays,
-                        *volume,
-                        *bounds,
-                        styles.light,
+                        &fog_scene,
                         &view_casters,
                         styles.shadow.map(|(_, settings)| settings),
                     ) {
@@ -1256,9 +1254,7 @@ impl App {
                             &views,
                             &view_draws,
                             &overlays,
-                            *volume,
-                            *bounds,
-                            styles.light,
+                            &fog_scene,
                             &view_casters,
                             styles.shadow.map(|(_, settings)| settings),
                         )

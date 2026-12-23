@@ -30,6 +30,7 @@ members = [
     "crates/voxy_model",
     "crates/voxy_model_runtime",
     "crates/voxy_player",
+    "crates/voxy_presentation",
     "crates/voxy_native_player",
     "crates/voxy_web",
     "crates/voxy_ray_probe",

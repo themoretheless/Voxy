@@ -1,4 +1,65 @@
-use super::{UiControl, UiControlDirection, UiControlKind};
+use super::{
+    SceneUiSnapshot, UiCaretOverlay, UiControl, UiControlDirection, UiControlKind,
+    UiElementSnapshot,
+};
+use crate::SceneUiRuntime;
+use voxy_scene::SceneGraph;
+
+#[cfg(test)]
+#[path = "overlay_tests.rs"]
+pub(super) mod tests;
+
+/// Background of one element, then the indicators of its control: the solid
+/// rectangles under its image and text. A hidden element has none.
+#[must_use]
+pub fn element_overlay_rects(
+    element: &UiElementSnapshot,
+    control: Option<(UiControl, (f32, bool))>,
+) -> Vec<([f32; 4], [f32; 4])> {
+    let Some(clip) = element.clip else {
+        return Vec::new();
+    };
+    let mut rects = Vec::new();
+    if element.descriptor.color[3] > 0.0 {
+        rects.push((clip, element.descriptor.color));
+    }
+    if let Some((control, state)) = control {
+        rects.extend(control_overlay_rects(
+            control,
+            state,
+            element.indicator_clip(clip),
+            element.enabled,
+        ));
+    }
+    rects
+}
+
+/// Rectangles painted above every element background: the focus ring, the caret
+/// with its selection, then the scrollbars.
+#[must_use]
+pub fn hud_focus_rects(
+    snapshot: &SceneUiSnapshot,
+    ui: &SceneUiRuntime,
+    caret: Option<&UiCaretOverlay>,
+    scene: &SceneGraph,
+) -> Vec<([f32; 4], [f32; 4])> {
+    let mut rects = Vec::new();
+    if let Some(owner) = ui.focused_owner()
+        && let Some(element) = snapshot.elements.iter().find(|item| item.owner == owner)
+        && let Some(clip) = element.clip
+    {
+        append_focus_ring(&mut rects, clip);
+    }
+    if let Some(caret) = caret {
+        caret.append(&mut rects, ui);
+    }
+    rects.extend(
+        crate::scrollbar_rects(snapshot, scene)
+            .into_iter()
+            .map(|(_, rect, color)| (rect, color)),
+    );
+    rects
+}
 
 /// Overlay rectangles for a control's current state, in the same logical
 /// coordinate space as the element clip. Each entry is `(rect, color)`.

@@ -1,5 +1,4 @@
 //! HDR scene/fog preparation owned by the existing editor graphics session.
-use crate::DirectionalLight;
 use std::sync::{Arc, mpsc};
 use voxy_render::{
     SceneCamera, SceneDraw, SceneRenderer,
@@ -298,17 +297,17 @@ impl FogDraw {
             {
                 map.clone()
             } else {
-                Arc::new(voxy_render::ShadowMap::new(
-                    device,
-                    config.resolution,
-                    config.resolution,
-                )?)
+                let size = config.resolution;
+                Arc::new(match &self.shadow {
+                    Some(program) => program.with_size(size, size)?,
+                    None => voxy_render::ShadowMap::new(device, size, size)?,
+                })
             };
             if let Some(transport) = &mut self.shadow_transport {
                 transport.update_directional_shadow(&map, settings)?;
             } else {
                 self.shadow_transport = Some(pollster::block_on(
-                    FogTransport::with_directional_shadow(device, &map, settings),
+                    self.pass.directional_transport(device, &map, settings),
                 )?);
             }
             pollster::block_on(
@@ -381,9 +380,7 @@ impl FogDraw {
         views: &[(u8, [u32; 4], glam::Mat4, Option<SceneCamera>)],
         draws: &[Vec<SceneDraw<'_>>],
         overlays: &[SceneDraw<'_>],
-        volume: voxy_scene::FogVolume,
-        bounds: voxy_scene::FogBounds,
-        light: Option<DirectionalLight>,
+        fog: &voxy_presentation::FogScene,
         casters: &[Vec<OpaqueCaster<'_>>],
         shadow_settings: Option<voxy_render::ShadowSettings>,
     ) -> Result<(), voxy_render::RendererError> {
@@ -436,19 +433,8 @@ impl FogDraw {
                     region: *region,
                     camera: camera.ok_or_else(|| err("fog camera unavailable".into()))?,
                     draws: &world,
-                    grid: voxy_render::ExtinctionGridView {
-                        origin: bounds.origin,
-                        spacing: bounds.extent,
-                        shape: [1; 3],
-                        extinction_m_inverse: &[volume.extinction_m_inverse],
-                    },
-                    scattering: light.map(|light| voxy_render::DirectionalScatteringOptions {
-                        direction_to_light: light.direction,
-                        irradiance_rgb: light.irradiance(),
-                        albedo: volume.single_scattering_albedo,
-                        asymmetry: volume.asymmetry,
-                        samples: volume.samples,
-                    }),
+                    grid: fog.grid(),
+                    scattering: fog.scattering(),
                     shadow_transport: self.shadow_transport.as_ref(),
                 },
             ))?;
@@ -658,9 +644,11 @@ mod tests {
             &views,
             &draws,
             &overlays,
-            volume,
-            volume.world_bounds(glam::Mat4::IDENTITY).unwrap(),
-            None,
+            &voxy_presentation::FogScene {
+                volume,
+                bounds: volume.world_bounds(glam::Mat4::IDENTITY).unwrap(),
+                light: None,
+            },
             &[],
             None,
         )
@@ -757,9 +745,11 @@ mod tests {
                 &bad_views,
                 &draws,
                 &overlays,
-                volume,
-                volume.world_bounds(glam::Mat4::IDENTITY).unwrap(),
-                None,
+                &voxy_presentation::FogScene {
+                    volume,
+                    bounds: volume.world_bounds(glam::Mat4::IDENTITY).unwrap(),
+                    light: None,
+                },
                 &[],
                 None,
             )
@@ -819,6 +809,7 @@ mod tests {
 #[cfg(test)]
 mod shadow_tests {
     use super::*;
+    use crate::DirectionalLight;
     #[test]
     #[ignore = "requires a physical GPU adapter"]
     fn opaque_shadow_views_use_current_geometry_and_preserve_pending_maps() {
@@ -1043,9 +1034,11 @@ mod shadow_tests {
             &views,
             &draws,
             &[],
-            volume,
-            volume.world_bounds(glam::Mat4::IDENTITY).unwrap(),
-            Some(light),
+            &voxy_presentation::FogScene {
+                volume,
+                bounds: volume.world_bounds(glam::Mat4::IDENTITY).unwrap(),
+                light: Some(light),
+            },
             &casters,
             Some(settings),
         )
@@ -1155,6 +1148,7 @@ mod shadow_tests {
         );
         assert_eq!(fog.shadow.as_ref().unwrap().texture().width(), 64);
         assert_eq!(fog.allocation_bytes(), retained);
+        let compiled = voxy_render::scene_pipelines_compiled();
         fog.prepare_targets_with_shadow(
             &device,
             [32, 16],
@@ -1164,6 +1158,7 @@ mod shadow_tests {
             100_000,
         )
         .unwrap();
+        assert_eq!(voxy_render::scene_pipelines_compiled(), compiled);
         assert_eq!(fog.allocation_bytes(), retained + 32 * 32 * 4);
         assert!(!fog.deactivate(&device).unwrap());
         assert!(old_map.upgrade().is_some());

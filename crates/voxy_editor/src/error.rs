@@ -88,6 +88,9 @@ pub enum EditorError {
     /// An image asset could not be decoded.
     #[error(transparent)]
     ImageAsset(#[from] voxy_render::ImageAssetError),
+    /// Decal or particle geometry could not be built.
+    #[error(transparent)]
+    Presentation(#[from] voxy_presentation::PresentationError),
     /// The scene camera was invalid.
     #[error(transparent)]
     Camera(#[from] voxy_render::InvalidSceneCamera),

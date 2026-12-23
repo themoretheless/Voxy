@@ -1,26 +1,27 @@
 //! Bounded UI and scene-switch state. GPU resources are rebuilt after device loss.
 use super::{Gpu, error};
-use crate::text_overlay::CaretLayout;
 use glam::{Mat4, Vec2};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use voxy_assets::{AssetId, AssetLocations, ResourcePackage};
 use voxy_gameplay::{
-    MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES,
-    MAX_DECAL_TEXTURES, PreparedUiText, SceneFonts, SceneUiRuntime, SceneUiSnapshot,
-    TextCaretLayout, UiActionEvent, UiActionHandlers, UiTooltipView, append_focus_ring,
-    control_overlay_rects, load_scene_fonts, prepare_ui_text_at_cursor,
-    resolve_all_scene_ui_localized_image_keys,
+    MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES, MAX_DECAL_TEXTURES, SceneFonts,
+    SceneUiRuntime, TextCaretLayout, UiActionEvent, UiActionHandlers, UiCaretOverlay,
+    UiTooltipView, element_overlay_rects, hud_focus_rects, load_scene_fonts,
+    prepare_ui_text_at_cursor, resolve_all_scene_ui_localized_image_keys,
 };
 use voxy_player::{
     parse_scene_load_action, register_builtin_ui_handlers, replay::Key, scene_input,
 };
-use voxy_render::{
-    ImageAsset, ImageLimits, LabelAtlas, LabelGlyph, SceneCamera, SceneDraw, SceneGeometry,
-    SceneMesh, SceneTexture, SceneTransform, Sprite, SpriteBatch, TextureFilter, TextureSampling,
-    UiTextDraw, upload_ui_label, upload_ui_rects,
+use voxy_presentation::{
+    Cached, HudImages, HudText, TextLayer, TexturedMesh, label_glyph_draws, label_layers,
+    ui_image_batches,
 };
-use voxy_scene::{NodeId, SceneGraph, SceneSimulation};
+use voxy_render::{
+    ImageAsset, SceneCamera, SceneDraw, SceneGeometry, SceneTexture, SceneTransform,
+    upload_ui_rects,
+};
+use voxy_scene::{SceneGraph, SceneSimulation};
 use wasm_bindgen::JsValue;
 
 mod keyboard;
@@ -28,28 +29,6 @@ mod keyboard;
 const UI_IMAGE_SCHEMA: &str = "game.ui-image.v1";
 const UI_SPRITE_SCHEMA: &str = "game.ui-sprite.v1";
 const VIDEO_PLAYER_SCHEMA: &str = "game.video-player.v1";
-
-fn ui_image_limits() -> ImageLimits {
-    ImageLimits {
-        source_bytes: MAX_DECAL_TEXTURE_SOURCE_BYTES,
-        dimension: MAX_DECAL_TEXTURE_DIMENSION,
-        pixel_bytes: MAX_DECAL_TEXTURE_PIXEL_BYTES,
-    }
-}
-
-/// The one UI image decode entry point, shared by the scene loader and tests.
-fn decode_ui_image(raw: &[u8]) -> Result<ImageAsset, voxy_render::ImageAssetError> {
-    ImageAsset::decode(raw, ui_image_limits())
-}
-
-fn ui_image_sampling() -> TextureSampling {
-    TextureSampling {
-        min_filter: TextureFilter::Linear,
-        mag_filter: TextureFilter::Linear,
-        mipmap_filter: Some(TextureFilter::Linear),
-        ..Default::default()
-    }
-}
 
 /// Collect every authored UI image key (and every named sprite-atlas texture
 /// key), including elements that are hidden by active state, closed dropdowns
@@ -118,7 +97,7 @@ fn load_ui_image_assets(
     particles: &voxy_gameplay::ParticleSystem,
 ) -> Result<BTreeMap<String, ImageAsset>, JsValue> {
     let (mut keys, frames) = ui_texture_keys(graph)?;
-    keys.extend(crate::particle_cpu::preload_texture_keys(graph, particles));
+    keys.extend(voxy_presentation::particle_preload_keys(graph, particles));
     if keys.len() > MAX_DECAL_TEXTURES {
         return Err(error("UI image texture count budget exceeded"));
     }
@@ -135,59 +114,18 @@ fn load_ui_image_assets(
         let Ok(raw) = package.read(&source.observation_id(), MAX_DECAL_TEXTURE_SOURCE_BYTES) else {
             continue;
         };
-        let Ok(image) = decode_ui_image(&raw) else {
+        let Ok(image) = ImageAsset::decode(&raw, voxy_presentation::overlay_image_limits()) else {
             continue;
         };
-        decoded_bytes = crate::decal_cpu::charge_decal_bytes(
+        decoded_bytes = voxy_presentation::charge_image_bytes(
             decoded_bytes,
-            crate::decal_cpu::decal_mip_chain_bytes(image.width(), image.height()),
+            voxy_presentation::image_mip_chain_bytes(image.width(), image.height()),
             MAX_DECAL_TEXTURE_PIXEL_BYTES,
         )
         .map_err(error)?;
         images.insert(key, image);
     }
     Ok(images)
-}
-
-/// Build one textured batch per visible UI image in snapshot painter order.
-fn ui_image_meshes(
-    snapshot: &SceneUiSnapshot,
-    viewport: Vec2,
-) -> Result<Vec<(Option<String>, SceneMesh)>, String> {
-    let mut meshes = Vec::new();
-    for element in &snapshot.elements {
-        let Some(image) = element.image.as_ref() else {
-            continue;
-        };
-        if !image.valid() {
-            return Err("invalid game.ui-image.v1 descriptor".into());
-        }
-        let Some(clip) = element.clip else {
-            continue;
-        };
-        let patches = image.patches(element.rect, clip);
-        if patches.is_empty() {
-            continue;
-        }
-        let mut batch = SpriteBatch::new(patches.len());
-        for patch in patches {
-            let mut sprite = Sprite::from_logical_rect(
-                Vec2::new(patch.rect[0], patch.rect[1]),
-                Vec2::new(patch.rect[2], patch.rect[3]),
-                viewport,
-                image.tint,
-            )
-            .map_err(|error| error.to_string())?;
-            sprite.uv_min = Vec2::from_array(patch.uv_min);
-            sprite.uv_max = Vec2::from_array(patch.uv_max);
-            batch.push(sprite).map_err(|error| error.to_string())?;
-        }
-        meshes.push((
-            Some(image.texture.clone()),
-            batch.mesh().map_err(|error| error.to_string())?,
-        ));
-    }
-    Ok(meshes)
 }
 
 /// One uploaded particle overlay batch: logical texture key plus geometry.
@@ -237,7 +175,7 @@ pub(super) fn particle_overlay(
     };
     let trails = particles.trail_strips();
     let batches =
-        crate::particle_cpu::overlay_batches(particles, &trails, view_projection, viewport)
+        voxy_presentation::particle_batches(particles, &trails, view_projection, viewport)
             .map_err(error)?;
     let mut draws = Vec::with_capacity(batches.len());
     for batch in batches {
@@ -536,37 +474,27 @@ struct UiImageDraw {
     geometry: SceneGeometry,
 }
 
-/// One painter-ordered UI text layer: an atlas-sampled glyph pass or a solid
-/// rich-text underline/strikethrough quad batch painted through the white
-/// fallback.
+/// Logical size and painter-ordered solid rectangles of the uploaded panels.
+type PanelRects = (Vec2, Vec<([f32; 4], [f32; 4])>);
+
+/// Labels and the caret geometry shaped together with them.
 #[derive(Debug)]
-enum UiTextLayer {
-    Text(UiTextDraw),
-    Quads(SceneGeometry),
+struct Labels {
+    layers: Vec<TextLayer>,
+    caret: Option<UiCaretOverlay>,
 }
 
-/// Everything that determines the last uploaded HUD draw: the accepted
-/// snapshot, focused caret state, display selection, touch legend mode and the
-/// resolved hover tooltip (a separate overlay, not part of the snapshot).
-type UploadKey = (
-    SceneUiSnapshot,
-    Option<NodeId>,
-    Option<(NodeId, usize)>,
-    Option<(usize, usize)>,
-    bool,
-    Option<UiTooltipView>,
-);
-
+/// The uploaded HUD. Each part has its own key, so a moving slider replaces
+/// only the panels and a video frame only the images.
 #[derive(Debug)]
 pub(super) struct Display {
     transform: SceneTransform,
-    panels: Option<SceneGeometry>,
-    images: Vec<UiImageDraw>,
+    panels: Cached<PanelRects, Option<SceneGeometry>>,
+    images: Cached<HudImages, Vec<UiImageDraw>>,
     image_textures: BTreeMap<String, Rc<SceneTexture>>,
-    labels: Vec<UiTextLayer>,
-    tooltip: Vec<UiTextLayer>,
+    labels: Cached<HudText, Labels>,
+    tooltip: Cached<(Vec2, UiTooltipView), Vec<TextLayer>>,
     last_transition_time: Option<f64>,
-    last: Option<UploadKey>,
 }
 
 impl Display {
@@ -576,13 +504,12 @@ impl Display {
                 .renderer
                 .create_transform(gpu.device, Mat4::IDENTITY)
                 .map_err(error)?,
-            panels: None,
-            images: Vec::new(),
+            panels: Cached::default(),
+            images: Cached::default(),
             image_textures: BTreeMap::new(),
-            labels: Vec::new(),
-            tooltip: Vec::new(),
+            labels: Cached::default(),
+            tooltip: Cached::default(),
             last_transition_time: None,
-            last: None,
         })
     }
 
@@ -621,17 +548,13 @@ impl Display {
                 gpu.device,
                 gpu.queue,
                 &asset.mip_chain(),
-                ui_image_sampling(),
+                voxy_presentation::overlay_image_sampling(),
             )
             .map_err(error)?;
         self.image_textures.insert(key.to_owned(), Rc::new(texture));
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "HUD update keeps the cache key, overlay rects, image/text upload and state commit in one painter-ordered pass"
-    )]
     pub(super) fn update(
         &mut self,
         gpu: Gpu<'_>,
@@ -662,112 +585,64 @@ impl Display {
         for key in particles.particle_texture_keys() {
             self.ensure_image_texture(gpu, interface, key)?;
         }
-        let Some(snapshot) = interface.ui.snapshot_with_text() else {
-            self.last = None;
-            self.panels = None;
+        let (Some(snapshot), Some(with_text)) =
+            (interface.ui.snapshot(), interface.ui.snapshot_with_text())
+        else {
+            self.panels.clear();
             self.images.clear();
             self.labels.clear();
             self.tooltip.clear();
             return Ok(());
         };
-        let focus = interface.ui.focused_owner();
-        // The focused caret selects the shaped window for an overflowing
-        // editable field, so it is part of the display cache key: moving the
-        // caret inside an already-focused field must re-prepare and re-upload
-        // the label just like click layout preparation does. The display
-        // selection is part of the key too: select-all or a word selection can
-        // change the highlight without changing the caret byte.
         let cursor = interface.ui.focused_text_display_cursor();
-        let selection =
-            cursor.and_then(|(owner, _)| interface.ui.text_input_display_selection(owner));
-        let tooltip = interface.ui.tooltip().cloned();
-        if let Some((previous, owner, previous_cursor, previous_selection, touch, previous_tooltip)) =
-            &self.last
-            && *touch == interface.touch_buttons
-            && previous == &snapshot
-            && *owner == focus
-            && *previous_cursor == cursor
-            && *previous_selection == selection
-            && *previous_tooltip == tooltip
-        {
-            return Ok(());
-        }
-        // Touch-button input hints rewrite labels; prepare the display snapshot
-        // once so the caret metrics and the uploaded glyph runs agree.
-        let mut display = std::borrow::Cow::Borrowed(&snapshot);
+        let mut text = HudText::new(with_text, cursor, viewport);
         if interface.touch_buttons {
-            display.to_mut().apply_input_hints_with_extras(
+            text.snapshot.apply_input_hints_with_extras(
                 graph,
                 interface.ui.localized_extras(),
                 voxy_gameplay::UiHintSource::TouchButtons,
             );
         }
-        let prepared = prepare_ui_text_at_cursor(&display, |id| interface.fonts.get(id), cursor)
-            .map_err(error)?;
-        let caret = cursor
-            .and_then(|(owner, _)| prepared.iter().find(|label| label.owner == owner))
-            .map(CaretLayout::new);
+        self.labels
+            .update(text, |text| upload_ui_text_labels(gpu, interface, text))?;
         let mut rects = Vec::new();
         for element in &snapshot.elements {
-            if let Some(clip) = element.clip {
-                if element.descriptor.color[3] > 0. {
-                    rects.push((clip, element.descriptor.color));
-                }
-                // Checkbox/radio/slider/progress/dropdown/tab-bar indicators
-                // follow their element's panel in native painter order.
-                if let (Some(control), Some(state)) = (element.control, element.control_state) {
-                    rects.extend(control_overlay_rects(
-                        control,
-                        state,
-                        element.indicator_clip(clip),
-                        element.enabled,
-                    ));
-                }
+            let control = element.control.zip(element.control_state);
+            rects.extend(element_overlay_rects(element, control));
+        }
+        let caret = self.labels.get().and_then(|labels| labels.caret.as_ref());
+        rects.extend(hud_focus_rects(snapshot, &interface.ui, caret, graph));
+        self.panels.update((viewport, rects), |(viewport, rects)| {
+            upload_ui_rects(gpu.renderer, gpu.device, *viewport, rects).map_err(error)
+        })?;
+        for element in &snapshot.elements {
+            if let Some(image) = &element.image {
+                self.ensure_image_texture(gpu, interface, &image.texture)?;
             }
         }
-        if let Some(owner) = focus
-            && let Some(item) = snapshot.elements.iter().find(|item| item.owner == owner)
-            && let Some(clip) = item.clip
-        {
-            append_focus_ring(&mut rects, clip);
+        self.images
+            .update(HudImages::new(snapshot, viewport), |_| {
+                ui_image_batches(snapshot, viewport)
+                    .map_err(error)?
+                    .into_iter()
+                    .map(|TexturedMesh { texture, mesh }| {
+                        let geometry =
+                            gpu.renderer.upload_mesh(gpu.device, &mesh).map_err(error)?;
+                        Ok::<_, JsValue>(UiImageDraw { texture, geometry })
+                    })
+                    .collect()
+            })?;
+        match interface.ui.tooltip() {
+            Some(tooltip) => self
+                .tooltip
+                .update((viewport, tooltip.clone()), |(viewport, tooltip)| {
+                    upload_ui_tooltip(gpu, interface, tooltip, *viewport)
+                }),
+            None => {
+                self.tooltip.clear();
+                Ok(())
+            }
         }
-        // The caret and selection highlight paint after the focus ring and
-        // before the scrollbars, matching the native overlay rect order.
-        if let Some(caret) = &caret {
-            caret.append(&mut rects, &interface.ui);
-        }
-        // Overflowing scroll containers expose the runtime's scrollbar tracks
-        // (and thumb positions) in the same top-of-HUD painter order as native.
-        for (_, rect, color) in voxy_gameplay::scrollbar_rects(&snapshot, graph) {
-            rects.push((rect, color));
-        }
-        let panels = upload_ui_rects(gpu.renderer, gpu.device, viewport, &rects).map_err(error)?;
-        for element in &snapshot.elements {
-            let Some(image) = element.image.as_ref() else {
-                continue;
-            };
-            self.ensure_image_texture(gpu, interface, &image.texture)?;
-        }
-        let mut images = Vec::new();
-        for (texture, mesh) in ui_image_meshes(&snapshot, viewport).map_err(error)? {
-            let geometry = gpu.renderer.upload_mesh(gpu.device, &mesh).map_err(error)?;
-            images.push(UiImageDraw { texture, geometry });
-        }
-        let labels = upload_ui_text_labels(gpu, &display, &prepared, viewport)?;
-        let tooltip_layers = upload_ui_tooltip(gpu, interface, tooltip.as_ref(), viewport)?;
-        self.last = Some((
-            snapshot,
-            focus,
-            cursor,
-            selection,
-            interface.touch_buttons,
-            tooltip,
-        ));
-        self.panels = panels;
-        self.images = images;
-        self.labels = labels;
-        self.tooltip = tooltip_layers;
-        Ok(())
     }
 
     /// Appends this HUD layer in painter order. `particles` are the
@@ -784,7 +659,7 @@ impl Display {
         particles: &'a [ParticleDraw],
         draws: &mut Vec<SceneDraw<'a>>,
     ) {
-        if let Some(panels) = &self.panels {
+        if let Some(Some(panels)) = self.panels.get() {
             draws.push(SceneDraw {
                 geometry: panels,
                 texture: white,
@@ -805,7 +680,7 @@ impl Display {
                 overlay: true,
             });
         }
-        for image in &self.images {
+        for image in self.images.get().into_iter().flatten() {
             let texture = image
                 .texture
                 .as_deref()
@@ -820,15 +695,16 @@ impl Display {
         }
         // The hover tooltip is a separate overlay painted above the HUD text,
         // matching the native player's tooltip ordering.
-        for layer in self.labels.iter().chain(&self.tooltip) {
+        let labels = self.labels.get().map(|labels| &labels.layers);
+        for layer in labels.into_iter().chain(self.tooltip.get()).flatten() {
             match layer {
-                UiTextLayer::Text(label) => draws.push(SceneDraw {
+                TextLayer::Glyphs(label) => draws.push(SceneDraw {
                     geometry: &label.geometry,
                     texture: &label.texture,
                     transform: &self.transform,
                     overlay: true,
                 }),
-                UiTextLayer::Quads(geometry) => draws.push(SceneDraw {
+                TextLayer::Quads(geometry) => draws.push(SceneDraw {
                     geometry,
                     texture: white,
                     transform: &self.transform,
@@ -839,81 +715,63 @@ impl Display {
     }
 }
 
-/// Shapes and uploads every visible label pass from the already prepared
-/// display snapshot: shadow, four outline neighbours, then the main glyphs
+/// Shapes and uploads every visible label pass: shadow, four outline neighbours, then the main glyphs
 /// (main-pass rich-text colour + faux-bold copies), clipped and coloured like
 /// the main text. Underline/strikethrough quads follow their label's main pass,
 /// before the next label.
 fn upload_ui_text_labels(
     gpu: Gpu<'_>,
-    display: &SceneUiSnapshot,
-    prepared: &[PreparedUiText],
-    viewport: Vec2,
-) -> Result<Vec<UiTextLayer>, JsValue> {
-    let mut labels = Vec::new();
+    interface: &Interface,
+    text: &HudText,
+) -> Result<Labels, JsValue> {
+    let prepared =
+        prepare_ui_text_at_cursor(&text.snapshot, |id| interface.fonts.get(id), text.cursor)
+            .map_err(error)?;
+    let mut layers = Vec::new();
     let mut bytes = 32 * 1024 * 1024_usize;
-    for label in prepared {
-        let element = display
+    for label in &prepared {
+        let element = text
+            .snapshot
             .elements
             .iter()
             .find(|element| element.owner == label.owner)
             .ok_or_else(|| error("stale UI text owner"))?;
-        let atlas = label.run.atlas();
-        let passes = element.text_effect_passes();
-        let pass_count = passes.len();
-        for (pass_index, pass) in passes.into_iter().enumerate() {
-            bytes = bytes
-                .checked_sub(atlas.alpha().len() * 4)
-                .ok_or_else(|| error("browser UI texture budget exceeded"))?;
-            let layout = LabelAtlas {
-                dimensions: atlas.dimensions(),
-                alpha: atlas.alpha(),
-                origin: [
-                    label.origin[0] + pass.offset[0],
-                    label.origin[1] + pass.offset[1],
-                ],
-                color: pass.color,
-                clip: label.clip,
-                viewport,
-            };
-            let glyphs = ui_text_pass_glyphs(label, element, pass_index, pass_count);
-            if let Some(draw) = upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs)
-                .map_err(error)?
-            {
-                labels.push(UiTextLayer::Text(draw));
-            }
-        }
-        let decorations = element.rich_text_decorations(label);
-        if !decorations.is_empty() {
-            let rects: Vec<([f32; 4], [f32; 4])> = decorations
-                .iter()
-                .map(|decoration| (decoration.rect, decoration.color))
-                .collect();
-            if let Some(geometry) =
-                upload_ui_rects(gpu.renderer, gpu.device, viewport, &rects).map_err(error)?
-            {
-                labels.push(UiTextLayer::Quads(geometry));
-            }
-        }
+        // The whole atlas is uploaded once per shadow, outline and main pass.
+        let label_bytes = label.run.atlas().alpha().len() * 4 * element.text_effect_passes().len();
+        bytes = bytes
+            .checked_sub(label_bytes)
+            .ok_or_else(|| error("browser UI texture budget exceeded"))?;
+        layers.extend(
+            label_layers(
+                gpu.renderer,
+                gpu.device,
+                gpu.queue,
+                label,
+                element,
+                text.viewport,
+            )
+            .map_err(error)?,
+        );
     }
-    Ok(labels)
+    let caret = text
+        .cursor
+        .and_then(|(owner, _)| prepared.iter().find(|label| label.owner == owner))
+        .map(UiCaretOverlay::new);
+    Ok(Labels { layers, caret })
 }
 
 /// Shapes and uploads the hover tooltip as a painter-top overlay: its
 /// high-contrast plate first, then the text passes prepared by
 /// [`UiTooltipView::prepare`]. The tooltip view comes from
 /// `SceneUiRuntime::update_hover` and is not part of the accepted snapshot, so
-/// it is uploaded and cached separately; the display cache key includes it so
-/// it appears, changes and disappears with the hover timer.
+/// it is uploaded and cached separately and appears, changes and disappears
+/// with the hover timer.
 fn upload_ui_tooltip(
     gpu: Gpu<'_>,
     interface: &Interface,
-    tooltip: Option<&UiTooltipView>,
+    tooltip: &UiTooltipView,
     viewport: Vec2,
-) -> Result<Vec<UiTextLayer>, JsValue> {
-    let Some(tooltip) = tooltip else {
-        return Ok(Vec::new());
-    };
+) -> Result<Vec<TextLayer>, JsValue> {
     let Some(font) = interface.fonts.get(&tooltip.font) else {
         return Ok(Vec::new());
     };
@@ -932,76 +790,22 @@ fn upload_ui_tooltip(
     )
     .map_err(error)?
     {
-        layers.push(UiTextLayer::Quads(plate));
+        layers.push(TextLayer::Quads(plate));
     }
-    let atlas = label.run.atlas();
-    let passes = element.text_effect_passes();
-    let pass_count = passes.len();
-    for (pass_index, pass) in passes.into_iter().enumerate() {
-        let layout = LabelAtlas {
-            dimensions: atlas.dimensions(),
-            alpha: atlas.alpha(),
-            origin: [
-                label.origin[0] + pass.offset[0],
-                label.origin[1] + pass.offset[1],
-            ],
-            color: pass.color,
-            clip: label.clip,
+    layers.extend(
+        label_glyph_draws(
+            gpu.renderer,
+            gpu.device,
+            gpu.queue,
+            &label,
+            element,
             viewport,
-        };
-        let glyphs = ui_text_pass_glyphs(&label, element, pass_index, pass_count);
-        if let Some(draw) =
-            upload_ui_label(gpu.renderer, gpu.device, gpu.queue, layout, glyphs).map_err(error)?
-        {
-            layers.push(UiTextLayer::Text(draw));
-        }
-    }
+        )
+        .map_err(error)?
+        .into_iter()
+        .map(TextLayer::Glyphs),
+    );
     Ok(layers)
-}
-
-/// Web glyphs for one `text_effect_passes()` pass: the final main pass reads
-/// per-glyph rich-text colours and `<b>`/`<i>` flags keyed by
-/// `PlacedGlyph.cluster` (a UTF-8 source byte offset), adds the synthetic
-/// second glyph copy for bold and carries `UI_RICH_TEXT_ITALIC_SLANT` as the
-/// shear slope for italic (bold copies are sheared too). Shadow/outline passes
-/// keep their uniform pass colour, never add a bold copy and never shear.
-/// Legacy glyphs carry `None` / `0.0`, keeping the upload path unchanged.
-fn ui_text_pass_glyphs<'a>(
-    label: &'a voxy_gameplay::PreparedUiText,
-    element: &'a voxy_gameplay::UiElementSnapshot,
-    pass_index: usize,
-    pass_count: usize,
-) -> impl Iterator<Item = LabelGlyph> + 'a {
-    let main = pass_index + 1 == pass_count;
-    label.run.glyphs().iter().flat_map(move |glyph| {
-        let style = if main {
-            element.main_text_glyph_style(glyph.cluster as usize)
-        } else {
-            voxy_gameplay::UiRichTextStyle::default()
-        };
-        let color = main
-            .then(|| element.main_text_glyph_color(glyph.cluster as usize))
-            .flatten();
-        let shear = if main { style.italic_shear() } else { 0.0 };
-        let base = LabelGlyph {
-            origin: glyph.origin,
-            offset: glyph.region.origin,
-            size: glyph.region.size,
-            color,
-            shear,
-        };
-        let bold = (main && style.bold).then(|| LabelGlyph {
-            origin: [
-                glyph.origin[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
-                glyph.origin[1] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[1],
-            ],
-            offset: glyph.region.origin,
-            size: glyph.region.size,
-            color,
-            shear,
-        });
-        [Some(base), bold].into_iter().flatten()
-    })
 }
 
 #[cfg(test)]
@@ -1009,58 +813,6 @@ mod tests {
     use super::*;
     use voxy_gameplay::{UiElement, extract_scene_ui};
     use voxy_scene::{SceneGraph, Transform};
-
-    #[test]
-    fn browser_ui_image_meshes_nine_slice_clip_and_fallback_key() -> Result<(), String> {
-        let mut scene = SceneGraph::new(2);
-        let owner = scene
-            .spawn(None, Transform::default())
-            .map_err(|error| error.to_string())?;
-        scene
-            .insert_component(
-                owner,
-                UiElement {
-                    origin: [0.0; 2],
-                    size: [1.0; 2],
-                    color: [0.2, 0.3, 0.4, 1.0],
-                    layer: 0,
-                    enabled: true,
-                    action: None,
-                    text: None,
-                },
-            )
-            .map_err(|error| error.to_string())?;
-        let mut snapshot =
-            extract_scene_ui(&scene, [100.0, 100.0], 2).map_err(|error| error.to_string())?;
-        snapshot.elements[0].clip = Some([5.0, 5.0, 90.0, 90.0]);
-        let image = snapshot.elements[0].image.insert(Default::default());
-        image.texture = "ui/frame".into();
-        image.borders = [10.0; 4];
-        image.tint = [1.0, 0.5, 0.25, 0.75];
-        let meshes = ui_image_meshes(&snapshot, Vec2::new(100.0, 100.0))?;
-        assert_eq!(meshes.len(), 1);
-        assert_eq!(meshes[0].0.as_deref(), Some("ui/frame"));
-        let mesh = &meshes[0].1;
-        assert_eq!(mesh.vertices().len(), 9 * 4);
-        assert_eq!(mesh.indices().len(), 9 * 6);
-        let mut min_uv = f32::INFINITY;
-        let mut max_uv = f32::NEG_INFINITY;
-        for vertex in mesh.vertices() {
-            assert_eq!(vertex.color, [1.0, 0.5, 0.25, 0.75]);
-            let x = (vertex.position[0] + 1.0) * 50.0;
-            let y = (1.0 - vertex.position[1]) * 50.0;
-            assert!((5.0 - 0.01..=95.0 + 0.01).contains(&x), "{x}");
-            assert!((5.0 - 0.01..=95.0 + 0.01).contains(&y), "{y}");
-            for uv in vertex.uv {
-                min_uv = min_uv.min(uv);
-                max_uv = max_uv.max(uv);
-            }
-        }
-        assert!(min_uv > 0.0 && max_uv < 1.0, "{min_uv}..{max_uv}");
-        snapshot.elements[0].image.as_mut().unwrap().texture.clear();
-        assert!(ui_image_meshes(&snapshot, Vec2::new(100.0, 100.0)).is_err());
-        Ok(())
-    }
 
     #[test]
     fn browser_video_preload_collects_sheet_texture_even_when_authored_image_differs()
@@ -1172,118 +924,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one test covers mixed-size shadow/main pass geometry, bold/italic and decorations"
-    )]
-    fn browser_mixed_size_glyphs_keep_per_glyph_geometry_and_sized_decorations()
-    -> Result<(), String> {
-        let font = voxy_text::TextFont::parse(
-            include_bytes!("../../../../examples/reference-3d-action/fonts/axis.ttf"),
-            voxy_text::FontLimits {
-                max_font_bytes: 4 * 1024 * 1024,
-                max_glyph_pixels: 16384,
-                max_size: 128.0,
-            },
-        )
-        .map_err(|error| error.to_string())?;
-        let mut scene = SceneGraph::new(1);
-        let owner = scene
-            .spawn(None, Transform::default())
-            .map_err(|error| error.to_string())?;
-        scene
-            .insert_component(
-                owner,
-                UiElement {
-                    origin: [0.0; 2],
-                    size: [1.0; 2],
-                    color: [0.0; 4],
-                    layer: 0,
-                    enabled: true,
-                    action: None,
-                    text: Some(voxy_gameplay::UiText {
-                        font: "interface".into(),
-                        content: "<u><size=40><b><i>B</i></b></size></u><u>a</u>".into(),
-                        size: 20.0,
-                        color: [1.0; 4],
-                    }),
-                },
-            )
-            .map_err(|error| error.to_string())?;
-        scene
-            .insert_component(owner, voxy_gameplay::UiRichText {})
-            .map_err(|error| error.to_string())?;
-        scene
-            .insert_component(
-                owner,
-                voxy_gameplay::UiTextShadow {
-                    offset: [2.0, 3.0],
-                    color: [0.25, 0.5, 0.75, 0.8],
-                },
-            )
-            .map_err(|error| error.to_string())?;
-        let snapshot =
-            extract_scene_ui(&scene, [200.0; 2], 4).map_err(|error| error.to_string())?;
-        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font))
-            .map_err(|error| error.to_string())?;
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "Ba");
-        assert_eq!(label.run.lines().len(), 1);
-        assert_eq!(label.run.lines()[0].size.to_bits(), 40.0_f32.to_bits());
-        let big = label.run.glyphs().iter().find(|g| g.cluster == 0).unwrap();
-        let small = label.run.glyphs().iter().find(|g| g.cluster == 1).unwrap();
-        assert!(big.region.size[1] > small.region.size[1]);
-        let passes = element.text_effect_passes();
-        assert_eq!(passes.len(), 2, "shadow + main");
-        for pass_index in 0..passes.len() {
-            let glyphs =
-                ui_text_pass_glyphs(label, element, pass_index, passes.len()).collect::<Vec<_>>();
-            if pass_index + 1 < passes.len() {
-                assert_eq!(glyphs.len(), 2);
-                assert!(glyphs[0].size[1] > glyphs[1].size[1]);
-                assert!(
-                    glyphs
-                        .iter()
-                        .all(|glyph| glyph.color.is_none() && glyph.shear == 0.0)
-                );
-            } else {
-                assert_eq!(glyphs.len(), 3, "40 px B, its bold copy, then a");
-                assert_eq!(glyphs[0].origin, big.origin);
-                assert_eq!(glyphs[0].size, big.region.size);
-                assert_eq!(glyphs[0].shear, voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT);
-                assert_eq!(
-                    glyphs[1].origin,
-                    [
-                        big.origin[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
-                        big.origin[1] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[1],
-                    ]
-                );
-                assert_eq!(glyphs[1].size, big.region.size);
-                assert_eq!(glyphs[1].shear, voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT);
-                assert_eq!(glyphs[2].origin, small.origin);
-                assert_eq!(glyphs[2].size, small.region.size);
-                assert_eq!(glyphs[2].shear, 0.0);
-            }
-        }
-        let decorations = element.rich_text_decorations(label);
-        assert_eq!(decorations.len(), 2);
-        assert!(
-            decorations
-                .iter()
-                .all(|d| d.kind == voxy_gameplay::UiRichTextDecorationKind::Underline)
-        );
-        assert!(
-            (decorations[0].rect[3] - voxy_gameplay::ui_rich_text_thickness(40.0)).abs() < 1e-2
-        );
-        assert!(
-            (decorations[1].rect[3] - voxy_gameplay::ui_rich_text_thickness(20.0)).abs() < 1e-2
-        );
-        assert!(decorations[0].rect[1] > decorations[1].rect[1]);
-        Ok(())
-    }
-
     /// 3-frame 2x2 GIF: solid red, green, blue, 5 cs per frame. Its auto grid
     /// is columns = ceil(sqrt(3)) = 2, rows = ceil(3 / 2) = 2 -> 4x4 atlas.
     fn gif_clip() -> Vec<u8> {
@@ -1302,7 +942,8 @@ mod tests {
 
     #[test]
     fn browser_video_sheet_samples_a_decoded_gif_atlas() -> Result<(), String> {
-        let atlas = decode_ui_image(&gif_clip()).map_err(|error| error.to_string())?;
+        let atlas = ImageAsset::decode(&gif_clip(), voxy_presentation::overlay_image_limits())
+            .map_err(|error| error.to_string())?;
         let info = atlas.gif().expect("GIF atlas metadata").clone();
         assert_eq!((atlas.width(), atlas.height()), (4, 4));
         assert_eq!((info.frame_count, info.columns, info.rows), (3, 2, 2));

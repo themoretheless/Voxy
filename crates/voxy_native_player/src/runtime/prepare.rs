@@ -42,10 +42,12 @@ pub(crate) struct Upcoming {
 #[derive(Debug)]
 struct Prepared {
     upcoming: Arc<Upcoming>,
+    /// What the scene was built from. It stays alive with the scene, so the
+    /// main store may drop it meanwhile and gets it back on entry.
+    used: ResourceStore,
     /// Absent for a directory project: its files may change until the scene
     /// starts, so only stamped resources are carried over.
-    /// The resources it shares stay alive with it.
-    runtime: Option<(Box<StandaloneRuntime>, ResourceStore)>,
+    runtime: Option<Box<StandaloneRuntime>>,
 }
 
 #[derive(Debug)]
@@ -121,12 +123,17 @@ impl Preparation {
             targets.retain(|scene| !ready.contains_key(scene));
             targets.truncate(MAX_READY.saturating_sub(ready.len()));
             let held = loop {
-                let used = ready.values().filter_map(|kept| kept.runtime.as_ref());
-                let held = runtime.resources.pinned(used.map(|(_, used)| used));
+                let held = runtime
+                    .resources
+                    .pinned(ready.values().map(|kept| &kept.used));
                 if held <= IDLE_BYTES || ready.pop_last().is_none() {
                     break held;
                 }
             };
+            // Still wanted, so newer than what the last scene left behind.
+            for kept in ready.values() {
+                runtime.resources.absorb(kept.used.clone());
+            }
             if !targets.is_empty()
                 && let Some((worker, thread)) =
                     Worker::spawn(runtime, targets, IDLE_BYTES.saturating_sub(held))
@@ -183,9 +190,9 @@ impl Preparation {
         // The next scene has targets of its own.
         self.begun = false;
         self.worker = None;
-        let (runtime, used) = self.ready.remove(scene)?.runtime?;
-        resources.enter(used);
-        Some(*runtime)
+        let prepared = self.ready.remove(scene)?;
+        resources.enter(prepared.used);
+        prepared.runtime.map(|runtime| *runtime)
     }
 
     pub(super) fn upcoming(&self) -> impl Iterator<Item = &Arc<Upcoming>> {
@@ -281,6 +288,7 @@ impl Job {
                     keys,
                     models,
                 }),
+                used: self.resources.used(),
                 runtime: None,
             });
         }
@@ -296,7 +304,8 @@ impl Job {
                 keys,
                 models: runtime.models.clone(),
             }),
-            runtime: Some((Box::new(runtime), self.resources.used())),
+            used: self.resources.used(),
+            runtime: Some(Box::new(runtime)),
         })
     }
 }

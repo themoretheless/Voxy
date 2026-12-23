@@ -37,6 +37,7 @@ voxy_assets = { path = "../voxy_assets" }
 accesskit.workspace = true
 voxy_player = { path = "../voxy_player", features = ["desktop-input"] }
 voxy_mcp = { path = "../voxy_mcp" }
+voxy_presentation = { path = "../voxy_presentation" }
 voxy_scene = { path = "../voxy_scene" }
 voxy_render = { path = "../voxy_render" }
 voxy_runtime = { path = "../voxy_runtime" }
@@ -48,9 +49,6 @@ egui = { version = "0.36.2", optional = true }
 egui-wgpu = { version = "0.36.2", optional = true, default-features = false, features = ["winit"] }
 egui-winit = { version = "0.36.2", optional = true, default-features = false, features = ["arboard", "bytemuck"] }
 rfd = { version = "0.17.2", optional = true }
-
-[dev-dependencies]
-gif = "0.14.2"
 
 [lints]
 workspace = true

@@ -5,15 +5,22 @@ use super::{ClipOverride, PartGeometry, ProjectInstance, ProjectModel, error, sh
 use glam::Mat4;
 use std::collections::BTreeMap;
 use voxy_render::{
-    SceneCamera, SceneDepthBounds, SceneDraw, SceneLodHistory, SceneSkinner, SceneTexture,
-    ShadowDraw,
+    DrawTransform, SceneCamera, SceneDepthBounds, SceneDraw, SceneGeometry, SceneLodHistory,
+    SceneSkinner, SceneTexture, ShadowDraw,
 };
 use voxy_scene::{DirectionalLight, NodeId, SceneGraph};
 use wasm_bindgen::JsValue;
 
+/// One draw waiting for the final camera.
+struct Draw<'a> {
+    geometry: &'a SceneGeometry,
+    texture: &'a SceneTexture,
+    transform: &'a mut DrawTransform,
+}
+
 #[derive(Default)]
 pub(super) struct Batch<'a> {
-    draws: Vec<SceneDraw<'a>>,
+    draws: Vec<Draw<'a>>,
     placements: Vec<(Mat4, Option<&'a SceneDepthBounds>)>,
     casters: Vec<ShadowDraw<'a>>,
 }
@@ -30,13 +37,22 @@ impl<'a> Batch<'a> {
         let vp = camera
             .map_or(Ok(Mat4::IDENTITY), SceneCamera::view_projection)
             .map_err(error)?;
-        for (draw, (world, _)) in self.draws.iter().zip(self.placements) {
-            draw.transform.update(queue, vp * world).map_err(error)?;
+        let mut draws = Vec::with_capacity(self.draws.len());
+        for (draw, (world, _)) in self.draws.into_iter().zip(self.placements) {
+            draw.transform
+                .update_camera(queue, vp * world)
+                .map_err(error)?;
+            draws.push(SceneDraw {
+                geometry: draw.geometry,
+                texture: draw.texture,
+                transform: draw.transform.uniform(),
+                overlay: false,
+            });
         }
         if let Some(shadow) = shadow {
             shadow.map.encode(encoder, &self.casters).map_err(error)?;
         }
-        Ok((camera, self.draws))
+        Ok((camera, draws))
     }
 }
 
@@ -74,7 +90,9 @@ impl<'a> World<'a> {
             .map_err(error)?
             .copied();
 
-        let caster = if self.shadow.is_some() && Shadows::casts(self.graph, instance.owner)? {
+        let caster = if self.shadow.is_some()
+            && voxy_presentation::casts_shadow(self.graph, instance.owner).map_err(error)?
+        {
             self.shadow
         } else {
             None
@@ -94,7 +112,9 @@ impl<'a> World<'a> {
             _ => None,
         };
         let mesh_matrix = sampled.map_or(Mat4::IDENTITY, |(pose, _)| pose.mesh_matrix);
-        for (index, (part, transform)) in model.parts.iter().zip(&instance.transforms).enumerate() {
+        for (index, (part, transform)) in
+            model.parts.iter().zip(&mut instance.transforms).enumerate()
+        {
             let (geometry, matrix, bounds) = match &part.geometry {
                 PartGeometry::Static(geometry) => (
                     &geometry.geometry,
@@ -209,22 +229,19 @@ impl<'a> World<'a> {
             if material.is_some() || self.light.is_some() {
                 let surface = material.unwrap_or_default();
                 transform
-                    .update_scene_material(
+                    .update_material(
                         queue,
                         model_world,
                         surface.tint,
                         surface.direct_light(self.light),
+                        surface.light_color(self.light),
                     )
                     .map_err(error)?;
-                transform
-                    .update_scene_light_color(queue, surface.light_color(self.light))
-                    .map_err(error)?;
             }
-            batch.draws.push(SceneDraw {
+            batch.draws.push(Draw {
                 geometry,
                 texture: part.texture.as_deref().unwrap_or(self.fallback),
                 transform,
-                overlay: false,
             });
         }
         Ok(())

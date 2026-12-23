@@ -10,9 +10,9 @@ use voxy_gameplay::{
 use voxy_input::InputMap;
 use voxy_model::{ModelAnimation, ModelAsset, ModelRetarget};
 use voxy_render::{
-    OrbitView, PreparedSkinnedLod, SceneCamera, SceneDepthMode, SceneDraw, SceneGeometry,
-    SceneLodHistory, SceneProjection, SceneRenderer, SceneSkinInstance, SceneSkinLodLevel,
-    SceneSkinSource, SceneSkinner, SceneTexture, SceneTransform, SkinnedMesh,
+    DrawTransform, OrbitView, PreparedSkinnedLod, SceneCamera, SceneGeometry, SceneLodHistory,
+    SceneProjection, SceneRenderer, SceneSkinInstance, SceneSkinLodLevel, SceneSkinSource,
+    SceneSkinner, SceneTexture, SkinnedMesh,
 };
 use voxy_scene::{
     ComponentRegistry, DocumentError, LoadedScene, NodeId, RenderWorldCache, SceneSimulation,
@@ -34,7 +34,9 @@ mod shadows;
 mod simulation;
 mod sound;
 mod ui_status;
-use model_upload::{ProjectLod, load_model, prepare_cpu_morph, prepare_skinned_lod, select_lod};
+use model_upload::{
+    ModelStore, ProjectLod, SceneModels, prepare_cpu_morph, prepare_skinned_lod, select_lod,
+};
 use retarget::RetargetPlayback;
 
 const DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
@@ -150,6 +152,7 @@ pub(crate) struct ProjectGraphics {
     lighting: shadows::Lighting,
     texture: SceneTexture,
     decal: decal::DecalGraphics,
+    decals: voxy_presentation::DecalPass,
     models: BTreeMap<AssetId, ProjectModel>,
     /// Static `editor.model-part.v1` node selections keyed by `(asset, node)`.
     /// Whole-model entries live in `models`; selected parts use base node
@@ -159,12 +162,13 @@ pub(crate) struct ProjectGraphics {
     lod_histories: BTreeMap<NodeId, SceneLodHistory>,
     lod_observations: BTreeMap<NodeId, LodObservation>,
     remaining_geometry: u64,
-    skinner: Option<SceneSkinner>,
+    skinner: Option<Rc<SceneSkinner>>,
+    store: ModelStore,
     last_skin_tick: Option<u64>,
     event_sources: Vec<ProjectEventSource>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ModelPart {
     matrix: Mat4,
     geometry: PartGeometry,
@@ -177,7 +181,7 @@ struct StaticPart {
     bounds: Option<voxy_render::SceneDepthBounds>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum PartGeometry {
     Static(Rc<StaticPart>),
     Skin {
@@ -223,7 +227,7 @@ struct ProjectInstance {
     asset: AssetId,
     /// Concrete `editor.model-part.v1` node index, or None for whole models.
     part: Option<u32>,
-    transforms: Vec<SceneTransform>,
+    transforms: Vec<DrawTransform>,
     playback: Option<ProjectPlayback>,
     cpu_geometry: Vec<Option<SceneGeometry>>,
     cpu_geometry_bytes: Vec<u64>,
@@ -505,7 +509,7 @@ fn project_registry() -> Result<ComponentRegistry, JsValue> {
     registry
         .register::<voxy_gameplay::TriggerDecal3D>("game.trigger-decal-3d.v1")
         .map_err(document_error)?;
-    crate::particle_cpu::register_project_particles(&mut registry).map_err(document_error)?;
+    crate::particle_codecs::register_project_particles(&mut registry).map_err(document_error)?;
     registry
         .register::<ModelAnimation>("editor.model-animation.v1")
         .map_err(document_error)?;
@@ -542,10 +546,16 @@ impl ProjectGame {
                 device,
                 queue,
             },
+            ModelStore::default(),
         )
     }
 
-    fn open_scene(data: Rc<ProjectData>, scene: String, gpu: Gpu<'_>) -> Result<Self, JsValue> {
+    fn open_scene(
+        data: Rc<ProjectData>,
+        scene: String,
+        gpu: Gpu<'_>,
+        store: ModelStore,
+    ) -> Result<Self, JsValue> {
         let registry = project_registry()?;
         let source = voxy_assets::SourcePath::new(scene.clone()).map_err(error)?;
         let ProjectData { package, assets } = data.as_ref();
@@ -598,14 +608,7 @@ impl ProjectGame {
         .map_err(error)?;
         let interface = game_ui::Interface::new(package, assets, graph, dynamics.particles())?;
         let sound = sound::Sound::new(package, assets, graph)?;
-        let graphics = ProjectGraphics::build(
-            package,
-            assets,
-            &loaded,
-            gpu.renderer,
-            gpu.device,
-            gpu.queue,
-        )?;
+        let graphics = ProjectGraphics::build(package, assets, &loaded, gpu, store)?;
         let clip_overrides = Self::authored_root_playbacks(&loaded, &graphics)?;
         Ok(Self {
             loaded,
@@ -642,9 +645,13 @@ impl ProjectGame {
             &self.data.package,
             &self.data.assets,
             &self.loaded,
-            renderer,
-            device,
-            queue,
+            Gpu {
+                renderer,
+                device,
+                queue,
+            },
+            // The old uploads belong to the lost device.
+            ModelStore::default(),
         )
     }
 
@@ -757,7 +764,9 @@ impl ProjectGame {
         if let Some(path) = self.interface.pending.take() {
             // Stage all CPU and device resources before moving held input and
             // publishing. The archive remains shared through device recovery.
-            let mut next = Self::open_scene(Rc::clone(&self.data), path, gpu)?;
+            // A failed change costs only the store: the running scene owns what it draws.
+            let store = std::mem::take(&mut self.graphics.store);
+            let mut next = Self::open_scene(Rc::clone(&self.data), path, gpu, store)?;
             std::mem::swap(&mut next.input, &mut self.input);
             next.ticks = self.ticks;
             next.transitions = self.transitions.saturating_add(1);
@@ -1182,12 +1191,14 @@ impl ProjectGame {
             &self.clip_overrides,
             self.animation_ticks,
             update_skins,
-            self.graphics.skinner.as_ref(),
+            self.graphics.skinner.as_deref(),
             &mut self.graphics.lod_observations,
             &mut self.graphics.remaining_geometry,
             camera,
             viewport,
         )?;
+        let remaining = self.graphics.remaining_geometry;
+        self.graphics.store.trim(remaining);
         let light = voxy_scene::DirectionalLight::active(&self.loaded.graph).map(|(_, l)| l);
         let mut batch = frame::Batch::default();
         let mut frame = frame::World {
@@ -1197,7 +1208,7 @@ impl ProjectGame {
             fallback: &self.graphics.texture,
             tick: self.animation_ticks,
             overrides: &self.clip_overrides,
-            skinner: self.graphics.skinner.as_ref(),
+            skinner: self.graphics.skinner.as_deref(),
             update_skins,
             camera,
             viewport,
@@ -1215,41 +1226,23 @@ impl ProjectGame {
             };
             frame.add(&mut batch, instance, model, world, queue, encoder)?;
         }
+        let decal_quads =
+            voxy_presentation::scene_decal_quads(graph, self.dynamics.decals()).map_err(error)?;
         let decal_eye = camera.map(|camera| camera.eye);
-        let decal_groups = decal::build_meshes(graph, self.dynamics.decals(), decal_eye)?;
-        let mut decal_geometries = Vec::with_capacity(decal_groups.len());
-        let mut decal_transforms = Vec::with_capacity(decal_groups.len());
-        for group in decal_groups {
-            let mut geometry = gpu
-                .renderer
-                .upload_mesh(gpu.device, &group.mesh)
-                .map_err(error)?;
-            geometry.set_depth_mode(SceneDepthMode::Transparent);
-            let transform = gpu
-                .renderer
-                .create_transform(gpu.device, Mat4::IDENTITY)
-                .map_err(error)?;
-            decal_geometries.push((group.texture, geometry));
-            decal_transforms.push(transform);
-        }
+        let decals = &mut self.graphics.decals;
+        decals
+            .update(gpu.renderer, gpu.device, decal_quads, decal_eye)
+            .map_err(error)?;
         let (camera, mut draws) = batch.prepare(camera, shadow, queue, encoder)?;
         let decal_vp = camera
             .map_or(Ok(Mat4::IDENTITY), SceneCamera::view_projection)
             .map_err(error)?;
-        for transform in &decal_transforms {
-            transform.update(queue, decal_vp).map_err(error)?;
-        }
-        for ((texture, geometry), transform) in decal_geometries.iter().zip(&decal_transforms) {
-            draws.push(SceneDraw {
-                geometry,
-                texture: self
-                    .graphics
-                    .decal
-                    .texture(texture.as_deref(), &self.graphics.texture),
-                transform,
-                overlay: false,
-            });
-        }
+        decals
+            .update_camera(gpu.renderer, gpu.device, queue, decal_vp)
+            .map_err(error)?;
+        let decal_textures = &self.graphics.decal;
+        let white = &self.graphics.texture;
+        draws.extend(decals.draws(|key| decal_textures.texture(key, white)));
         let world_count = draws.len();
         self.graphics
             .display
@@ -1259,7 +1252,11 @@ impl ProjectGame {
                 .simulation
                 .render_world_cached(graph, &mut self.render_worlds, owner)
                 .map_err(error)?;
-            let bounds = volume.world_bounds(world).map_err(error)?;
+            let fog = voxy_presentation::FogScene {
+                volume: *volume,
+                bounds: volume.world_bounds(world).map_err(error)?,
+                light,
+            };
             let (objects, overlays) = draws.split_at(world_count);
             let pass = self
                 .graphics
@@ -1274,19 +1271,8 @@ impl ProjectGame {
                 voxy_render::scene_fog::RasterFogView {
                     camera: camera.ok_or_else(|| error("missing fog camera"))?,
                     draws: objects,
-                    grid: voxy_render::ExtinctionGridView {
-                        origin: bounds.origin,
-                        spacing: bounds.extent,
-                        shape: [1; 3],
-                        extinction_m_inverse: &[volume.extinction_m_inverse],
-                    },
-                    scattering: light.map(|sun| voxy_render::DirectionalScatteringOptions {
-                        direction_to_light: sun.direction,
-                        irradiance_rgb: sun.irradiance(),
-                        albedo: volume.single_scattering_albedo,
-                        asymmetry: volume.asymmetry,
-                        samples: volume.samples,
-                    }),
+                    grid: fog.grid(),
+                    scattering: fog.scattering(),
                 },
             )
             .map_err(error)?;
@@ -1314,24 +1300,17 @@ impl ProjectGraphics {
         package: &ResourcePackage,
         assets: &AssetLocations,
         loaded: &LoadedScene,
-        renderer: &SceneRenderer,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        gpu: Gpu<'_>,
+        mut store: ModelStore,
     ) -> Result<Self, JsValue> {
+        let Gpu {
+            renderer,
+            device,
+            queue,
+        } = gpu;
         let graph = &loaded.graph;
-        let lighting = shadows::Lighting::new(
-            Gpu {
-                renderer,
-                device,
-                queue,
-            },
-            graph,
-        )?;
-        let mut budget = model_upload::UploadBudget::new();
-        let mut skinner = None;
+        let lighting = shadows::Lighting::new(gpu, graph)?;
         let mut remaining_draws = DRAW_LIMIT;
-        let mut models = BTreeMap::new();
-        let mut part_models = BTreeMap::new();
         let mut instances = Vec::new();
         for (owner, _) in graph.components::<ModelAnimation>() {
             if graph.component::<String>(owner).map_err(error)?.is_none() {
@@ -1357,64 +1336,19 @@ impl ProjectGraphics {
                 return Err(error("retarget profile requires a whole-model owner"));
             }
         }
-        for (owner, model) in graph.components::<String>() {
-            let asset = AssetId(model.clone());
-            let part = graph
-                .component::<ModelPartComponent>(owner)
-                .map_err(error)?
-                .map(|part| part.node);
-            // Expanded-hierarchy containers (`u32::MAX`) draw nothing; children
-            // carry concrete part indices and render imported node meshes.
-            if part == Some(u32::MAX) {
-                continue;
-            }
-            if part.is_none() {
-                if models.contains_key(&asset) {
-                    continue;
-                }
-                let source = assets
-                    .source(&asset)
-                    .ok_or_else(|| error(format!("missing model {model}")))?;
-                let parts = load_model(
-                    package,
-                    source,
-                    None,
-                    renderer,
-                    device,
-                    queue,
-                    &mut budget,
-                    &mut skinner,
-                )?;
-                models.insert(asset.clone(), parts);
-            } else {
-                let node = part.unwrap_or_default();
-                if part_models.contains_key(&(asset.clone(), node)) {
-                    continue;
-                }
-                let source = assets
-                    .source(&asset)
-                    .ok_or_else(|| error(format!("missing model {model}")))?;
-                let parts = load_model(
-                    package,
-                    source,
-                    Some(node),
-                    renderer,
-                    device,
-                    queue,
-                    &mut budget,
-                    &mut skinner,
-                )?;
-                part_models.insert((asset, node), parts);
-            }
-        }
+        let SceneModels {
+            whole: models,
+            parts: part_models,
+            remaining_geometry,
+        } = store.enter_scene(package, assets, graph, gpu)?;
         let mut bindings = bindings::Bindings {
             loaded,
             package,
             assets,
             models: &models,
             renderer,
-            skinner: skinner.as_ref(),
-            remaining_geometry: budget.geometry,
+            skinner: store.skinner.as_deref(),
+            remaining_geometry,
             animation_sources: BTreeMap::new(),
             event_sources: Vec::new(),
         };
@@ -1440,6 +1374,7 @@ impl ProjectGraphics {
                 .map(|_| {
                     renderer
                         .create_transform(device, Mat4::IDENTITY)
+                        .map(Into::into)
                         .map_err(error)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1462,22 +1397,20 @@ impl ProjectGraphics {
         let event_sources = bindings.event_sources;
         let decal = decal::DecalGraphics::build(package, assets, graph, renderer, device, queue)?;
         Ok(Self {
-            display: game_ui::Display::new(Gpu {
-                renderer,
-                device,
-                queue,
-            })?,
+            display: game_ui::Display::new(gpu)?,
             texture: renderer
                 .upload_texture(device, queue, 1, 1, &[255; 4])
                 .map_err(error)?,
             decal,
+            decals: voxy_presentation::DecalPass::default(),
             models,
             part_models,
             instances,
             lod_histories: BTreeMap::new(),
             lod_observations: BTreeMap::new(),
             remaining_geometry,
-            skinner,
+            skinner: store.skinner.clone(),
+            store,
             last_skin_tick: None,
             lighting,
             event_sources,

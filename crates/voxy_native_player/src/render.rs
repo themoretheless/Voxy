@@ -14,21 +14,15 @@ pub use offscreen::{OffscreenRenderer, capture_offscreen_png};
 #[cfg(test)]
 #[path = "render/animation_reference.rs"]
 mod animation_reference;
+#[cfg(test)]
 #[path = "render/decal.rs"]
 mod decal;
-#[path = "render/draw_transform.rs"]
-mod draw_transform;
-use draw_transform::DrawTransform;
 #[path = "render/fog.rs"]
 mod fog;
 #[path = "render/models.rs"]
 mod models;
-#[path = "render/particle_mesh.rs"]
-mod particle_mesh;
 #[path = "render/skin.rs"]
 mod skin;
-#[path = "render/text_overlay.rs"]
-mod text_overlay;
 #[path = "render/ui_cache.rs"]
 mod ui_cache;
 #[path = "render/ui_images.rs"]
@@ -45,15 +39,17 @@ use std::time::Instant;
 use upload::{
     resolved_animated_texture, resolved_static_texture, select_model_part, sidecar_node_local,
 };
-use voxy_gameplay::{UiControl, append_focus_ring, control_overlay_rects, prepare_ui_text};
+use voxy_gameplay::{UiControl, element_overlay_rects, hud_focus_rects, prepare_ui_text};
 use voxy_model::{ModelAsset, ModelGeometry};
+use voxy_presentation::{DecalPass, TextLayer, TextureCache};
+use voxy_render::{
+    DrawTransform, OrbitView, RenderOutcome, SceneCamera, SceneDraw, SceneGeometry,
+    SceneLodHistory, SceneMesh, SceneProjection, SceneRenderer, SceneTexture, SceneTransform,
+    SceneVisibility, SceneVisibilityMesh, UiTextDraw, VisibilityMask, VisibilityMode,
+    VisibilityStats,
+};
 #[cfg(test)]
 use voxy_render::{ObjAsset, ObjLimits, SceneVertex};
-use voxy_render::{
-    OrbitView, RenderOutcome, SceneCamera, SceneDraw, SceneGeometry, SceneLodHistory, SceneMesh,
-    SceneProjection, SceneRenderer, SceneTexture, SceneTransform, SceneVisibility,
-    SceneVisibilityMesh, UiTextDraw, VisibilityMask, VisibilityMode, VisibilityStats,
-};
 
 pub use voxy_render::LAMBERT_SCENE_SHADER as STANDALONE_MATERIAL_WGSL;
 
@@ -170,31 +166,21 @@ pub struct StandaloneGraphics {
     lod_history: BTreeMap<LodViewKey, SceneLodHistory>,
     geometry_budget: Option<u64>,
     ui_geometry: Option<SceneGeometry>,
-    ui_text_draws: Vec<UiTextOverlayLayer>,
+    ui_text_draws: Vec<TextLayer>,
     ui_cache: ui_cache::UiCache,
-    ui_image_textures: ui_images::UiImageTextures,
+    ui_image_textures: TextureCache,
     pub(crate) ui_viewport: Option<Vec2>,
     pub(crate) ui_matrix: Mat4,
     notice: Option<ui_cache::NoticeDraw>,
     ui_transform: SceneTransform,
-    decal_geometries: Vec<decal::UploadedDecal>,
-    decal_geometries_secondary: Vec<decal::UploadedDecal>,
-    decal_textures: decal::DecalTextures,
+    decals: DecalPass,
+    decals_secondary: DecalPass,
+    decal_textures: TextureCache,
     skins: skin::Skins,
     skinner: Option<Arc<voxy_render::SceneSkinner>>,
     model_views: Vec<ModelViewTelemetry>,
 
-    decal_transform: SceneTransform,
-    decal_transform_secondary: SceneTransform,
     loaded_scene: Option<voxy_scene::SceneId>,
-}
-
-/// One painter-ordered UI text overlay layer. Glyph passes sample the shaped
-/// atlas texture; rich-text underline/strikethrough quads are untextured and
-/// paint through the white fallback after their label's main pass.
-pub(super) enum UiTextOverlayLayer {
-    Text(UiTextDraw),
-    Quads(SceneGeometry),
 }
 
 impl std::fmt::Debug for StandaloneGraphics {
@@ -285,12 +271,6 @@ impl StandaloneGraphics {
         let ui_transform = renderer
             .create_transform(device, Mat4::IDENTITY)
             .map_err(|e| e.to_string())?;
-        let decal_transform = renderer
-            .create_transform(device, Mat4::IDENTITY)
-            .map_err(|e| e.to_string())?;
-        let decal_transform_secondary = renderer
-            .create_transform(device, Mat4::IDENTITY)
-            .map_err(|e| e.to_string())?;
         let mut gfx = Self {
             renderer,
             fog,
@@ -304,24 +284,42 @@ impl StandaloneGraphics {
             ui_geometry: None,
             ui_text_draws: Vec::new(),
             ui_cache: ui_cache::UiCache::default(),
-            ui_image_textures: ui_images::UiImageTextures::default(),
+            ui_image_textures: TextureCache::new("UI image"),
             ui_viewport: None,
             ui_matrix: Mat4::IDENTITY,
             notice: None,
             ui_transform,
-            decal_geometries: Vec::new(),
-            decal_geometries_secondary: Vec::new(),
-            decal_textures: Default::default(),
+            decals: DecalPass::default(),
+            decals_secondary: DecalPass::default(),
+            decal_textures: TextureCache::new("decal"),
             skins: Default::default(),
             skinner,
             model_views: Vec::new(),
-
-            decal_transform,
-            decal_transform_secondary,
             loaded_scene: None,
         };
         gfx.sync_scene(device, queue, runtime)?;
         Ok(gfx)
+    }
+
+    /// Switch to `next`, a session restored from a save of the same project.
+    /// Compiled programs and unchanged models stay. On failure the graphics
+    /// go back to `current`.
+    pub fn reload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        current: &StandaloneRuntime,
+        next: &StandaloneRuntime,
+    ) -> Result<(), String> {
+        if let Err(error) = self.sync_scene(device, queue, next) {
+            // Every frame tries this again, so a second failure is not lost.
+            let _ = self.sync_scene(device, queue, current);
+            return Err(error);
+        }
+        // Images are known by asset id, and the project was read again.
+        self.ui_image_textures.clear();
+        self.decal_textures.clear();
+        Ok(())
     }
 
     pub fn sync_scene(
@@ -337,6 +335,8 @@ impl StandaloneGraphics {
             && graph
                 .components::<String>()
                 .map(|(owner, id)| (owner, id, model_part(graph, owner)))
+                // Containers have no slot, see below.
+                .filter(|(_, _, part)| *part != Some(u32::MAX))
                 .eq(self
                     .slots
                     .iter()
@@ -451,7 +451,7 @@ impl StandaloneGraphics {
         }
         if let Err(error) = self.update_ui_images(device, queue, runtime, viewport) {
             eprintln!("voxy_player: UI image overlay unavailable: {error}");
-            self.ui_cache.images = None;
+            self.ui_cache.images.clear();
             self.ui_cache.particle_images = None;
         }
         self.update_ui_geometry(device, runtime, viewport)?;
@@ -531,14 +531,17 @@ impl StandaloneGraphics {
             let casts = fog.casts(graph, slot.owner)?;
             let model = &self.models[&slot.asset];
             if let Some(animated) = &model.animated {
-                let primary = slot.animation_transform.prepare(
-                    queue,
-                    vp * node_world,
-                    node_world,
-                    mat.tint,
-                    light_vec,
-                    light_color,
-                )?;
+                let primary = slot
+                    .animation_transform
+                    .prepare(
+                        queue,
+                        vp * node_world,
+                        node_world,
+                        mat.tint,
+                        light_vec,
+                        light_color,
+                    )
+                    .map_err(|e| e.to_string())?;
                 let secondary = secondary_vp
                     .map(|vp| {
                         slot.animation_secondary.prepare(
@@ -550,7 +553,8 @@ impl StandaloneGraphics {
                             light_color,
                         )
                     })
-                    .transpose()?;
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
                 for primitive in 0..animated.primitives.len() {
                     let geometry =
                         self.skins
@@ -615,7 +619,9 @@ impl StandaloneGraphics {
                         history,
                     )
                 };
-                let tf = tf.prepare(queue, vp * world, world, mat.tint, light_vec, light_color)?;
+                let tf = tf
+                    .prepare(queue, vp * world, world, mat.tint, light_vec, light_color)
+                    .map_err(|e| e.to_string())?;
                 if casts {
                     fog.add_caster(primary_geometry, world)?;
                 }
@@ -648,14 +654,16 @@ impl StandaloneGraphics {
                             history,
                         )
                     };
-                    let secondary_tf = secondary_tf.prepare(
-                        queue,
-                        secondary_vp * world,
-                        world,
-                        mat.tint,
-                        light_vec,
-                        light_color,
-                    )?;
+                    let secondary_tf = secondary_tf
+                        .prepare(
+                            queue,
+                            secondary_vp * world,
+                            world,
+                            mat.tint,
+                            light_vec,
+                            light_color,
+                        )
+                        .map_err(|e| e.to_string())?;
                     if secondary_visibility
                         .as_ref()
                         .is_none_or(|mask| mask.visible(model_index))
@@ -675,68 +683,45 @@ impl StandaloneGraphics {
                 model_index += 1;
             }
         }
-        self.decal_textures.refresh(
+        let graph = &runtime.project.loaded.graph;
+        ui_images::refresh_textures(
+            &mut self.decal_textures,
             &self.renderer,
             device,
             queue,
             &runtime.project,
-            &runtime.project.loaded.graph,
+            &voxy_presentation::decal_texture_keys(graph),
         )?;
-        let graph = &runtime.project.loaded.graph;
-        let primary_groups =
-            decal::build_decal_meshes(graph, &runtime.decals, Some(setup.primary_eye))?;
-        let secondary_groups = match setup.secondary_eye {
-            Some(eye) => decal::build_decal_meshes(graph, &runtime.decals, Some(eye))?,
-            None => Vec::new(),
+        let quads = voxy_presentation::scene_decal_quads(graph, &runtime.decals)
+            .map_err(|error| error.to_string())?;
+        let show = |pass: &mut DecalPass, quads, eye, view_projection| {
+            pass.update(&self.renderer, device, quads, Some(eye))
+                .and_then(|()| pass.update_camera(&self.renderer, device, queue, view_projection))
+                .map_err(|error| error.to_string())
         };
-        self.decal_geometries = decal::upload_decal_groups(&self.renderer, device, primary_groups)?;
-        self.decal_geometries_secondary =
-            decal::upload_decal_groups(&self.renderer, device, secondary_groups)?;
-        if !self.decal_geometries.is_empty() {
-            self.decal_transform
-                .update(queue, vp)
-                .map_err(|e| e.to_string())?;
-            for group in &self.decal_geometries {
-                world_draws.push(SceneDraw {
-                    geometry: &group.geometry,
-                    texture: self
-                        .decal_textures
-                        .texture(group.texture.as_deref(), &self.white_texture),
-                    transform: &self.decal_transform,
-                    overlay: false,
-                });
-            }
+        if let Some((vp, eye)) = secondary_vp.zip(setup.secondary_eye) {
+            show(&mut self.decals_secondary, quads.clone(), eye, vp)?;
+        } else {
+            self.decals_secondary = DecalPass::default();
         }
-        if let Some(secondary_vp) = secondary_vp
-            && !self.decal_geometries_secondary.is_empty()
-        {
-            self.decal_transform_secondary
-                .update(queue, secondary_vp)
-                .map_err(|e| e.to_string())?;
-            for group in &self.decal_geometries_secondary {
-                secondary_draws.push(SceneDraw {
-                    geometry: &group.geometry,
-                    texture: self
-                        .decal_textures
-                        .texture(group.texture.as_deref(), &self.white_texture),
-                    transform: &self.decal_transform_secondary,
-                    overlay: false,
-                });
-            }
-        }
+        show(&mut self.decals, quads, setup.primary_eye, vp)?;
+        let decal_texture =
+            |key: Option<&str>| self.decal_textures.texture(key, &self.white_texture);
+        world_draws.extend(self.decals.draws(decal_texture));
+        secondary_draws.extend(self.decals_secondary.draws(decal_texture));
         if self.ui_geometry.is_some()
             || self
                 .ui_cache
                 .images
-                .as_ref()
-                .is_some_and(|(_, _, images)| !images.is_empty())
+                .get()
+                .is_some_and(|images| !images.is_empty())
             || self
                 .ui_cache
                 .particle_images
                 .as_ref()
                 .is_some_and(|images| !images.is_empty())
             || !self.ui_text_draws.is_empty()
-            || self.ui_cache.tooltip.is_some()
+            || self.ui_cache.tooltip().is_some()
             || self.notice.is_some()
         {
             self.ui_transform
@@ -744,11 +729,7 @@ impl StandaloneGraphics {
                 .map_err(|e| e.to_string())?;
         }
         let mut overlays = Vec::new();
-        let ui_images = self
-            .ui_cache
-            .images
-            .as_ref()
-            .map_or(&[][..], |(_, _, images)| images.as_slice());
+        let ui_images = self.ui_cache.images.get().map_or(&[][..], Vec::as_slice);
         let particle_images = self.ui_cache.particle_images.as_deref().unwrap_or(&[]);
         append_overlays(
             self.ui_geometry.as_ref(),
@@ -761,7 +742,7 @@ impl StandaloneGraphics {
             &self.white_texture,
             &mut overlays,
         );
-        if let Some((background, label)) = &self.ui_cache.tooltip {
+        if let Some((background, label)) = self.ui_cache.tooltip() {
             append_overlays(
                 Some(background),
                 &[],
@@ -809,9 +790,9 @@ fn append_overlays<'a>(
     ui_geometry: Option<&'a SceneGeometry>,
     particle_images: &'a [ui_images::UploadedUiImage],
     ui_images: &'a [ui_images::UploadedUiImage],
-    ui_image_textures: &'a ui_images::UiImageTextures,
+    ui_image_textures: &'a TextureCache,
     ui_transform: &'a SceneTransform,
-    ui_text_draws: &'a [UiTextOverlayLayer],
+    ui_text_draws: &'a [TextLayer],
     extra_text_draws: &'a [UiTextDraw],
     white_texture: &'a SceneTexture,
     overlays: &mut Vec<SceneDraw<'a>>,
@@ -845,13 +826,13 @@ fn append_overlays<'a>(
     }
     for layer in ui_text_draws {
         match layer {
-            UiTextOverlayLayer::Text(text) => overlays.push(SceneDraw {
+            TextLayer::Glyphs(text) => overlays.push(SceneDraw {
                 geometry: &text.geometry,
                 texture: &text.texture,
                 transform: ui_transform,
                 overlay: true,
             }),
-            UiTextOverlayLayer::Quads(geometry) => overlays.push(SceneDraw {
+            TextLayer::Quads(geometry) => overlays.push(SceneDraw {
                 geometry,
                 texture: white_texture,
                 transform: ui_transform,
@@ -867,137 +848,6 @@ fn append_overlays<'a>(
             overlay: true,
         });
     }
-}
-
-fn build_ui_text_draw(
-    renderer: &SceneRenderer,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    label: &voxy_gameplay::PreparedUiText,
-    element: &voxy_gameplay::UiElementSnapshot,
-    viewport: Vec2,
-) -> Result<Option<UiTextDraw>, String> {
-    Ok(
-        build_ui_text_draws(renderer, device, queue, label, element, viewport)?
-            .into_iter()
-            .last(),
-    )
-}
-
-/// Logical origin and colour of each text pass in paint order: shadow, the
-/// four outline neighbours, then the main text at offset `[0, 0]`.
-fn ui_text_pass_layouts(
-    label: &voxy_gameplay::PreparedUiText,
-    element: &voxy_gameplay::UiElementSnapshot,
-) -> Vec<([f32; 2], [f32; 4])> {
-    element
-        .text_effect_passes()
-        .into_iter()
-        .map(|pass| {
-            (
-                [
-                    label.origin[0] + pass.offset[0],
-                    label.origin[1] + pass.offset[1],
-                ],
-                pass.color,
-            )
-        })
-        .collect()
-}
-
-/// Renderer glyphs for one `text_effect_passes()` pass. Only the main pass
-/// reads rich-text colours and `<b>`/`<i>` flags (italic shears via `shear`).
-fn ui_text_pass_glyphs<'a>(
-    label: &'a voxy_gameplay::PreparedUiText,
-    element: &'a voxy_gameplay::UiElementSnapshot,
-    pass_index: usize,
-    pass_count: usize,
-) -> impl Iterator<Item = voxy_render::LabelGlyph> + 'a {
-    let main = pass_index + 1 == pass_count;
-    label.run.glyphs().iter().flat_map(move |glyph| {
-        let style = if main {
-            element.main_text_glyph_style(glyph.cluster as usize)
-        } else {
-            voxy_gameplay::UiRichTextStyle::default()
-        };
-        let color = main
-            .then(|| element.main_text_glyph_color(glyph.cluster as usize))
-            .flatten();
-        let shear = if main { style.italic_shear() } else { 0.0 };
-        let base = voxy_render::LabelGlyph {
-            origin: glyph.origin,
-            offset: glyph.region.origin,
-            size: glyph.region.size,
-            color,
-            shear,
-        };
-        let bold = (main && style.bold).then(|| voxy_render::LabelGlyph {
-            origin: [
-                glyph.origin[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
-                glyph.origin[1] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[1],
-            ],
-            offset: glyph.region.origin,
-            size: glyph.region.size,
-            color,
-            shear,
-        });
-        [Some(base), bold].into_iter().flatten()
-    })
-}
-
-/// Solid underline/strikethrough quads for one label's main pass, ready for
-/// `upload_ui_rects`: `(rect, color)` in the same absolute logical pixels as
-/// [`ui_text_pass_layouts`]. Legacy and style-free labels return an empty list
-/// so their overlay geometry stays byte-identical.
-fn ui_text_decoration_rects(
-    label: &voxy_gameplay::PreparedUiText,
-    element: &voxy_gameplay::UiElementSnapshot,
-) -> Vec<([f32; 4], [f32; 4])> {
-    element
-        .rich_text_decorations(label)
-        .into_iter()
-        .map(|decoration| (decoration.rect, decoration.color))
-        .collect()
-}
-
-fn build_ui_text_draws(
-    renderer: &SceneRenderer,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    label: &voxy_gameplay::PreparedUiText,
-    element: &voxy_gameplay::UiElementSnapshot,
-    viewport: Vec2,
-) -> Result<Vec<UiTextDraw>, String> {
-    let Some(clip) = element.text_clip() else {
-        return Ok(Vec::new());
-    };
-    if element.descriptor.text.is_none() {
-        return Ok(Vec::new());
-    }
-    let atlas = label.run.atlas();
-    let mut draws = Vec::new();
-    let layouts = ui_text_pass_layouts(label, element);
-    let pass_count = layouts.len();
-    for (pass_index, (origin, color)) in layouts.into_iter().enumerate() {
-        let glyphs = ui_text_pass_glyphs(label, element, pass_index, pass_count);
-        if let Some(draw) = voxy_render::upload_ui_label(
-            renderer,
-            device,
-            queue,
-            voxy_render::LabelAtlas {
-                dimensions: atlas.dimensions(),
-                alpha: atlas.alpha(),
-                origin,
-                color,
-                clip,
-                viewport,
-            },
-            glyphs,
-        )? {
-            draws.push(draw);
-        }
-    }
-    Ok(draws)
 }
 
 fn model_visibility(
@@ -1133,146 +983,6 @@ fn resolve_camera(view: Option<&OrbitView>, size: Vec2) -> SceneCamera {
             far: 1000.0,
         },
     }
-}
-
-fn append_control_rects(
-    rects: &mut Vec<([f32; 4], [f32; 4])>,
-    control: &UiControl,
-    state: (f32, bool),
-    clip: [f32; 4],
-    enabled: bool,
-) {
-    rects.extend(control_overlay_rects(*control, state, clip, enabled));
-}
-
-/// Project one particle with its emitter's render mode. The shared
-/// `particle_render_quad` keeps editor, native and browser quad geometry
-/// identical; `Billboard` stays the legacy arithmetic.
-fn particle_billboard_for(
-    particle: &voxy_gameplay::Particle3D,
-    renderer: voxy_gameplay::ParticleRenderer3D,
-    view_projection: Mat4,
-    viewport: Vec2,
-) -> Option<(f32, voxy_render::UiQuad)> {
-    let quad = voxy_gameplay::particle_render_quad(particle, renderer, view_projection, viewport)?;
-    Some((
-        quad.depth,
-        voxy_render::UiQuad {
-            rect: quad.rect,
-            color: quad.color,
-            rotation: quad.rotation,
-        },
-    ))
-}
-
-#[cfg(test)]
-fn particle_sprites(
-    particles: &[voxy_gameplay::Particle3D],
-    view_projection: Mat4,
-    viewport: Vec2,
-) -> Vec<voxy_render::UiQuad> {
-    keyed_particle_sprites(
-        particles.iter().enumerate().map(|(index, particle)| {
-            (
-                index,
-                particle,
-                voxy_gameplay::ParticleRenderer3D::default(),
-            )
-        }),
-        view_projection,
-        viewport,
-    )
-}
-
-/// Mode-aware sprite list for the live system. All-billboard particles stay in
-/// exactly the legacy far-to-near order and geometry. Particles whose emitter
-/// carries a `game.particle-mesh-renderer-3d.v1` template are skipped here:
-/// treating them as billboards would be wrong, and their projected triangles
-/// are built separately by
-/// [`particle_mesh::particle_mesh_batches`] (appended after every trail and
-/// billboard batch by `ui_cache::particle_quad_batches`).
-fn particle_sprites_for_system(
-    system: &voxy_gameplay::ParticleSystem,
-    view_projection: Mat4,
-    viewport: Vec2,
-) -> Vec<voxy_render::UiQuad> {
-    keyed_particle_sprites(
-        system
-            .particles()
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| !system.particle_is_mesh(*index))
-            .map(|(index, particle)| {
-                (
-                    index,
-                    particle,
-                    system.particle_renderer(index).unwrap_or_default(),
-                )
-            }),
-        view_projection,
-        viewport,
-    )
-}
-
-fn keyed_particle_sprites<'a>(
-    particles: impl Iterator<
-        Item = (
-            usize,
-            &'a voxy_gameplay::Particle3D,
-            voxy_gameplay::ParticleRenderer3D,
-        ),
-    >,
-    view_projection: Mat4,
-    viewport: Vec2,
-) -> Vec<voxy_render::UiQuad> {
-    let mut keyed = Vec::with_capacity(particles.size_hint().0);
-    for (index, particle, renderer) in particles {
-        if let Some((depth, quad)) =
-            particle_billboard_for(particle, renderer, view_projection, viewport)
-        {
-            keyed.push((
-                voxy_gameplay::ParticleSortItem::new(index, depth, particle.age, renderer),
-                quad,
-            ));
-        }
-    }
-    // Each particle's own emitter sort mode / fudge decides the global painter
-    // order; the all-default `by_distance` path is the legacy far-to-near sort.
-    voxy_gameplay::sort_particles(&mut keyed, |(sort, _)| *sort);
-    keyed.into_iter().map(|(_, quad)| quad).collect()
-}
-
-/// Converts exposed trail strips into depth-sorted oriented screen quads.
-/// Uses the shared [`voxy_gameplay::particle_trail_strip_quads`] projection so
-/// the native player, editor and browser player agree on trail geometry and
-/// UVs. With no texture this is the legacy untextured path: one rotated
-/// rectangle per consecutive vertex pair, averaged width/colour/endpoint depth
-/// and `[0, 0, 1, 1]` UVs. The caller paints these quads before
-/// `particle_sprites`, so trails sit behind particle heads in the overlay's
-/// painter order. Textured trails are emitted as sprite batches by
-/// `particle_quad_batches` instead.
-fn particle_trail_quads(
-    trails: &[voxy_gameplay::ParticleTrailStrip3D],
-    view_projection: Mat4,
-    viewport: Vec2,
-) -> Vec<voxy_render::UiQuad> {
-    let mut keyed = Vec::new();
-    for trail in trails {
-        for quad in
-            voxy_gameplay::particle_trail_strip_quads(trail, None, view_projection, viewport)
-        {
-            keyed.push((
-                quad.depth,
-                voxy_render::UiQuad {
-                    rect: quad.rect,
-                    color: quad.color,
-                    rotation: quad.rotation,
-                },
-            ));
-        }
-    }
-    keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
-    keyed.into_iter().map(|(_, quad)| quad).collect()
 }
 
 /// Every model, or selected part of one, that a scene draws.
@@ -2039,6 +1749,98 @@ mod lod_tests {
     }
 
     #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn a_hierarchy_container_does_not_rebuild_draw_slots_every_frame() {
+        let dir = TempDir::new("container-slots");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../voxy_editor/examples/scene3d/assembly.glb"),
+            dir.0.join("assembly.glb"),
+        )
+        .unwrap();
+        part_project(
+            &dir.0,
+            r#"{"version":1,"assets":[{"asset":"mesh","source":"assembly.glb"}]}"#,
+            serde_json::json!([
+                part_object("container", None, u32::MAX),
+                part_object("child", Some("container"), 2),
+            ]),
+        );
+        let mut runtime = start_project(&dir.0).unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, [64, 64]).unwrap();
+        fog::tests::frame(&mut target, &mut runtime);
+        let slots = |target: &OffscreenRenderer| target.graphics().slots.as_ptr();
+        let transforms =
+            |target: &OffscreenRenderer| target.graphics().slots[0].transforms.as_ptr();
+        let before = (slots(&target), transforms(&target));
+        fog::tests::frame(&mut target, &mut runtime);
+        assert_eq!((slots(&target), transforms(&target)), before);
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn a_mesh_particle_is_visible_in_the_frame() {
+        let dir = TempDir::new("mesh-particle");
+        let object = |id: &str, components: serde_json::Value| {
+            serde_json::json!({
+                "id": id, "parent": null, "name": id, "active": true,
+                "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0], "components": components,
+            })
+        };
+        part_project(
+            &dir.0,
+            r#"{"version":1,"assets":[]}"#,
+            serde_json::json!([
+                object(
+                    "camera",
+                    serde_json::json!({"editor.camera.v1": {
+                        "legacy": false, "perspective": true, "target": [0.0, 0.0, 0.0],
+                        "distance": 4.0, "yaw": 0.0, "pitch": 0.0,
+                    }})
+                ),
+                // The overlay with particles exists only next to a HUD.
+                object(
+                    "hud",
+                    serde_json::json!({"game.ui-element.v1": {
+                        "origin": [0.0, 0.0], "size": [0.1, 0.1], "color": [0.0, 0.0, 1.0, 1.0],
+                        "layer": 0, "enabled": true, "action": null, "text": null,
+                    }})
+                ),
+                object(
+                    "spark",
+                    serde_json::json!({
+                        "game.particle-emitter-3d.v1": {
+                            "rate": 0.0, "lifetime": 10.0, "speed": 0.0, "gravity": 0.0,
+                            "size": 1.0, "initial_burst": 1, "color": [1.0, 0.0, 0.0, 1.0],
+                        },
+                        "game.particle-mesh-renderer-3d.v1": {
+                            "vertices": [[0.0, 0.6, 0.0], [-0.6, -0.4, 0.0], [0.6, -0.4, 0.0]],
+                            "triangles": [[0, 1, 2]],
+                        },
+                    })
+                ),
+            ]),
+        );
+        let mut runtime = start_project(&dir.0).unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, [65, 65]).unwrap();
+        target.submit(&mut runtime, false).unwrap();
+        let png = target.png().unwrap();
+        let limits = voxy_presentation::overlay_image_limits();
+        let image = voxy_render::ImageAsset::decode(&png, limits).unwrap();
+        let pixel = |x: usize, y: usize| &image.rgba()[(y * 65 + x) * 4..][..3];
+        let [red, green, blue] = pixel(32, 32) else {
+            unreachable!()
+        };
+        assert!(
+            *red > 100 && *green < 30 && *blue < 30,
+            "{:?}",
+            pixel(32, 32)
+        );
+        assert!(pixel(60, 60)[0] < 30, "{:?}", pixel(60, 60));
+    }
+
+    #[test]
     fn model_part_projects_validate_static_nodes_and_reject_unsupported_bases() {
         let dir = TempDir::new("parts");
         std::fs::copy(
@@ -2450,6 +2252,7 @@ mod lod_tests {
 #[cfg(test)]
 mod control_tests {
     use super::*;
+    use voxy_gameplay::{append_focus_ring, control_overlay_rects};
 
     fn checkbox(checked: bool) -> UiControl {
         UiControl::checkbox(checked)
@@ -2458,25 +2261,23 @@ mod control_tests {
     #[test]
     fn control_overlays_draw_checked_box_and_slider_knob() {
         let mut rects = Vec::new();
-        append_control_rects(
-            &mut rects,
-            &checkbox(true),
+        rects.extend(control_overlay_rects(
+            checkbox(true),
             (1.0, true),
             [0.0, 0.0, 100.0, 40.0],
             true,
-        );
+        ));
         assert_eq!(rects.len(), 1);
         assert!(rects[0].0[0] > 0.0 && rects[0].0[2] < 100.0);
 
         rects.clear();
         let slider = UiControl::slider(5.0, 0.0, 10.0, 0.0).unwrap();
-        append_control_rects(
-            &mut rects,
-            &slider,
+        rects.extend(control_overlay_rects(
+            slider,
             (5.0, false),
             [0.0, 0.0, 200.0, 40.0],
             true,
-        );
+        ));
         assert_eq!(rects.len(), 2);
         assert!((rects[0].0[0] - 0.0).abs() < f32::EPSILON);
         assert!((rects[0].0[2] - 100.0).abs() < f32::EPSILON);
@@ -2484,13 +2285,12 @@ mod control_tests {
         assert!((rects[1].0[2] - 18.0).abs() < f32::EPSILON);
 
         rects.clear();
-        append_control_rects(
-            &mut rects,
-            &checkbox(false),
+        rects.extend(control_overlay_rects(
+            checkbox(false),
             (0.0, false),
             [0.0, 0.0, 100.0, 40.0],
             false,
-        );
+        ));
         assert_eq!(rects.len(), 1);
         assert!(rects[0].1[3] < 0.35);
     }
@@ -2501,13 +2301,12 @@ mod control_tests {
         let rtl = UiControl::slider(2.5, 0.0, 10.0, 0.0)
             .unwrap()
             .with_direction(voxy_gameplay::UiControlDirection::RightToLeft);
-        append_control_rects(
-            &mut rects,
-            &rtl,
+        rects.extend(control_overlay_rects(
+            rtl,
             (2.5, false),
             [0.0, 0.0, 200.0, 40.0],
             true,
-        );
+        ));
         assert_eq!(rects.len(), 2);
         assert!((rects[0].0[0] - 150.0).abs() < f32::EPSILON);
         assert!((rects[0].0[2] - 50.0).abs() < f32::EPSILON);
@@ -2517,13 +2316,12 @@ mod control_tests {
         let btt = UiControl::slider(2.5, 0.0, 10.0, 0.0)
             .unwrap()
             .with_direction(voxy_gameplay::UiControlDirection::BottomToTop);
-        append_control_rects(
-            &mut rects,
-            &btt,
+        rects.extend(control_overlay_rects(
+            btt,
             (2.5, false),
             [0.0, 0.0, 40.0, 200.0],
             true,
-        );
+        ));
         assert_eq!(rects.len(), 2);
         assert!((rects[0].0[0] - 16.0).abs() < f32::EPSILON);
         assert!((rects[0].0[1] - 150.0).abs() < f32::EPSILON);
@@ -2543,204 +2341,6 @@ mod control_tests {
         rects.clear();
         append_focus_ring(&mut rects, [0.0, 0.0, 0.0, 10.0]);
         assert!(rects.is_empty());
-    }
-    #[test]
-    fn particle_sprites_project_fade_and_sort_far_to_near() {
-        let particle = |x: f32, z: f32, age: f32| voxy_gameplay::Particle3D {
-            position: [x, 0.0, z],
-            velocity: [0.0; 3],
-            age,
-            lifetime: 1.0,
-            color: [1.0, 1.0, 1.0, 1.0],
-            end_color: [1.0, 1.0, 1.0, 1.0],
-            size: 10.0,
-            end_size: 10.0,
-            damping: 0.0,
-            rotation: 0.0,
-            angular_velocity: 0.0,
-        };
-        let sprites = particle_sprites(
-            &[
-                particle(0.0, 0.2, 0.5),
-                particle(2.0, 0.5, 0.0),
-                particle(0.0, 0.8, 0.0),
-            ],
-            Mat4::IDENTITY,
-            Vec2::new(100.0, 100.0),
-        );
-        assert_eq!(sprites.len(), 2);
-        assert_eq!(sprites[0].rect, [45.0, 45.0, 10.0, 10.0]);
-        assert_eq!(sprites[0].color[3], 1.0);
-        assert_eq!(sprites[1].rect, [45.0, 45.0, 10.0, 10.0]);
-        assert!((sprites[1].color[3] - 0.5).abs() < 1e-6);
-        assert_eq!(sprites[0].rotation, 0.0);
-    }
-    #[test]
-    fn particle_sprites_interpolate_color_and_size() {
-        let particle = voxy_gameplay::Particle3D {
-            position: [0.0, 0.0, 0.5],
-            velocity: [0.0; 3],
-            age: 0.5,
-            lifetime: 1.0,
-            color: [1.0, 0.0, 0.0, 1.0],
-            end_color: [0.0, 0.0, 1.0, 1.0],
-            size: 10.0,
-            end_size: 20.0,
-            damping: 0.0,
-            rotation: 0.0,
-            angular_velocity: 0.0,
-        };
-        let sprites = particle_sprites(&[particle], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
-        assert_eq!(sprites.len(), 1);
-        assert_eq!(sprites[0].rect, [42.5, 42.5, 15.0, 15.0]);
-        assert!((sprites[0].color[0] - 0.5).abs() < 1e-6);
-        assert!((sprites[0].color[2] - 0.5).abs() < 1e-6);
-        assert!((sprites[0].color[3] - 0.5).abs() < 1e-6);
-    }
-    #[test]
-    fn particle_sprites_preserve_billboard_rotation() {
-        let particle = voxy_gameplay::Particle3D {
-            position: [0.0, 0.0, 0.5],
-            velocity: [0.0; 3],
-            age: 0.0,
-            lifetime: 1.0,
-            color: [1.0; 4],
-            end_color: [1.0; 4],
-            size: 10.0,
-            end_size: 10.0,
-            damping: 0.0,
-            rotation: 1.25,
-            angular_velocity: 2.5,
-        };
-        let sprites = particle_sprites(&[particle], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
-        assert_eq!(sprites.len(), 1);
-        assert_eq!(sprites[0].rect, [45.0, 45.0, 10.0, 10.0]);
-        assert_eq!(sprites[0].rotation, 1.25);
-    }
-    #[test]
-    fn particle_trail_quads_project_tapered_rotated_ribbons() {
-        let vertex = |position, color, width| voxy_gameplay::ParticleTrailVertex3D {
-            position,
-            color,
-            width,
-        };
-        let strip = voxy_gameplay::ParticleTrailStrip3D {
-            particle_index: 0,
-            points: vec![
-                vertex([-0.5, 0.0, 0.5], [1.0, 0.0, 0.0, 0.0], 0.0),
-                vertex([0.5, 0.0, 0.5], [0.0, 0.0, 1.0, 1.0], 4.0),
-            ],
-        };
-        let quads = particle_trail_quads(&[strip], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
-        assert_eq!(quads.len(), 1);
-        for (actual, expected) in quads[0].rect.iter().zip([25.0, 49.0, 50.0, 2.0]) {
-            assert!((actual - expected).abs() < 1.0e-4, "{actual} vs {expected}");
-        }
-        assert_eq!(quads[0].color, [0.5, 0.0, 0.5, 0.5]);
-        assert_eq!(quads[0].rotation, 0.0);
-
-        // Screen points (40, 50) -> (50, 40): up-and-right is a positive angle
-        // in the sprite's clip-space (y up) rotation convention.
-        let diagonal = voxy_gameplay::ParticleTrailStrip3D {
-            particle_index: 0,
-            points: vec![
-                vertex([-0.2, 0.0, 0.5], [1.0; 4], 2.0),
-                vertex([0.0, 0.2, 0.5], [1.0; 4], 2.0),
-            ],
-        };
-        let quads = particle_trail_quads(&[diagonal], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
-        assert_eq!(quads.len(), 1);
-        assert!((quads[0].rotation - std::f32::consts::FRAC_PI_4).abs() < 1.0e-5);
-        assert!((quads[0].rect[0] - (45.0 - 200.0_f32.sqrt() * 0.5)).abs() < 1.0e-4);
-        assert!((quads[0].rect[1] - (45.0 - 1.0)).abs() < 1.0e-4);
-    }
-    #[test]
-    fn particle_trail_quads_sort_far_to_near_and_cull_offscreen() {
-        let vertex = |position, color, width| voxy_gameplay::ParticleTrailVertex3D {
-            position,
-            color,
-            width,
-        };
-        let strip = |z: f32, half_x: f32| voxy_gameplay::ParticleTrailStrip3D {
-            particle_index: 0,
-            points: vec![
-                vertex([-half_x, 0.0, z], [1.0; 4], 2.0),
-                vertex([half_x, 0.0, z], [1.0; 4], 2.0),
-            ],
-        };
-        let quads = particle_trail_quads(
-            &[strip(0.2, 0.5), strip(0.8, 0.25)],
-            Mat4::IDENTITY,
-            Vec2::new(100.0, 100.0),
-        );
-        assert_eq!(quads.len(), 2);
-        assert!(quads[0].rect[2] < quads[1].rect[2], "far strip is first");
-        assert!((quads[0].rect[2] - 25.0).abs() < 1.0e-4);
-        assert!((quads[1].rect[2] - 50.0).abs() < 1.0e-4);
-
-        let offscreen = voxy_gameplay::ParticleTrailStrip3D {
-            particle_index: 0,
-            points: vec![
-                vertex([2.0, 0.0, 0.5], [1.0; 4], 2.0),
-                vertex([3.0, 0.0, 0.5], [1.0; 4], 2.0),
-            ],
-        };
-        let behind = voxy_gameplay::ParticleTrailStrip3D {
-            particle_index: 0,
-            points: vec![
-                vertex([0.0, 0.0, -1.0], [1.0; 4], 2.0),
-                vertex([0.0, 0.0, -2.0], [1.0; 4], 2.0),
-            ],
-        };
-        let zero_width = voxy_gameplay::ParticleTrailStrip3D {
-            particle_index: 0,
-            points: vec![
-                vertex([-0.5, 0.0, 0.5], [1.0; 4], 0.0),
-                vertex([0.5, 0.0, 0.5], [1.0; 4], 0.0),
-            ],
-        };
-        let single = voxy_gameplay::ParticleTrailStrip3D {
-            particle_index: 0,
-            points: vec![vertex([0.0, 0.0, 0.5], [1.0; 4], 2.0)],
-        };
-        assert!(
-            particle_trail_quads(
-                &[offscreen, behind, zero_width, single],
-                Mat4::IDENTITY,
-                Vec2::new(100.0, 100.0),
-            )
-            .is_empty()
-        );
-    }
-    #[test]
-    fn particle_trail_quads_keep_the_legacy_untextured_bits() {
-        let vertex = |position, color, width| voxy_gameplay::ParticleTrailVertex3D {
-            position,
-            color,
-            width,
-        };
-        // Horizontal strip: screen (25, 50) -> (75, 50), mean width 2, averaged
-        // endpoint colour and average depth 0.5. These are the exact bit values
-        // the pre-shared legacy implementation produced.
-        let strip = voxy_gameplay::ParticleTrailStrip3D {
-            particle_index: 0,
-            points: vec![
-                vertex([-0.5, 0.0, 0.5], [1.0, 0.0, 0.0, 0.0], 0.0),
-                vertex([0.5, 0.0, 0.5], [0.0, 0.0, 1.0, 1.0], 4.0),
-            ],
-        };
-        let quads = particle_trail_quads(&[strip], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
-        assert_eq!(quads.len(), 1);
-        assert_eq!(
-            quads[0].rect.map(f32::to_bits),
-            [25.0_f32, 49.0, 50.0, 2.0].map(f32::to_bits)
-        );
-        assert_eq!(
-            quads[0].color.map(f32::to_bits),
-            [0.5_f32, 0.0, 0.5, 0.5].map(f32::to_bits)
-        );
-        // The legacy vertical sign flip yields -0.0 for a horizontal ribbon.
-        assert_eq!(quads[0].rotation.to_bits(), (-0.0_f32).to_bits());
     }
     #[test]
     fn tooltip_rect_clamps_inside_the_viewport() {
@@ -2787,64 +2387,6 @@ mod control_tests {
         }
     }
     #[test]
-    fn decal_mesh_builds_world_quad() {
-        let mut scene = voxy_scene::SceneGraph::new(1);
-        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
-        scene
-            .insert_component(
-                owner,
-                voxy_gameplay::Decal3D {
-                    texture: None,
-                    size: [2.0, 4.0],
-                    color: [1.0, 0.5, 0.25, 1.0],
-                    lifetime: None,
-                    fade: true,
-                },
-            )
-            .unwrap();
-        let decals = voxy_gameplay::SceneDecals::build(&scene).unwrap();
-        let mesh = decal::build_decal_mesh(&scene, &decals, None)
-            .unwrap()
-            .unwrap();
-        assert_eq!(mesh.vertices().len(), 4);
-        assert_eq!(mesh.indices().len(), 6);
-        assert!(mesh.vertices()[0].position[2] > 0.0);
-        assert_eq!(mesh.authored_normals().unwrap()[0], [0.0, 0.0, 1.0]);
-    }
-    #[test]
-    fn decal_mesh_sorts_far_to_near_for_primary_eye() {
-        let mut scene = voxy_scene::SceneGraph::new(2);
-        for z in [1.0_f32, 5.0] {
-            let owner = scene
-                .spawn(
-                    None,
-                    voxy_scene::Transform {
-                        translation: Vec3::new(0.0, 0.0, z),
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            scene
-                .insert_component(
-                    owner,
-                    voxy_gameplay::Decal3D {
-                        texture: None,
-                        size: [1.0; 2],
-                        color: [1.0; 4],
-                        lifetime: None,
-                        fade: true,
-                    },
-                )
-                .unwrap();
-        }
-        let decals = voxy_gameplay::SceneDecals::build(&scene).unwrap();
-        let mesh = decal::build_decal_mesh(&scene, &decals, Some(Vec3::new(0.0, 0.0, 10.0)))
-            .unwrap()
-            .unwrap();
-        assert!((mesh.vertices()[0].position[2] - 1.001).abs() < 1e-4);
-        assert!((mesh.vertices()[4].position[2] - 5.001).abs() < 1e-4);
-    }
-    #[test]
     fn animated_model_cpu_poses_differ_between_times() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../voxy_render/examples/assets/fox/Fox.glb");
@@ -2871,1028 +2413,5 @@ mod control_tests {
                 .zip(b.vertices())
                 .any(|(a, b)| a.position != b.position)
         }));
-    }
-}
-
-#[cfg(test)]
-mod text_effect_tests {
-    use super::*;
-    use voxy_gameplay::{
-        UiCanvasGroup, UiElement, UiRichText, UiText, UiTextBestFit, UiTextOutline, UiTextShadow,
-    };
-
-    fn effect_scene(with_outline: bool) -> voxy_scene::SceneGraph {
-        let mut scene = voxy_scene::SceneGraph::new(1);
-        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
-        scene
-            .insert_component(
-                owner,
-                UiElement {
-                    origin: [0.0; 2],
-                    size: [1.0; 2],
-                    color: [0.0; 4],
-                    layer: 0,
-                    enabled: true,
-                    action: None,
-                    text: Some(UiText {
-                        font: "interface".into(),
-                        content: "PLAY".into(),
-                        size: 20.0,
-                        color: [1.0, 0.9, 0.8, 1.0],
-                    }),
-                },
-            )
-            .unwrap();
-        scene
-            .insert_component(
-                owner,
-                UiCanvasGroup {
-                    alpha: 0.5,
-                    interactable: true,
-                    blocks_raycasts: true,
-                    ignore_parent_groups: false,
-                },
-            )
-            .unwrap();
-        if with_outline {
-            scene
-                .insert_component(
-                    owner,
-                    UiTextShadow {
-                        offset: [2.0, 3.0],
-                        color: [0.25, 0.5, 0.75, 0.8],
-                    },
-                )
-                .unwrap();
-            scene
-                .insert_component(
-                    owner,
-                    UiTextOutline {
-                        color: [0.0, 0.0, 0.0, 1.0],
-                        distance: 1.5,
-                    },
-                )
-                .unwrap();
-        }
-        scene
-    }
-
-    #[test]
-    fn native_text_passes_follow_shadow_outline_main_order_offsets_alpha_and_clip() {
-        let font = crate::runtime::load_controls_font().unwrap();
-        let scene = effect_scene(true);
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        assert_eq!(label.clip, element.text_clip().unwrap());
-        let layouts = ui_text_pass_layouts(label, element);
-        assert_eq!(layouts.len(), 6);
-        let offsets = [
-            [2.0, 3.0],
-            [-1.5, 0.0],
-            [1.5, 0.0],
-            [0.0, -1.5],
-            [0.0, 1.5],
-            [0.0, 0.0],
-        ];
-        for (layout, offset) in layouts.iter().zip(offsets) {
-            assert!((layout.0[0] - (label.origin[0] + offset[0])).abs() < 1e-6);
-            assert!((layout.0[1] - (label.origin[1] + offset[1])).abs() < 1e-6);
-        }
-        // CanvasGroup alpha multiplies shadow (0.8 * 0.5), outline (1.0 * 0.5)
-        // and main text (1.0 * 0.5), but not the element fill which is zero.
-        assert!((layouts[0].1[3] - 0.4).abs() < 1e-6, "{:?}", layouts[0].1);
-        for layout in &layouts[1..5] {
-            assert!((layout.1[3] - 0.5).abs() < 1e-6, "{:?}", layout.1);
-            assert_eq!(layout.1, [0.0, 0.0, 0.0, 0.5]);
-        }
-        assert_eq!(layouts[5].1, [1.0, 0.9, 0.8, 0.5]);
-        assert_eq!(layouts[0].1, [0.25, 0.5, 0.75, 0.4]);
-    }
-
-    #[test]
-    fn native_legacy_label_keeps_one_main_pass_without_effect_fields() {
-        let font = crate::runtime::load_controls_font().unwrap();
-        let scene = effect_scene(false);
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let element = &snapshot.elements[0];
-        assert!(element.text_shadow.is_none());
-        assert!(element.text_outline.is_none());
-        let layouts = ui_text_pass_layouts(&labels[0], element);
-        assert_eq!(layouts.len(), 1);
-        assert_eq!(layouts[0].0, labels[0].origin);
-        assert_eq!(
-            layouts[0].1,
-            element.descriptor.text.as_ref().unwrap().color
-        );
-    }
-
-    fn unicode_test_font() -> Option<voxy_text::TextFont> {
-        let bytes = [
-            "/System/Library/Fonts/Supplemental/Arial.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "C:/Windows/Fonts/arial.ttf",
-        ]
-        .iter()
-        .find_map(|path| std::fs::read(path).ok())?;
-        voxy_text::TextFont::parse(
-            &bytes,
-            voxy_text::FontLimits {
-                max_font_bytes: 4 * 1024 * 1024,
-                max_glyph_pixels: 16384,
-                max_size: 128.0,
-            },
-        )
-        .ok()
-    }
-
-    fn rich_effect_scene() -> (voxy_scene::SceneGraph, voxy_scene::NodeId) {
-        let mut scene = voxy_scene::SceneGraph::new(1);
-        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
-        scene
-            .insert_component(
-                owner,
-                UiElement {
-                    origin: [0.0; 2],
-                    size: [1.0; 2],
-                    color: [0.0; 4],
-                    layer: 0,
-                    enabled: true,
-                    action: None,
-                    text: Some(UiText {
-                        font: "interface".into(),
-                        content: "A <color=#ff0000>B</color>".into(),
-                        size: 20.0,
-                        color: [1.0, 0.9, 0.8, 0.6],
-                    }),
-                },
-            )
-            .unwrap();
-        scene.insert_component(owner, UiRichText {}).unwrap();
-        scene
-            .insert_component(
-                owner,
-                UiTextShadow {
-                    offset: [2.0, 3.0],
-                    color: [0.25, 0.5, 0.75, 0.8],
-                },
-            )
-            .unwrap();
-        scene
-            .insert_component(
-                owner,
-                UiTextOutline {
-                    color: [0.1, 0.2, 0.3, 1.0],
-                    distance: 1.5,
-                },
-            )
-            .unwrap();
-        (scene, owner)
-    }
-
-    #[test]
-    fn native_rich_text_tints_only_main_glyphs_by_source_cluster_byte_offset() {
-        let Some(font) = unicode_test_font() else {
-            eprintln!("skipping native rich text test: no Unicode system font");
-            return;
-        };
-        let (mut scene, owner) = rich_effect_scene();
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "A B");
-        assert_eq!(element.rich_text.as_deref().unwrap().len(), 1);
-        // `cluster` is a source byte offset, not a glyph index: the space at
-        // byte 1 is omitted and "B" carries cluster byte 2.
-        let clusters = label
-            .run
-            .glyphs()
-            .iter()
-            .map(|glyph| glyph.cluster as usize)
-            .collect::<Vec<_>>();
-        assert_eq!(clusters, [0, 2]);
-        let layouts = ui_text_pass_layouts(label, element);
-        assert_eq!(layouts.len(), 6);
-        // Shadow and four outline passes keep their uniform pass colours.
-        for pass_index in 0..5 {
-            let glyphs = ui_text_pass_glyphs(label, element, pass_index, 6).collect::<Vec<_>>();
-            assert_eq!(glyphs.len(), label.run.glyphs().len());
-            assert!(glyphs.iter().all(|glyph| glyph.color.is_none()));
-        }
-        assert_eq!(layouts[0].1, [0.25, 0.5, 0.75, 0.8]);
-        for layout in &layouts[1..5] {
-            assert_eq!(layout.1, [0.1, 0.2, 0.3, 1.0]);
-        }
-        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
-        for (glyph, shaped) in main.iter().zip(label.run.glyphs()) {
-            if shaped.cluster == 2 {
-                let color = glyph.color.expect("rich span glyph colour");
-                assert_eq!([color[0], color[1], color[2]], [1.0, 0.0, 0.0]);
-                assert!((color[3] - 0.6).abs() < f32::EPSILON);
-            } else {
-                assert!(glyph.color.is_none());
-            }
-        }
-        // A legacy label leaves every glyph uncoloured so the main pass keeps
-        // `UiText.color` exactly as before.
-        scene.remove_component::<UiRichText>(owner).unwrap();
-        let legacy = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let legacy_labels = prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
-        let legacy_element = &legacy.elements[0];
-        assert!(legacy_element.rich_text.is_none());
-        assert!(
-            ui_text_pass_glyphs(&legacy_labels[0], legacy_element, 5, 6)
-                .all(|glyph| glyph.color.is_none())
-        );
-    }
-
-    fn style_effect_scene(content: &str) -> (voxy_scene::SceneGraph, voxy_scene::NodeId) {
-        let mut scene = voxy_scene::SceneGraph::new(1);
-        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
-        scene
-            .insert_component(
-                owner,
-                UiElement {
-                    origin: [0.0; 2],
-                    size: [1.0; 2],
-                    color: [0.0; 4],
-                    layer: 0,
-                    enabled: true,
-                    action: None,
-                    text: Some(UiText {
-                        font: "interface".into(),
-                        content: content.into(),
-                        size: 20.0,
-                        color: [1.0, 0.9, 0.8, 0.6],
-                    }),
-                },
-            )
-            .unwrap();
-        scene.insert_component(owner, UiRichText {}).unwrap();
-        scene
-            .insert_component(
-                owner,
-                UiTextShadow {
-                    offset: [2.0, 3.0],
-                    color: [0.25, 0.5, 0.75, 0.8],
-                },
-            )
-            .unwrap();
-        scene
-            .insert_component(
-                owner,
-                UiTextOutline {
-                    color: [0.1, 0.2, 0.3, 1.0],
-                    distance: 1.5,
-                },
-            )
-            .unwrap();
-        (scene, owner)
-    }
-
-    #[test]
-    fn native_rich_text_bold_adds_a_main_pass_copy_only() {
-        let Some(font) = unicode_test_font() else {
-            return;
-        };
-        let (scene, _) = style_effect_scene("<b>A</b> B");
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "A B");
-        let shaped = label.run.glyphs();
-        assert_eq!(shaped.len(), 2);
-        assert_eq!((shaped[0].cluster, shaped[1].cluster), (0, 2));
-        let layouts = ui_text_pass_layouts(label, element);
-        assert_eq!(layouts.len(), 6);
-        // Shadow and outline passes keep exactly one copy of each glyph.
-        for pass_index in 0..5 {
-            let glyphs = ui_text_pass_glyphs(label, element, pass_index, 6).collect::<Vec<_>>();
-            assert_eq!(glyphs.len(), shaped.len());
-            assert!(glyphs.iter().all(|glyph| glyph.color.is_none()));
-        }
-        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
-        assert_eq!(main.len(), 3, "two base glyphs plus one bold copy");
-        assert_eq!(main[0].origin, shaped[0].origin);
-        assert_eq!(
-            main[1].origin,
-            [
-                shaped[0].origin[0] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[0],
-                shaped[0].origin[1] + voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET[1],
-            ]
-        );
-        assert_eq!(main[1].offset, shaped[0].region.origin);
-        assert_eq!(main[1].size, shaped[0].region.size);
-        assert_eq!(main[2].origin, shaped[1].origin);
-        assert!(main.iter().all(|glyph| glyph.color.is_none()));
-
-        // Legacy: no UiRichText, no bold copy and no colour.
-        let (mut legacy, owner) = style_effect_scene("AB");
-        legacy.remove_component::<UiRichText>(owner).unwrap();
-        let legacy = voxy_gameplay::extract_scene_ui(&legacy, [128.0; 2], 1).unwrap();
-        let legacy_labels = prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
-        let legacy_main =
-            ui_text_pass_glyphs(&legacy_labels[0], &legacy.elements[0], 5, 6).collect::<Vec<_>>();
-        assert_eq!(legacy_main.len(), 2);
-        assert!(legacy_main.iter().all(|glyph| glyph.color.is_none()));
-        assert!(legacy.elements[0].rich_text.is_none());
-    }
-
-    #[test]
-    fn native_rich_text_italic_shears_main_pass_only_and_bold_copies_shear_too() {
-        let Some(font) = unicode_test_font() else {
-            return;
-        };
-        let (scene, _) = style_effect_scene("<i>A</i> B");
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "A B");
-        assert_eq!(label.run.glyphs().len(), 2);
-        let slant = voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT;
-        // Shadow and outline passes never shear, have no bold copy and keep
-        // their un-styled glyph counts.
-        for pass_index in 0..5 {
-            let glyphs = ui_text_pass_glyphs(label, element, pass_index, 6).collect::<Vec<_>>();
-            assert_eq!(glyphs.len(), label.run.glyphs().len());
-            assert!(glyphs.iter().all(|glyph| glyph.shear == 0.0));
-        }
-        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
-        assert_eq!(main.len(), 2);
-        assert_eq!(main[0].shear, slant);
-        assert_eq!(main[1].shear, 0.0);
-        assert_eq!(main[0].origin, label.run.glyphs()[0].origin);
-        assert_eq!(main[1].origin, label.run.glyphs()[1].origin);
-
-        // `<b><i>` composes: the bold copy is offset by the shared bold vector
-        // and is sheared by the same slope as its base glyph.
-        let (scene, _) = style_effect_scene("<b><i>A</i></b>");
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        let shaped = label.run.glyphs();
-        assert_eq!(shaped.len(), 1);
-        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
-        assert_eq!(main.len(), 2, "italic base plus sheared bold copy");
-        assert_eq!(main[0].shear, slant);
-        assert_eq!(main[1].shear, slant);
-        assert_eq!(main[1].origin[0], shaped[0].origin[0] + 0.5);
-        assert_eq!(main[1].origin[1], shaped[0].origin[1]);
-        assert_eq!(main[1].size, shaped[0].region.size);
-        assert_eq!(main[1].offset, shaped[0].region.origin);
-        for pass_index in 0..5 {
-            assert!(
-                ui_text_pass_glyphs(label, element, pass_index, 6).all(|glyph| glyph.shear == 0.0)
-            );
-        }
-
-        // Legacy and style-free labels keep zero shear and no extra copies.
-        let (mut legacy, owner) = style_effect_scene("AB");
-        legacy.remove_component::<UiRichText>(owner).unwrap();
-        let legacy = voxy_gameplay::extract_scene_ui(&legacy, [128.0; 2], 1).unwrap();
-        let legacy_labels = prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
-        let legacy_main =
-            ui_text_pass_glyphs(&legacy_labels[0], &legacy.elements[0], 5, 6).collect::<Vec<_>>();
-        assert_eq!(legacy_main.len(), 2);
-        assert!(legacy_main.iter().all(|glyph| glyph.shear == 0.0));
-    }
-
-    #[test]
-    fn native_rich_text_decorations_map_to_rects_and_clip_like_the_shared_geometry() {
-        let Some(font) = unicode_test_font() else {
-            return;
-        };
-        let (scene, _) = style_effect_scene("<color=#ff0000><u>A</u></color> <s>B</s>");
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        let decorations = element.rich_text_decorations(label);
-        assert_eq!(decorations.len(), 2);
-        let rects = ui_text_decoration_rects(label, element);
-        assert_eq!(rects.len(), decorations.len());
-        for ((rect, color), decoration) in rects.iter().zip(&decorations) {
-            assert_eq!(*rect, decoration.rect);
-            assert_eq!(*color, decoration.color);
-        }
-        assert_eq!(rects[0].1, element.main_text_glyph_color(0).unwrap());
-        assert_eq!(rects[1].1, element.descriptor.text.as_ref().unwrap().color);
-
-        // Style-free rich text and legacy labels add no quad layer.
-        let (plain_scene, _) = style_effect_scene("AB");
-        let plain = voxy_gameplay::extract_scene_ui(&plain_scene, [128.0; 2], 1).unwrap();
-        let plain_labels = prepare_ui_text(&plain, |_| Some(&font)).unwrap();
-        assert!(ui_text_decoration_rects(&plain_labels[0], &plain.elements[0]).is_empty());
-        let (legacy_scene, _) = style_effect_scene("AB");
-        let mut legacy = legacy_scene;
-        let legacy_owner = legacy
-            .components::<UiRichText>()
-            .next()
-            .map(|(owner, _)| owner)
-            .unwrap();
-        legacy.remove_component::<UiRichText>(legacy_owner).unwrap();
-        let legacy = voxy_gameplay::extract_scene_ui(&legacy, [128.0; 2], 1).unwrap();
-        let legacy_labels = prepare_ui_text(&legacy, |_| Some(&font)).unwrap();
-        assert!(ui_text_decoration_rects(&legacy_labels[0], &legacy.elements[0]).is_empty());
-
-        // The decoration quad is cut by the label's text clip.
-        let (scene, _) = style_effect_scene("<u>A</u>");
-        let mut clipped = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        clipped.elements[0].clip = Some([0.0, 0.0, 128.0, 23.0]);
-        let labels = prepare_ui_text(&clipped, |_| Some(&font)).unwrap();
-        let rects = ui_text_decoration_rects(&labels[0], &clipped.elements[0]);
-        assert_eq!(rects.len(), 1);
-        assert!((rects[0].0[1] - 22.0).abs() < 1e-4, "{:?}", rects[0].0);
-        assert!((rects[0].0[3] - 1.0).abs() < 1e-4, "{:?}", rects[0].0);
-    }
-
-    #[test]
-    fn native_best_fit_chosen_size_drives_pass_layouts_glyphs_and_decorations() {
-        let Some(font) = unicode_test_font() else {
-            return;
-        };
-        let best_fit = UiTextBestFit {
-            min_size: 8.0,
-            max_size: 32.0,
-        };
-        let (mut scene, owner) = style_effect_scene("<u>A B C D</u>");
-        scene
-            .component_mut::<UiElement>(owner)
-            .unwrap()
-            .unwrap()
-            .size = [0.08, 1.0];
-        scene.insert_component(owner, best_fit).unwrap();
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        let chosen = label.font_size;
-        assert!(chosen < 32.0, "the narrow label must shrink: {chosen}");
-        assert_eq!(label.source.size, 20.0);
-        assert_eq!(element.text_best_fit, Some(best_fit));
-
-        let layouts = ui_text_pass_layouts(label, element);
-        assert_eq!(layouts.len(), 6, "shadow + outline + main passes");
-        assert_eq!(layouts[5].0, label.origin);
-        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
-        assert!(!main.is_empty());
-        assert_eq!(main.len(), label.run.glyphs().len());
-
-        // Native decoration rect mapping and baseline agree with the shared
-        // chosen-size geometry rather than the 20 px authored descriptor.
-        let decorations = element.rich_text_decorations(label);
-        let underline = decorations
-            .iter()
-            .find(|decoration| {
-                decoration.kind == voxy_gameplay::UiRichTextDecorationKind::Underline
-            })
-            .expect("best-fit underline");
-        let expected_y =
-            label.origin[1] + chosen + voxy_gameplay::ui_rich_text_underline_offset(chosen);
-        assert!((underline.rect[1] - expected_y).abs() < 1e-3);
-        assert!(
-            (underline.rect[1]
-                - (label.origin[1] + 20.0 + voxy_gameplay::ui_rich_text_underline_offset(20.0)))
-            .abs()
-                > 1e-3
-        );
-        let rects = ui_text_decoration_rects(label, element);
-        assert_eq!(rects.len(), decorations.len());
-        for ((rect, color), decoration) in rects.iter().zip(&decorations) {
-            assert_eq!(*rect, decoration.rect);
-            assert_eq!(*color, decoration.color);
-        }
-
-        // A legacy label authored at the chosen size shapes the same run and
-        // produces the same pass layouts.
-        let (mut legacy, legacy_owner) = style_effect_scene("<u>A B C D</u>");
-        legacy
-            .component_mut::<UiElement>(legacy_owner)
-            .unwrap()
-            .unwrap()
-            .size = [0.08, 1.0];
-        legacy
-            .component_mut::<UiElement>(legacy_owner)
-            .unwrap()
-            .unwrap()
-            .text
-            .as_mut()
-            .unwrap()
-            .size = chosen;
-        let legacy_snapshot = voxy_gameplay::extract_scene_ui(&legacy, [128.0; 2], 1).unwrap();
-        let legacy_labels = prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
-        assert_eq!(legacy_labels[0].font_size, chosen);
-        assert_eq!(legacy_labels[0].run.checkpoint(), label.run.checkpoint());
-        assert_eq!(
-            ui_text_pass_layouts(&legacy_labels[0], &legacy_snapshot.elements[0]),
-            layouts
-        );
-    }
-    #[test]
-    fn native_mixed_size_glyphs_keep_per_glyph_geometry_and_sized_decorations() {
-        let Some(font) = unicode_test_font() else {
-            return;
-        };
-        let (scene, _) = style_effect_scene("<u><size=40><b><i>B</i></b></size></u><u>a</u>");
-        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
-        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
-        let label = &labels[0];
-        let element = &snapshot.elements[0];
-        assert_eq!(element.descriptor.text.as_ref().unwrap().content, "Ba");
-        assert_eq!(label.run.lines().len(), 1);
-        assert_eq!(label.run.lines()[0].size.to_bits(), 40.0_f32.to_bits());
-        let big = &label.run.glyphs()[0];
-        let small = &label.run.glyphs()[1];
-        assert_eq!((big.cluster, small.cluster), (0, 1));
-        assert!(big.region.size[1] > small.region.size[1]);
-        assert!(big.region.size[0] > small.region.size[0]);
-        let layouts = ui_text_pass_layouts(label, element);
-        assert_eq!(layouts.len(), 6);
-        // Shadow and outline passes carry the same mixed-size geometry, one
-        // copy per glyph, without shear or rich colours.
-        for pass_index in 0..5 {
-            let glyphs = ui_text_pass_glyphs(label, element, pass_index, 6).collect::<Vec<_>>();
-            assert_eq!(glyphs.len(), 2);
-            assert_eq!(glyphs[0].size, big.region.size);
-            assert_eq!(glyphs[1].size, small.region.size);
-            assert!(glyphs[0].size[1] > glyphs[1].size[1]);
-            assert!(
-                glyphs
-                    .iter()
-                    .all(|glyph| glyph.shear == 0.0 && glyph.color.is_none())
-            );
-        }
-        let slant = voxy_gameplay::UI_RICH_TEXT_ITALIC_SLANT;
-        let offset = voxy_gameplay::UI_RICH_TEXT_BOLD_OFFSET;
-        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
-        assert_eq!(main.len(), 3, "the 40 px B, its bold copy, then a");
-        assert_eq!(main[0].origin, big.origin);
-        assert_eq!(main[0].size, big.region.size);
-        assert_eq!(main[0].shear, slant);
-        assert_eq!(
-            main[1].origin,
-            [big.origin[0] + offset[0], big.origin[1] + offset[1]]
-        );
-        assert_eq!(main[1].size, big.region.size);
-        assert_eq!(main[1].shear, slant);
-        assert_eq!(main[2].origin, small.origin);
-        assert_eq!(main[2].size, small.region.size);
-        assert_eq!(main[2].shear, 0.0);
-
-        // Decoration quads follow the shared per-glyph metrics: one underline
-        // segment per glyph size on the shared baseline.
-        let rects = ui_text_decoration_rects(label, element);
-        let expected = element.rich_text_decorations(label);
-        assert_eq!(rects.len(), 2);
-        assert_eq!(rects.len(), expected.len());
-        for (rect, decoration) in rects.iter().zip(&expected) {
-            assert_eq!(*rect, (decoration.rect, decoration.color));
-        }
-        assert!((rects[0].0[3] - voxy_gameplay::ui_rich_text_thickness(40.0)).abs() < 1e-2);
-        assert!((rects[1].0[3] - voxy_gameplay::ui_rich_text_thickness(20.0)).abs() < 1e-2);
-        assert!(rects[0].0[1] > rects[1].0[1]);
-    }
-}
-
-#[cfg(test)]
-mod particle_render_mode_tests {
-    use super::*;
-    use glam::camera::rh::{proj::directx, view::look_at_mat4};
-    use voxy_gameplay::{ParticleRenderMode3D, ParticleRenderer3D};
-    use voxy_scene::{SceneGraph, Transform};
-
-    fn perspective() -> Mat4 {
-        directx::perspective(55_f32.to_radians(), 1.0, 0.1, 100.0)
-    }
-
-    fn front_vp() -> Mat4 {
-        perspective() * look_at_mat4(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y)
-    }
-
-    fn top_down_vp() -> Mat4 {
-        perspective()
-            * look_at_mat4(
-                Vec3::new(0.0, 5.0, 0.0),
-                Vec3::ZERO,
-                Vec3::new(0.0, 0.0, -1.0),
-            )
-    }
-
-    fn mode_system(renderers: &[Option<ParticleRenderer3D>]) -> voxy_gameplay::ParticleSystem {
-        let mut scene = SceneGraph::new(8);
-        for (index, renderer) in renderers.iter().enumerate() {
-            let owner = scene
-                .spawn(
-                    None,
-                    Transform {
-                        translation: Vec3::new((index as f32 - 1.0) * 1.5, 0.0, 0.0),
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
-                r#"{"rate":0.0,"lifetime":10.0,"speed":1.0,"direction":[1.0,0.0,0.0],
-                    "gravity":0.0,"size":10.0,"initial_burst":1}"#,
-            )
-            .unwrap();
-            scene.insert_component(owner, emitter).unwrap();
-            if let Some(renderer) = renderer {
-                scene.insert_component(owner, *renderer).unwrap();
-            }
-        }
-        voxy_gameplay::ParticleSystem::build(&scene, 64).unwrap()
-    }
-
-    fn centered_system(renderer: ParticleRenderer3D) -> voxy_gameplay::ParticleSystem {
-        let mut scene = SceneGraph::new(2);
-        let owner = scene.spawn(None, Transform::default()).unwrap();
-        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
-            r#"{"rate":0.0,"lifetime":10.0,"speed":1.0,"direction":[1.0,0.0,0.0],
-                "gravity":0.0,"size":10.0,"initial_burst":1}"#,
-        )
-        .unwrap();
-        scene.insert_component(owner, emitter).unwrap();
-        scene.insert_component(owner, renderer).unwrap();
-        voxy_gameplay::ParticleSystem::build(&scene, 8).unwrap()
-    }
-
-    fn particle_at(position: [f32; 3], velocity: [f32; 3]) -> voxy_gameplay::Particle3D {
-        voxy_gameplay::Particle3D {
-            position,
-            velocity,
-            age: 0.0,
-            lifetime: 1.0,
-            color: [1.0; 4],
-            end_color: [1.0; 4],
-            size: 10.0,
-            end_size: 10.0,
-            damping: 0.0,
-            rotation: 0.5,
-            angular_velocity: 0.0,
-        }
-    }
-
-    fn renderer(mode: ParticleRenderMode3D) -> ParticleRenderer3D {
-        ParticleRenderer3D {
-            render_mode: mode,
-            ..ParticleRenderer3D::default()
-        }
-    }
-
-    #[test]
-    fn native_particle_sprites_follow_per_particle_render_modes() {
-        let viewport = Vec2::new(100.0, 100.0);
-        let system = mode_system(&[
-            None,
-            Some(renderer(ParticleRenderMode3D::VerticalBillboard)),
-            Some(renderer(ParticleRenderMode3D::StretchedBillboard)),
-        ]);
-        let sprites = particle_sprites_for_system(&system, front_vp(), viewport);
-        assert_eq!(sprites.len(), 3);
-        // Same depth: painter order is particle order. The upright vertical
-        // quad is centered; the stretched +X quad is 20 px wide.
-        assert!(
-            (sprites[0].rect[2] - 10.0).abs() < 0.05,
-            "{:?}",
-            sprites[0].rect
-        );
-        assert!(
-            (sprites[1].rect[2] - 10.0).abs() < 0.05,
-            "{:?}",
-            sprites[1].rect
-        );
-        assert!(sprites[1].rotation.abs() < 1e-4);
-        assert!(
-            (sprites[2].rect[2] - 20.0).abs() < 0.05,
-            "{:?}",
-            sprites[2].rect
-        );
-        assert!(
-            (sprites[2].rect[3] - 10.0).abs() < 0.05,
-            "{:?}",
-            sprites[2].rect
-        );
-        assert_eq!(sprites[2].rotation, 0.0);
-        // Screen centers follow the emitter translations.
-        assert!((sprites[0].rect[0] + sprites[0].rect[2] * 0.5 - 21.19).abs() < 0.05);
-        assert!((sprites[1].rect[0] + sprites[1].rect[2] * 0.5 - 50.0).abs() < 0.05);
-        assert!((sprites[2].rect[0] + sprites[2].rect[2] * 0.5 - 78.81).abs() < 0.05);
-    }
-
-    #[test]
-    fn native_particle_sprites_project_horizontal_billboards_and_cull_clipped_quads() {
-        let viewport = Vec2::new(100.0, 100.0);
-        // Top-down: the XZ quad is a 10 px screen square with camera_scale 1.
-        let system = centered_system(renderer(ParticleRenderMode3D::HorizontalBillboard));
-        let sprites = particle_sprites_for_system(&system, top_down_vp(), viewport);
-        assert_eq!(sprites.len(), 1);
-        assert!(
-            (sprites[0].rect[2] - 10.0).abs() < 0.05,
-            "{:?}",
-            sprites[0].rect
-        );
-        assert!(
-            (sprites[0].rect[3] - 10.0).abs() < 0.05,
-            "{:?}",
-            sprites[0].rect
-        );
-        // Front view: the XZ plane is edge-on and the quad is culled.
-        assert!(particle_sprites_for_system(&system, front_vp(), viewport).is_empty());
-
-        let horizontal = renderer(ParticleRenderMode3D::HorizontalBillboard);
-        // A particle behind the camera is culled; a corner leaving the clip
-        // volume also culls the whole world-aligned quad.
-        assert!(
-            particle_billboard_for(
-                &particle_at([0.0, 0.0, 6.0], [0.0; 3]),
-                horizontal,
-                front_vp(),
-                Vec2::new(100.0, 100.0),
-            )
-            .is_none()
-        );
-        let mut edge = particle_at([2.3, 0.0, 0.0], [0.0; 3]);
-        edge.size = 20.0;
-        edge.end_size = 20.0;
-        assert!(
-            particle_billboard_for(&edge, horizontal, top_down_vp(), Vec2::new(100.0, 100.0))
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn native_stretched_billboards_fall_back_without_velocity_and_keep_legacy_parity() {
-        let viewport = Vec2::new(100.0, 100.0);
-        let stretched = renderer(ParticleRenderMode3D::StretchedBillboard);
-        let zero = particle_at([0.0, 0.0, 0.0], [0.0; 3]);
-        let billboard =
-            particle_billboard_for(&zero, ParticleRenderer3D::default(), front_vp(), viewport)
-                .unwrap();
-        assert_eq!(
-            particle_billboard_for(&zero, stretched, front_vp(), viewport).unwrap(),
-            billboard
-        );
-
-        // All-billboard systems keep the untextured legacy sprite list exactly.
-        let plain = mode_system(&[None, None]);
-        let explicit = mode_system(&[
-            Some(ParticleRenderer3D::default()),
-            Some(ParticleRenderer3D::default()),
-        ]);
-        assert_eq!(
-            particle_sprites_for_system(&plain, front_vp(), viewport),
-            particle_sprites(plain.particles(), front_vp(), viewport)
-        );
-        assert_eq!(
-            particle_sprites_for_system(&plain, front_vp(), viewport),
-            particle_sprites_for_system(&explicit, front_vp(), viewport)
-        );
-    }
-
-    /// Builds one-burst emitters at `(x, z)` with an optional renderer JSON
-    /// and `simulation_speed`, then advances one `step` second (0 = no step).
-    /// With the identity projection, world `z` is the `ndc.z` sort depth and
-    /// `x` maps to screen center `(x * 0.5 + 0.5) * 100`.
-    fn sort_system(
-        emitters: &[(f32, f32, Option<&str>, f32)],
-        step: f32,
-    ) -> voxy_gameplay::ParticleSystem {
-        let mut scene = SceneGraph::new(16);
-        for (x, z, renderer_json, speed) in emitters {
-            let owner = scene
-                .spawn(
-                    None,
-                    Transform {
-                        translation: Vec3::new(*x, 0.0, *z),
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            let emitter = voxy_gameplay::ParticleEmitter3D {
-                initial_burst: 1,
-                lifetime: 10.0,
-                speed: 0.0,
-                gravity: 0.0,
-                size: 10.0,
-                simulation_speed: *speed,
-                ..voxy_gameplay::ParticleEmitter3D::default()
-            };
-            scene.insert_component(owner, emitter).unwrap();
-            if let Some(json) = renderer_json {
-                scene
-                    .insert_component(
-                        owner,
-                        serde_json::from_str::<ParticleRenderer3D>(json).unwrap(),
-                    )
-                    .unwrap();
-            }
-        }
-        let mut system = voxy_gameplay::ParticleSystem::build(&scene, 16).unwrap();
-        if step > 0.0 {
-            system.step(&scene, step).unwrap();
-        }
-        system
-    }
-
-    fn sprite_centers_x(sprites: &[voxy_render::UiQuad]) -> Vec<f32> {
-        sprites
-            .iter()
-            .map(|quad| ((quad.rect[0] + quad.rect[2] * 0.5) * 100.0).round() / 100.0)
-            .collect()
-    }
-
-    fn sort_sprites(system: &voxy_gameplay::ParticleSystem) -> Vec<voxy_render::UiQuad> {
-        particle_sprites_for_system(system, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
-    }
-
-    #[test]
-    fn native_particle_sprites_follow_sort_modes_fudge_ties_and_mixed_renderers() {
-        // Emitter 0 is near (x = -0.5 -> 25 px, z = 0.2); emitter 1 is far
-        // (x = 0.5 -> 75 px, z = 0.8).
-        let default = sort_system(&[(-0.5, 0.2, None, 1.0), (0.5, 0.8, None, 1.0)], 0.0);
-        assert_eq!(sprite_centers_x(&sort_sprites(&default)), vec![75.0, 25.0]);
-
-        let fudged = sort_system(
-            &[
-                (-0.5, 0.2, Some(r#"{"sorting_fudge":1.0}"#), 1.0),
-                (0.5, 0.8, None, 1.0),
-            ],
-            0.0,
-        );
-        assert_eq!(sprite_centers_x(&sort_sprites(&fudged)), vec![25.0, 75.0]);
-        let pulled = sort_system(
-            &[
-                (-0.5, 0.2, None, 1.0),
-                (0.5, 0.8, Some(r#"{"sorting_fudge":-1.0}"#), 1.0),
-            ],
-            0.0,
-        );
-        assert_eq!(sprite_centers_x(&sort_sprites(&pulled)), vec![25.0, 75.0]);
-
-        let unsorted = sort_system(
-            &[
-                (-0.5, 0.2, Some(r#"{"sort_mode":"none"}"#), 1.0),
-                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
-            ],
-            0.0,
-        );
-        assert_eq!(sprite_centers_x(&sort_sprites(&unsorted)), vec![25.0, 75.0]);
-
-        // Mixed modes sort globally by mode group: the near by_distance
-        // emitter paints before the far none emitter.
-        let mixed = sort_system(
-            &[
-                (-0.5, 0.2, Some("{}"), 1.0),
-                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
-            ],
-            0.0,
-        );
-        assert_eq!(sprite_centers_x(&sort_sprites(&mixed)), vec![25.0, 75.0]);
-        let mixed_again = sort_system(
-            &[
-                (-0.5, 0.2, Some("{}"), 1.0),
-                (0.5, 0.8, Some(r#"{"sort_mode":"none"}"#), 1.0),
-            ],
-            0.0,
-        );
-        assert_eq!(
-            sort_sprites(&mixed),
-            sort_sprites(&mixed_again),
-            "mixed renderer order is deterministic"
-        );
-        let mixed_reverse = sort_system(
-            &[
-                (-0.5, 0.2, Some(r#"{"sort_mode":"none"}"#), 1.0),
-                (0.5, 0.8, Some("{}"), 1.0),
-            ],
-            0.0,
-        );
-        assert_eq!(
-            sprite_centers_x(&sort_sprites(&mixed_reverse)),
-            vec![75.0, 25.0]
-        );
-
-        // 0.25 + 0.5 == 0.75 exactly, so the fudged near emitter ties the far
-        // emitter's raw depth; the live index breaks the tie deterministically.
-        let tied = sort_system(
-            &[
-                (-0.5, 0.25, Some(r#"{"sorting_fudge":0.5}"#), 1.0),
-                (0.5, 0.75, None, 1.0),
-            ],
-            0.0,
-        );
-        assert_eq!(sprite_centers_x(&sort_sprites(&tied)), vec![25.0, 75.0]);
-        let same_depth = sort_system(&[(-0.5, 0.5, None, 1.0), (0.5, 0.5, None, 1.0)], 0.0);
-        assert_eq!(
-            sprite_centers_x(&sort_sprites(&same_depth)),
-            vec![25.0, 75.0]
-        );
-    }
-
-    fn age_sort_sprites(mode: &str) -> Vec<voxy_render::UiQuad> {
-        let json = format!(r#"{{"sort_mode":"{mode}"}}"#);
-        let system = sort_system(
-            &[
-                (-0.6, 0.5, Some(json.as_str()), 1.0),
-                (0.0, 0.5, Some(json.as_str()), 5.0),
-                (0.6, 0.5, Some(json.as_str()), 0.5),
-            ],
-            0.2,
-        );
-        sort_sprites(&system)
-    }
-
-    #[test]
-    fn native_particle_sprites_order_age_sort_modes_globally() {
-        // Ages: index 0 = 0.2 s, index 1 = 1.0 s, index 2 = 0.1 s.
-        assert_eq!(
-            sprite_centers_x(&age_sort_sprites("none")),
-            vec![20.0, 50.0, 80.0]
-        );
-        assert_eq!(
-            sprite_centers_x(&age_sort_sprites("by_distance")),
-            vec![20.0, 50.0, 80.0]
-        );
-        assert_eq!(
-            sprite_centers_x(&age_sort_sprites("oldest_in_front")),
-            vec![80.0, 20.0, 50.0]
-        );
-        assert_eq!(
-            sprite_centers_x(&age_sort_sprites("youngest_in_front")),
-            vec![50.0, 20.0, 80.0]
-        );
-    }
-
-    #[test]
-    fn native_particle_sprites_apply_per_emitter_size_clamps() {
-        let system = sort_system(
-            &[
-                (-0.5, 0.5, Some(r#"{"min_particle_size":24.0}"#), 1.0),
-                (0.5, 0.5, Some(r#"{"max_particle_size":4.0}"#), 1.0),
-            ],
-            0.0,
-        );
-        let sprites = sort_sprites(&system);
-        assert_eq!(sprites.len(), 2);
-        assert!((sprites[0].rect[2] - 24.0).abs() < 1.0e-3);
-        assert!((sprites[1].rect[2] - 4.0).abs() < 1.0e-3);
-    }
-
-    fn mesh_template() -> voxy_gameplay::ParticleMeshRenderer3D {
-        voxy_gameplay::ParticleMeshRenderer3D {
-            vertices: vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
-            triangles: vec![[0, 1, 2]],
-            uvs: None,
-        }
-    }
-
-    #[test]
-    fn native_particle_sprites_skip_mesh_renderer_emitters() {
-        let viewport = Vec2::new(100.0, 100.0);
-        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
-            r#"{"rate":0.0,"lifetime":10.0,"speed":0.0,"gravity":0.0,"size":10.0,"initial_burst":1}"#,
-        )
-        .unwrap();
-        let mut scene = SceneGraph::new(8);
-        let mesh_owner = scene.spawn(None, Transform::default()).unwrap();
-        scene.insert_component(mesh_owner, emitter.clone()).unwrap();
-        scene.insert_component(mesh_owner, mesh_template()).unwrap();
-        let mesh_only = voxy_gameplay::ParticleSystem::build(&scene, 8).unwrap();
-        assert!(mesh_only.has_mesh_particles());
-        assert!(
-            particle_sprites_for_system(&mesh_only, front_vp(), viewport).is_empty(),
-            "mesh particles never take the native billboard path"
-        );
-        // The legacy slice-only helper is untouched and still projects a quad.
-        assert_eq!(
-            particle_sprites(mesh_only.particles(), front_vp(), viewport).len(),
-            1
-        );
-
-        // A billboard emitter in the same system keeps rendering normally.
-        let billboard_owner = scene
-            .spawn(
-                None,
-                Transform {
-                    translation: Vec3::new(1.5, 0.0, 0.0),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        scene.insert_component(billboard_owner, emitter).unwrap();
-        let mixed = voxy_gameplay::ParticleSystem::build(&scene, 8).unwrap();
-        let sprites = particle_sprites_for_system(&mixed, front_vp(), viewport);
-        assert_eq!(sprites.len(), 1);
-        assert!(
-            (sprites[0].rect[2] - 10.0).abs() < 0.05,
-            "{:?}",
-            sprites[0].rect
-        );
     }
 }

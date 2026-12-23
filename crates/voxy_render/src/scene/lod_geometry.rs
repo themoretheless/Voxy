@@ -41,11 +41,11 @@ impl SceneLodRequest {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum IndexSource {
     Certified(Arc<CertifiedLodIndexSet>),
     // The base stream is already resident and is never duplicated.
-    Generated(Vec<Vec<u32>>),
+    Generated(Arc<[Vec<u32>]>),
 }
 
 impl IndexSource {
@@ -70,7 +70,8 @@ impl IndexSource {
 pub struct SceneLodGeometry {
     identity: Arc<()>,
     certified_geometric_errors: bool,
-    levels: Vec<Option<SceneGeometry>>,
+    /// Shared between owners of one upload, CPU mirrors included.
+    levels: Vec<Option<Arc<SceneGeometry>>>,
     streaming_source: Option<IndexSource>,
     metadata: Vec<LodLevel>,
     allocation_bytes: u64,
@@ -199,7 +200,7 @@ impl SceneLodGeometry {
     }
     #[must_use]
     pub fn level(&self, index: usize) -> Option<&SceneGeometry> {
-        self.levels.get(index).and_then(Option::as_ref)
+        self.levels.get(index).and_then(Option::as_deref)
     }
     /// Includes both resident and currently absent certified variants.
     #[must_use]
@@ -237,6 +238,34 @@ impl SceneLodGeometry {
         };
         self.allocation_bytes -= geometry.indices.size();
         Ok(true)
+    }
+    /// Another owner of the base geometry, as if it had just been uploaded.
+    /// The GPU buffers are shared; streamed levels and selection history are not.
+    /// A bundle uploaded with all its levels keeps them.
+    #[must_use]
+    pub fn share_base(&self) -> Self {
+        if self.streaming_source.is_none() {
+            return Self {
+                identity: Arc::new(()),
+                certified_geometric_errors: self.certified_geometric_errors,
+                levels: self.levels.clone(),
+                streaming_source: None,
+                metadata: self.metadata.clone(),
+                allocation_bytes: self.allocation_bytes,
+            };
+        }
+        let base = self.levels[0].clone();
+        let mut levels: Vec<_> = self.levels.iter().map(|_| None).collect();
+        let allocation_bytes = base.as_ref().map_or(0, |base| base.allocation_bytes());
+        levels[0] = base;
+        Self {
+            identity: Arc::new(()),
+            certified_geometric_errors: self.certified_geometric_errors,
+            levels,
+            streaming_source: self.streaming_source.clone(),
+            metadata: self.metadata.clone(),
+            allocation_bytes,
+        }
     }
     /// Actual resident buffer bytes, counting shared streams once and all indices.
     #[must_use]
@@ -279,7 +308,7 @@ impl SceneRenderer {
             device,
             mesh,
             generated.metadata,
-            IndexSource::Generated(generated.indices),
+            IndexSource::Generated(generated.indices.into()),
         )
         .map(Some)
     }
@@ -294,7 +323,7 @@ impl SceneRenderer {
         let base = self.upload_static_model(device, mesh)?;
         let allocation_bytes = base.allocation_bytes();
         let mut levels: Vec<_> = (0..metadata.len()).map(|_| None).collect();
-        levels[0] = Some(base);
+        levels[0] = Some(Arc::new(base));
         Ok(SceneLodGeometry {
             identity: Arc::new(()),
             certified_geometric_errors: matches!(source, IndexSource::Certified(_)),
@@ -366,7 +395,7 @@ impl SceneRenderer {
             revision: 0,
         };
         target.allocation_bytes += geometry.indices.size();
-        target.levels[index] = Some(geometry);
+        target.levels[index] = Some(Arc::new(geometry));
         Ok(true)
     }
     /// Validates exact certified source identity before estimating bundle bytes.
@@ -483,7 +512,7 @@ impl SceneRenderer {
             }
             base.clusters = Some(tree);
         }
-        let levels = uploaded.into_iter().map(Some).collect();
+        let levels = uploaded.into_iter().map(|g| Some(Arc::new(g))).collect();
         Ok(SceneLodGeometry {
             identity: Arc::new(()),
             certified_geometric_errors: false,
@@ -603,6 +632,22 @@ mod tests {
             Err(SceneError::DeviceMismatch)
         ));
         assert_eq!(bundle.allocation_bytes(), base_bytes + 12);
+
+        // Another owner starts like a new upload and streams on its own.
+        let mut shared_base = bundle.share_base();
+        assert_eq!(shared_base.allocation_bytes(), base_bytes);
+        assert!(shared_base.level(1).is_none());
+        assert!(std::sync::Arc::ptr_eq(
+            &bundle.level(0).unwrap().vertices,
+            &shared_base.level(0).unwrap().vertices
+        ));
+        assert!(
+            renderer
+                .ensure_lod_level(&device, &mut shared_base, 1, base_bytes + 12)
+                .unwrap()
+        );
+        assert!(bundle.evict_level(1).unwrap());
+        assert!(shared_base.level(1).is_some());
 
         // The independent device ledger also includes compute and retired LOD
         // indices, beyond the bundle's caller-provided residency limit.

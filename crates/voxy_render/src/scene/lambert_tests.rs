@@ -615,3 +615,75 @@ fn colored_lambert_shadow_preserves_visibility_but_tints_illumination() {
     assert_rgba(pixel(frames[1], 28, 8), [179, 0, 0, 255], 2, "red lit");
     assert!(pollster::block_on(scope.pop()).is_none());
 }
+
+#[test]
+#[ignore = "requires a physical GPU"]
+fn an_attached_lambert_shadow_moves_without_compiling() {
+    let (d, q) = headless_gpu();
+    let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let maps = [16, 32].map(|size| Arc::new(ShadowMap::new(&d, size, size).unwrap()));
+    let settings = |offset: f32| ShadowSettings {
+        light_from_world: Mat4::from_translation(Vec3::new(offset, 0., 0.)),
+        filter: ShadowFilter::Hard,
+        bias: 0.,
+        enabled: true,
+    };
+    let mut renderer =
+        SceneRenderer::new_shadowed_lambert(&d, format, &maps[0], settings(0.)).unwrap();
+    let mesh = renderer.upload_mesh(&d, &SceneMesh::quad([1.; 4])).unwrap();
+    let white = renderer.upload_texture(&d, &q, 1, 1, &[255; 4]).unwrap();
+    let world =
+        Mat4::from_translation(Vec3::new(0., 0., 0.7)) * Mat4::from_scale(Vec3::new(2., 2., 1.));
+    let blocker =
+        Mat4::from_translation(Vec3::new(-0.5, 0., 0.2)) * Mat4::from_scale(Vec3::new(1., 2., 1.));
+    let transform = renderer.create_transform(&d, world).unwrap();
+    transform
+        .update_scene_material(&q, world, [1.; 4], [0., 0., 1., 0.5])
+        .unwrap();
+    let shot = |renderer: &SceneRenderer, map: &ShadowMap, caster: Mat4| {
+        let targets = frame_targets(&d, format, 1);
+        let mut enc = d.create_command_encoder(&Default::default());
+        let draw = map.prepare(&mesh, caster * blocker).unwrap();
+        map.encode(&mut enc, &[draw]).unwrap();
+        encode_and_copy(renderer, &mut enc, &targets, &mesh, &white, &transform, 0);
+        read_frames(&d, &q, enc, &targets.buffer, 1)
+    };
+    // The map is drawn without the offset, so moving the receiver projection
+    // moves the shadow on screen.
+    for (map, offset) in [(&maps[0], -0.5), (&maps[1], -0.5), (&maps[0], 0.)] {
+        let before = crate::scene_pipelines_compiled();
+        let revision = renderer.lighting_revision();
+        renderer
+            .update_lambert_shadow(map, settings(offset))
+            .unwrap();
+        assert_eq!(renderer.lighting_revision(), revision + 1);
+        // Repeating the request through either entry point is free.
+        renderer
+            .update_lambert_shadow(map, settings(offset))
+            .unwrap();
+        let shared = Some((std::slice::from_ref(map), settings(offset)));
+        pollster::block_on(renderer.set_lambert_shadows(MATERIAL, shared)).unwrap();
+        assert_eq!(renderer.lighting_revision(), revision + 1);
+        let moved = shot(&renderer, map, Mat4::IDENTITY);
+        assert_eq!(crate::scene_pipelines_compiled(), before);
+        let fresh = SceneRenderer::new_shadowed_lambert(&d, format, map, settings(offset)).unwrap();
+        assert_eq!(moved, shot(&fresh, map, Mat4::IDENTITY));
+        // Lit at the left edge once the shadow has moved away from it.
+        let left = if offset == 0. { 51 } else { 179 };
+        assert_rgba(pixel(&moved, 2, 8), [left, left, left, 255], 2, "moved");
+    }
+    // A uniform rewritten in place is never mistaken for the old snapshot.
+    renderer.update_shadow_settings(&q, settings(0.5)).unwrap();
+    let revision = renderer.lighting_revision();
+    renderer
+        .update_lambert_shadow(&maps[0], settings(0.))
+        .unwrap();
+    assert_eq!(renderer.lighting_revision(), revision + 1);
+    assert!(
+        SceneRenderer::new_lambert(&d, format)
+            .update_lambert_shadow(&maps[0], settings(0.))
+            .is_err()
+    );
+    assert!(pollster::block_on(scope.pop()).is_none());
+}

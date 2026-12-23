@@ -24,6 +24,16 @@ fn shader(material: &str, backend: wgpu::Backend) -> Result<String, SceneShaderE
     Ok(shader)
 }
 
+/// Whether `source` is what [`shader`] makes of `material`, without building it.
+fn is_shadowed(source: &str, material: &str) -> bool {
+    material.split_once(DIRECT).is_some_and(|(head, tail)| {
+        source
+            .strip_prefix(head)
+            .and_then(|rest| rest.strip_prefix(SHADOWED))
+            .is_some_and(|rest| rest.starts_with(tail))
+    })
+}
+
 impl SceneRenderer {
     /// Construct the built-in Lambert pipeline with an immutable shadow map
     /// binding. Browser project loading is synchronous and cannot block on a
@@ -114,7 +124,8 @@ impl SceneRenderer {
     /// Attach one shared shadow or one per viewport in draw order. Pass the
     /// same unmodified Lambert material and None to restore the unshadowed path.
     /// A new immutable uniform snapshot preserves already recorded frames.
-    /// Projection changes reuse the existing pipeline and binding layout.
+    /// Projection changes reuse the existing pipeline and binding layout, and
+    /// repeating the current maps and settings changes nothing.
     ///
     /// # Errors
     /// Rejects absent or foreign resources, incompatible materials, invalid
@@ -132,14 +143,11 @@ impl SceneRenderer {
                 "incompatible Lambert lighting state".into(),
             ));
         }
-        let source = shader(material, self.device.adapter_info().backend)?;
-        if self.shader_source
-            != if self.shadow.is_some() {
-                &source
-            } else {
-                material
-            }
-        {
+        if !if self.shadow.is_some() {
+            is_shadowed(&self.shader_source, material)
+        } else {
+            self.shader_source == material
+        } {
             return Err(SceneShaderError(
                 "active scene uses another material".into(),
             ));
@@ -148,13 +156,13 @@ impl SceneRenderer {
             let (first, rest) = maps
                 .split_first()
                 .ok_or_else(|| SceneShaderError("missing directional shadow map".into()))?;
-            let mut binding = if let Some(existing) = &self.shadow {
-                existing.snapshot(&self.device, first, settings)
-            } else {
-                let layout = self.lambert_shadow_layout();
-                ShadowBindings::with_layout(&self.device, first, settings, layout)
+            if self.shadow.is_some() {
+                return self.rebind_lambert_shadows(maps.iter().map(Arc::as_ref), settings);
             }
-            .map_err(|e| SceneShaderError(e.to_string()))?;
+            let source = shader(material, self.device.adapter_info().backend)?;
+            let layout = self.lambert_shadow_layout();
+            let mut binding = ShadowBindings::with_layout(&self.device, first, settings, layout)
+                .map_err(|e| SceneShaderError(e.to_string()))?;
             for map in rest {
                 binding
                     .add_view(&self.device, map)
@@ -184,12 +192,58 @@ impl SceneRenderer {
         self.lighting_revision += 1;
         Ok(())
     }
+
+    /// Point the attached Lambert shadow at another map or projection. Only
+    /// bindings are created, so a browser can call this inside a frame. Frames
+    /// recorded earlier keep the snapshot they were recorded with.
+    ///
+    /// # Errors
+    /// Rejects a renderer without a Lambert shadow, a foreign map and invalid
+    /// settings, keeping the current shadow.
+    pub fn update_lambert_shadow(
+        &mut self,
+        map: &ShadowMap,
+        settings: ShadowSettings,
+    ) -> Result<(), SceneShaderError> {
+        if self.environment.is_some()
+            || self.lighting_revision == u64::MAX
+            || !self.shader_source.contains(SHADOWED)
+        {
+            return Err(SceneShaderError(
+                "expected an attached Lambert shadow".into(),
+            ));
+        }
+        self.rebind_lambert_shadows([map], settings)
+    }
+
+    fn rebind_lambert_shadows<'m>(
+        &mut self,
+        maps: impl IntoIterator<Item = &'m ShadowMap, IntoIter: Clone>,
+        settings: ShadowSettings,
+    ) -> Result<(), SceneShaderError> {
+        let next = self
+            .shadow
+            .as_ref()
+            .ok_or_else(|| SceneShaderError("missing directional shadow".into()))?
+            .rebind(&self.device, maps, settings)
+            .map_err(|e| SceneShaderError(e.to_string()))?;
+        if next.is_some() {
+            self.shadow = next;
+            self.lighting_revision += 1;
+        }
+        Ok(())
+    }
 }
 
 #[test]
 fn shadow_material_translates_to_gles_300_with_explicit_comparison_taps() {
     let shader = shader(super::LAMBERT_SCENE_SHADER, wgpu::Backend::Gl).unwrap();
     assert!(!shader.contains("textureLoad(shadow_depth"));
+    assert!(is_shadowed(&shader, super::LAMBERT_SCENE_SHADER));
+    assert!(!is_shadowed(
+        super::LAMBERT_SCENE_SHADER,
+        super::LAMBERT_SCENE_SHADER
+    ));
     crate::depth_sample::assert_glsl_shadow_fragment(&shader);
 }
 

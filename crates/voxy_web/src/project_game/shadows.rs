@@ -1,10 +1,11 @@
 //! An opt-in depth pass for the same opaque casters used in desktop Play.
 use super::{Gpu, error};
 use glam::{Mat4, Vec3};
+use std::sync::Arc;
 use voxy_render::{
     DirectionalShadowCamera, OpaqueShadowCaster, SceneRenderer, ShadowMap, scene_fog::RasterFogPass,
 };
-use voxy_scene::{DirectionalLight, NodeId, SceneGraph};
+use voxy_scene::{DirectionalLight, SceneGraph};
 use wasm_bindgen::JsValue;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,7 +16,7 @@ pub(super) struct Projection {
 
 #[derive(Debug)]
 pub(super) struct Shadows {
-    pub(super) map: ShadowMap,
+    pub(super) map: Arc<ShadowMap>,
     pub(super) matrix: Mat4,
     settings: voxy_render::ShadowSettings,
 }
@@ -39,32 +40,22 @@ pub(super) fn validate(graph: &SceneGraph) -> Result<(), JsValue> {
 }
 
 fn active(graph: &SceneGraph, fog: bool) -> Result<Option<Projection>, JsValue> {
-    let Some((owner, light)) = DirectionalLight::active(graph) else {
-        return Ok(None);
-    };
-    if !fog
-        && !graph.active_components::<String>().any(|(node, _)| {
-            graph
-                .component::<voxy_scene::SceneMaterial>(node)
-                .ok()
-                .flatten()
-                .is_none_or(|m| m.lit)
-        })
-    {
+    if !fog && !voxy_presentation::has_lit_receiver(graph) {
         return Ok(None);
     }
-    Ok(graph
-        .component::<DirectionalShadowCamera>(owner)
+    Ok(voxy_presentation::active_shadow(graph)
         .map_err(error)?
-        .filter(|camera| camera.enabled)
-        .map(|camera| Projection {
-            camera: *camera,
-            direction: light.direction,
-        }))
+        .map(|(camera, direction)| Projection { camera, direction }))
 }
 
 impl Shadows {
-    pub(super) fn build(gpu: Gpu<'_>, projection: Projection) -> Result<Self, JsValue> {
+    /// `previous` lends its texture when the size matches, and its compiled
+    /// depth program otherwise.
+    fn build(
+        gpu: Gpu<'_>,
+        projection: Projection,
+        previous: Option<&Arc<ShadowMap>>,
+    ) -> Result<Self, JsValue> {
         let settings = projection
             .camera
             .settings(Vec3::from_array(projection.direction))
@@ -73,19 +64,16 @@ impl Shadows {
         if n > gpu.device.limits().max_texture_dimension_2d {
             return Err(error("shadow map exceeds browser device dimensions"));
         }
-        let map = ShadowMap::new(gpu.device, n, n).map_err(error)?;
+        let map = match previous {
+            Some(map) if map.texture().width() == n => Arc::clone(map),
+            Some(map) => Arc::new(map.with_size(n, n).map_err(error)?),
+            None => Arc::new(ShadowMap::new(gpu.device, n, n).map_err(error)?),
+        };
         Ok(Self {
             settings,
             map,
             matrix: settings.light_from_world,
         })
-    }
-
-    pub(super) fn casts(graph: &SceneGraph, owner: NodeId) -> Result<bool, JsValue> {
-        graph
-            .component::<OpaqueShadowCaster>(owner)
-            .map(|caster| caster.is_some_and(|c| c.enabled))
-            .map_err(error)
     }
 }
 
@@ -108,9 +96,11 @@ impl Lighting {
     }
 
     fn build(gpu: Gpu<'_>, projection: Option<Projection>, fog: bool) -> Result<Self, JsValue> {
-        let shadow = projection.map(|p| Shadows::build(gpu, p)).transpose()?;
+        let shadow = projection
+            .map(|p| Shadows::build(gpu, p, None))
+            .transpose()?;
         let format = gpu.renderer.color_format();
-        let binding = shadow.as_ref().map(|s| (&s.map, s.settings));
+        let binding = shadow.as_ref().map(|s| (&*s.map, s.settings));
         let (fog, direct) = if fog {
             let pass = RasterFogPass::new(gpu.device, format, binding).map_err(error)?;
             (Some(Box::new(pass)), None)
@@ -136,9 +126,27 @@ impl Lighting {
         fog: bool,
     ) -> Result<(), JsValue> {
         let projection = active(graph, fog)?;
-        if self.projection != projection || self.fog.is_some() != fog {
-            *self = Self::build(gpu, projection, fog)?;
+        let same_mode = self.fog.is_some() == fog;
+        if same_mode && self.projection == projection {
+            return Ok(());
         }
+        // A moved light or resized map only needs new bindings. Compiling is
+        // left for a shadow or fog that appears or disappears.
+        let (true, Some(current), Some(next)) = (same_mode, &self.shadow, projection) else {
+            *self = Self::build(gpu, projection, fog)?;
+            return Ok(());
+        };
+        let next = Shadows::build(gpu, next, Some(&current.map))?;
+        if let Some(pass) = &mut self.fog {
+            pass.update_shadow(&next.map, next.settings)
+                .map_err(error)?;
+        } else if let Some(world) = &mut self.direct {
+            world
+                .update_lambert_shadow(&next.map, next.settings)
+                .map_err(error)?;
+        }
+        self.shadow = Some(next);
+        self.projection = projection;
         Ok(())
     }
 }

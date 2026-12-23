@@ -48,6 +48,15 @@ impl OffscreenRenderer {
         &mut self.gfx
     }
 
+    #[cfg(test)]
+    pub(super) fn reload(
+        &mut self,
+        current: &StandaloneRuntime,
+        next: &StandaloneRuntime,
+    ) -> Result<(), String> {
+        self.gfx.reload(&self.device, &self.queue, current, next)
+    }
+
     fn create(
         runtime: &mut StandaloneRuntime,
         size: [u32; 2],

@@ -20,8 +20,6 @@ mod app {
     pub(crate) mod model_relink;
     pub(crate) mod model_reload;
     mod navmesh_overlay;
-    pub(crate) mod particle_mesh;
-    pub(crate) mod particles;
     mod picking_drag;
     mod play_debug;
     mod play_mode;
@@ -35,6 +33,7 @@ mod app {
     pub(crate) mod screenshot;
     mod selection_clipboard;
     pub(crate) mod snapshot_commands;
+    pub(crate) mod textures;
     pub(crate) mod ui_scrollbar;
     mod ui_text_caret;
     mod viewport;
@@ -214,12 +213,12 @@ use voxy_assets::{
 };
 use voxy_gameplay::{BoxCollider, CharacterBody, CharacterPhysics};
 pub use voxy_model_runtime::{ModelInstance, ModelPart};
+use voxy_render::{
+    DrawTransform, RenderOutcome, SceneDraw, SceneGeometry, SceneRenderer, SceneSurface,
+    SceneTexture, SceneTransform,
+};
 #[cfg(test)]
 use voxy_render::{ObjAsset, ObjLimits};
-use voxy_render::{
-    RenderOutcome, SceneDraw, SceneGeometry, SceneRenderer, SceneSurface, SceneTexture,
-    SceneTransform,
-};
 use voxy_scene::{
     Behavior, ComponentRegistry, NodeId, ObjectId, SceneDocument, SceneEdit, SceneExtraction,
     SceneGraph, SceneHistory, SceneObject, SceneSimulation, Transform, save_scene_file,
@@ -287,8 +286,8 @@ struct Graphics {
     trigger_outline: Option<SceneGeometry>,
     trigger_transforms: BTreeMap<u8, SceneTransform>,
     texture: SceneTexture,
-    transforms: HashMap<(u8, NodeId), SceneTransform>,
-    whole_part_transforms: HashMap<(u8, NodeId, u32), SceneTransform>,
+    transforms: HashMap<(u8, NodeId), DrawTransform>,
+    whole_part_transforms: HashMap<(u8, NodeId, u32), DrawTransform>,
     lod_history: HashMap<(u8, NodeId), voxy_render::SceneLodHistory>,
     lod_pending: BTreeSet<(AssetId, usize)>,
     panel_geometry: Option<SceneGeometry>,
@@ -305,11 +304,10 @@ struct Graphics {
     rebind_geometry: Option<SceneGeometry>,
     ui_focus_deferred: Option<(ui_draw::FocusRing, (u64, u64, u64, u64))>,
     ui_presented: bool,
-    particle_batches: Vec<app::particles::UploadedParticleBatch>,
-    particle_textures: app::particles::ParticleTextures,
-    decal_geometries: BTreeMap<u8, Vec<(Option<String>, SceneGeometry)>>,
-    decal_transforms: BTreeMap<u8, SceneTransform>,
-    decal_textures: app::decals::DecalTextures,
+    particle_batches: Vec<app::textures::UploadedParticleBatch>,
+    particle_textures: app::textures::ProjectTextures,
+    decals: BTreeMap<u8, voxy_presentation::DecalPass>,
+    decal_textures: app::textures::ProjectTextures,
     navmesh_geometry: Option<SceneGeometry>,
     navmesh_transforms: BTreeMap<u8, SceneTransform>,
 }
@@ -373,10 +371,9 @@ impl Graphics {
             ui_focus_deferred: None,
             ui_presented: false,
             particle_batches: Vec::new(),
-            particle_textures: Default::default(),
-            decal_geometries: BTreeMap::new(),
-            decal_transforms: BTreeMap::new(),
-            decal_textures: Default::default(),
+            particle_textures: app::textures::ProjectTextures::new("particle"),
+            decals: BTreeMap::new(),
+            decal_textures: app::textures::ProjectTextures::new("decal"),
             navmesh_geometry: None,
             navmesh_transforms: BTreeMap::new(),
         };

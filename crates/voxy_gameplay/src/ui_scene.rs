@@ -79,8 +79,12 @@ pub use aspect_ratio_fitter::{
     DEFAULT_UI_ASPECT_RATIO, MAX_UI_ASPECT_FIT_EXTENT, MAX_UI_ASPECT_RATIO, MIN_UI_ASPECT_RATIO,
     UI_ASPECT_RATIO_FITTER_SCHEMA, UiAspectMode, UiAspectRatioFitter,
 };
+mod caret_overlay;
+pub use caret_overlay::UiCaretOverlay;
 mod overlay;
-pub use overlay::{append_focus_ring, control_overlay_rects};
+pub use overlay::{
+    append_focus_ring, control_overlay_rects, element_overlay_rects, hud_focus_rects,
+};
 pub mod button_style;
 pub use button_style::{UI_BUTTON_TRANSITION_SCHEMA, UiButtonTransition, UiButtonVisualState};
 mod image;

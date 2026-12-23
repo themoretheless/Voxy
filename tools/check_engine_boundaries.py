@@ -17,6 +17,7 @@ FORBIDDEN = {
     'voxy_runtime': {'voxy_editor', 'voxy_render'},
     'voxy_player': {'voxy_editor', 'voxy_render', 'voxy_runtime'},
     'voxy_model_runtime': {'voxy_editor', 'voxy_native_player', 'voxy_app', 'voxy_shell', 'voxy_demos'},
+    'voxy_presentation': {'voxy_editor', 'voxy_native_player', 'voxy_web', 'voxy_app', 'voxy_shell', 'voxy_demos', 'voxy_runtime', 'voxy_audio_device'},
     'voxy_native_player': {'voxy_app', 'voxy_editor', 'voxy_shell', 'voxy_demos'},
     'voxy_mobile': {'voxy_app', 'voxy_editor', 'voxy_demos'},
     'voxy_app': {'voxy_editor'},

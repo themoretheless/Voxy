@@ -151,12 +151,13 @@ fn prepare(
     slot: Slot,
     mut project: LoadedPlayerProject,
     registry: ComponentRegistry,
+    mut resources: ResourceStore,
 ) -> Result<StandaloneRuntime> {
     if slot.project != project_key(&project, &slot.scene_path)? {
         return Err("checkpoint project or resource revision mismatch".into());
     }
     let authored = project.load_scene(&slot.scene_path, &registry)?;
-    let mut resources = ResourceStore::default();
+    resources.begin_scene();
     let clips = resources.scene_clips(
         &project.provider,
         &project.assets,
@@ -262,6 +263,7 @@ fn prepare(
         &mut navigation_budget,
     )?;
     let models = super::super::loader::models::ModelResources::load(&mut project, &mut resources)?;
+    resources.trim();
     let animations = voxy_model_runtime::AnimationRuntime::restore_portable(
         &project.loaded.graph,
         |id| project.loaded.reserved_node(id),
@@ -404,7 +406,17 @@ impl StandaloneRuntime {
         project: LoadedPlayerProject,
         registry: ComponentRegistry,
     ) -> Result<Self> {
-        prepare(Slot::decode(bytes)?, project, registry)
+        Self::load_bytes_with(bytes, project, registry, ResourceStore::default())
+    }
+
+    /// `resources` may hold what the running session already decoded.
+    pub(super) fn load_bytes_with(
+        bytes: &[u8],
+        project: LoadedPlayerProject,
+        registry: ComponentRegistry,
+        resources: ResourceStore,
+    ) -> Result<Self> {
+        prepare(Slot::decode(bytes)?, project, registry, resources)
     }
 
     pub fn load(

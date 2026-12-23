@@ -601,21 +601,12 @@ impl WindowedPlayer {
         } else {
             return Ok(());
         };
-        // Build the replacement graphics before swapping runtime state: if the
-        // GPU rebuild fails, the running session keeps its consistent pair.
-        let gfx = match (&self.surface, &self.graphics) {
-            (Some(surface), Some(_)) => Some(StandaloneGraphics::build(
-                surface.device(),
-                surface.queue(),
-                surface.create_scene_renderer(),
-                &reloaded,
-            )?),
-            _ => None,
-        };
-        self.runtime = reloaded;
-        if let Some(gfx) = gfx {
-            self.graphics = Some(gfx);
+        // Switch the graphics before swapping runtime state: if that fails,
+        // the running session keeps its consistent pair.
+        if let (Some(surface), Some(graphics)) = (&self.surface, &mut self.graphics) {
+            graphics.reload(surface.device(), surface.queue(), &self.runtime, &reloaded)?;
         }
+        self.runtime = reloaded;
         let now = Instant::now();
         self.retire_current_audio(now);
         self.audio_reconnect_at = Some(now);

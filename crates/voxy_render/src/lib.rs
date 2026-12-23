@@ -36,11 +36,13 @@ pub use visibility::{
 mod camera_lod;
 pub use camera_lod::{SceneLodBounds, screen_space_geometric_error_px};
 mod certified_lod;
+mod lod_admission;
 pub use certified_lod::{
     CertifiedLodCheckpoint, CertifiedLodCheckpointError, CertifiedLodError, CertifiedLodIndexSet,
     CertifiedLodSubdivisionVariant, CertifiedLodVariant, CertifiedMorphTarget,
     MAX_MORPH_TARGET_NAME_BYTES,
 };
+pub use lod_admission::{LodAdmissionCandidate, LodAdmissionPlan, plan_lod_admission};
 pub use voxy_gpu_core::{
     ComputeMemoryBudget, ComputeMemoryStats, ComputeStorage, GpuIndirectMesh,
     ManagedBufferDescriptor, PendingComputeRetirement,
@@ -201,8 +203,8 @@ pub use skinned_lod_gpu::{SkinnedLodGpuError, SkinnedLodResidency};
 pub use skinned_motion::{PreparedSkinnedFrame, SkinnedMotionFrame, SkinnedMotionHistory};
 
 pub use scene::{
-    DEFAULT_SCENE_SHADER, LAMBERT_SCENE_SHADER, PreparedSceneEnvironment, SceneDepthMode,
-    SceneDraw, SceneError, SceneGeometry, SceneInstanceBatch, SceneInstanceData,
+    DEFAULT_SCENE_SHADER, DrawTransform, LAMBERT_SCENE_SHADER, PreparedSceneEnvironment,
+    SceneDepthMode, SceneDraw, SceneError, SceneGeometry, SceneInstanceBatch, SceneInstanceData,
     SceneInstancedDraw, SceneInstancer, SceneLodGeometry, SceneLodHistory, SceneLodRequest,
     SceneMesh, SceneRenderer, SceneRibbonSample, SceneRibbonTransfer, SceneShaderError,
     SceneSkinError, SceneSkinInstance, SceneSkinLodLevel, SceneSkinPose, SceneSkinSource,

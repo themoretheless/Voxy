@@ -9,7 +9,6 @@ use super::{
     read_sidecar, select_static_node, upload_animated, upload_static_gltf_nodes,
     upload_static_node_part,
 };
-use crate::{LodAdmissionCandidate, plan_lod_admission};
 use glam::{Mat4, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -20,9 +19,10 @@ use voxy_model::{
     ModelTexture, StaticTextureBinding, recipe_texture_binding, static_texture_binding,
 };
 use voxy_render::{
-    ImageAsset, ImageLimits, LodArchiveLimits, LodPolicy, MorphLodArchiveLimits, ObjAsset,
-    ObjLimits, SceneCamera, SceneGeometry, SceneLodGeometry, SceneLodHistory, SceneMesh,
-    SceneRenderer, SceneSkinner, SceneTexture, SkinnedLodError, SkinnedLodMesh,
+    ImageAsset, ImageLimits, LodAdmissionCandidate, LodArchiveLimits, LodPolicy,
+    MorphLodArchiveLimits, ObjAsset, ObjLimits, SceneCamera, SceneGeometry, SceneLodGeometry,
+    SceneLodHistory, SceneMesh, SceneRenderer, SceneSkinner, SceneTexture, SkinnedLodError,
+    SkinnedLodMesh, plan_lod_admission,
 };
 use voxy_scene::NodeId;
 use wasm_bindgen::JsValue;
@@ -68,6 +68,21 @@ pub(crate) enum ProjectLod {
 }
 
 impl ProjectLod {
+    /// The model as it was right after the upload: base level only.
+    pub(super) fn share(&self) -> Self {
+        match self {
+            Self::Static { bundle, min, max } => Self::Static {
+                bundle: bundle.share_base(),
+                min: *min,
+                max: *max,
+            },
+            Self::Skinned { source, color } => Self::Skinned {
+                source: source.clone(),
+                color: *color,
+            },
+        }
+    }
+
     pub(crate) fn is_skinned(&self) -> bool {
         matches!(self, Self::Skinned { .. })
     }
@@ -129,24 +144,19 @@ fn upload_static_lod(
     remaining_geometry: &mut UploadBudget,
     texture: Option<Rc<SceneTexture>>,
 ) -> Result<ProjectModel, JsValue> {
+    remaining_geometry.keep_decoded(certificate.len());
     let artifact = voxy_render::decode_lod_archive(certificate, LOD_ARCHIVE_LIMITS)
         .map_err(|failure| error(format!("LOD certificate verification: {failure:?}")))?;
     SceneRenderer::certified_lod_mesh_allocation_bytes(&mesh, &artifact)
         .map_err(|failure| error(format!("LOD base identity: {failure:?}")))?;
     let estimated = SceneRenderer::mesh_allocation_bytes(&mesh);
-    remaining_geometry.geometry = remaining_geometry
-        .geometry
-        .checked_sub(estimated)
-        .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+    remaining_geometry.charge(estimated)?;
     let bundle = renderer
         .upload_streaming_certified_lod_mesh(device, &mesh, Arc::new(artifact))
         .map_err(error)?;
     let actual_base = bundle.level(0).map_or(0, SceneGeometry::allocation_bytes);
     if actual_base > estimated {
-        remaining_geometry.geometry = remaining_geometry
-            .geometry
-            .checked_sub(actual_base - estimated)
-            .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+        remaining_geometry.charge(actual_base - estimated)?;
     } else {
         remaining_geometry.geometry = remaining_geometry
             .geometry
@@ -188,19 +198,13 @@ fn upload_static_part_lod(
     SceneRenderer::certified_lod_mesh_allocation_bytes(&mesh, &artifact)
         .map_err(|failure| error(format!("LOD base identity: {failure:?}")))?;
     let estimated = SceneRenderer::mesh_allocation_bytes(&mesh);
-    remaining_geometry.geometry = remaining_geometry
-        .geometry
-        .checked_sub(estimated)
-        .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+    remaining_geometry.charge(estimated)?;
     let bundle = renderer
         .upload_streaming_certified_lod_mesh(device, &mesh, artifact)
         .map_err(error)?;
     let actual_base = bundle.level(0).map_or(0, SceneGeometry::allocation_bytes);
     if actual_base > estimated {
-        remaining_geometry.geometry = remaining_geometry
-            .geometry
-            .checked_sub(actual_base - estimated)
-            .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+        remaining_geometry.charge(actual_base - estimated)?;
     } else {
         remaining_geometry.geometry = remaining_geometry
             .geometry
@@ -257,7 +261,7 @@ pub(super) fn load_vmodel(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     remaining_geometry: &mut UploadBudget,
-    skinner: &mut Option<SceneSkinner>,
+    skinner: &mut Option<Rc<SceneSkinner>>,
 ) -> Result<ProjectModel, JsValue> {
     let recipe_sidecar = read_sidecar(package, source)?;
     let bytes = package
@@ -382,6 +386,7 @@ pub(super) fn load_vmodel(
                                     let certificate = package
                                         .read(&part_certificate.observation_id(), SOURCE_BYTES)
                                         .map_err(error)?;
+                                    remaining_geometry.keep_decoded(certificate.len());
                                     let artifact = voxy_render::decode_lod_archive(
                                         &certificate,
                                         LOD_ARCHIVE_LIMITS,
@@ -471,6 +476,7 @@ pub(super) fn load_vmodel(
                         return Err(error("model texture binding requires a static base"));
                     }
                     let mut model = parse_animated(&raw, &buffers)?;
+                    let encoded = raw.len() + buffers.iter().map(Vec::len).sum::<usize>();
                     if let Some(cfg) = base_sidecar {
                         cfg.apply_to_primitives(&mut model.primitives);
                     }
@@ -483,6 +489,7 @@ pub(super) fn load_vmodel(
                     let certificate = package
                         .read(&certificate_source.observation_id(), SOURCE_BYTES)
                         .map_err(error)?;
+                    remaining_geometry.keep_decoded(encoded + certificate.len());
                     let source_lod = if model.has_morph() {
                         let names = model
                             .morph_target_names(0)
@@ -746,8 +753,7 @@ pub(crate) fn select_lod(
             let saved = u64::from(base.index_count.saturating_sub(metadata.index_count));
             candidates.push(LodAdmissionCandidate {
                 round,
-                asset: asset.0.clone(),
-                part: *part,
+                key: (asset.clone(), *part),
                 level,
                 bytes,
                 saved,
@@ -757,11 +763,8 @@ pub(crate) fn select_lod(
     }
     let plan = plan_lod_admission(&mut candidates, base_headroom);
     let mut admitted = BTreeMap::<(AssetId, Option<u32>), BTreeSet<usize>>::new();
-    for (asset, part, level) in plan.admitted {
-        admitted
-            .entry((AssetId(asset), part))
-            .or_default()
-            .insert(level);
+    for (key, level) in plan.admitted {
+        admitted.entry(key).or_default().insert(level);
     }
     let empty = BTreeSet::new();
     for (asset, model) in models.iter_mut() {

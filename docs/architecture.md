@@ -113,6 +113,7 @@ flowchart BT
     voxy_editor --> voxy_input
     voxy_editor --> voxy_model
     voxy_editor --> voxy_player
+    voxy_editor --> voxy_presentation
     voxy_editor --> voxy_render
     voxy_editor --> voxy_runtime
     voxy_editor --> voxy_scene
@@ -154,12 +155,17 @@ flowchart BT
     voxy_native_player --> voxy_input
     voxy_native_player --> voxy_model
     voxy_native_player --> voxy_player
+    voxy_native_player --> voxy_presentation
     voxy_native_player --> voxy_render
     voxy_native_player --> voxy_scene
     voxy_native_player --> voxy_text
     voxy_player --> voxy_assets
     voxy_player --> voxy_gameplay
     voxy_player --> voxy_scene
+    voxy_presentation --> voxy_assets
+    voxy_presentation --> voxy_gameplay
+    voxy_presentation --> voxy_render
+    voxy_presentation --> voxy_scene
     voxy_ray_probe --> voxy_demos
     voxy_ray_probe --> voxy_model
     voxy_ray_probe --> voxy_render
@@ -205,6 +211,7 @@ flowchart BT
     voxy_web --> voxy_input
     voxy_web --> voxy_mesher
     voxy_web --> voxy_model
+    voxy_web --> voxy_presentation
     voxy_web --> voxy_render
     voxy_web --> voxy_runtime
     voxy_web --> voxy_scene

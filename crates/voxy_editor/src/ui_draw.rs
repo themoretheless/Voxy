@@ -2,7 +2,7 @@
 use crate::EditorError;
 use glam::Vec2;
 use std::{collections::HashMap, sync::Arc};
-use voxy_gameplay::{PreparedUiText, SceneUiSnapshot, UiElementSnapshot, control_overlay_rects};
+use voxy_gameplay::{PreparedUiText, SceneUiSnapshot, UiElementSnapshot, element_overlay_rects};
 use voxy_render::{SceneMesh, Sprite, SpriteBatch, UiGlyphQuad, push_ui_glyph_quad};
 use voxy_scene::NodeId;
 use voxy_text::TextRun;
@@ -234,29 +234,18 @@ pub(super) struct FocusRing {
 }
 impl FocusRing {
     pub(super) fn mesh(&self) -> Result<UiDrawMesh, EditorError> {
-        let [x, y, width, height] = self.clip;
-        if self.clip.iter().any(|value| !value.is_finite()) || width <= 0.0 || height <= 0.0 {
+        let mut rects = Vec::with_capacity(4);
+        voxy_gameplay::append_focus_ring(&mut rects, self.clip);
+        if rects.is_empty() {
             return Err("invalid UI focus clip".into());
         }
-        let thickness = 2.0_f32.min(width * 0.5).min(height * 0.5);
         let mut batch = SpriteBatch::new(4);
-        for (origin, size) in [
-            ([x, y], [width, thickness]),
-            ([x, y + height - thickness], [width, thickness]),
-            ([x, y + thickness], [thickness, height - 2.0 * thickness]),
-            (
-                [x + width - thickness, y + thickness],
-                [thickness, height - 2.0 * thickness],
-            ),
-        ] {
-            if size[0] <= 0.0 || size[1] <= 0.0 {
-                continue;
-            }
+        for ([x, y, width, height], color) in rects {
             batch.push(Sprite::from_logical_rect(
-                Vec2::from_array(origin),
-                Vec2::from_array(size),
+                Vec2::new(x, y),
+                Vec2::new(width, height),
                 Vec2::from_array(self.viewport),
-                [1.0, 0.85, 0.15, 1.0],
+                color,
             )?)?;
         }
         Ok(UiDrawMesh {
@@ -269,85 +258,24 @@ impl FocusRing {
 }
 fn element_mesh(
     element: &voxy_gameplay::UiElementSnapshot,
-    clip: [f32; 4],
     viewport: Vec2,
 ) -> Result<Option<SceneMesh>, EditorError> {
-    let overlays =
-        element
-            .control
-            .zip(element.control_state)
-            .map_or_else(Vec::new, |(control, state)| {
-                control_overlay_rects(
-                    control,
-                    state,
-                    element.indicator_clip(clip),
-                    element.enabled,
-                )
-            });
-    let mut batch = SpriteBatch::new(1 + overlays.len());
-    let mut has_geometry = false;
-    if element.descriptor.color[3] > 0.0 {
-        batch.push(Sprite::from_logical_rect(
-            Vec2::new(clip[0], clip[1]),
-            Vec2::new(clip[2], clip[3]),
-            viewport,
-            element.descriptor.color,
-        )?)?;
-        has_geometry = true;
+    let mut rects = element_overlay_rects(element, element.control.zip(element.control_state));
+    rects.retain(|(_, color)| color[3] > 0.0);
+    if rects.is_empty() {
+        return Ok(None);
     }
-    for (rect, color) in overlays {
-        if color[3] <= 0.0 {
-            continue;
-        }
+    let mut batch = SpriteBatch::new(rects.len());
+    for ([x, y, width, height], color) in rects {
         batch.push(Sprite::from_logical_rect(
-            Vec2::new(rect[0], rect[1]),
-            Vec2::new(rect[2], rect[3]),
+            Vec2::new(x, y),
+            Vec2::new(width, height),
             viewport,
             color,
         )?)?;
-        has_geometry = true;
     }
-    if has_geometry {
-        Ok(Some(batch.mesh()?))
-    } else {
-        Ok(None)
-    }
+    Ok(Some(batch.mesh()?))
 }
-fn image_mesh(
-    element: &voxy_gameplay::UiElementSnapshot,
-    clip: [f32; 4],
-    viewport: Vec2,
-) -> Result<Option<UiDrawMesh>, EditorError> {
-    let Some(image) = element.image.as_ref() else {
-        return Ok(None);
-    };
-    if !image.valid() {
-        return Err("invalid UI image descriptor".into());
-    }
-    let patches = image.patches(element.rect, clip);
-    if patches.is_empty() {
-        return Ok(None);
-    }
-    let mut batch = SpriteBatch::new(patches.len());
-    for patch in patches {
-        let mut sprite = Sprite::from_logical_rect(
-            Vec2::new(patch.rect[0], patch.rect[1]),
-            Vec2::new(patch.rect[2], patch.rect[3]),
-            viewport,
-            image.tint,
-        )?;
-        sprite.uv_min = Vec2::from_array(patch.uv_min);
-        sprite.uv_max = Vec2::from_array(patch.uv_max);
-        batch.push(sprite)?;
-    }
-    Ok(Some(UiDrawMesh {
-        owner: element.owner,
-        mesh: batch.mesh()?,
-        atlas: None,
-        image: Some(image.texture.clone()),
-    }))
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "single pass over snapshot elements keeps painter order explicit"
@@ -373,10 +301,10 @@ pub(super) fn build(
         if !element.descriptor.valid_for_text_input(line_type) {
             return Err("invalid UI draw descriptor".into());
         }
-        let Some(clip) = element.clip else {
+        if element.clip.is_none() {
             continue;
-        };
-        if let Some(mesh) = element_mesh(element, clip, viewport)? {
+        }
+        if let Some(mesh) = element_mesh(element, viewport)? {
             draws.push(UiDrawMesh {
                 owner: element.owner,
                 mesh,
@@ -384,8 +312,13 @@ pub(super) fn build(
                 image: None,
             });
         }
-        if let Some(mesh) = image_mesh(element, clip, viewport)? {
-            draws.push(mesh);
+        if let Some(image) = voxy_presentation::ui_image_mesh(element, viewport)? {
+            draws.push(UiDrawMesh {
+                owner: element.owner,
+                mesh: image.mesh,
+                atlas: None,
+                image: image.texture,
+            });
         }
         if element
             .descriptor
@@ -990,7 +923,7 @@ mod tests {
             build(&invalid, &[])
                 .unwrap_err()
                 .to_string()
-                .contains("invalid UI image descriptor")
+                .contains("invalid game.ui-image.v1 descriptor")
         );
 
         let plain = voxy_gameplay::extract_scene_ui(&scene, [100.0; 2], 1).unwrap();

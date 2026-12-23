@@ -1,54 +1,47 @@
-//! Browser scene-UI text caret and selection overlay geometry.
+//! Caret and selection rectangles of the focused text field.
 //!
-//! Mirrors the native player's `render/text_overlay.rs`: while a `UiTextInput`
-//! owns text focus the browser HUD paints a blinking-free caret at the display
-//! cursor byte and a translucent selection span, using the focused prepared
-//! glyph run (`PreparedUiText`) so scrolled, masked and bidi/RTL fields agree
-//! with the shaped label.
-//!
+//! The geometry comes from the shaped run of the prepared label, so scrolled,
+//! masked and right-to-left fields agree with their glyphs.
 //! [`SceneUiRuntime::focused_text_display_cursor`] and
-//! [`SceneUiRuntime::text_input_display_selection`] are display (masked /
-//! placeholder-aware) offsets, so password masks and placeholder geometry map
-//! the same way as the glyphs. The runtime's `TextCaretLayout` published for
-//! keyboard input is a click-boundary table, not a drawing layout; the overlay
-//! uses the same shaped pen positions the native player uses.
+//! [`SceneUiRuntime::text_input_display_selection`] are offsets into the shown
+//! text, so a password mask or a placeholder maps the same way.
 
-use voxy_gameplay::{PreparedUiText, SceneUiRuntime};
+use crate::{PreparedUiText, SceneUiRuntime, TextCaretLayout};
 use voxy_scene::NodeId;
 
 /// Geometry of one focused field's shaped run, in viewport pixels.
 #[derive(Clone, Debug)]
-pub(crate) struct CaretGeometry {
+struct CaretGeometry {
     /// Text run origin (`element.rect` origin + alignment offset).
-    pub(crate) origin: [f32; 2],
+    origin: [f32; 2],
     /// Visible text clip `[x, y, width, height]`.
-    pub(crate) clip: [f32; 4],
+    clip: [f32; 4],
     /// Caret height in pixels (clamped to the clip and the effective prepared
     /// font size, including a chosen best-fit size).
-    pub(crate) height: f32,
+    height: f32,
     /// Full run advance, used when no shaped boundary/glyph matches an offset.
-    pub(crate) advance: f32,
+    advance: f32,
     /// Bidi-aware visual `(UTF-8 byte offset, local x)` boundaries from the run.
-    pub(crate) carets: Vec<(usize, f32)>,
+    carets: Vec<(usize, f32)>,
     /// Legacy shaped glyph `(source cluster byte offset, local x)` fallback.
-    pub(crate) positions: Vec<(u32, f32)>,
+    positions: Vec<(u32, f32)>,
 }
 
 /// One focused text field's caret layout, retained from a prepared label.
 #[derive(Clone, Debug)]
-pub(crate) struct CaretLayout {
+pub struct UiCaretOverlay {
     owner: NodeId,
     geometry: CaretGeometry,
     /// Multiline editable row layout when the field wraps; `None` keeps the
     /// legacy single-line caret/selection path.
-    multiline: Option<voxy_gameplay::TextCaretLayout>,
+    multiline: Option<TextCaretLayout>,
     font_size: f32,
 }
 
-impl CaretLayout {
+impl UiCaretOverlay {
     /// Captures the shaped geometry of one prepared label.
     #[must_use]
-    pub(crate) fn new(label: &PreparedUiText) -> Self {
+    pub fn new(label: &PreparedUiText) -> Self {
         let [_, base_y] = label.origin;
         let clip = label.clip;
         let bottom = clip[1] + clip[3];
@@ -79,15 +72,14 @@ impl CaretLayout {
             multiline: label
                 .run
                 .editable_layout()
-                .and_then(|_| voxy_gameplay::TextCaretLayout::from_prepared(label)),
+                .and_then(|_| TextCaretLayout::from_prepared(label)),
             font_size: label.font_size,
         }
     }
 
     /// Appends this field's caret and selection rectangles when it still owns
-    /// text focus in the runtime. The caret is pushed before the selection,
-    /// matching the native player's overlay order.
-    pub(crate) fn append(&self, rects: &mut Vec<([f32; 4], [f32; 4])>, ui: &SceneUiRuntime) {
+    /// text focus in the runtime, the caret before the selection.
+    pub fn append(&self, rects: &mut Vec<([f32; 4], [f32; 4])>, ui: &SceneUiRuntime) {
         let Some((focus, cursor)) = ui.focused_text_display_cursor() else {
             return;
         };
@@ -113,12 +105,12 @@ impl CaretLayout {
 /// Appends the caret and (when non-empty) selection rectangles for `cursor`
 /// and `selection` display byte offsets into the shared UI rectangle batch.
 ///
-/// The geometry follows the native player exactly: the caret is clamped to
+/// The caret is clamped to
 /// `clip.right - 2` and skipped when that puts it left of the clip; selection
 /// endpoints are clamped into the clip and painted left-to-right. A boundary
 /// missing from the bidi-aware table falls back to the next glyph cluster at
 /// or after the offset, then to the full run advance.
-pub(crate) fn append_caret_rects(
+fn append_caret_rects(
     geometry: &CaretGeometry,
     cursor: usize,
     selection: Option<(usize, usize)>,
@@ -166,7 +158,7 @@ pub(crate) fn append_caret_rects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxy_gameplay::{
+    use crate::{
         SceneUiRuntime, UiElement, UiText, UiTextAlign, UiTextAlignment, UiTextBestFit,
         UiTextInput, UiTextVAlign, extract_scene_ui, prepare_ui_text_at_cursor,
     };
@@ -227,7 +219,7 @@ mod tests {
         let mut rects = Vec::new();
         append_caret_rects(&layout, 3, Some((1, 3)), &mut rects);
         assert_eq!(rects.len(), 2);
-        // Caret first, selection second (native overlay painter order).
+        // Caret first, selection second (painter order).
         assert_eq!(rects[0].1, CARET_COLOR);
         assert_eq!(rects[1].1, SELECTION_COLOR);
         assert_eq!(rects[1].0, [45.0, 10.0, 50.0, 24.0]);
@@ -368,7 +360,7 @@ mod tests {
     #[test]
     fn caret_layout_reads_the_focused_prepared_field_and_display_selection() {
         let Some(font) = test_font() else {
-            eprintln!("skipping browser caret layout test: no axis.ttf fixture");
+            eprintln!("skipping caret layout test: no axis.ttf fixture");
             return;
         };
         let (scene, field) = text_scene("Hello");
@@ -394,7 +386,7 @@ mod tests {
             .glyphs()
             .first()
             .map_or(0.0, |glyph| glyph.origin[0]);
-        let layout = CaretLayout::new(&label);
+        let layout = UiCaretOverlay::new(&label);
 
         // Focus alone: cursor is at the end of "Hello" -> caret at run end.
         let mut rects = Vec::new();
@@ -447,9 +439,42 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_is_painted_between_the_focus_ring_and_the_scrollbars() {
+        let Some(font) = test_font() else {
+            eprintln!("skipping caret order test: no axis.ttf fixture");
+            return;
+        };
+        let (mut scene, field) = text_scene("Hello");
+        crate::ui_scene::overlay::tests::scrolling_list(&mut scene);
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        assert!(ui.set_text_selection(field, 0, 5));
+        let snapshot = ui.snapshot_with_text().unwrap();
+        let cursor = ui.focused_text_display_cursor();
+        let labels = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), cursor).unwrap();
+        let caret = UiCaretOverlay::new(labels.iter().find(|label| label.owner == field).unwrap());
+
+        let element = snapshot.elements.iter().find(|e| e.owner == field).unwrap();
+        let mut expected = Vec::new();
+        crate::append_focus_ring(&mut expected, element.clip.unwrap());
+        let ring = expected.len();
+        caret.append(&mut expected, &ui);
+        let with_caret = expected.len();
+        for (_, rect, color) in crate::scrollbar_rects(&snapshot, &scene) {
+            expected.push((rect, color));
+        }
+        assert!(ring > 0 && with_caret == ring + 2 && expected.len() > with_caret);
+        assert_eq!(
+            crate::hud_focus_rects(&snapshot, &ui, Some(&caret), &scene),
+            expected
+        );
+    }
+
+    #[test]
     fn caret_layout_is_only_drawn_while_its_field_owns_text_focus() {
         let Some(font) = test_font() else {
-            eprintln!("skipping browser caret focus gating test: no axis.ttf fixture");
+            eprintln!("skipping caret focus gating test: no axis.ttf fixture");
             return;
         };
         let (scene, field) = text_scene("Hello");
@@ -461,7 +486,7 @@ mod tests {
             .into_iter()
             .find(|label| label.owner == field)
             .expect("prepared field label");
-        let layout = CaretLayout::new(&label);
+        let layout = UiCaretOverlay::new(&label);
         let mut ui = SceneUiRuntime::new(8);
         ui.refresh(&scene, VIEWPORT).unwrap();
         let mut rects = Vec::new();
@@ -484,7 +509,7 @@ mod tests {
     #[test]
     fn best_fit_field_caret_layout_uses_the_chosen_font_size() {
         let Some(font) = test_font() else {
-            eprintln!("skipping browser best-fit caret test: no axis.ttf fixture");
+            eprintln!("skipping best-fit caret test: no axis.ttf fixture");
             return;
         };
         let (mut scene, field) = text_scene("Hello");
@@ -513,7 +538,7 @@ mod tests {
         assert_eq!(label.font_size, 32.0, "the field picks max_size");
         assert_eq!(label.source.size, 20.0);
 
-        let layout = CaretLayout::new(&label);
+        let layout = UiCaretOverlay::new(&label);
         assert_eq!(
             layout.geometry.advance,
             label.run.advance()[0],
@@ -541,7 +566,7 @@ mod tests {
     #[test]
     fn multiline_caret_layout_draws_caret_and_selection_per_row() {
         let Some(font) = test_font() else {
-            eprintln!("skipping browser multiline caret layout test: no axis.ttf fixture");
+            eprintln!("skipping multiline caret layout test: no axis.ttf fixture");
             return;
         };
         let text = "ab\ncd";
@@ -550,7 +575,7 @@ mod tests {
             .component_mut::<UiTextInput>(field)
             .unwrap()
             .unwrap()
-            .line_type = voxy_gameplay::UiTextInputLineType::MultiLineNewline;
+            .line_type = crate::UiTextInputLineType::MultiLineNewline;
         let mut ui = SceneUiRuntime::new(8);
         ui.refresh(&scene, VIEWPORT).unwrap();
         assert!(ui.focus_owner(field));
@@ -561,7 +586,7 @@ mod tests {
             .find(|label| label.owner == field)
             .expect("prepared multiline field label");
         assert!(label.run.editable_layout().is_some());
-        let layout = CaretLayout::new(&label);
+        let layout = UiCaretOverlay::new(&label);
         assert!(layout.multiline.is_some());
 
         // Caret at byte 2 before the newline is on row 0.
@@ -605,7 +630,7 @@ mod tests {
                 .into_iter()
                 .find(|label| label.owner == single_field)
                 .unwrap();
-        let single_layout = CaretLayout::new(&single_label);
+        let single_layout = UiCaretOverlay::new(&single_label);
         assert!(single_layout.multiline.is_none());
         single_ui.set_text_selection(single_field, 0, 5);
         let mut single_rects = Vec::new();
@@ -616,6 +641,205 @@ mod tests {
                 .filter(|(rect, _)| rect[2] > 2.0)
                 .count(),
             1
+        );
+    }
+
+    fn unicode_font() -> Option<voxy_text::TextFont> {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())?;
+        voxy_text::TextFont::parse(
+            &bytes,
+            voxy_text::FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.,
+            },
+        )
+        .ok()
+    }
+
+    fn rtl_scene(text: &str, width: f32) -> (SceneGraph, voxy_scene::NodeId, voxy_scene::NodeId) {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let field = scene.spawn(Some(owner), Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.; 2],
+                    size: [1.; 2],
+                    color: [0.; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                field,
+                UiElement {
+                    origin: [0.; 2],
+                    size: [width / 200., 0.5],
+                    color: [0.; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "rtl".into(),
+                        content: text.into(),
+                        size: 20.,
+                        color: [1.; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiScroll {
+                    offset: [0.; 2],
+                    zoom: 1.,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                field,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes: 256,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                field,
+                UiTextAlignment {
+                    align: crate::UiTextAlign::Start,
+                    vertical: crate::UiTextVAlign::Center,
+                },
+            )
+            .unwrap();
+        (scene, owner, field)
+    }
+
+    fn layout_for(
+        font: &voxy_text::TextFont,
+        text: &str,
+        width: f32,
+        cursor: usize,
+    ) -> (
+        SceneGraph,
+        voxy_scene::NodeId,
+        voxy_scene::NodeId,
+        UiCaretOverlay,
+        f32,
+        [f32; 4],
+    ) {
+        let (scene, owner, field) = rtl_scene(text, width);
+        let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 128).unwrap();
+        let label = prepare_ui_text_at_cursor(&snapshot, |_| Some(font), Some((field, cursor)))
+            .unwrap()
+            .into_iter()
+            .find(|label| label.owner == field)
+            .unwrap();
+        let layout = UiCaretOverlay::new(&label);
+        (scene, owner, field, layout, label.origin[0], label.clip)
+    }
+
+    #[test]
+    fn rtl_caret_uses_visual_run_edges_and_selection_spans_the_run() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping RTL caret overlay test: no Unicode system font");
+            return;
+        };
+        let text = "אבג";
+        let (scene, _owner, field) = rtl_scene(text, 200.0);
+        let viewport = [200.0, 100.0];
+        let snapshot = extract_scene_ui(&scene, viewport, 128).unwrap();
+        let label = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((field, 0)))
+            .unwrap()
+            .into_iter()
+            .find(|label| label.owner == field)
+            .unwrap();
+        let advance = label.run.advance()[0];
+        let layout = UiCaretOverlay::new(&label);
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, viewport).unwrap();
+        ui.focus_text(Some(field));
+        ui.set_text_selection(field, 0, 0);
+        let mut rects = Vec::new();
+        layout.append(&mut rects, &ui);
+        assert_eq!(rects.len(), 1);
+        assert!(
+            (rects[0].0[0] - (label.origin[0] + advance)).abs() < 0.01,
+            "start caret {:?} origin={} advance={advance}",
+            rects[0].0,
+            label.origin[0]
+        );
+        // Logical end maps to the visual left edge.
+        let (end_scene, _end_owner, end_field, end_layout, origin_x, _) =
+            layout_for(&font, text, 200.0, 6);
+        let mut end_ui = SceneUiRuntime::new(8);
+        end_ui.refresh(&end_scene, viewport).unwrap();
+        end_ui.focus_text(Some(end_field));
+        end_ui.set_text_selection(end_field, 6, 6);
+        let mut end_rects = Vec::new();
+        end_layout.append(&mut end_rects, &end_ui);
+        assert_eq!(end_rects.len(), 1);
+        assert!(
+            (end_rects[0].0[0] - origin_x).abs() < 0.01,
+            "end caret {:?} origin={origin_x}",
+            end_rects[0].0
+        );
+        // A reverse full-run selection paints left-to-right and keeps the
+        // caret at the RTL logical start (visual right edge).
+        ui.set_text_selection(field, 6, 0);
+        rects.clear();
+        layout.append(&mut rects, &ui);
+        assert_eq!(rects.len(), 2);
+        let caret = rects
+            .iter()
+            .find(|(rect, _)| rect[2] <= 2.0)
+            .expect("caret");
+        let selection = rects
+            .iter()
+            .find(|(rect, _)| rect[2] > 2.0)
+            .expect("selection");
+        assert!((caret.0[0] - (label.origin[0] + advance)).abs() < 0.01);
+        assert!((selection.0[0] - label.origin[0]).abs() < 0.01);
+        assert!((selection.0[2] - advance).abs() < 0.01);
+    }
+
+    #[test]
+    fn scrolled_rtl_caret_stays_visible_at_logical_start() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping scrolled RTL caret test: no Unicode system font");
+            return;
+        };
+        let text = "אבג".repeat(12);
+        let (scene, _owner, field, layout, origin_x, clip) = layout_for(&font, &text, 80.0, 0);
+        let expected = (origin_x + 78.0).min(clip[0] + clip[2] - 2.0);
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [200., 100.]).unwrap();
+        ui.focus_text(Some(field));
+        ui.set_text_selection(field, 0, 0);
+        let mut rects = Vec::new();
+        layout.append(&mut rects, &ui);
+        assert_eq!(rects.len(), 1, "scrolled RTL caret must be drawn");
+        let caret = rects[0].0;
+        assert!(
+            caret[0] >= clip[0] && (caret[0] - expected).abs() < 0.01,
+            "caret={caret:?} expected={expected} clip={clip:?}"
         );
     }
 }

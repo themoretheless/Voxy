@@ -10,6 +10,9 @@ pub(crate) mod secondary_eyes;
 mod skin_light_diffusion;
 #[path = "surface_normals.rs"]
 mod surface_normals;
+#[cfg(test)]
+#[path = "surface_normals_profile.rs"]
+mod surface_normals_profile;
 use crate::model_presentation as presentation_receipts;
 use crate::{tissue_diagnostics, view_settings};
 use physics_bio::skin::{

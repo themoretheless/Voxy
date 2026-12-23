@@ -23,6 +23,7 @@ pub const LAMBERT_SCENE_SHADER: &str = include_str!("scene/material.wgsl");
 
 use glam::Mat4;
 
+mod draw_transform;
 mod encode;
 mod geometry;
 mod instancing;
@@ -36,6 +37,7 @@ pub use ribbon::{SceneRibbonSample, SceneRibbonTransfer};
 mod tubes;
 pub use tubes::SceneTubeView;
 
+pub use draw_transform::DrawTransform;
 #[cfg(test)]
 use encode::validate_view_regions;
 pub use encode::{SceneDraw, SceneView, SceneViewTargets};

@@ -52,6 +52,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "voxy_input",
             "voxy_mcp",
             "voxy_player",
+            "voxy_presentation",
             "voxy_render",
             "voxy_runtime",
             "voxy_scene",
@@ -104,6 +105,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "voxy_model_runtime",
             "voxy_model",
             "voxy_player",
+            "voxy_presentation",
             "voxy_render",
             "voxy_scene",
             "voxy_text",
@@ -148,6 +150,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &["voxy_assets", "voxy_gameplay", "voxy_input", "voxy_scene"],
     ),
     (
+        "voxy_presentation",
+        &["voxy_assets", "voxy_gameplay", "voxy_render", "voxy_scene"],
+    ),
+    (
         "voxy_render",
         &[
             "voxy_core",
@@ -190,6 +196,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "voxy_mesher",
             "voxy_model",
             "voxy_player",
+            "voxy_presentation",
             "voxy_render",
             "voxy_runtime",
             "voxy_scene",

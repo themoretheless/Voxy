@@ -1,5 +1,9 @@
 //! One homogeneous volume on fragment-only devices. Camera, optical integration
 //! and direction/energy checks are shared with the compute/readback paths.
+#[cfg(test)]
+#[path = "raster_tests.rs"]
+mod tests;
+
 use super::{
     DirectionalScatteringOptions, DropletExtinctionSceneInput, ExtinctionGridView, MAX_CELL_VISITS,
     MAX_OUTPUT_BYTES, RendererError, SceneCamera, SceneDraw, SceneRenderer, error,
@@ -109,6 +113,7 @@ impl RasterFogPass {
                 source(device.adapter_info().backend, shadow.is_some()).into(),
             ),
         });
+        crate::pipeline_count::note();
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: LABEL,
             layout: Some(&pipeline_layout),
@@ -142,6 +147,35 @@ impl RasterFogPass {
             shadow,
             direction,
         })
+    }
+
+    /// Move the shadow of both the surfaces and the scattering to another map
+    /// or projection. Only bindings are created. Frames recorded earlier keep
+    /// the snapshot they were recorded with.
+    /// # Errors
+    /// Rejects a pass built without a shadow, a foreign map and an invalid
+    /// projection, keeping the current shadow everywhere.
+    pub fn update_shadow(
+        &mut self,
+        map: &ShadowMap,
+        settings: ShadowSettings,
+    ) -> Result<(), RendererError> {
+        let current = self
+            .shadow
+            .as_ref()
+            .ok_or_else(|| error("fog was built without a shadow"))?;
+        let direction = directional_shadow_direction(settings).map_err(error)?;
+        let next = current
+            .rebind(&self.device, [map], settings)
+            .map_err(error)?;
+        self.world
+            .update_lambert_shadow(map, settings)
+            .map_err(error)?;
+        if next.is_some() {
+            self.shadow = next;
+            self.direction = direction;
+        }
+        Ok(())
     }
 
     fn targets(&mut self, extent: wgpu::Extent3d) -> &[wgpu::TextureView; 2] {

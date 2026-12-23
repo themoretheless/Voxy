@@ -363,39 +363,23 @@ pub(super) fn reconcile_lod_residency(
                 };
                 let bytes = u64::from(metadata.index_count) * 4;
                 let saved = u64::from(base.index_count.saturating_sub(metadata.index_count));
-                candidates.push((
+                candidates.push(voxy_render::LodAdmissionCandidate {
                     round,
-                    asset.clone(),
+                    key: asset.clone(),
                     level,
                     bytes,
                     saved,
-                    bundle.level(level).is_some(),
-                ));
+                    resident: bundle.level(level).is_some(),
+                });
             }
         }
     }
-    candidates.sort_by(|left, right| {
-        left.0
-            .cmp(&right.0)
-            .then_with(|| {
-                (u128::from(right.4) * u128::from(left.3))
-                    .cmp(&(u128::from(left.4) * u128::from(right.3)))
-            })
-            .then_with(|| right.5.cmp(&left.5))
-            .then_with(|| left.1.cmp(&right.1))
-            .then_with(|| right.2.cmp(&left.2))
-    });
-    let mut available = budget.saturating_sub(mandatory);
+    let plan = voxy_render::plan_lod_admission(&mut candidates, budget.saturating_sub(mandatory));
     let mut admitted = BTreeMap::<ModelKey, BTreeSet<usize>>::new();
-    let mut pending = BTreeSet::new();
-    for (_, asset, level, bytes, _, _) in candidates {
-        if bytes <= available {
-            available -= bytes;
-            admitted.entry(asset).or_default().insert(level);
-        } else {
-            pending.insert((asset, level));
-        }
+    for (asset, level) in plan.admitted {
+        admitted.entry(asset).or_default().insert(level);
     }
+    let mut pending: BTreeSet<_> = plan.pending.into_iter().collect();
     let empty = BTreeSet::new();
     for (asset, model) in models.iter_mut() {
         model.evict_unrequested(admitted.get(asset).unwrap_or(&empty));

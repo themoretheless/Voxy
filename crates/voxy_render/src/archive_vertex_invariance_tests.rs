@@ -195,6 +195,12 @@ fn metal_gpu_position_invariance() -> Result<(), Box<dyn std::error::Error>> {
         root.join("original-vertices.bin"),
         bytemuck::cast_slice(&vertices),
     )?;
+    // A material may sway its surface. This one stands still.
+    let material = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("neutral surface material"),
+        contents: bytemuck::cast_slice(&[0f32; 20]),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
     let mut compared_words = 0usize;
     let mut covered_pixels = Vec::new();
     for (case, translation) in [0f32, 8192., 262144.].into_iter().enumerate() {
@@ -266,6 +272,14 @@ fn metal_gpu_position_invariance() -> Result<(), Box<dyn std::error::Error>> {
                     resource: camera.as_entire_binding(),
                 }],
             });
+            let surface = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(1),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: material.as_entire_binding(),
+                }],
+            });
             let mut encoder = device.create_command_encoder(&Default::default());
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -288,6 +302,7 @@ fn metal_gpu_position_invariance() -> Result<(), Box<dyn std::error::Error>> {
                 });
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &bind, &[]);
+                pass.set_bind_group(1, &surface, &[]);
                 pass.set_vertex_buffer(0, input.slice(..));
                 pass.set_vertex_buffer(1, copies.slice(..));
                 pass.draw(0..(vertices.len() / 12) as u32, 0..1);

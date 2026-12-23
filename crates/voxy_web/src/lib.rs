@@ -6,14 +6,11 @@ mod morph_cpu;
 mod browser;
 
 #[cfg(any(target_arch = "wasm32", test))]
-#[path = "project_game/decal_cpu.rs"]
-mod decal_cpu;
-#[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/keyboard_input.rs"]
 mod keyboard_input;
 #[cfg(any(target_arch = "wasm32", test))]
-#[path = "project_game/particle_cpu.rs"]
-mod particle_cpu;
+#[path = "project_game/particle_codecs.rs"]
+mod particle_codecs;
 #[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/pointer_input.rs"]
 mod pointer_input;
@@ -22,9 +19,6 @@ mod project_game;
 #[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/startup_locale.rs"]
 mod startup_locale;
-#[cfg(any(target_arch = "wasm32", test))]
-#[path = "project_game/text_overlay.rs"]
-mod text_overlay;
 
 #[cfg(any(target_arch = "wasm32", test))]
 #[path = "project_game/ui_codecs.rs"]
@@ -124,64 +118,6 @@ pub fn psnr_db_from_mse(mse: f64, peak_signal: f64) -> Option<f64> {
     db.is_finite().then_some(db)
 }
 
-/// One optional certified LOD index candidate under the shared geometry budget.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LodAdmissionCandidate {
-    pub round: usize,
-    pub asset: String,
-    /// Concrete node index for a per-part static certificate, or `None` whole.
-    pub part: Option<u32>,
-    pub level: usize,
-    pub bytes: u64,
-    pub saved: u64,
-    pub resident: bool,
-}
-
-/// Deterministic optional-level admission result for the browser LOD budget.
-#[derive(Debug, Default, Eq, PartialEq)]
-pub struct LodAdmissionPlan {
-    pub admitted: Vec<(String, Option<u32>, usize)>,
-    pub pending: Vec<(String, Option<u32>, usize)>,
-    pub remaining: u64,
-}
-
-/// Orders optional levels by view round, byte-saving ratio, residency, asset and
-/// level, then admits them with hysteresis-free greedy budget accounting.
-#[must_use]
-pub fn plan_lod_admission(
-    candidates: &mut [LodAdmissionCandidate],
-    headroom: u64,
-) -> LodAdmissionPlan {
-    candidates.sort_by(|left, right| {
-        left.round
-            .cmp(&right.round)
-            .then_with(|| {
-                (u128::from(right.saved) * u128::from(left.bytes))
-                    .cmp(&(u128::from(left.saved) * u128::from(right.bytes)))
-            })
-            .then_with(|| right.resident.cmp(&left.resident))
-            .then_with(|| left.asset.cmp(&right.asset))
-            .then_with(|| left.part.cmp(&right.part))
-            .then_with(|| right.level.cmp(&left.level))
-    });
-    let mut remaining = headroom;
-    let mut admitted = Vec::new();
-    let mut pending = Vec::new();
-    for candidate in candidates.iter() {
-        if candidate.bytes <= remaining {
-            remaining -= candidate.bytes;
-            admitted.push((candidate.asset.clone(), candidate.part, candidate.level));
-        } else {
-            pending.push((candidate.asset.clone(), candidate.part, candidate.level));
-        }
-    }
-    LodAdmissionPlan {
-        admitted,
-        pending,
-        remaining,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,76 +140,5 @@ mod tests {
         );
         assert!((psnr_db_from_mse(0.01, 1.0).unwrap() - 20.0).abs() < 1e-9);
         assert_eq!(psnr_db_from_mse(0.0, 1.0), Some(100.0));
-    }
-
-    fn candidate(
-        round: usize,
-        asset: &str,
-        level: usize,
-        bytes: u64,
-        saved: u64,
-        resident: bool,
-    ) -> LodAdmissionCandidate {
-        LodAdmissionCandidate {
-            round,
-            asset: asset.into(),
-            part: None,
-            level,
-            bytes,
-            saved,
-            resident,
-        }
-    }
-
-    #[test]
-    fn lod_admission_prefers_view_round_saving_residency_and_asset_order() {
-        let mut candidates = vec![
-            // A later view round cannot outrank an earlier round even with a
-            // much larger saving ratio, but it still precedes later round 1 work.
-            candidate(1, "z", 1, 1, 1000, false),
-            candidate(1, "a", 2, 8, 100, false),
-            // Same ratio (100/8 vs 50/4), but resident wins over non-resident.
-            candidate(0, "b", 1, 4, 50, false),
-            candidate(0, "c", 1, 4, 50, true),
-            // Higher saving ratio wins within the same round.
-            candidate(0, "d", 1, 10, 500, false),
-            // Same ratio and round, resident=false: asset name then level order.
-            candidate(0, "e", 2, 8, 100, false),
-            candidate(0, "e", 1, 8, 100, false),
-        ];
-        let plan = plan_lod_admission(&mut candidates, 28);
-        assert_eq!(plan.remaining, 1);
-        assert_eq!(
-            plan.admitted,
-            vec![
-                ("d".into(), None, 1),
-                ("c".into(), None, 1),
-                ("b".into(), None, 1),
-                ("e".into(), None, 2),
-                ("z".into(), None, 1),
-            ]
-        );
-        assert_eq!(
-            plan.pending,
-            vec![("e".into(), None, 1), ("a".into(), None, 2)]
-        );
-    }
-
-    #[test]
-    fn lod_admission_handles_zero_and_exact_headroom() {
-        let mut candidates = vec![
-            candidate(0, "a", 1, 12, 3, false),
-            candidate(0, "b", 1, 12, 3, false),
-        ];
-        let plan = plan_lod_admission(&mut candidates, 12);
-        assert_eq!(plan.admitted, vec![("a".into(), None, 1)]);
-        assert_eq!(plan.remaining, 0);
-        assert_eq!(plan.pending, vec![("b".into(), None, 1)]);
-
-        let mut candidates = vec![candidate(0, "a", 1, 1, 1, false)];
-        let plan = plan_lod_admission(&mut candidates, 0);
-        assert!(plan.admitted.is_empty());
-        assert_eq!(plan.pending, vec![("a".into(), None, 1)]);
-        assert_eq!(plan.remaining, 0);
     }
 }

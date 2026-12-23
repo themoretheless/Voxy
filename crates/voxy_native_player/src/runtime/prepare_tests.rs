@@ -190,3 +190,29 @@ fn hosts_opt_in_and_a_reload_keeps_the_choice() {
             .enabled
     );
 }
+
+#[test]
+fn a_ready_scene_keeps_its_resources_when_the_store_drops_them() {
+    let root = example("reference-3d-action");
+    for packaged in [false, true] {
+        let mut runtime = if packaged {
+            start_package(&package(&root))
+        } else {
+            start_directory(&root)
+        };
+        // Only the first scene has sound: prepare the way back to it.
+        runtime.transition_to_scene("victory.scene.json").unwrap();
+        runtime.resources = ResourceStore::default();
+        Preparation::finish(&mut runtime);
+        let ready = &runtime.preparation.ready["main.scene.json"];
+        let wanted = ready.used.decoded_clips();
+        assert!(!wanted.is_empty());
+        // As if other scenes had filled the store.
+        runtime.resources = ResourceStore::default();
+        runtime.transition_to_scene("main.scene.json").unwrap();
+        assert_eq!(runtime.audio_clips.len(), wanted.len());
+        for clip in runtime.audio_clips.values() {
+            assert!(wanted.iter().any(|ready| ready.shares_pcm(clip)));
+        }
+    }
+}

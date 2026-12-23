@@ -115,23 +115,6 @@ impl FogProgram {
 }
 
 impl FogTransport {
-    pub async fn with_directional_shadow(
-        device: &wgpu::Device,
-        map: &ShadowMap,
-        settings: ShadowSettings,
-    ) -> Result<Self, ComputeError> {
-        let direction = directional_shadow_direction(settings)?;
-        let layout = ShadowBindings::layout(device, wgpu::ShaderStages::COMPUTE);
-        let bindings = ShadowBindings::with_layout(device, map, settings, layout.clone())
-            .map_err(|e| ComputeError::Validation(e.to_string()))?;
-        Ok(Self {
-            device: device.clone(),
-            program: FogProgram::compile(device, Some(layout)).await?,
-            shadow: Some(bindings),
-            direction,
-        })
-    }
-
     /// Bind a map to a program compiled earlier. Nothing is compiled here.
     pub(super) fn from_shadowed_program(
         device: &wgpu::Device,
@@ -163,6 +146,8 @@ impl FogTransport {
         })
     }
 
+    /// Bind another map or projection without compiling. Repeating the current
+    /// one changes nothing, and recorded frames keep their own snapshot.
     pub fn update_directional_shadow(
         &mut self,
         map: &ShadowMap,
@@ -171,10 +156,12 @@ impl FogTransport {
         let old = self.shadow.as_ref().ok_or(ComputeError::Unsupported)?;
         let direction = directional_shadow_direction(settings)?;
         let next = old
-            .snapshot(&self.device, map, settings)
+            .rebind(&self.device, [map], settings)
             .map_err(|e| ComputeError::Validation(e.to_string()))?;
-        self.shadow = Some(next);
-        self.direction = direction;
+        if next.is_some() {
+            self.shadow = next;
+            self.direction = direction;
+        }
         Ok(())
     }
 

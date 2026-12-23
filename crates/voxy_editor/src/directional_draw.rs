@@ -83,11 +83,15 @@ impl DirectionalDraw {
         if required > budget {
             return Err("directional shadows exceed remaining geometry budget".into());
         }
-        let mut maps = Vec::with_capacity(views.len());
+        let mut maps: Vec<Arc<ShadowMap>> = Vec::with_capacity(views.len());
         for index in 0..views.len() {
             let map = match self.maps.get(index) {
                 Some(previous) if previous.texture().width() == size => Arc::clone(previous),
-                _ => Arc::new(ShadowMap::new(device, size, size)?),
+                // Any retained map lends its compiled depth program.
+                _ => Arc::new(match maps.first().or(self.maps.first()) {
+                    Some(program) => program.with_size(size, size)?,
+                    None => ShadowMap::new(device, size, size)?,
+                }),
             };
             maps.push(map);
         }
@@ -206,9 +210,11 @@ mod tests {
                 .is_err()
         );
         assert!(Arc::ptr_eq(&old.upgrade().unwrap(), &shadow.maps[0]));
+        let compiled = voxy_render::scene_pipelines_compiled();
         shadow
             .prepare(&device, &mut renderer, larger, &views, replacement)
             .unwrap();
+        assert_eq!(voxy_render::scene_pipelines_compiled(), compiled);
         assert_eq!(renderer.shader_revision(), revision + 1);
         shadow
             .prepare(&device, &mut renderer, None, &views, 0)
