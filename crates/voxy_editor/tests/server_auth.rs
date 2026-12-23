@@ -1866,12 +1866,12 @@ fn scoped_unkeyed_server_snapshot_prediction_legacy_and_epoch_contract()
     // Epoch mismatch forces a full snapshot even though the confirmed baseline
     // tick is still retained in server history.
     let confirmed = client.confirmed().ok_or("missing state")?;
-    let confirmed_tick = confirmed.tick;
+    let resync_base_tick = confirmed.tick;
     let old_epoch_request = ScopedRequest {
         session_id: client.session_id(),
         epoch: 10,
         baseline: SnapshotBaseline::Confirmed {
-            tick: confirmed_tick,
+            tick: resync_base_tick,
             state_crc32c: confirmed.state_crc32c,
         },
     };
@@ -1882,6 +1882,13 @@ fn scoped_unkeyed_server_snapshot_prediction_legacy_and_epoch_contract()
     assert!(matches!(reply.update, SnapshotUpdate::Full(_)));
     client.accept_scoped(reply)?;
     assert_eq!(client.epoch(), 11);
+    // The epoch-11 full resync carries the server's current tick, which may
+    // have advanced by one step since the tick-0 baseline on a loaded runner.
+    // From here on confirmed_tick is the post-resync confirmed state to keep.
+    let confirmed_tick = client
+        .confirmed()
+        .ok_or("missing confirmed state after epoch-11 resync")?
+        .tick;
 
     // Residual regression: an old-epoch frame with a much higher tick is
     // rejected client-side and leaves state/epoch untouched.

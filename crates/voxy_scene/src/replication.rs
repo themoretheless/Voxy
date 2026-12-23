@@ -1478,8 +1478,12 @@ pub(crate) fn create_sibling_lock(path: &Path) -> io::Result<SiblingLock> {
     let bytes = encode_sibling_lock_token(&token, pid, created);
     // Scope the file handle so it closes before the lock is returned; explicit
     // drop is unnecessary and would trip clippy::drop_non_drop on wasm stubs.
-    let result = crate::sibling_lock_open::open_new_lock_file(path)
-        .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.flush()));
+    // Only write/flush failures after a successful exclusive open may clean up
+    // `path`; an open error (for example AlreadyExists) never owns the existing
+    // file and must return via `?` before touching it.
+    let mut file = crate::sibling_lock_open::open_new_lock_file(path)?;
+    let result = file.write_all(&bytes).and_then(|()| file.flush());
+    drop(file);
     if let Err(source) = result {
         let _ = std::fs::remove_file(path);
         return Err(source);
@@ -1493,6 +1497,34 @@ pub(crate) fn create_sibling_lock(path: &Path) -> io::Result<SiblingLock> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_second_create_preserves_existing_lock_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "voxy-create-lock-guard-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.lock");
+        let first = create_sibling_lock(&path).expect("first lock acquisition");
+        let before = std::fs::read(&path).unwrap();
+        let Err(error) = create_sibling_lock(&path) else {
+            panic!("second lock on occupied path must fail");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "existing lock bytes changed by failed second create"
+        );
+        assert_eq!(read_sibling_lock_token(&path), Some(first.token));
+        drop(first);
+        assert!(!path.exists(), "first lock drop removes its own lock");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn sample_doc(x: f32) -> SceneDocument {
         SceneDocument {
