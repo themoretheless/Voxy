@@ -7,14 +7,14 @@ use super::debug::{
     fake::{FakeBackend, wait_for_state},
 };
 use super::*;
+#[cfg(unix)]
+use std::sync::Arc;
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-#[cfg(unix)]
-use std::sync::Arc;
 
 static PHASE2_SERIAL: AtomicU64 = AtomicU64::new(0);
 
