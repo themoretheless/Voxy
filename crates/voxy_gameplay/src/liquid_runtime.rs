@@ -524,45 +524,8 @@ fn supported_shape_events(
     budget: usize,
     pair: rigid_support::SupportPair,
 ) -> Result<physics::liquid::SupportedGeometryHit, physics::liquid::Error> {
-    let result = supported_shape_events_inner(
-        first,
-        shapes,
-        second,
-        obstacles,
-        supports,
-        point_models,
-        budget,
-        pair,
-    );
-    if let Err(physics::liquid::Error::CollisionBudget) = result
-        && std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some()
-    {
-        eprintln!(
-            "supported_shape_events CollisionBudget duration_s={:e} budget={budget} backtrace:\n{}",
-            first.duration(),
-            std::backtrace::Backtrace::force_capture()
-        );
-    }
-    result
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "inner implementation of supported_shape_events"
-)]
-fn supported_shape_events_inner(
-    first: &physics::rigid_motion::RigidMotion,
-    shapes: &[crate::convex::AffineBox],
-    second: &physics::rigid_motion::RigidMotion,
-    obstacles: &[crate::convex::AffineBox],
-    supports: &[physics::liquid::RigidSupportPoint],
-    point_models: Option<&[Option<physics::liquid::RigidSupportPointMotion>]>,
-    budget: usize,
-    pair: rigid_support::SupportPair,
-) -> Result<physics::liquid::SupportedGeometryHit, physics::liquid::Error> {
     use physics::liquid::Error;
-    let trace_budget =
-        first.duration() < 1e-9 && std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some();
+    let trace_budget = std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some();
     if point_models.is_some_and(|models| models.len() != supports.len()) {
         return Err(Error::InvalidCollision);
     }
@@ -610,7 +573,7 @@ fn supported_shape_events_inner(
                 )
                 .inspect_err(|error| {
                     if trace_budget && *error == Error::CollisionBudget {
-                        eprintln!("support sweep budget branch=unowned shape={ia} obstacle={ib} steps={steps} queries={queries}");
+                        eprintln!("support sweep budget branch=unowned shape={ia} obstacle={ib} duration_s={:e} steps={steps} queries={queries}", first.duration());
                     }
                 })?;
                 if let Some(feature) = hit.feature {
@@ -631,7 +594,7 @@ fn supported_shape_events_inner(
                 )
                 .inspect_err(|error| {
                     if trace_budget && *error == Error::CollisionBudget {
-                        eprintln!("support sweep budget branch=owned shape={ia} obstacle={ib} contacts={}", active.len());
+                        eprintln!("support sweep budget branch=owned shape={ia} obstacle={ib} duration_s={:e} contacts={}", first.duration(), active.len());
                     }
                 })?);
             }

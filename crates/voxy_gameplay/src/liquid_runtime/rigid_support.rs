@@ -514,6 +514,11 @@ fn cross_magnitude_range(
     let guard = 2048. * f64::EPSILON * (a.length() * b.length() + magnitude);
     if wa == wb {
         if magnitude <= guard {
+            if std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
+                eprintln!(
+                    "support cross_magnitude reason=parallel_fixed h={h:e} magnitude={magnitude:e} guard={guard:e}"
+                );
+            }
             return Err(Error::CollisionBudget);
         }
         return Ok((magnitude - guard, magnitude + guard));
@@ -542,6 +547,11 @@ fn cross_magnitude_range(
         return Err(Error::NumericalFailure);
     }
     if lower <= 0. {
+        if std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
+            eprintln!(
+                "support cross_magnitude reason=near_zero h={h:e} lower={lower:e} upper={upper:e} magnitude={magnitude:e} direct_lo={direct_lo:e} cosine_lo={cosine_lo:e}"
+            );
+        }
         return Err(Error::CollisionBudget);
     }
     Ok((lower, upper))
@@ -1207,10 +1217,13 @@ pub(super) fn admit_pair_motion(
             // These interval enclosures already include floating-point guards.
             // Do not spend an additional snapshot-rounding allowance on them.
             if bounded_error > point.admission_error_m {
-                if duration < 1e-9 && std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
+                if std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
                     eprintln!(
-                        "support certificate reason=face_gap point={index} duration_s={duration:e} error_m={:e} limit_m={:e}",
-                        bounded_error, point.admission_error_m
+                        "support certificate reason=face_gap particle={} axis_code={} lo={lo:e} hi={hi:e} carrying={} point={index} duration_s={duration:e} bounded={bounded_error:e} limit={:e}",
+                        usize::from(pair == SupportPair::Particle),
+                        token.axis.code(),
+                        point.carrying_reaction,
+                        point.admission_error_m
                     );
                 }
                 return Err(Error::CollisionBudget);
@@ -1234,7 +1247,7 @@ pub(super) fn admit_pair_motion(
         };
         max_error = max_error.max(error);
         if error > tolerance {
-            if duration < 1e-9 && std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
+            if std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
                 eprintln!(
                     "support certificate reason=normal_gap point={index} duration_s={duration:e} error_m={error:e} limit_m={tolerance:e}"
                 );
@@ -1295,9 +1308,7 @@ pub(super) fn admit_pair_motion(
                     }
                     max_error = max_error.max(excursion);
                     if excursion > point.admission_error_m {
-                        if duration < 1e-9
-                            && std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some()
-                        {
+                        if std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
                             eprintln!(
                                 "support certificate reason=moving_point_slab point={index} duration_s={duration:e} error_m={:e} limit_m={:e}",
                                 excursion, point.admission_error_m
@@ -1329,7 +1340,18 @@ pub(super) fn admit_pair_motion(
                     let extent = 1. / inverse.transpose().col(axis).length();
                     let (lo, hi) = slab_range(path, template, axis, p, com_motion)?;
                     let ownership_error = (-extent - lo).max(hi - extent).max(0.);
-                    if ownership_error > point.admission_error_m {
+                    // Witness point p is admitted within tolerance_m + admission_error_m
+                    // (same convention as support_point_motion). slab_range also folds
+                    // 1024*EPSILON interval guards into [lo, hi]; cover that roundoff guard
+                    // so a boundary point is not rejected as horizon approaches zero.
+                    let roundoff = 4096. * f64::EPSILON * (1. + p.length() + extent);
+                    let limit = point.admission_error_m + point.tolerance_m + roundoff;
+                    if ownership_error > limit {
+                        if std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
+                            eprintln!(
+                                "support certificate reason=particle_ownership point={index} duration_s={duration:e} axis={axis} error_m={ownership_error:e} limit_m={limit:e}"
+                            );
+                        }
                         return Err(Error::CollisionBudget);
                     }
                     max_error = max_error.max(ownership_error);
@@ -1386,7 +1408,7 @@ pub(super) fn admit_pair_motion(
                 }
                 max_error = max_error.max(ownership_error);
                 if point.admission_error_m > 0. && ownership_error > point.admission_error_m {
-                    if duration < 1e-9 && std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
+                    if std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
                         eprintln!(
                             "support certificate reason=unmodeled_ownership point={index} first_owner={} axis={k} duration_s={duration:e} error_m={ownership_error:e} limit_m={:e} translation_m={:e} angular_m={angular:e}",
                             std::ptr::eq(path, first),
@@ -1397,7 +1419,7 @@ pub(super) fn admit_pair_motion(
                     return Err(Error::CollisionBudget);
                 }
                 if ownership_error > tolerance {
-                    if duration < 1e-9 && std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
+                    if std::env::var_os("VOXY_SUPPORT_BUDGET_TRACE").is_some() {
                         eprintln!(
                             "support certificate reason=unmodeled_slab point={index} axis={k} duration_s={duration:e} error_m={ownership_error:e} limit_m={:e}",
                             point.admission_error_m

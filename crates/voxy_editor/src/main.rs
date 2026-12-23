@@ -4,11 +4,31 @@ use voxy_editor::{ModelSource, ViewportMode, run_model_viewport_with_scene};
 mod project_picker;
 mod replay_cli;
 
+#[cfg(windows)]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Windows reserves only 1 MiB of stack for the main thread by default, which
+    // debug package/scene loading can overflow before window creation. Run the
+    // entry point logic on a worker thread with an explicit stack budget.
+    let worker = std::thread::Builder::new()
+        .name("voxy-editor-main".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| run_main().map_err(|error| error.to_string()))?;
+    worker
+        .join()
+        .map_err(|_| "voxy_editor main worker thread panicked")?
+        .map_err(Into::into)
+}
+
+#[cfg(not(windows))]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    run_main()
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"
 )]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn run_main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     match arguments.as_slice() {
         [] => {

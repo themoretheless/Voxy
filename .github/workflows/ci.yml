@@ -102,10 +102,6 @@ jobs:
         run: cargo check --locked -p voxy_cuda --features cuda --lib
 
       - name: Run workspace unit, binary, and integration tests
-        env:
-          # Diagnostics print only on budget/certificate errors (cargo test
-          # also shows them only for failing tests).
-          VOXY_SUPPORT_BUDGET_TRACE: '1'
         run: cargo test --locked --workspace --lib --bins --tests --no-fail-fast
 
       - name: Build desktop entry points

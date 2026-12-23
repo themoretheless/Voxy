@@ -1317,7 +1317,22 @@ impl ApplicationHandler for WindowedPlayer {
     }
 }
 
+#[cfg(windows)]
 fn main() {
+    let worker = std::thread::Builder::new()
+        .name("voxy-player-main".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run_main)
+        .expect("spawn voxy_player main worker");
+    worker.join().expect("voxy_player main worker panicked");
+}
+
+#[cfg(not(windows))]
+fn main() {
+    run_main();
+}
+
+fn run_main() {
     let cli = match parse_cli(std::env::args().skip(1)) {
         Ok(cli) => cli,
         Err(msg) => {

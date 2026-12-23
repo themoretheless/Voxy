@@ -2,7 +2,24 @@
 use std::{ffi::OsStr, path::PathBuf};
 use voxy_editor::{ViewportMode, bundled_game_package, run_packaged_game};
 
+#[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let worker = std::thread::Builder::new()
+        .name("voxy-game-main".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| run_main().map_err(|error| error.to_string()))?;
+    worker
+        .join()
+        .map_err(|_| "voxy_game main worker thread panicked")?
+        .map_err(Into::into)
+}
+
+#[cfg(not(windows))]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    run_main()
+}
+
+fn run_main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let bundled =
         || -> std::io::Result<PathBuf> { bundled_game_package(&std::env::current_exe()?) };
