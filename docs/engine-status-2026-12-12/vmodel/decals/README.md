@@ -31,7 +31,7 @@ enter spawn, in-volume fade expiry/suppression, exit despawn and keep behavior.
   `ImageAsset::mip_chain`), so `MAX_DECAL_TEXTURE_PIXEL_BYTES` is conservative
   with respect to GPU mip memory. For example, 4096x2048 costs 44,739,244 bytes
   per texture; two such textures exceed the 64 MiB budget. The shared
-  arithmetic is covered by `voxy_web::decal_cpu` host tests plus editor/native
+  arithmetic is covered by `voxy_presentation::decals` host tests plus editor/native
   GPU cache tests.
 - Grouping is identical in all three hosts: global far-to-near sort, merging
   **adjacent** quads with the same raw texture key into one draw; untextured

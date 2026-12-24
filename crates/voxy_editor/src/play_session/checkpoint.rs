@@ -1577,6 +1577,7 @@ pub(crate) mod tests {
         assert_eq!(token, app.scene.change_token());
         app.stop_workers().unwrap();
     }
+    #[derive(Debug)]
     enum AcceptedFrameMode {
         Previous,
         Shared,
@@ -1595,10 +1596,14 @@ pub(crate) mod tests {
         for _ in 0..17 {
             advance(&mut original, &model, 0.019);
         }
-        let source =
-            std::env::temp_dir().join(format!("voxy-play-resource-source-{}", std::process::id()));
-        let target_root =
-            std::env::temp_dir().join(format!("voxy-play-resource-target-{}", std::process::id()));
+        // The callers run side by side in one process.
+        let folder = |name: &str| {
+            std::env::temp_dir().join(format!(
+                "voxy-play-resource-{name}-{}-{with_gpu}-{frame_mode:?}",
+                std::process::id()
+            ))
+        };
+        let (source, target_root) = (folder("source"), folder("target"));
         std::fs::create_dir(&source).unwrap();
         std::fs::create_dir(&target_root).unwrap();
         std::fs::write(

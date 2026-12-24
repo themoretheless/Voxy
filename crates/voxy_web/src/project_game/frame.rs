@@ -88,7 +88,8 @@ impl<'a> World<'a> {
             .graph
             .component::<voxy_scene::SceneMaterial>(instance.owner)
             .map_err(error)?
-            .copied();
+            .copied()
+            .unwrap_or_default();
 
         let caster = if self.shadow.is_some()
             && voxy_presentation::casts_shadow(self.graph, instance.owner).map_err(error)?
@@ -226,18 +227,16 @@ impl<'a> World<'a> {
                 );
             }
             batch.placements.push((model_world, bounds));
-            if material.is_some() || self.light.is_some() {
-                let surface = material.unwrap_or_default();
-                transform
-                    .update_material(
-                        queue,
-                        model_world,
-                        surface.tint,
-                        surface.direct_light(self.light),
-                        surface.light_color(self.light),
-                    )
-                    .map_err(error)?;
-            }
+            // Also without a light, or a part would keep the last one it saw.
+            transform
+                .update_material(
+                    queue,
+                    model_world,
+                    material.tint,
+                    material.direct_light(self.light),
+                    material.light_color(self.light),
+                )
+                .map_err(error)?;
             batch.draws.push(Draw {
                 geometry,
                 texture: part.texture.as_deref().unwrap_or(self.fallback),

@@ -55,6 +55,18 @@ target/debug/voxy_editor --build-project \
   docs/engine-status-2026-12-12/vmodel/browser-vmodel.vpak
 ```
 
+## Multi-scene fixture
+
+`scenes/browser-scenes.vpak` combines the static, skinned, textured and part LOD
+projects with two scenes for switching a light off. `scenes/make_fixture.py`
+regenerates it byte for byte. The test walks the scenes in laps and fails when a
+revisited scene looks different, selects other levels or uploads its models
+again, and when a model keeps a light that was switched off:
+
+```sh
+python3 tools/test_web_scenes.py --output <new-folder>
+```
+
 ## Skinned fixture
 
 - Checked-in package (ready for commit; unignored by
