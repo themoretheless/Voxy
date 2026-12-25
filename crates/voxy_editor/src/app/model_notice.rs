@@ -15,7 +15,11 @@ impl App {
         if let Some(error) = &self.edit_error {
             return Some(panels::ResourceNotice {
                 lines: [
-                    "Edit rejected".into(),
+                    if error == crate::app::part_sizes::STILL_BUILDING {
+                        "Please wait".into()
+                    } else {
+                        "Edit rejected".into()
+                    },
                     error.chars().take(160).collect(),
                     "Esc to dismiss".into(),
                 ],

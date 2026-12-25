@@ -212,3 +212,14 @@ fn a_record_knows_the_model_that_it_replaces() {
     assert!(!record.was_interrupted(&new.glb));
     assert!(!record.was_interrupted(b"another model"));
 }
+
+#[test]
+fn a_project_is_only_written_for_a_model_that_it_can_show() {
+    let balls = (0..60).map(|i| format!("part(\"ball {i}\", \"#ffffff\", sphere(20))\n"));
+    let source = balls.collect::<String>();
+    let built = make("a.r", &source, BTreeMap::new()).unwrap();
+    let folder = std::env::temp_dir().join(format!("voxy-too-detailed-{}", std::process::id()));
+    let error = voxy_part::project(&built, &source, &folder).unwrap_err();
+    assert!(error.to_string().contains("too detailed"), "{error}");
+    assert!(!folder.exists());
+}

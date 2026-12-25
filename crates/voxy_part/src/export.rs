@@ -4,6 +4,10 @@ use crate::{Built, Part, Record};
 use serde_json::{Value, json};
 use std::path::Path;
 
+/// The editor and the player import no more points in a model, and no more
+/// triangles in one of its meshes.
+const MODEL_POINTS: usize = 65_536;
+
 /// Millimetres with Z up become metres with Y up, as glTF wants it.
 fn place([x, y, z]: [f64; 3], scale: f64) -> [f32; 3] {
     [x * scale, z * scale, -y * scale].map(|x| x as f32)
@@ -106,9 +110,20 @@ fn object(name: &str, components: &Value) -> Value {
 /// changed in the editor.
 ///
 /// # Errors
-/// The folder must not exist yet, so that no other project is overwritten.
+/// The folder must not exist yet, so that no other project is overwritten, and
+/// the model must not be too detailed for Voxy.
 pub fn project(built: &Built, source: &str, folder: &Path) -> std::io::Result<()> {
     let assembly = &built.assembly;
+    let mut points = 0;
+    for part in &assembly.parts {
+        let (positions, _, triangles) = part.model.shaded();
+        points += positions.len();
+        if points.max(triangles.len()) > MODEL_POINTS {
+            return Err(std::io::Error::other(format!(
+                "the model is too detailed for a project: at most {MODEL_POINTS} points and as many triangles fit"
+            )));
+        }
+    }
     std::fs::create_dir(folder)?;
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];

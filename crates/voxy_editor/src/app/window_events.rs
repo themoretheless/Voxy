@@ -45,7 +45,7 @@ impl App {
 
     // Rejected commands are recoverable. The action itself owns validation
     // and rollback. Frame and worker failures still use the fatal exit path.
-    pub(super) fn report_edit_error(&mut self, error: impl std::fmt::Display) {
+    pub(crate) fn report_edit_error(&mut self, error: impl std::fmt::Display) {
         let error: String = error.to_string().chars().take(256).collect();
         eprintln!("SCENE OPERATION FAILED: {error}");
         self.edit_error = Some(error);
@@ -53,7 +53,7 @@ impl App {
         self.update_edit_title();
     }
 
-    fn dismiss_edit_error(&mut self) -> bool {
+    pub(super) fn dismiss_edit_error(&mut self) -> bool {
         let dismissed = self.edit_error.take().is_some();
         if dismissed {
             self.panel_cache = None;

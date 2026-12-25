@@ -9,6 +9,9 @@ use crate::*;
 use std::sync::Weak;
 use voxy_part::{Record, Size};
 
+/// What Play and closing answer meanwhile. It goes away with the last build.
+pub(crate) const STILL_BUILDING: &str = "A part is still being built. Try again in a moment.";
+
 type Changes = BTreeMap<String, f64>;
 
 #[derive(Debug, Default)]
@@ -375,6 +378,15 @@ impl App {
                 && self.parts_are_building())
     }
 
+    pub(super) fn why_play_waits(&self) -> &'static str {
+        let other = self.model_relink.as_ref().is_some_and(|job| !job.rebuilds);
+        if other || self.model_relink_draft.is_some() {
+            "finish model relink before changing Play mode"
+        } else {
+            STILL_BUILDING
+        }
+    }
+
     /// Starts building the next model that does not match its wanted sizes.
     pub(super) fn poll_part_sizes(&mut self) {
         let version = self
@@ -388,6 +400,9 @@ impl App {
         self.follow_history();
         let Some((asset, changes)) = self.next_part() else {
             self.authoring.parts.settled = version;
+            if self.edit_error.as_deref() == Some(STILL_BUILDING) {
+                self.dismiss_edit_error();
+            }
             return;
         };
         // A new request while the worker runs must not get lost.
@@ -441,9 +456,9 @@ impl App {
         }
         Some(panels::ResourceNotice {
             lines: [
-                "These sizes do not work".into(),
+                "This part cannot be built".into(),
                 error.chars().take(160).collect(),
-                "The model keeps its last good sizes. Correct a size or undo.".into(),
+                "The last good model stays. Correct the size or the part file.".into(),
             ],
             retry: false,
             relink: false,
@@ -713,12 +728,16 @@ if feet > 0 { part(\"feet\", \"#222222\", block(5, 5, feet)) }
         app.preserve_changes_on_close().unwrap();
         enter(&mut app, 0, "80").unwrap();
         // Nothing has started yet, but the size must not be forgotten.
-        assert!(app.toggle_play().is_err());
+        let error = app.toggle_play().unwrap_err();
+        assert_eq!(error.to_string(), STILL_BUILDING);
         assert!(app.prepare_close().is_err());
+        let notice = app.selected_model_notice().unwrap();
+        assert_eq!(notice.lines[0], "Please wait");
         // After a failure there is no second chance to save the scene.
         app.preserve_changes_on_close().unwrap();
         settle(&mut app);
         assert!(near(half_width(&app, &asset), 0.04));
+        assert!(app.edit_error.is_none());
         app.prepare_close().unwrap();
         // A size that does not work is no reason to stay open.
         enter(&mut app, 1, "90").unwrap();

@@ -650,7 +650,7 @@ impl App {
             return Err(format!("Cannot start Play with the current fog preview. {issue}").into());
         }
         if self.models_are_changing() {
-            return Err("finish model relink before changing Play mode".into());
+            return Err(self.why_play_waits().into());
         }
         if self.restore_barrier.is_some() {
             return Err("finish or cancel restoration before changing Play mode".into());

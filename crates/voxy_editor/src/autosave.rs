@@ -422,7 +422,8 @@ impl App {
     /// wait for sizes that are not in the files yet.
     pub(crate) fn prepare_close(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if self.play.playing.is_none() && self.parts_are_building() {
-            return Err("a part is still being built, close again after it finishes".into());
+            self.report_edit_error(crate::app::part_sizes::STILL_BUILDING);
+            return Err(crate::app::part_sizes::STILL_BUILDING.into());
         }
         self.preserve_changes_on_close()
     }

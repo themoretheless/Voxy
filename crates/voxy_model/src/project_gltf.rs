@@ -382,7 +382,7 @@ where
                         .indices()
                         .is_some_and(|accessor| accessor.count() > 196_608)
                 {
-                    return Err("glTF geometry budget exceeded".into());
+                    return Err("the model is too detailed: at most 65536 points and 65536 triangles in a mesh fit".into());
                 }
                 let reader = primitive.reader(|buffer| Some(buffers[buffer.index()].as_slice()));
                 let positions: Vec<_> = reader
