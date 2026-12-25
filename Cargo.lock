@@ -4047,6 +4047,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxy_cad"
+version = "0.1.0"
+
+[[package]]
 name = "voxy_core"
 version = "0.1.0"
 
@@ -4318,6 +4322,15 @@ dependencies = [
 [[package]]
 name = "voxy_navigation"
 version = "0.1.0"
+
+[[package]]
+name = "voxy_part"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "themoretheless-tokenizer-rush",
+ "voxy_cad",
+]
 
 [[package]]
 name = "voxy_player"

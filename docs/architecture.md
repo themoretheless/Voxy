@@ -159,6 +159,7 @@ flowchart BT
     voxy_native_player --> voxy_render
     voxy_native_player --> voxy_scene
     voxy_native_player --> voxy_text
+    voxy_part --> voxy_cad
     voxy_player --> voxy_assets
     voxy_player --> voxy_gameplay
     voxy_player --> voxy_scene
@@ -228,6 +229,8 @@ flowchart BT
 |---|---|---|
 | `voxy_core` | coordinate/value types, IDs, tick values, cooperative cancellation/byte-permit primitives | filesystem, `wgpu`, `winit`, game state |
 | `voxy_world` | block registry, palette chunks, reads, transactions, revisions, generation port | GPU, window, region files |
+| `voxy_cad` | exact solids: shapes, joins and cuts, closed meshes, STL | rendering, scenes, scripts, files |
+| `voxy_part` | Rush part files with sizes, STL/GLB output, projects for the editor | solid geometry, GPU |
 | `voxy_storage` | versioned codec, region store, recovery, I/O actor | renderer, simulation rules |
 | `voxy_mesher` | pure neighborhood-to-quads transformation | GPU objects, mutable world, disk |
 | `voxy_runtime` | fixed ticks, authoritative world, streaming coordinator, job dispatch, renderer-neutral mesh publications | `winit`, `wgpu`, surface/swapchain |

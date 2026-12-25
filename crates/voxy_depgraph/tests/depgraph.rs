@@ -145,6 +145,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "voxy_model",
         &["voxy_animation", "voxy_render", "voxy_scene"],
     ),
+    ("voxy_part", &["voxy_cad"]),
     (
         "voxy_player",
         &["voxy_assets", "voxy_gameplay", "voxy_input", "voxy_scene"],

@@ -4,6 +4,8 @@ exclude = ["vendor/bevy_mikktspace"]
 members = [
     "crates/voxy_core",
     "crates/voxy_assets",
+    "crates/voxy_cad",
+    "crates/voxy_part",
     "crates/voxy_audio",
     "crates/voxy_audio_device",
     "crates/voxy_input",
@@ -136,6 +138,9 @@ used_underscore_binding = "allow"
 # `cargo test -p physics --lib`: 176 s -> 13 s for +35 s of compile time.
 [profile.dev.package."*"]
 opt-level = 3
+
+[profile.dev.package.voxy_cad]
+opt-level = 2
 
 [profile.dev.package.physics]
 opt-level = 1
