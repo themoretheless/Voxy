@@ -13,6 +13,7 @@ project-browser = ["dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:rfd"]
 
 [dependencies]
 base64 = "0.22"
+voxy_part = { path = "../voxy_part" }
 voxy_model = { path = "../voxy_model" }
 voxy_model_runtime = { path = "../voxy_model_runtime" }
 thiserror.workspace = true

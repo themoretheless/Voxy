@@ -733,7 +733,7 @@ impl App {
                 self.field = Some((index, String::new()));
                 Ok(())
             }
-            panels::Action::ResetField(index) => self.reset_prefab_field(index),
+            panels::Action::ResetField(index) => self.reset_field(index),
             panels::Action::MorphDefaults(token) => self.edit_morph_defaults(token, false),
             panels::Action::MorphResume(token) => self.edit_morph_defaults(token, true),
             panels::Action::PreviewSeek => self.preview_animation_phase(0.5, false),
@@ -886,6 +886,7 @@ impl App {
             panels::Action::AudioCone => self.toggle_audio_cone(),
             panels::Action::AudioSettingsLoad => self.open_audio_settings(),
             panels::Action::AudioSettingsSave => self.save_audio_settings(),
+            panels::Action::PartSizes(page) => Ok(self.open_part_sizes(page)?),
             panels::Action::ColorPreset(slot) => self.apply_color_preset(slot),
             panels::Action::LightingColorSlider(_) | panels::Action::LightingColorDrag(..) => {
                 Ok(())
@@ -1114,10 +1115,9 @@ impl App {
                 self.field = None;
                 return Ok(());
             }
-            if self.inspector == InspectorMode::ImportSettings {
-                let index = *index;
-                let text = value.clone();
-                return self.edit_audio_settings(index, &text);
+            if let InspectorMode::ImportSettings | InspectorMode::PartSizes(_) = self.inspector {
+                let (index, text) = (*index, value.clone());
+                return self.edit_resource_field(index, &text);
             }
             if self.inspector == InspectorMode::Physics {
                 let node = *self
@@ -1414,9 +1414,10 @@ impl App {
         }
         if let Some(text) = text
             && value.len() + text.len() <= 32
-            && text
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+            && text.chars().all(|c| match c {
+                ',' => matches!(self.inspector, InspectorMode::PartSizes(_)),
+                _ => c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'),
+            })
         {
             value.push_str(text);
         }

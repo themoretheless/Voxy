@@ -15,6 +15,9 @@ const PROFILE: &str = "profile";
 /// Enough for any sensible part, and a stop for endless loops.
 const STEPS: usize = 2_000_000;
 const ITEMS: usize = 100_000;
+/// Triangles and corners that a file can make in all its steps, since none of
+/// them is freed before the end.
+const WEIGHT: usize = 4_000_000;
 
 pub type Named = (String, [u8; 3], Solid);
 
@@ -26,6 +29,17 @@ struct State {
     /// Objects of the program live until it ends, since Rush does not own them.
     solids: Vec<Rc<Solid>>,
     profiles: Vec<Rc<Profile>>,
+    weight: usize,
+}
+
+impl State {
+    fn carry(&mut self, weight: usize) -> Result<(), String> {
+        self.weight += weight;
+        if self.weight > WEIGHT {
+            return Err("the file makes too many shapes".into());
+        }
+        Ok(())
+    }
 }
 
 type Shared = Rc<RefCell<State>>;
@@ -123,7 +137,10 @@ impl Functions {
             parameters,
             Type::HostObject(SOLID),
             move |state, arguments| {
-                let owner = Rc::new(make(arguments)?);
+                let made = make(arguments)?;
+                said(made.check())?;
+                state.carry(made.weight())?;
+                let owner = Rc::new(made);
                 let value = Value::HostObject(HostObject::new(SOLID, &owner));
                 state.solids.push(owner);
                 Ok(value)
@@ -142,7 +159,9 @@ impl Functions {
             parameters,
             Type::HostObject(PROFILE),
             move |state, arguments| {
-                let owner = Rc::new(make(arguments)?);
+                let made = make(arguments)?;
+                state.carry(made.weight())?;
+                let owner = Rc::new(made);
                 let value = Value::HostObject(HostObject::new(PROFILE, &owner));
                 state.profiles.push(owner);
                 Ok(value)
@@ -247,21 +266,15 @@ fn choose(state: &mut State, a: &Arguments<'_, '_>, whole: bool) -> Answer {
     }
     let changed = state.changes.iter().rfind(|(other, _)| *other == name);
     let value = changed.map_or(a.number(1), |(_, value)| *value);
-    if !(least..=most).contains(&value) {
-        return Err(format!(
-            "`{name}` must be from {least} to {most}, not {value}"
-        ));
-    }
-    if whole && value.fract() != 0.0 {
-        return Err(format!("`{name}` must be a whole number, not {value}"));
-    }
-    state.sizes.push(Size {
+    let size = Size {
         name,
         value,
         least,
         most,
         whole,
-    });
+    };
+    size.check(value)?;
+    state.sizes.push(size);
     Ok(Value::Number(value))
 }
 
@@ -273,7 +286,18 @@ fn color(text: &str) -> Result<[u8; 3], String> {
         .ok_or_else(|| format!("a colour looks like \"#c89058\", not \"{text}\""))
 }
 
-pub fn run(source: &str, changes: &[(String, f64)]) -> Result<(Vec<Size>, Vec<Named>), String> {
+pub struct Run {
+    pub sizes: Vec<Size>,
+    pub parts: Vec<Named>,
+    /// The first change to a size that the file did not ask for.
+    pub unknown: Option<String>,
+}
+
+pub fn run(
+    source: &str,
+    changes: &[(String, f64)],
+    stop: &CancellationToken,
+) -> Result<Run, String> {
     let explain = |error: rush::RuntimeError| match error.location {
         Some(at) => format!("line {}, column {}: {}", at.line, at.column, error.message),
         None => error.message,
@@ -288,28 +312,17 @@ pub fn run(source: &str, changes: &[(String, f64)]) -> Result<(Vec<Size>, Vec<Na
     };
     Program::compile(source)
         .map_err(explain)?
-        .instantiate(
-            limits,
-            &CancellationToken::default(),
-            &[],
-            &[],
-            &functions(state.clone()),
-            &[],
-        )
+        .instantiate(limits, stop, &[], &[], &functions(state.clone()), &[])
         .map_err(explain)?;
     let state = state.take();
-    if let Some((name, _)) = changes
-        .iter()
-        .find(|(name, _)| !state.sizes.iter().any(|size| size.name == *name))
-    {
-        let known: Vec<_> = state.sizes.iter().map(|size| size.name.as_str()).collect();
-        return Err(format!(
-            "no size is called `{name}`, only: {}",
-            known.join(", ")
-        ));
-    }
     if state.parts.is_empty() {
         return Err("the file has no `part(name, color, solid)`".into());
     }
-    Ok((state.sizes, state.parts))
+    let asked = |name: &String| state.sizes.iter().any(|size| size.name == *name);
+    let unknown = changes.iter().map(|(name, _)| name).find(|n| !asked(n));
+    Ok(Run {
+        unknown: unknown.cloned(),
+        sizes: state.sizes,
+        parts: state.parts,
+    })
 }

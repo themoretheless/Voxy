@@ -84,7 +84,7 @@ impl App {
         if let Some(path) = rfd::FileDialog::new()
             .set_title("Add model to scene")
             .set_directory(self.authoring.authoring_project.root())
-            .add_filter("3D models", &["glb", "obj", "gltf", "vmodel"])
+            .add_filter("3D models", &["glb", "obj", "gltf", "vmodel", "r"])
             .pick_file()
         {
             self.add_model(ModelInput::File(path))?;

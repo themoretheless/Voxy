@@ -32,6 +32,9 @@ impl App {
         if let Some(notice) = self.model_insertion_notice() {
             return Some(notice);
         }
+        if let Some(notice) = self.part_notice() {
+            return Some(notice);
+        }
         if let Some(notice) = self.fog_notice() {
             return Some(notice);
         }
@@ -82,7 +85,7 @@ impl App {
         if self
             .model_relink
             .as_ref()
-            .is_some_and(|job| job.asset == model.asset)
+            .is_some_and(|job| job.asset == model.asset && !job.rebuilds)
         {
             return Some(panels::ResourceNotice {
                 lines: [

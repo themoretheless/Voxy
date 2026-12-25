@@ -83,6 +83,7 @@ impl App {
                 .get(self.authoring.prefab_choice)
                 .cloned(),
             import_config: self.active_import_config(),
+            part: self.part_view(),
             field: self.field.clone(),
             scroll: if playing {
                 self.play_tree_scroll
@@ -166,6 +167,7 @@ impl App {
             panels.resource_notice.clone_from(&key.resource_notice);
             panels.profiler = profiler;
             panels.play_position = play_position;
+            panels.part.clone_from(&key.part);
             panels.model_import_config = match key.import_config {
                 Some(crate::audio_settings::ActiveImportConfig::Model(cfg, fields)) => {
                     Some((cfg, fields))

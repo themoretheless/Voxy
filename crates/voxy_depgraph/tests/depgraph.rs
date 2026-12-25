@@ -51,6 +51,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "voxy_gameplay",
             "voxy_input",
             "voxy_mcp",
+            "voxy_part",
             "voxy_player",
             "voxy_presentation",
             "voxy_render",

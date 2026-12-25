@@ -112,6 +112,7 @@ flowchart BT
     voxy_editor --> voxy_gameplay
     voxy_editor --> voxy_input
     voxy_editor --> voxy_model
+    voxy_editor --> voxy_part
     voxy_editor --> voxy_player
     voxy_editor --> voxy_presentation
     voxy_editor --> voxy_render

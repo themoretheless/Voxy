@@ -732,6 +732,7 @@ impl App {
             64,
             scene_limits::HISTORY_BYTES,
         )?);
+        self.authoring.parts = Default::default();
         Ok(())
     }
 

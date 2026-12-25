@@ -458,7 +458,9 @@ impl Rail<'_> {
         ])?;
         let imports = has("editor.model.v1") || has("game.audio-source.v1");
         self.row(&[
-            if imports {
+            if self.panels.part.is_some() {
+                ("Part sizes", Action::PartSizes(0), true)
+            } else if imports {
                 ("Import options", Action::AudioSettingsLoad, true)
             } else if has("game.angular-motion.v1") {
                 ("− Motion", Action::Motion, true)

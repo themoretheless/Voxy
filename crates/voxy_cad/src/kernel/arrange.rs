@@ -48,15 +48,20 @@ struct Piece {
 
 const NONE: u32 = u32::MAX;
 
+/// Each meeting of two triangles is kept, so this limits the memory.
+const MEETINGS: usize = 4_000_000;
+const STOPPED: &str = "the work was stopped";
+
 fn pair(a: u32, b: u32) -> u64 {
     u64::from(a.min(b)) << 32 | u64::from(a.max(b))
 }
 
 /// `keep` tells whether a place belongs to the result, from whether it is
-/// inside of each solid.
+/// inside of each solid. `stop` is asked again and again and ends the work.
 pub(crate) fn evaluate(
     leaves: &[Leaf],
     keep: &dyn Fn(&[bool]) -> bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<Cut, &'static str> {
     let mut faces = Vec::new();
     for (solid, leaf) in leaves.iter().enumerate() {
@@ -72,18 +77,23 @@ pub(crate) fn evaluate(
     }
     let bounds: Vec<Bounds> = faces.iter().map(|f| Bounds::around(f.corners)).collect();
     let mut points = Points::default();
-    let marks = mark(&faces, &bounds, &mut points);
-    let (pieces, lines) = divide(&faces, &marks, &mut points);
+    let marks = mark(&faces, &bounds, &mut points, stop)?;
+    let (pieces, lines) = divide(&faces, &marks, &mut points, stop)?;
     let trees = Trees::new(leaves.len(), &faces, &bounds);
-    Ok(select(
-        &faces, &marks, &points, &pieces, &lines, &trees, keep,
-    ))
+    let place = |inside: &[bool]| (!stop()).then(|| keep(inside));
+    select(&faces, &marks, &points, &pieces, &lines, &trees, &place).ok_or(STOPPED)
 }
 
-fn mark(faces: &[Face], bounds: &[Bounds], points: &mut Points) -> Vec<Marks> {
+fn mark(
+    faces: &[Face],
+    bounds: &[Bounds],
+    points: &mut Points,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<Marks>, &'static str> {
     let mut marks: Vec<Marks> = faces.iter().map(|_| Marks::default()).collect();
     let tree = Boxes::new(bounds, (0..faces.len() as u32).collect());
     let mut near = Vec::new();
+    let mut meetings = 0;
     for (i, face) in faces.iter().enumerate() {
         near.clear();
         tree.near(&bounds[i], |j| {
@@ -91,9 +101,17 @@ fn mark(faces: &[Face], bounds: &[Bounds], points: &mut Points) -> Vec<Marks> {
                 near.push(j as usize);
             }
         });
+        if stop() {
+            return Err(STOPPED);
+        }
         for &j in &near {
             let other = &faces[j];
-            match meet((face.corners, &face.plane), (other.corners, &other.plane)) {
+            let meeting = meet((face.corners, &face.plane), (other.corners, &other.plane));
+            meetings += usize::from(!matches!(meeting, Meeting::Apart));
+            if meetings > MEETINGS {
+                return Err("the shapes cut each other in too many places");
+            }
+            match meeting {
                 Meeting::Apart => {}
                 Meeting::Flat => {
                     let gap = gap(face, other);
@@ -135,7 +153,7 @@ fn mark(faces: &[Face], bounds: &[Bounds], points: &mut Points) -> Vec<Marks> {
             }
         }
     }
-    marks
+    Ok(marks)
 }
 
 /// For two triangles in one plane: `Less` if they are apart, `Equal` if they
@@ -156,7 +174,12 @@ fn gap(first: &Face, second: &Face) -> Ordering {
 
 type Pairs = HashSet<u64, BuildHasherDefault<Mix>>;
 
-fn divide(faces: &[Face], marks: &[Marks], points: &mut Points) -> (Vec<Piece>, Pairs) {
+fn divide(
+    faces: &[Face],
+    marks: &[Marks],
+    points: &mut Points,
+    stop: &dyn Fn() -> bool,
+) -> Result<(Vec<Piece>, Pairs), &'static str> {
     let mut pieces: Vec<Piece> = Vec::with_capacity(faces.len());
     let mut lines = Pairs::default();
     let mut grid: Map<Grid, u32> = Map::default();
@@ -175,9 +198,15 @@ fn divide(faces: &[Face], marks: &[Marks], points: &mut Points) -> (Vec<Piece>, 
         added.sort_unstable();
         added.dedup();
         for point in added {
+            if stop() {
+                return Err(STOPPED);
+            }
             parts.insert(points, point);
         }
         for (from, to, line) in &marks.lines {
+            if stop() {
+                return Err(STOPPED);
+            }
             parts.draw(points, *from, *to, *line);
         }
         let first = pieces.len() as u32;
@@ -219,7 +248,7 @@ fn divide(faces: &[Face], marks: &[Marks], points: &mut Points) -> (Vec<Piece>, 
             }
         }
     }
-    (pieces, lines)
+    Ok((pieces, lines))
 }
 
 /// Tells whether a point is in a solid.
@@ -330,8 +359,8 @@ fn select(
     pieces: &[Piece],
     lines: &Pairs,
     trees: &Trees<'_>,
-    keep: &dyn Fn(&[bool]) -> bool,
-) -> Cut {
+    keep: &dyn Fn(&[bool]) -> Option<bool>,
+) -> Option<Cut> {
     let mut cut = Cut::default();
     let mut numbers: Map<u32, u32> = Map::default();
     let mut seen = vec![false; pieces.len()];
@@ -401,7 +430,7 @@ fn select(
                 back[solid] = front[solid];
             }
         }
-        let (front, back) = (keep(&front), keep(&back));
+        let (front, back) = (keep(&front)?, keep(&back)?);
         if front == back {
             continue;
         }
@@ -417,5 +446,5 @@ fn select(
             cut.faces.push(faces[piece.face as usize].tag);
         }
     }
-    cut
+    Some(cut)
 }

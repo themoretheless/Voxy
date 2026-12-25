@@ -418,6 +418,15 @@ impl App {
 
     /// Closing the editor must preserve the final authoring revision, even
     /// before the first timer tick or while a Play scene is installed.
+    /// When the user closes the window, unlike after a failure, there is time to
+    /// wait for sizes that are not in the files yet.
+    pub(crate) fn prepare_close(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play.playing.is_none() && self.parts_are_building() {
+            return Err("a part is still being built, close again after it finishes".into());
+        }
+        self.preserve_changes_on_close()
+    }
+
     pub(crate) fn preserve_changes_on_close(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         if self.standalone || self.model_package.is_some() || self.authoring.scene_path.is_none() {
             return Ok(());

@@ -1,5 +1,5 @@
 //! Import-setting drafts share the scene undo store; files change only on Save.
-use super::{App, InspectorMode};
+use super::{App, EditorError, InspectorMode};
 use std::collections::BTreeMap;
 use voxy_gameplay::AudioImportConfig;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -27,6 +27,16 @@ pub(super) struct ModelSettingsDraft {
 pub(super) enum ImportSettingsDraft {
     Audio(AudioSettingsDraft),
     Model(ModelSettingsDraft),
+    Part(PartSizesDraft),
+}
+
+/// The wanted sizes of a part. See `app::part_sizes`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PartSizesDraft {
+    pub(super) part_sizes: BTreeMap<String, f64>,
+    /// Sizes before the first edit, for when undo goes past it.
+    pub(super) sizes_before: BTreeMap<String, f64>,
 }
 
 // Fixed-capacity import state keeps every draft and panel-revision consumer `Copy`.
@@ -479,6 +489,37 @@ impl App {
             Ok(serde_json::from_value(value.clone())?)
         }
     }
+    fn commit_draft(&mut self, key: String, draft: ImportSettingsDraft) -> Result<(), EditorError> {
+        let mut drafts = self.settings_drafts().map_err(|e| e.to_string())?;
+        if drafts.len() >= 128 && !drafts.contains_key(&key) {
+            return Err("settings draft capacity exceeded".into());
+        }
+        drafts.insert(key, draft);
+        self.authoring
+            .history
+            .as_mut()
+            .ok_or("missing history")?
+            .commit_auxiliary(
+                serde_json::to_value(drafts)?,
+                &self.authoring.authoring_project.registry,
+            )?;
+        Ok(())
+    }
+    pub(super) fn part_drafts(&self) -> BTreeMap<String, PartSizesDraft> {
+        let drafts = self.settings_drafts().unwrap_or_default();
+        let part = |(key, draft)| match draft {
+            ImportSettingsDraft::Part(draft) => Some((key, draft)),
+            _ => None,
+        };
+        drafts.into_iter().filter_map(part).collect()
+    }
+    pub(super) fn commit_part_draft(
+        &mut self,
+        key: String,
+        draft: PartSizesDraft,
+    ) -> Result<(), EditorError> {
+        self.commit_draft(key, ImportSettingsDraft::Part(draft))
+    }
     pub(crate) fn active_import_config(&self) -> Option<ActiveImportConfig> {
         let (key, _) = self.selected_import_target().ok()?;
         match self.settings_drafts().ok()?.get(&key)? {
@@ -489,6 +530,7 @@ impl App {
                     .ok()?
                     .with_selected(d.selected_material),
             )),
+            ImportSettingsDraft::Part(_) => None,
         }
     }
     #[cfg(test)]
@@ -524,19 +566,7 @@ impl App {
             let src = d.source.clone();
             (ImportSettingsDraft::Model(d), src)
         };
-        let mut drafts = self.settings_drafts()?;
-        if drafts.len() >= 128 && !drafts.contains_key(&key) {
-            return Err("settings draft capacity exceeded".into());
-        }
-        drafts.insert(key, draft);
-        self.authoring
-            .history
-            .as_mut()
-            .ok_or("missing history")?
-            .commit_auxiliary(
-                serde_json::to_value(drafts)?,
-                &self.authoring.authoring_project.registry,
-            )?;
+        self.commit_draft(key, draft)?;
         self.authoring.settings_written.remove(&source);
         self.inspector = InspectorMode::ImportSettings;
         Ok(())
@@ -628,6 +658,7 @@ impl App {
                     _ => return Err("unknown import setting".into()),
                 }
             }
+            ImportSettingsDraft::Part(_) => return Err("these are part sizes".into()),
         }
         self.authoring
             .history
@@ -670,6 +701,7 @@ impl App {
                 self.reload.insert(asset);
                 (model.source.clone(), d)
             }
+            ImportSettingsDraft::Part(_) => return Err("these are part sizes".into()),
         };
         self.authoring.settings_written.insert(source, digest);
         if let Some(window) = &self.window {

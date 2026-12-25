@@ -250,6 +250,11 @@ impl App {
                     )? {
                         self.audio.set_play(audio);
                     }
+                } else if self.parts_are_building() {
+                    // A size was changed while the sound was prepared.
+                    eprintln!("PLAY NOT STARTED: a part is still being built");
+                    self.close_audio_device();
+                    self.update_edit_title();
                 } else {
                     self.toggle_play()?;
                 }

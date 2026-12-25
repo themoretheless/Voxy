@@ -477,7 +477,7 @@ impl ApplicationHandler for App {
         }
         let result = match event {
             WindowEvent::CloseRequested => {
-                match self.preserve_changes_on_close() {
+                match self.prepare_close() {
                     Ok(()) => events.exit(),
                     Err(error) => {
                         eprintln!("VOXY CLOSE BLOCKED: {error}");

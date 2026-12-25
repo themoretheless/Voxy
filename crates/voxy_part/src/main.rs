@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use voxy_part::Record;
 
 const USAGE: &str = "\
 Usage: voxy_part FILE.r [options]
@@ -81,7 +82,10 @@ fn run(arguments: &[String]) -> Result<(), String> {
         write(&path, voxy_part::glb(&assembly.parts))?;
     }
     if let Some(folder) = project {
-        voxy_part::project(&assembly, &folder)
+        let changes = changes.into_iter().collect();
+        let built = Record::describe("model.r", &source, changes, assembly)
+            .map_err(|error| format!("{file}: {error}"))?;
+        voxy_part::project(&built, &source, &folder)
             .map_err(|error| format!("{}: {error}", folder.display()))?;
         println!("wrote {}", folder.display());
     }

@@ -14,9 +14,20 @@ pub enum Axis {
     Z,
 }
 
+/// The most operations inside each other, so that going through them needs no
+/// more than a normal stack.
+const DEPTH: u32 = 1000;
+/// The most triangles of all shapes together before they are cut.
+const TRIANGLES: usize = 500_000;
+
 /// A description of a solid. Copies are cheap, since they share their parts.
 #[derive(Clone, Debug)]
-pub struct Solid(Arc<Node>);
+pub struct Solid {
+    node: Arc<Node>,
+    depth: u32,
+    /// Shapes that are used twice count twice, as they do in the kernel.
+    triangles: usize,
+}
 
 #[derive(Debug)]
 enum Node {
@@ -99,7 +110,44 @@ impl Shape {
 
 impl Solid {
     fn new(node: Node) -> Self {
-        Self(Arc::new(node))
+        let (depth, triangles) = match &node {
+            Node::Shape(shape) => (0, shape.triangles.len()),
+            Node::Join(solids) | Node::Common(solids) | Node::Cut(solids) => {
+                solids.iter().fold((0, 0_usize), |(depth, sum), solid| {
+                    (depth.max(solid.depth), sum.saturating_add(solid.triangles))
+                })
+            }
+            Node::Place(solid, _) => (solid.depth, solid.triangles),
+        };
+        Self {
+            node: Arc::new(node),
+            depth: depth.saturating_add(1),
+            triangles,
+        }
+    }
+
+    /// Tells whether the solid is small enough to be built. Descriptions that
+    /// come from a file should be checked after each step.
+    ///
+    /// # Errors
+    /// Too many operations inside each other, or too many triangles.
+    pub fn check(&self) -> Result<()> {
+        if self.depth > DEPTH {
+            return error(format!(
+                "a solid can have at most {DEPTH} operations inside each other"
+            ));
+        }
+        within_reach(self.triangles)
+    }
+
+    /// How much this step alone keeps in memory, in triangles or solids.
+    #[must_use]
+    pub fn weight(&self) -> usize {
+        match &*self.node {
+            Node::Shape(shape) => shape.triangles.len(),
+            Node::Join(solids) | Node::Common(solids) | Node::Cut(solids) => solids.len(),
+            Node::Place(..) => 1,
+        }
     }
 
     /// A box on the ground, centred in X and Y, with rounded upright edges.
@@ -153,7 +201,7 @@ impl Solid {
         positive("a height", height)?;
         let fill = profile.fill()?;
         let mut shape = Shape::default();
-        let count: usize = profile.outlines.iter().map(|o| o.points.len()).sum();
+        let count = profile.corners();
         for z in [0.0, height] {
             let points = profile.outlines.iter().flat_map(|o| &o.points);
             shape.corners.extend(points.map(|p| [p[0], p[1], z]));
@@ -276,10 +324,19 @@ impl Solid {
     /// # Errors
     /// Parts must be within 32 m, and nothing may be too small to represent.
     pub fn build(&self) -> Result<Model> {
+        self.build_unless(&|| false)
+    }
+
+    /// Like [`Self::build`], but gives up soon after `stop` says so.
+    ///
+    /// # Errors
+    /// Also if it was stopped.
+    pub fn build_unless(&self, stop: &dyn Fn() -> bool) -> Result<Model> {
+        self.check()?;
         let mut leaves = Vec::new();
         let rule = self.collect(&Place::NONE, &mut leaves)?;
         let keep = |inside: &[bool]| rule.holds(inside);
-        match evaluate(&leaves, &keep) {
+        match evaluate(&leaves, &keep, stop) {
             Ok(cut) => Ok(Model::new(cut)),
             Err(message) => error(message),
         }
@@ -289,7 +346,7 @@ impl Solid {
         let all = |solids: &[Self], leaves: &mut Vec<Leaf>| -> Result<Vec<Rule>> {
             solids.iter().map(|s| s.collect(place, leaves)).collect()
         };
-        Ok(match &*self.0 {
+        Ok(match &*self.node {
             Node::Join(solids) => Rule::Join(all(solids, leaves)?),
             Node::Common(solids) => Rule::Common(all(solids, leaves)?),
             Node::Cut(solids) => Rule::Cut(all(solids, leaves)?),
@@ -303,12 +360,10 @@ impl Solid {
                 let turn = |[a, b, c]: &[u32; 3]| {
                     if mirrored { [*a, *c, *b] } else { [*a, *b, *c] }
                 };
-                // Faces of different shapes get different numbers.
-                let first = leaves
-                    .iter()
-                    .flat_map(|leaf: &Leaf| &leaf.faces)
-                    .max()
-                    .map_or(0, |last| last + 1);
+                // Faces of different shapes get different numbers, and later
+                // shapes have the higher ones.
+                let last = leaves.last().and_then(|leaf| leaf.faces.iter().max());
+                let first = last.map_or(0, |last| last + 1);
                 leaves.push(Leaf {
                     corners: shape.corners.iter().map(corner).collect::<Result<_>>()?,
                     triangles: shape.triangles.iter().map(turn).collect(),
@@ -318,6 +373,13 @@ impl Solid {
             }
         })
     }
+}
+
+fn within_reach(triangles: usize) -> Result<()> {
+    if triangles > TRIANGLES {
+        return error(format!("a solid can have at most {TRIANGLES} triangles"));
+    }
+    Ok(())
 }
 
 fn many(mut solids: Vec<Solid>, node: fn(Vec<Solid>) -> Node) -> Result<Solid> {
@@ -330,6 +392,7 @@ fn many(mut solids: Vec<Solid>, node: fn(Vec<Solid>) -> Node) -> Result<Solid> {
 
 /// Turns an outline around Z. If it starts and ends on the axis, it is open there.
 fn turned(outline: &[[f64; 2]], numbers: &[u32], count: usize) -> Result<Solid> {
+    within_reach(outline.len().saturating_mul(2 * count))?;
     let mut shape = Shape::default();
     let mut rings = Vec::with_capacity(outline.len());
     for [radius, z] in outline {

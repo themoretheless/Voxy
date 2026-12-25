@@ -4131,6 +4131,7 @@ dependencies = [
  "voxy_mcp",
  "voxy_model",
  "voxy_model_runtime",
+ "voxy_part",
  "voxy_player",
  "voxy_presentation",
  "voxy_render",
@@ -4327,6 +4328,8 @@ version = "0.1.0"
 name = "voxy_part"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "serde",
  "serde_json",
  "themoretheless-tokenizer-rush",
  "voxy_cad",

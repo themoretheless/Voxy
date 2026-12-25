@@ -236,6 +236,7 @@ impl App {
             || self.editor_file_status().is_some()
             || self.restore_barrier.is_some()
             || self.model_relink.is_some()
+            || self.parts_are_building()
         {
             return Err("Build unavailable during the current editor operation.".into());
         }

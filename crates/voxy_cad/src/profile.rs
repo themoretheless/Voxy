@@ -2,6 +2,7 @@
 
 use crate::{Result, error, positive, snap};
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 /// How far a flat side may be from the curve it stands for, in mm.
 const DEVIATION: f64 = 0.01;
@@ -15,7 +16,9 @@ pub(crate) fn sides(radius: f64) -> usize {
 /// Closed outlines. An outline inside of another one is a hole.
 #[derive(Clone, Debug)]
 pub struct Profile {
-    pub(crate) outlines: Vec<Outline>,
+    /// Shared, so that a profile with many holes can grow hole by hole.
+    pub(crate) outlines: Vec<Arc<Outline>>,
+    weight: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -109,22 +112,37 @@ impl Profile {
 
     fn one(points: Vec<[f64; 2]>, sides: Vec<u32>) -> Self {
         Self {
-            outlines: vec![Outline { points, sides }],
+            weight: points.len(),
+            outlines: vec![Arc::new(Outline { points, sides })],
         }
+    }
+
+    pub(crate) fn corners(&self) -> usize {
+        self.outlines.iter().map(|o| o.points.len()).sum()
+    }
+
+    /// How much this step alone keeps in memory, in corners or outlines.
+    #[must_use]
+    pub fn weight(&self) -> usize {
+        self.weight
     }
 
     /// Adds the outlines of `hole` as openings.
     #[must_use]
     pub fn with_hole(mut self, hole: Self) -> Self {
         self.outlines.extend(hole.outlines);
+        self.weight = self.outlines.len();
         self
     }
 
     #[must_use]
     pub fn moved(mut self, by: [f64; 2]) -> Self {
-        for point in self.outlines.iter_mut().flat_map(|o| &mut o.points) {
-            *point = [point[0] + by[0], point[1] + by[1]];
+        for outline in &mut self.outlines {
+            for point in &mut Arc::make_mut(outline).points {
+                *point = [point[0] + by[0], point[1] + by[1]];
+            }
         }
+        self.weight = self.corners();
         self
     }
 

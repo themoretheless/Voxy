@@ -370,6 +370,7 @@ pub(super) fn collect_mode_values(
             }
         }
         InspectorMode::Transform
+        | InspectorMode::PartSizes(_)
         | InspectorMode::Components(_)
         | InspectorMode::Collections(_, _)
         | InspectorMode::Registry(_)
@@ -565,6 +566,10 @@ impl Panels {
                 3,
                 if self.retarget_draft {
                     "Add bone pair"
+                } else if let InspectorMode::PartSizes(_) = inspector {
+                    "Reload part file"
+                } else if inspector == InspectorMode::Transform && self.part.is_some() {
+                    "Part sizes"
                 } else if inspector == InspectorMode::Physics {
                     if object.components.contains_key("game.liquid-body.v1") {
                         "Remove dynamic body"
@@ -590,7 +595,11 @@ impl Panels {
                 } else {
                     "Add angular motion"
                 },
-                if matches!(
+                if let InspectorMode::PartSizes(page) = inspector {
+                    Action::PartSizes(page)
+                } else if inspector == InspectorMode::Transform && self.part.is_some() {
+                    Action::PartSizes(0)
+                } else if matches!(
                     inspector,
                     InspectorMode::Audio | InspectorMode::ImportSettings | InspectorMode::Transform
                 ) && (object.components.contains_key("game.audio-source.v1")
@@ -634,6 +643,8 @@ impl Panels {
                 0,
                 if self.retarget_draft {
                     "Apply retarget profile"
+                } else if let InspectorMode::PartSizes(_) = inspector {
+                    "Import settings"
                 } else if inspector == InspectorMode::ImportSettings {
                     "Save import settings"
                 } else if inspector == InspectorMode::Mixer {
@@ -655,6 +666,8 @@ impl Panels {
                 },
                 if self.retarget_draft {
                     Action::RetargetApply
+                } else if let InspectorMode::PartSizes(_) = inspector {
+                    Action::AudioSettingsLoad
                 } else if inspector == InspectorMode::ImportSettings {
                     Action::AudioSettingsSave
                 } else if inspector == InspectorMode::Mixer {

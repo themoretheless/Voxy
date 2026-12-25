@@ -13,6 +13,7 @@ mod typography;
 pub(crate) mod hierarchy;
 mod inspector_components;
 pub(crate) mod inspector_modes;
+mod part_sizes;
 
 use crate::InspectorMode;
 use glam::Vec2;
@@ -153,6 +154,7 @@ pub(crate) enum Action {
     AudioCone,
     AudioSettingsLoad,
     AudioSettingsSave,
+    PartSizes(usize),
     RegistryToggle([u8; 32]),
     RegistryFields([u8; 32]),
     RegistryPage(bool),
@@ -209,6 +211,7 @@ pub(crate) struct Panels {
     pub resource_notice: Option<ResourceNotice>,
     pub profiler: Option<crate::ProfilerSnapshot>,
     pub play_position: Option<[f32; 3]>,
+    pub(crate) part: Option<crate::app::part_sizes::View>,
     pub model_import_config: Option<(
         crate::import::ModelImportConfig,
         crate::audio_settings::ModelFields,
@@ -398,6 +401,7 @@ impl Panels {
             resource_notice: None,
             profiler: None,
             play_position: None,
+            part: None,
             model_import_config: None,
             presented: false,
             retarget_draft: false,
@@ -784,6 +788,8 @@ impl Panels {
                         size,
                     )?;
                 }
+            } else if let InspectorMode::PartSizes(page) = inspector {
+                self.build_part_sizes(&mut batch, page, playing, field, [rx, right], size)?;
             } else if let InspectorMode::Components(page) = inspector {
                 self.build_components_page(
                     &mut batch, document, object, page, playing, field, rx, right, size,

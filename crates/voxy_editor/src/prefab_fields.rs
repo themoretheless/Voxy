@@ -210,6 +210,7 @@ fn target(mode: InspectorMode, index: usize, object: &SceneObject) -> Option<Tar
         ),
         InspectorMode::Mixer => mixer_member(object, index)?,
         InspectorMode::ImportSettings
+        | InspectorMode::PartSizes(_)
         | InspectorMode::Components(_)
         | InspectorMode::Collections(_, _)
         | InspectorMode::Registry(_)

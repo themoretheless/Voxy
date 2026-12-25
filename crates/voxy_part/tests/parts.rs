@@ -1,12 +1,21 @@
 //! Part files from start to finish.
 
-use voxy_part::{build, glb};
+use std::collections::BTreeMap;
+use voxy_part::{CancellationToken, Record, build, glb};
 
 const BRACKET: &str = include_str!("../parts/bracket.r");
 const SHELF: &str = include_str!("../parts/shelf.r");
 
 fn set(name: &str, value: f64) -> (String, f64) {
     (name.to_owned(), value)
+}
+
+fn make(
+    path: &str,
+    source: &str,
+    changes: BTreeMap<String, f64>,
+) -> Result<voxy_part::Built, String> {
+    Record::build(path, source, changes, &CancellationToken::default())
 }
 
 /// The volume of a printable file, and whether every edge is used once in each
@@ -118,17 +127,88 @@ fn mistakes_are_explained() {
 #[test]
 fn a_project_never_replaces_a_folder() {
     let folder = std::env::temp_dir().join(format!("voxy-part-{}", std::process::id()));
-    let assembly = build(BRACKET, &[]).unwrap();
-    voxy_part::project(&assembly, &folder).unwrap();
-    let error = voxy_part::project(&assembly, &folder).unwrap_err();
+    let built = make("model.r", BRACKET, BTreeMap::new()).unwrap();
+    voxy_part::project(&built, BRACKET, &folder).unwrap();
+    let error = voxy_part::project(&built, BRACKET, &folder).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
     for file in [
         "project.voxy",
         "assets.json",
         "main.scene.json",
         "model.glb",
+        "model.r",
+        "model.glb.part.json",
     ] {
         assert!(folder.join(file).is_file());
     }
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_record_remembers_the_model_and_its_sizes() {
+    let changes = BTreeMap::from([set("width", 62.5)]);
+    let built = make("parts/bracket.r", BRACKET, changes.clone()).unwrap();
+    let record = Record::from_json(&built.record.to_json()).unwrap();
+    assert_eq!(record, built.record);
+    assert_eq!(record.changes, changes);
+    assert_eq!(record.sizes[0].name, "width");
+    assert_eq!(record.sizes[0].value, 62.5);
+    assert!(record.describes(&built.glb));
+    assert!(!record.describes(b"another model"));
+    assert!(record.is_built_from(BRACKET.as_bytes()));
+    assert!(!record.is_built_from(SHELF.as_bytes()));
+
+    let text = String::from_utf8(record.to_json()).unwrap();
+    let later = text.replace("\"version\": 1", "\"version\": 2");
+    assert!(
+        Record::from_json(later.as_bytes())
+            .unwrap_err()
+            .contains("version 2")
+    );
+    assert!(Record::from_json(b"{}").is_err());
+    let long = format!("//{}", " ".repeat(voxy_part::SOURCE_BYTES));
+    assert!(make("a.r", &long, BTreeMap::new()).is_err());
+}
+
+#[test]
+fn hostile_files_end_with_a_message() {
+    let part = "\npart(\"a\", \"#ffffff\", s)";
+    let grow = |step: &str, times: usize| {
+        let start = "let mut s = block(10, 10, 10)\nlet mut i = 0\n";
+        build(
+            &format!("{start}while i < {times} {{ i = i + 1\ns = {step} }}{part}"),
+            &[],
+        )
+    };
+    let deep = grow("s | move(0, 0, 0)", 50_000).unwrap_err();
+    assert!(deep.contains("operations inside each other"), "{deep}");
+    let wide = grow("join([s, s | move(1, 0, 0)])", 40).unwrap_err();
+    assert!(wide.contains("triangles"), "{wide}");
+    let many = grow("sphere(100)", 1000).unwrap_err();
+    assert!(many.contains("too many shapes"), "{many}");
+    let nested = "let mut l = []\nlet mut i = 0\nwhile i < 20000 { i = i + 1\nl = [l] }\nlet s = block(1, 1, 1)";
+    assert!(build(&format!("{nested}{part}"), &[]).is_ok());
+    let holes = "let mut p = rectangle(1200, 1200, 0)\nlet mut i = 0\nwhile i < 900 { i = i + 1\np = hole(p, circle(2.5) | shift((i % 30) * 30 - 450, (i - i % 30) - 450)) }\nlet s = extrude(p, 5)";
+    assert_eq!(build(&format!("{holes}{part}"), &[]).err(), None);
+    // What is allowed must also fit on the stack.
+    assert!(grow("s | move(0, 0, 0)", 998).is_ok());
+}
+
+#[test]
+fn a_cancelled_build_ends() {
+    let stop = CancellationToken::default();
+    stop.cancel();
+    assert!(Record::build("a.r", BRACKET, BTreeMap::new(), &stop).is_err());
+}
+
+#[test]
+fn a_record_knows_the_model_that_it_replaces() {
+    let old = make("a.r", BRACKET, BTreeMap::new()).unwrap();
+    let mut new = make("a.r", BRACKET, BTreeMap::from([set("width", 90.0)])).unwrap();
+    assert!(!new.record.was_interrupted(&old.glb));
+    new.record.replaces(&old.glb);
+    let record = Record::from_json(&new.record.to_json()).unwrap();
+    assert!(record.was_interrupted(&old.glb));
+    assert!(!record.was_interrupted(&new.glb));
+    assert!(!record.was_interrupted(b"another model"));
 }

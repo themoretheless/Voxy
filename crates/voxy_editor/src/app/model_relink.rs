@@ -8,6 +8,14 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 pub(crate) struct Pending {
     pub(super) asset: AssetId,
     pub(super) insert: Option<String>,
+    /// Whether a part is built again, with these sizes if they change.
+    pub(super) rebuilds: bool,
+    sizes: Option<BTreeMap<String, f64>>,
+    /// Whether to show the sizes after a part was added.
+    show_sizes: bool,
+    /// Ends the building of a part that takes too long or is not needed.
+    stop: voxy_part::CancellationToken,
+    started: Instant,
     project: Arc<()>,
     prepared: Option<Receiver<(PreparedModelRelink, Option<EditorCamera>)>>,
     model_view: Option<EditorCamera>,
@@ -17,6 +25,8 @@ pub(crate) struct Pending {
     rejected: Option<String>,
     thread: std::thread::JoinHandle<()>,
 }
+/// Parts that need longer are stopped, so that the editor stays usable.
+const PART_TIME: Duration = Duration::from_mins(1);
 const AUTHORING_RECEIPT_BYTES: usize = 256 * 1024 * 1024;
 #[derive(Debug)]
 struct AuthoringOrigin {
@@ -46,14 +56,21 @@ impl Pending {
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let target = asset.clone();
         let insert = source.label();
+        let show_sizes = insert.is_some() && source.is_part();
+        let (rebuilds, sizes) = match &source {
+            ModelInput::Part(sizes) => (true, sizes.clone()),
+            _ => (false, None),
+        };
         let derive_view = insert.is_some();
         let origin = project.observation_token();
+        let stop = voxy_part::CancellationToken::default();
+        let stopped = stop.clone();
         let thread = std::thread::Builder::new()
             .name("voxy-model-relink".into())
             .spawn(move || {
                 let result = (|| -> Result<Option<ImportedAsset<prefab_authoring::AuthoredScene>>, String> {
                     let mut prepared = project
-                        .prepare_model(&target, source)
+                        .prepare_model(&target, source, &stopped)
                         .map_err(|e| e.to_string())?;
                     let model = prepared.asset.clone();
                     project.attach_relink_authoring(&mut prepared, &model, authoring)
@@ -77,6 +94,11 @@ impl Pending {
         Ok(Self {
             asset,
             insert,
+            rebuilds,
+            sizes,
+            show_sizes,
+            stop,
+            started: Instant::now(),
             project: origin,
             prepared: Some(prepared_rx),
             model_view: None,
@@ -93,8 +115,10 @@ impl Pending {
             decision,
             done,
             thread,
+            stop,
             ..
         } = self;
+        stop.cancel();
         drop(prepared);
         drop(decision);
         drop(done);
@@ -215,20 +239,23 @@ impl App {
         self.schedule_model(asset, ModelInput::Relink(source))
     }
 
+    pub(super) fn model_worker_is_free(&self) -> bool {
+        self.model_relink.is_none()
+            && self.model_relink_draft.is_none()
+            && self.retired_model_relink.is_none()
+            && self.resource_checkpoint.is_none()
+            && self.restore_barrier.is_none()
+            && self.play.playing.is_none()
+            && !self.audio.is_pending()
+    }
+
     pub(super) fn schedule_model(
         &mut self,
         asset: AssetId,
         source: ModelInput,
     ) -> Result<(), EditorError> {
         self.reap_model_relink();
-        if self.model_relink.is_some()
-            || self.model_relink_draft.is_some()
-            || self.retired_model_relink.is_some()
-            || self.resource_checkpoint.is_some()
-            || self.restore_barrier.is_some()
-            || self.play.playing.is_some()
-            || self.audio.is_pending()
-        {
+        if !self.model_worker_is_free() {
             return Err("model relink is busy or authoring is fenced".into());
         }
         if !matches!(self.import_recipe, InputRecipe::Manifest(_))
@@ -238,6 +265,8 @@ impl App {
             return Err("model relink requires a referenced manifest model".into());
         }
         let authoring = match &self.import_recipe {
+            // Building a part again leaves the manifest as it is.
+            InputRecipe::Manifest(_) if matches!(source, ModelInput::Part(_)) => None,
             InputRecipe::Manifest(manifest) => self
                 .authoring
                 .authoring_source
@@ -269,6 +298,7 @@ impl App {
     }
     pub(crate) fn poll_model_relink(&mut self) {
         self.reap_model_relink();
+        self.see_part();
         if self
             .model_relink_draft
             .as_ref()
@@ -277,8 +307,18 @@ impl App {
             self.model_relink_draft = None;
         }
         let Some(mut pending) = self.model_relink.take() else {
+            self.poll_part_sizes();
             return;
         };
+        if (pending.rebuilds || pending.show_sizes)
+            && pending.prepared.is_some()
+            && pending.started.elapsed() > PART_TIME
+            && !pending.stop.is_cancelled()
+        {
+            pending.stop.cancel();
+            pending.rejected =
+                Some("the part takes more than a minute to build, make it simpler".into());
+        }
         if let Some((prepared, view)) = pending.prepared.as_ref().and_then(|rx| rx.try_recv().ok())
         {
             pending.model_view = view;
@@ -317,8 +357,12 @@ impl App {
             Err(TryRecvError::Disconnected) => Some(Err("model relink worker disconnected".into())),
         };
         if let Some(result) = result {
-            if let Err(error) = self.finish_model_publication(&pending, result) {
-                let error = pending.rejected.take().unwrap_or(error);
+            let result = self
+                .finish_model_publication(&pending, result)
+                .map_err(|error| pending.rejected.take().unwrap_or(error));
+            if pending.rebuilds {
+                self.finish_part(&pending.asset, pending.sizes.take(), result);
+            } else if let Err(error) = result {
                 if pending.insert.is_some() {
                     self.model_import_error = Some(error);
                 } else {
@@ -366,6 +410,9 @@ impl App {
         if let Some(label) = &pending.insert {
             self.place_imported_model(&pending.asset, label, pending.model_view.as_ref())
                 .map_err(|e| e.to_string())?;
+            if pending.show_sizes {
+                self.inspector = InspectorMode::PartSizes(0);
+            }
         }
         Ok(())
     }

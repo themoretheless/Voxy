@@ -11,6 +11,7 @@ pub(super) struct AuthoringSession {
     pub(super) clipboard: Option<SceneClipboard>,
     pub(super) paste_serial: u32,
     pub(super) settings_written: BTreeMap<String, [u8; 32]>,
+    pub(super) parts: crate::app::part_sizes::State,
     pub(super) scene_path: Option<std::path::PathBuf>,
     pub(super) scene_revision: Option<scene_revision::SceneRevision>,
     pub(super) authoring_project: prefab_authoring::AuthoringProject,

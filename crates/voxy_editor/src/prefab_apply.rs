@@ -81,6 +81,10 @@ impl App {
     /// Applies the selected `PrefabInstance`'s overrides back into its source prefab asset,
     /// clears the applied overrides on that instance, and refreshes all sibling instances.
     pub(crate) fn apply_prefab(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        // The new undo history would not know the sizes that are still wanted.
+        if self.parts_are_building() {
+            return Err("wait until the part is built before applying the prefab".into());
+        }
         let history = self.authoring.history.as_ref().ok_or("missing history")?;
         if history.metadata().is_null() {
             return Err("selected object is not a prefab instance".into());
@@ -167,6 +171,7 @@ impl App {
         )
         .map_err(|error| restore_prefab_error(&prefab_path, &original_prefab, error))?;
         self.authoring.history = Some(history);
+        self.authoring.parts = Default::default();
         self.authoring.authoring_source = Some(candidate);
         if let Err(error) = self.restore_authoring() {
             return Err(restore_prefab_error(&prefab_path, &original_prefab, error));

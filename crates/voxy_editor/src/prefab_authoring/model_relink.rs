@@ -9,6 +9,8 @@ pub(crate) struct PreparedModelRelink {
     pub(crate) asset: AssetId,
     manifest: AssetId,
     copy: Option<CopyPlan>,
+    /// Whether the manifest changes. A part that is built again stays in place.
+    rebind: bool,
     locations: AssetLocations,
     candidate: ImportedAsset<crate::import::EditorAsset>,
     authoring_before: Option<ImportInputs>,
@@ -32,16 +34,22 @@ impl AuthoringProject {
         asset: &AssetId,
         source: &SourcePath,
     ) -> Result<PreparedModelRelink, EditorError> {
-        self.prepare_model(asset, ModelInput::Relink(source.clone()))
+        self.prepare_model(
+            asset,
+            ModelInput::Relink(source.clone()),
+            &Default::default(),
+        )
     }
 
     pub(crate) fn prepare_model(
         &self,
         previous: &AssetId,
         request: ModelInput,
+        stop: &voxy_part::CancellationToken,
     ) -> Result<PreparedModelRelink, EditorError> {
-        let addition = !matches!(request, ModelInput::Relink(_));
-        let (source, copy) = request.resolve(self)?;
+        let addition = request.label().is_some();
+        let rebind = !matches!(request, ModelInput::Part(_));
+        let from_part = request.is_part();
         let manifest = self
             .manifest
             .as_ref()
@@ -54,6 +62,7 @@ impl AuthoringProject {
             .map_err(|e| format!("relink manifest: {e:?}"))?;
         let mut locations =
             AssetLocations::from_json(std::str::from_utf8(&bytes.bytes)?, 128, 65536, 65536)?;
+        let (source, copy) = request.resolve(self, locations.source(previous), stop)?;
         let asset = if addition {
             let id = locations.asset_at(&source).cloned().unwrap_or_else(|| {
                 let key = blake3::hash(source.as_str().as_bytes()).to_hex();
@@ -84,6 +93,7 @@ impl AuthoringProject {
         // External GLBs are imported as one file. Do not silently bind a URI
         // inside the GLB to an unrelated texture already in the destination.
         if copy.is_some()
+            && !from_part
             && inputs.observations().iter().any(|(id, value)| {
                 id != manifest && *id != source.observation_id() && value.is_ok()
             })
@@ -99,6 +109,7 @@ impl AuthoringProject {
             project: self.observation_token(),
             asset,
             copy,
+            rebind,
             manifest: manifest.clone(),
             locations,
             candidate,
@@ -176,19 +187,37 @@ impl AuthoringProject {
             // Publish the validated, content-addressed bytes before the binding.
             // A retry can reuse the identical copy if manifest publication fails.
             copy.publish(self)?;
+        }
+        if let Err(error) = self.bind_published_model(&prepared, &manifest) {
+            if let Some(copy) = &prepared.copy {
+                copy.withdraw(self);
+            }
+            return Err(error);
+        }
+        Ok(RelinkPublication {
+            authoring: prepared.authoring_after,
+        })
+    }
+
+    fn bind_published_model(
+        &self,
+        prepared: &PreparedModelRelink,
+        manifest: &Path,
+    ) -> Result<(), EditorError> {
+        if prepared.copy.is_some() {
             prepared
                 .candidate
                 .inputs()
                 .validate(|id, limit| self.provider.read(id, limit))
                 .map_err(|e| format!("copied model changed before publication: {e:?}"))?;
         }
-        prepared
-            .locations
-            .save_manifest(&manifest, 65536)
-            .map_err(|e| format!("relink manifest publication: {e}"))?;
-        Ok(RelinkPublication {
-            authoring: prepared.authoring_after,
-        })
+        if prepared.rebind {
+            prepared
+                .locations
+                .save_manifest(manifest, 65536)
+                .map_err(|e| format!("relink manifest publication: {e}"))?;
+        }
+        Ok(())
     }
 }
 

@@ -1,6 +1,6 @@
 //! Files for other programs and for the Voxy editor.
 
-use crate::{Assembly, Part};
+use crate::{Built, Part, Record};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -102,11 +102,13 @@ fn object(name: &str, components: &Value) -> Value {
 }
 
 /// Writes a folder that the Voxy editor opens as a project, with the model in
-/// the middle of the view.
+/// the middle of the view. The part file goes along, so that its sizes can be
+/// changed in the editor.
 ///
 /// # Errors
 /// The folder must not exist yet, so that no other project is overwritten.
-pub fn project(assembly: &Assembly, folder: &Path) -> std::io::Result<()> {
+pub fn project(built: &Built, source: &str, folder: &Path) -> std::io::Result<()> {
+    let assembly = &built.assembly;
     std::fs::create_dir(folder)?;
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -136,7 +138,12 @@ pub fn project(assembly: &Assembly, folder: &Path) -> std::io::Result<()> {
     let sun = json!({ "editor.light.v1": { "direction": [0.35, 0.85, 0.66], "intensity": 1.2 } });
     let write =
         |name: &str, value: &Value| std::fs::write(folder.join(name), format!("{value:#}\n"));
-    std::fs::write(folder.join("model.glb"), glb(&assembly.parts))?;
+    std::fs::write(folder.join(&built.record.source), source)?;
+    std::fs::write(folder.join("model.glb"), &built.glb)?;
+    std::fs::write(
+        folder.join(Record::path("model.glb")),
+        built.record.to_json(),
+    )?;
     write(
         "assets.json",
         &json!({ "version": 1, "assets": [{ "asset": "model", "source": "model.glb" }] }),

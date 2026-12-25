@@ -20,6 +20,7 @@ mod app {
     pub(crate) mod model_relink;
     pub(crate) mod model_reload;
     mod navmesh_overlay;
+    pub(crate) mod part_sizes;
     mod picking_drag;
     mod play_debug;
     mod play_mode;
@@ -637,6 +638,7 @@ enum InspectorMode {
     Audio,
     Mixer,
     ImportSettings,
+    PartSizes(usize),
     Components(usize),
     Collections(usize, usize),
     Registry(usize),
@@ -663,6 +665,7 @@ struct PanelRevisionKey {
     resource_notice: Option<panels::ResourceNotice>,
     prefab_choice: Option<AssetId>,
     import_config: Option<audio_settings::ActiveImportConfig>,
+    part: Option<app::part_sizes::View>,
     field: Option<(usize, String)>,
     scroll: usize,
     parenting: bool,
@@ -932,6 +935,7 @@ impl App {
                 clipboard: None,
                 paste_serial: 0,
                 settings_written: BTreeMap::new(),
+                parts: Default::default(),
                 scene_path: None,
                 scene_revision: None,
                 prefab_assets: authoring_project.prefabs()?,

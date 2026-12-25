@@ -614,6 +614,7 @@ impl App {
             clipboard: None,
             paste_serial: 0,
             settings_written: BTreeMap::new(),
+            parts: Default::default(),
             scene_path: None,
             scene_revision: None,
             authoring_project: project,

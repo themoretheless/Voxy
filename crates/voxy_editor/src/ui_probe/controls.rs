@@ -19,6 +19,7 @@ pub(super) fn mode(value: InspectorMode) -> &'static str {
         InspectorMode::Audio => "audio",
         InspectorMode::Mixer => "mixer",
         InspectorMode::ImportSettings => "import",
+        InspectorMode::PartSizes(_) => "part",
         InspectorMode::Components(_) => "components",
         InspectorMode::Collections(..) => "collections",
         InspectorMode::Registry(_) => "registry",
