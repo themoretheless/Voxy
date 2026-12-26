@@ -1357,6 +1357,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let graphics =
         graphics_options::parse(std::env::args().skip(1)).map_err(std::io::Error::other)?;
+    let _upscaling = graphics_options::load_upscaling(&voxy_render::NoUpscaler)
+        .map_err(std::io::Error::other)?;
     let terrain_radius =
         terrain_options::startup_radius(std::env::args().skip(1)).map_err(std::io::Error::other)?;
     let terrain_layers =

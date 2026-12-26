@@ -4,6 +4,8 @@
 #![allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub mod neural_rendering;
 #[cfg(feature = "render-policy")]
+pub mod plugin;
+#[cfg(feature = "render-policy")]
 pub mod render_policy;
 use std::{marker::PhantomData, path::Path, rc::Rc};
 #[cfg(all(windows, feature = "wgpu-dx12"))]

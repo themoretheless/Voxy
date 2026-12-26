@@ -161,3 +161,36 @@ mod tests {
         );
     }
 }
+
+/// Settings file for DLSS / frame generation; `VOXY_GRAPHICS_SETTINGS` overrides
+/// the default `graphics.json` in the working directory.
+#[allow(dead_code)] // Also compiled into examples that do not load these settings.
+pub fn upscaling_settings_path() -> std::path::PathBuf {
+    std::env::var_os("VOXY_GRAPHICS_SETTINGS")
+        .map_or_else(|| "graphics.json".into(), std::path::PathBuf::from)
+}
+
+/// Load upscaling settings (creating the file with defaults so it can be
+/// edited) and resolve them against the active backend's capabilities.
+#[allow(dead_code)] // Also compiled into examples that do not load these settings.
+pub fn load_upscaling(
+    plugin: &dyn voxy_render::UpscalerPlugin,
+) -> Result<voxy_render::ResolvedUpscaling, String> {
+    let path = upscaling_settings_path();
+    let requested = voxy_render::UpscalingSettings::read(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if !path.exists() {
+        // Best effort: a read-only working directory must not block startup.
+        let _ = requested.write(&path);
+    }
+    let resolved = voxy_render::resolve_upscaling(requested, &plugin.capabilities());
+    eprintln!(
+        "Voxy upscaling backend `{}`: {}",
+        plugin.name(),
+        resolved.settings.to_json()
+    );
+    for reason in &resolved.downgrades {
+        eprintln!("  upscaling setting downgraded: {reason}");
+    }
+    Ok(resolved)
+}

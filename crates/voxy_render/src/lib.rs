@@ -53,6 +53,7 @@ mod depth_sample;
 mod direct_lighting;
 mod exposure;
 mod frame_generation;
+mod upscaling;
 pub use exposure::{AutoExposure, AutoExposureFrame, ExposureSettings, ev100_from_camera_settings};
 mod hdr_mips;
 mod hdr_resolve;
@@ -286,6 +287,10 @@ pub use surface::{
 
 pub use frame_generation::{
     FrameGenerationCapabilities, FrameGenerationError, FrameGenerationMode,
+};
+pub use upscaling::{
+    LatencyMode, NeuralRenderingSettings, NoUpscaler, ResolvedUpscaling, SuperResolutionMode,
+    UpscalerCapabilities, UpscalerPlugin, UpscalingSettings, resolve as resolve_upscaling,
 };
 
 mod xray;
