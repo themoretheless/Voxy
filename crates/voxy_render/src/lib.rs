@@ -48,24 +48,24 @@ mod depth_sample;
 mod direct_lighting;
 mod exposure;
 mod frame_generation;
+mod upscaling;
 pub use exposure::{AutoExposure, AutoExposureFrame, ExposureSettings};
 mod hdr_mips;
 mod hdr_resolve;
 pub use hdr_mips::HdrMipPyramid;
 mod dfg;
 pub use dfg::{
+    EncodedGgxEnergyBatch, GGX_ENERGY_GPU_BATCH_LIMIT, GgxEnergyBatchKey, GgxEnergyBatchOutput,
+    GgxEnergyBatchStage, GgxEnergyGpuPrecompute, PendingGgxEnergyBatch,
+};
+pub use dfg::{
+    GgxDfgLut, GgxEnergyPatchData, GgxEnergyPatchError, GgxEnergyRefinementAssessment,
+    GgxEnergyRefinementDecision, GgxEnergyRefinementError, GgxEnergyRefinementObservation,
+    GgxEnergyRefinementPlan, GgxEnergyRefinementPolicy, GgxEnergyRefinementProbe,
+};
+pub use dfg::{
     GgxEnergyAtlasBuild, GgxEnergyAtlasSlot, GgxEnergyBuildBudget, GgxEnergyBuildError,
     GgxEnergyBuildPhase, GgxEnergyBuildProgress, GgxEnergyOracleSample, ReadyGgxEnergyAtlas,
-};
-pub use dfg::{
-    EncodedGgxEnergyBatch, GGX_ENERGY_GPU_BATCH_LIMIT, GgxEnergyBatchKey,
-    GgxEnergyBatchOutput, GgxEnergyBatchStage, GgxEnergyGpuPrecompute, PendingGgxEnergyBatch,
-};
-pub use dfg::{
-    GgxDfgLut, GgxEnergyPatchData, GgxEnergyPatchError,
-    GgxEnergyRefinementAssessment, GgxEnergyRefinementDecision, GgxEnergyRefinementError,
-    GgxEnergyRefinementObservation, GgxEnergyRefinementPlan, GgxEnergyRefinementPolicy,
-    GgxEnergyRefinementProbe,
 };
 mod environment_diffuse;
 mod environment_lighting;
@@ -150,10 +150,10 @@ pub use skinned_lod_gpu::{SkinnedLodGpuError, SkinnedLodResidency};
 pub use skinned_motion::{PreparedSkinnedFrame, SkinnedMotionFrame, SkinnedMotionHistory};
 
 pub use scene::{
-    DEFAULT_SCENE_SHADER, PreparedSceneEnvironment, SceneDepthMode, SceneDraw, SceneError, SceneGeometry, SceneLodGeometry,
-    SceneLodHistory, SceneMesh, SceneRenderer, SceneShaderError, SceneSkinError, SceneSkinInstance,
-    SceneSkinLodLevel, SceneSkinPose, SceneSkinSource, SceneSkinner, SceneTexture, SceneTransform,
-    SceneVertex, SceneView, SceneViewTargets,
+    DEFAULT_SCENE_SHADER, PreparedSceneEnvironment, SceneDepthMode, SceneDraw, SceneError,
+    SceneGeometry, SceneLodGeometry, SceneLodHistory, SceneMesh, SceneRenderer, SceneShaderError,
+    SceneSkinError, SceneSkinInstance, SceneSkinLodLevel, SceneSkinPose, SceneSkinSource,
+    SceneSkinner, SceneTexture, SceneTransform, SceneVertex, SceneView, SceneViewTargets,
 };
 
 pub use camera::{InvalidSceneCamera, SceneCamera, SceneProjection};
@@ -212,6 +212,10 @@ pub use surface::{SceneSurface, SurfaceOutput, TemporalFrame};
 
 pub use frame_generation::{
     FrameGenerationCapabilities, FrameGenerationError, FrameGenerationMode,
+};
+pub use upscaling::{
+    LatencyMode, NeuralRenderingSettings, NoUpscaler, ResolvedUpscaling, SuperResolutionMode,
+    UpscalerCapabilities, UpscalerPlugin, UpscalingSettings, resolve as resolve_upscaling,
 };
 
 mod xray;
@@ -408,26 +412,28 @@ pub use contact_exact_five::ExperimentalExactFiveContactInput;
 mod contact_five_product_tests;
 
 mod contact_five_qr;
-pub use contact_five_qr::{ExperimentalFiveQrInput, ExperimentalFiveQrReadback, ExperimentalFiveQrValue};
+pub use contact_five_qr::{
+    ExperimentalFiveQrInput, ExperimentalFiveQrReadback, ExperimentalFiveQrValue,
+};
 
 #[cfg(test)]
 mod contact_five_qr_tests;
 
 mod contact_five_gaps;
-pub use contact_five_gaps::{ExperimentalFiveGapInput,ExperimentalFiveGapDecision};
+pub use contact_five_gaps::{ExperimentalFiveGapDecision, ExperimentalFiveGapInput};
 
 mod contact_five_select;
-pub use contact_five_select::{ExperimentalFiveSelection,ExperimentalFiveSelectionInput};
+pub use contact_five_select::{ExperimentalFiveSelection, ExperimentalFiveSelectionInput};
 
 mod contact_five_release;
-pub use contact_five_release::{ExperimentalFiveRelease,ExperimentalFiveReleaseInput};
+pub use contact_five_release::{ExperimentalFiveRelease, ExperimentalFiveReleaseInput};
 
 mod compressed_image;
 pub use compressed_image::Bc7ImageAsset;
 
 pub mod archive_scene;
-pub mod character_material;
 mod bloom;
+pub mod character_material;
 mod probe_gi;
 
 mod native_vegetation;
@@ -438,8 +444,8 @@ pub use archive_temporal::{ArchiveAntialiasing, ArchiveCameraLens, halton_jitter
 #[cfg(target_os = "macos")]
 mod metalfx;
 
-pub mod weather;
 pub mod climate;
+pub mod weather;
 
 mod archive_culling;
 pub use archive_culling::ArchiveInstanceCulling;

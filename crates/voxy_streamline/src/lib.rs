@@ -1,6 +1,8 @@
 //! Optional Windows Streamline runtime ownership. Renderer integration is pending.
 pub mod neural_rendering;
 #[cfg(feature = "render-policy")]
+pub mod plugin;
+#[cfg(feature = "render-policy")]
 pub mod render_policy;
 use std::{marker::PhantomData, path::Path, rc::Rc};
 #[cfg(all(windows, feature = "wgpu-dx12"))]
