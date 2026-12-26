@@ -465,7 +465,7 @@ impl CompositePart3D {
     pub fn rotation_quat(&self) -> Quat {
         let raw = Quat::from_array(self.local_rotation);
         if raw.length_squared() > 0.0 && raw.length_squared().is_finite() {
-            raw.normalize()
+            crate::axis_rotation::normalized(raw)
         } else {
             Quat::IDENTITY
         }
@@ -1336,7 +1336,7 @@ fn body_rotation(orientation: [f64; 4]) -> Result<Quat, GameplayError> {
     if !raw.is_finite() || raw.length_squared() == 0.0 {
         return Err("invalid 3D body orientation".into());
     }
-    Ok(raw.normalize())
+    Ok(crate::axis_rotation::normalized(raw))
 }
 
 /// f32 scene rotations cannot represent every f64 orientation bit. Treat a

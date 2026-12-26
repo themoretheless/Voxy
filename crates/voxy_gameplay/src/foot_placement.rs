@@ -964,10 +964,9 @@ impl FootRuntime {
                         TwoBoneTarget {
                             position: target.as_vec3(),
                             pole: glam::Vec3::from_array(binding.pole),
-                            rotation: Some(
-                                glam::Quat::from_array(rotation.to_array().map(|v| v as f32))
-                                    .normalize(),
-                            ),
+                            rotation: Some(crate::axis_rotation::normalized(
+                                glam::Quat::from_array(rotation.to_array().map(|v| v as f32)),
+                            )),
                             weight,
                         },
                     )
