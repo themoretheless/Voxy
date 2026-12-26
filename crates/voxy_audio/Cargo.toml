@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 [dependencies]
+libm.workspace = true
 # MPL-2.0 external dependency: linked as a crate, no source copied into this repository.
 symphonia.workspace = true
 

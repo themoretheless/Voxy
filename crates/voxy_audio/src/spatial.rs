@@ -320,7 +320,7 @@ where
         t_max[axis] += t_delta[axis];
     }
     let total_db_loss = f64::from(occluded_voxels) * f64::from(db_loss_per_solid_voxel);
-    Ok(10.0_f64.powf(-total_db_loss / 20.0).clamp(0.0, 1.0) as f32)
+    Ok(libm::pow(10.0, -total_db_loss / 20.0).clamp(0.0, 1.0) as f32)
 }
 
 /// Reference atmospheric pressure for ISO 9613-1 air absorption (kPa).
@@ -503,17 +503,17 @@ pub fn iso9613_air_absorption_db_per_m_at(
     let t_triple = 273.16_f64;
     let rel_t = t_k / t_ref;
     let h_rel = f64::from(relative_humidity_pct.clamp(1.0, 100.0));
-    let p_sat_ratio = 10.0_f64.powf(-6.8346 * (t_triple / t_k).powf(1.261) + 4.6151);
+    let p_sat_ratio = libm::pow(10.0, -6.8346 * libm::pow(t_triple / t_k, 1.261) + 4.6151);
     let pressure_ratio = f64::from(pressure_kpa) / f64::from(AIR_ABSORPTION_REFERENCE_PRESSURE_KPA);
     let h = h_rel * p_sat_ratio / pressure_ratio;
     let fr_o = pressure_ratio * (24.0 + 4.04e4 * h * ((0.02 + h) / (0.391 + h)));
     let fr_n = pressure_ratio
-        * rel_t.powf(-0.5)
-        * (9.0 + 280.0 * h * (-4.170 * (rel_t.powf(-1.0 / 3.0) - 1.0)).exp());
+        * libm::pow(rel_t, -0.5)
+        * (9.0 + 280.0 * h * libm::exp(-4.170 * (libm::pow(rel_t, -1.0 / 3.0) - 1.0)));
     let term_classical = 1.84e-11 / pressure_ratio * rel_t.sqrt();
-    let term_o = 0.01275 * (-2239.1 / t_k).exp() / (fr_o + (f * f) / fr_o);
-    let term_n = 0.1068 * (-3352.0 / t_k).exp() / (fr_n + (f * f) / fr_n);
-    let alpha_db_m = 8.686 * f * f * (term_classical + rel_t.powf(-2.5) * (term_o + term_n));
+    let term_o = 0.01275 * libm::exp(-2239.1 / t_k) / (fr_o + (f * f) / fr_o);
+    let term_n = 0.1068 * libm::exp(-3352.0 / t_k) / (fr_n + (f * f) / fr_n);
+    let alpha_db_m = 8.686 * f * f * (term_classical + libm::pow(rel_t, -2.5) * (term_o + term_n));
     let out = alpha_db_m.max(0.0) as f32;
     out.is_finite().then_some(out)
 }
@@ -603,9 +603,9 @@ pub fn air_absorption_lowpass_cutoff_hz_at(
         return Ok(None);
     };
     // exp_m1 keeps small attenuations accurate instead of cancelling in 10^(A/10) - 1.
-    let ratio = (f64::from(alpha_ref) * distance * std::f64::consts::LN_10 / 10.0).exp_m1();
+    let ratio = libm::expm1(f64::from(alpha_ref) * distance * std::f64::consts::LN_10 / 10.0);
     let cutoff = if ratio > 0.0 {
-        f64::from(AIR_ABSORPTION_REFERENCE_HZ) / ratio.powf(0.25)
+        f64::from(AIR_ABSORPTION_REFERENCE_HZ) / libm::pow(ratio, 0.25)
     } else {
         f64::INFINITY
     };
@@ -682,7 +682,7 @@ pub fn biquad_lowpass_butterworth_coeffs(cutoff_hz: f32, sample_rate_hz: f32) ->
         return None;
     }
     let omega = 2.0 * std::f64::consts::PI * f64::from(cutoff_hz) / f64::from(sample_rate_hz);
-    let (sin_w, cos_w) = omega.sin_cos();
+    let (sin_w, cos_w) = libm::sincos(omega);
     let alpha = sin_w / std::f64::consts::SQRT_2;
     let a0 = 1.0 + alpha;
     if a0.abs() <= 1e-12 {

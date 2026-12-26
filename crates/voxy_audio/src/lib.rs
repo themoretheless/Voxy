@@ -98,7 +98,7 @@ pub fn woodworth_itd_seconds(azimuth_rad: f32, head_radius_m: f32, speed_of_soun
     }
     let theta = azimuth_rad.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
     let abs_theta = theta.abs();
-    let delay = (head_radius_m / speed_of_sound_m_s) * (abs_theta + abs_theta.sin());
+    let delay = (head_radius_m / speed_of_sound_m_s) * (abs_theta + libm::sinf(abs_theta));
     delay.copysign(theta)
 }
 /// Standard adult head radius used by Woodworth ITD spatialization (metres).

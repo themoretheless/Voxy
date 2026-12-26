@@ -456,15 +456,15 @@ pub(super) fn spatial_route(
                 crate::source_azimuth_radians(listener.position, listener.right, position);
             if azimuth > 0.0 {
                 if cue.elevation_ild_db > 0.0 {
-                    gains[0] *= 10.0_f32.powf(-cue.elevation_ild_db / 20.0);
+                    gains[0] *= libm::powf(10.0, -cue.elevation_ild_db / 20.0);
                 } else {
-                    gains[1] *= 10.0_f32.powf(cue.elevation_ild_db / 20.0);
+                    gains[1] *= libm::powf(10.0, cue.elevation_ild_db / 20.0);
                 }
             } else if azimuth < 0.0 {
                 if cue.elevation_ild_db > 0.0 {
-                    gains[1] *= 10.0_f32.powf(-cue.elevation_ild_db / 20.0);
+                    gains[1] *= libm::powf(10.0, -cue.elevation_ild_db / 20.0);
                 } else {
-                    gains[0] *= 10.0_f32.powf(cue.elevation_ild_db / 20.0);
+                    gains[0] *= libm::powf(10.0, cue.elevation_ild_db / 20.0);
                 }
             }
         }
