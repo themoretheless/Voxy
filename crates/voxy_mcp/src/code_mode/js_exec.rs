@@ -680,7 +680,6 @@ fn send_json_line<T: Serialize>(stdin: &mut ChildStdin, msg: &T) -> Result<(), S
 mod tests {
     use super::*;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -706,10 +705,23 @@ mod tests {
 
     fn wrapper(scratch: &Scratch, source: &str) -> PathBuf {
         let path = scratch.0.join("node-wrapper");
-        fs::write(&path, source).expect("write Node wrapper");
-        let mut permissions = fs::metadata(&path).expect("wrapper metadata").permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&path, permissions).expect("make wrapper executable");
+        // A test on another thread may fork while this process has the file open
+        // for writing. That child keeps the descriptor until it execs, and running
+        // the wrapper meanwhile fails with ETXTBSY. Only a separate process, gone
+        // before the wrapper runs, ever opens the file for writing.
+        let mut writer = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("start Node wrapper writer");
+        writer
+            .stdin
+            .take()
+            .expect("wrapper writer stdin")
+            .write_all(source.as_bytes())
+            .expect("write Node wrapper");
+        assert!(writer.wait().expect("wait for wrapper writer").success());
         path
     }
 

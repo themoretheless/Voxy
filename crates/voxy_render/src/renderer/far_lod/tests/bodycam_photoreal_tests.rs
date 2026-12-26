@@ -952,10 +952,23 @@ fn metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff() 
                 }
                 started.elapsed().as_secs_f64() * 1000.0 / f64::from(iterations)
             };
-            let full_near_ms = bench_near(&camera_bind, 40);
-            let fast_near_ms = bench_near(&near_fast_camera_bind, 40);
+            // Alternate the two shaders and compare medians, as the far cost above
+            // does. Tests in other threads share this GPU, and one burst of their
+            // work over a single long run of either shader decided the comparison.
+            let median = |mut values: Vec<f64>| -> f64 {
+                values.sort_by(f64::total_cmp);
+                values[values.len() / 2]
+            };
+            let mut full_samples = Vec::new();
+            let mut fast_samples = Vec::new();
+            for _ in 0..9 {
+                full_samples.push(bench_near(&camera_bind, 10));
+                fast_samples.push(bench_near(&near_fast_camera_bind, 10));
+            }
+            let full_near_ms = median(full_samples.clone());
+            let fast_near_ms = median(fast_samples.clone());
             println!(
-                "bodycam near-shader offscreen cost 1920x1080: full={full_near_ms:.3} ms/iter near-LOD={fast_near_ms:.3} ms/iter speedup={:.2}x",
+                "bodycam near-shader offscreen cost 1920x1080: full={full_near_ms:.3} ms/iter (samples={full_samples:?}) near-LOD={fast_near_ms:.3} ms/iter (samples={fast_samples:?}) speedup={:.2}x",
                 full_near_ms / fast_near_ms.max(1e-6)
             );
             assert!(

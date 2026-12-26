@@ -39,7 +39,12 @@ use voxy_scene::{
 };
 
 const MAX_BYTES: usize = 256 * 1024;
+/// Reply wait of one attempt that the caller retries, so a lost reply stays cheap.
 const CLIENT_TIMEOUT: Duration = Duration::from_millis(150);
+/// Reply wait of an exchange without a retry. The reply always comes, and a
+/// loaded machine may take longer than one retried attempt to schedule the
+/// proxy and server threads and to sync the nonce file.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(15);
 const MAX_ATTEMPTS: usize = 160;
@@ -1939,9 +1944,9 @@ fn crafted_exchange(
     batch: Vec<u8>,
 ) -> Vec<Vec<u8>> {
     server.push_crafted(batch);
-    let mut stream = connect_stream(proxy_addr, CLIENT_TIMEOUT).expect("connect crafted exchange");
+    let mut stream = connect_stream(proxy_addr, REPLY_TIMEOUT).expect("connect crafted exchange");
     write_request_frame(&mut stream, &REQUEST_CRAFTED).expect("write crafted request");
-    let (frames, _) = read_frames_until_drain(&mut stream, CLIENT_TIMEOUT, DRAIN_TIMEOUT);
+    let (frames, _) = read_frames_until_drain(&mut stream, REPLY_TIMEOUT, DRAIN_TIMEOUT);
     frames
 }
 
@@ -2159,7 +2164,7 @@ fn keyed_snapshot_faults_and_injections_over_real_tcp() {
     assert_eq!(reconnected.persistent_last(), Some(last_after_duplicate));
     assert_eq!(reconnected.confirmed(), None);
 
-    let mut stream = connect_stream(clean.addr(), CLIENT_TIMEOUT).expect("connect reconnect");
+    let mut stream = connect_stream(clean.addr(), REPLY_TIMEOUT).expect("connect reconnect");
     let mut request = Vec::new();
     reconnected
         .client
@@ -2167,7 +2172,7 @@ fn keyed_snapshot_faults_and_injections_over_real_tcp() {
         .write_request(&mut request)
         .expect("encode reconnect baseline");
     write_request_frame(&mut stream, &request).expect("write reconnect request");
-    let (frames, _) = read_frames_until_drain(&mut stream, CLIENT_TIMEOUT, DRAIN_TIMEOUT);
+    let (frames, _) = read_frames_until_drain(&mut stream, REPLY_TIMEOUT, DRAIN_TIMEOUT);
     assert!(!frames.is_empty());
     for frame in frames {
         let _ = reconnected.handle_frame(&frame);
@@ -2702,7 +2707,7 @@ fn keyed_prediction_faults_and_reconnect_over_real_tcp() {
     // tick 16 and advance applied ack to (4, 16).
     server.publish(scene_snapshot(0, 16));
     server.set_applied(4, 16);
-    let mut stream = connect_stream(clean.addr(), CLIENT_TIMEOUT).expect("connect prediction sync");
+    let mut stream = connect_stream(clean.addr(), REPLY_TIMEOUT).expect("connect prediction sync");
     let scene = predictor
         .synchronize_authenticated(&mut stream, &registry, 8, MAX_BYTES)
         .expect("synchronize_authenticated over TCP")
@@ -2757,7 +2762,7 @@ fn keyed_prediction_faults_and_reconnect_over_real_tcp() {
 
     server.publish(scene_snapshot(0, 17));
     server.set_applied(5, 17);
-    let mut stream = connect_stream(clean.addr(), CLIENT_TIMEOUT).expect("connect reconnect sync");
+    let mut stream = connect_stream(clean.addr(), REPLY_TIMEOUT).expect("connect reconnect sync");
     let scene = reconnected
         .synchronize_authenticated(&mut stream, &registry, 8, MAX_BYTES)
         .expect("reconnected synchronize_authenticated")
@@ -3315,11 +3320,10 @@ fn keyed_character_checkpoint_and_reorder_over_real_tcp() {
     assert!(error.to_lowercase().contains("replay"), "{error}");
     assert_eq!(reconnected.persistent_last(), Some(last_after_duplicate));
 
-    let mut stream =
-        connect_stream(clean.addr(), CLIENT_TIMEOUT).expect("connect record reconnect");
+    let mut stream = connect_stream(clean.addr(), REPLY_TIMEOUT).expect("connect record reconnect");
     write_request_frame(&mut stream, &REQUEST_CHARACTER)
         .expect("write reconnect character request");
-    let (frames, _) = read_frames_until_drain(&mut stream, CLIENT_TIMEOUT, DRAIN_TIMEOUT);
+    let (frames, _) = read_frames_until_drain(&mut stream, REPLY_TIMEOUT, DRAIN_TIMEOUT);
     assert!(!frames.is_empty());
     for frame in frames {
         let _ = reconnected.accept(AuthenticatedRecordKind::Character, &frame);
@@ -3337,7 +3341,7 @@ fn keyed_character_checkpoint_and_reorder_over_real_tcp() {
     // holds the first reply and delivers the second (higher nonce/sequence)
     // first, then the older reply which must be replay-rejected.
     let mut reorder_proxy = FaultProxy::start(server.addr(), FaultConfig::reorder(0x57A1_00D5));
-    let mut stream = connect_stream(reorder_proxy.addr(), CLIENT_TIMEOUT).expect("connect reorder");
+    let mut stream = connect_stream(reorder_proxy.addr(), REPLY_TIMEOUT).expect("connect reorder");
     let mut pipelined = Vec::new();
     pipelined.extend_from_slice(&REQUEST_CHARACTER);
     pipelined.extend_from_slice(&REQUEST_CHARACTER);
@@ -3458,7 +3462,7 @@ fn tcp_proxy_reordered_and_bounded_queue_semantics() {
     let mut reorder_proxy = FaultProxy::start(server.addr(), FaultConfig::reorder(0x57A1_0006));
     let mut snapshot_session = SnapshotSession::with_persistent(&watermark_path, key.clone());
     let mut stream =
-        connect_stream(reorder_proxy.addr(), CLIENT_TIMEOUT).expect("connect reorder snapshot");
+        connect_stream(reorder_proxy.addr(), REPLY_TIMEOUT).expect("connect reorder snapshot");
     let mut snapshot_requests = Vec::new();
     for _ in 0..2 {
         snapshot_session
@@ -3504,7 +3508,7 @@ fn tcp_proxy_reordered_and_bounded_queue_semantics() {
             .expect("prediction client for reorder");
     assert_eq!(predictor.persistent_last(), Some(first_reply.nonce));
     let mut stream =
-        connect_stream(reorder_proxy.addr(), CLIENT_TIMEOUT).expect("connect reorder prediction");
+        connect_stream(reorder_proxy.addr(), REPLY_TIMEOUT).expect("connect reorder prediction");
     let mut prediction_requests = Vec::new();
     for _ in 0..2 {
         PredictionUpdate::write_request(predictor.baseline(), &mut prediction_requests)
@@ -3564,7 +3568,7 @@ fn tcp_proxy_reordered_and_bounded_queue_semantics() {
         Some(first_pred.reply.nonce)
     );
     let mut stream =
-        connect_stream(collect_proxy.addr(), CLIENT_TIMEOUT).expect("connect bounded queue");
+        connect_stream(collect_proxy.addr(), REPLY_TIMEOUT).expect("connect bounded queue");
     let mut queued_requests = Vec::new();
     for _ in 0..5 {
         queued_session
@@ -3615,7 +3619,7 @@ fn tcp_proxy_reordered_and_bounded_queue_semantics() {
     // Follow-up over a clean proxy confirms convergence after the queue drops:
     // the stale confirmed tick-3 baseline now receives an up-to-date reply.
     let mut clean = FaultProxy::start(server.addr(), FaultConfig::clean(0x57A1_00C8));
-    let mut stream = connect_stream(clean.addr(), CLIENT_TIMEOUT).expect("connect queue follow-up");
+    let mut stream = connect_stream(clean.addr(), REPLY_TIMEOUT).expect("connect queue follow-up");
     let mut follow_up = Vec::new();
     queued_session
         .client
@@ -3623,7 +3627,7 @@ fn tcp_proxy_reordered_and_bounded_queue_semantics() {
         .write_request(&mut follow_up)
         .expect("encode follow-up request");
     write_request_frame(&mut stream, &follow_up).expect("write follow-up request");
-    let (frames, _) = read_frames_until_drain(&mut stream, CLIENT_TIMEOUT, DRAIN_TIMEOUT);
+    let (frames, _) = read_frames_until_drain(&mut stream, REPLY_TIMEOUT, DRAIN_TIMEOUT);
     assert!(!frames.is_empty(), "follow-up reply expected");
     for frame in frames {
         let _ = queued_session.handle_frame(&frame);

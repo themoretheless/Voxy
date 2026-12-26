@@ -2718,12 +2718,34 @@ fn scoped_character_snapshot_epoch_session_tamper_replay_and_legacy()
         "unexpected session error: {error}"
     );
 
-    // Legacy unkeyed character requests remain accepted on the scoped server.
-    let (legacy_sequence, legacy_tick, legacy_character) =
-        CharacterReplicationSnapshot::request(&mut connect(address)?, MAX_BYTES)?;
-    assert_eq!(legacy_sequence, sequence);
-    assert_eq!(legacy_tick, applied_tick);
-    assert_eq!(legacy_character.scene.tick, character.scene.tick);
+    // Legacy unkeyed character requests remain accepted on the scoped server and
+    // describe the same state. The server keeps ticking between connections, so
+    // compare replies only when scoped requests on both sides saw the same tick.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut before = (sequence, applied_tick, character.clone());
+    loop {
+        let (legacy_sequence, legacy_tick, legacy_character) =
+            CharacterReplicationSnapshot::request(&mut connect(address)?, MAX_BYTES)?;
+        let (_, sequence, applied_tick, after) = CharacterReplicationSnapshot::request_scoped(
+            &mut connect(address)?,
+            session_id,
+            0,
+            MAX_BYTES,
+        )?;
+        assert!(before.2.scene.tick <= legacy_character.scene.tick);
+        assert!(legacy_character.scene.tick <= after.scene.tick);
+        if before.2.scene.tick == after.scene.tick {
+            assert_eq!(legacy_sequence, before.0);
+            assert_eq!(legacy_tick, before.1);
+            assert_eq!(legacy_character.scene.tick, before.2.scene.tick);
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no two scoped requests saw the same server tick"
+        );
+        before = (sequence, applied_tick, after);
+    }
 
     // Durable client epoch helper for scoped character callers: persist the
     // returned server epoch with an anchored companion and reject stale epochs.
