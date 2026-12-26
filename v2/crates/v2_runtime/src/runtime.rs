@@ -1,16 +1,21 @@
 use crate::{EngineContext, InputState};
-use v2_audio::{AudioEngine, sync_audio_world};
-use v2_ecs::{TypeRegistry, World};
+use std::collections::HashMap;
+use v2_audio::{AudioEngine, AudioSource, PlaySoundEvent, is_builtin_clip, sync_audio_world};
+use v2_ecs::{
+    BlockEdit, EditTarget, MeshRenderer, TypeRegistry, World, WorldSnapshot, restore_snapshot,
+};
 use v2_math::Aabb;
 use v2_physics::step_physics;
 use v2_render::{FrameStats, RenderCamera, WorldRenderer};
 use v2_ui::UiDrawList;
-use v2_world::VoxelWorld;
+use v2_world::{BlockId, VoxelWorld};
 
 /// Strict DAG extension trait implemented by every game crate (no dependency on `v2_editor`!).
 pub trait GamePlugin {
     fn name(&self) -> &'static str;
     fn register_types(&mut self, _types: &mut TypeRegistry) {}
+    /// Builds the default world when there is no authored scene. It is not called for a world
+    /// loaded from a scene or `.pak`, so gameplay state must live in components, not in `self`.
     fn setup_world(&mut self, world: &mut World, voxels: &mut VoxelWorld);
     fn fixed_update(
         &mut self,
@@ -71,6 +76,18 @@ pub struct EngineRuntime {
     pub input: InputState,
     pub clock: FixedClock,
     pub last_stats: FrameStats,
+    /// Revision of every clip asset already handed to this runtime's mixer.
+    mixer_clips: HashMap<String, u64>,
+}
+
+impl EditTarget for EngineRuntime {
+    fn world(&mut self) -> &mut World {
+        &mut self.world
+    }
+
+    fn swap_block(&mut self, edit: BlockEdit) -> Option<u16> {
+        Some(self.voxels.set_block(edit.pos, BlockId(edit.block)).0)
+    }
 }
 
 impl EngineRuntime {
@@ -84,23 +101,55 @@ impl EngineRuntime {
             input: InputState::default(),
             clock: FixedClock::default(),
             last_stats: FrameStats::default(),
+            mixer_clips: HashMap::new(),
         })
     }
 
-    pub fn step(&mut self, plugin: &mut dyn GamePlugin, dt: f32) {
+    /// Builds a runtime from authored data instead of `GamePlugin::setup_world`.
+    pub fn from_scene(
+        ctx: &EngineContext,
+        entities: &WorldSnapshot,
+        voxels: VoxelWorld,
+    ) -> Result<Self, String> {
+        let mut runtime = Self::new(ctx)?;
+        restore_snapshot(entities, &mut runtime.world, &ctx.types).map_err(|e| e.to_string())?;
+        runtime.voxels = voxels;
+        Ok(runtime)
+    }
+
+    pub fn step(&mut self, ctx: &mut EngineContext, plugin: &mut dyn GamePlugin, dt: f32) {
         self.world.advance_tick();
         plugin.fixed_update(&mut self.world, &mut self.voxels, &self.input, dt);
         step_physics(&mut self.world, &self.voxels, dt);
+        self.sync_clips(ctx);
         if let Ok(mut mixer) = self.audio.mixer.try_lock() {
             sync_audio_world(&mut self.world, &mut mixer);
         }
         self.clock.ticks += 1;
     }
 
+    /// Loads sounds referenced by components, including events spawned during this tick.
+    fn sync_clips(&mut self, ctx: &mut EngineContext) {
+        let sources = self.world.iter::<AudioSource>().map(|(_, s)| &s.clip);
+        let events = self.world.iter::<PlaySoundEvent>().map(|(_, e)| &e.clip);
+        for key in sources.chain(events).filter(|k| !is_builtin_clip(k)) {
+            let Some(revision) = ctx.ensure_clip(key) else {
+                continue;
+            };
+            if self.mixer_clips.get(key) != Some(&revision)
+                && let Some(clip) = ctx.clip(key)
+                && let Ok(mut mixer) = self.audio.mixer.lock()
+            {
+                mixer.register_clip(key.as_str(), clip);
+                self.mixer_clips.insert(key.clone(), revision);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render_to_target(
         &mut self,
-        ctx: &EngineContext,
+        ctx: &mut EngineContext,
         target_view: &wgpu::TextureView,
         width: u32,
         height: u32,
@@ -108,6 +157,9 @@ impl EngineRuntime {
         camera_override: Option<RenderCamera>,
         selected_aabb: Option<Aabb>,
     ) -> FrameStats {
+        for (_, renderer) in self.world.iter::<MeshRenderer>() {
+            ctx.ensure_mesh(&renderer.mesh);
+        }
         let stats = self.renderer.render_scene(
             &ctx.gpu,
             &ctx.meshes,

@@ -12,30 +12,27 @@ pub struct GpuContext {
 
 impl GpuContext {
     pub fn new_headless() -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .map_err(|e| format!("failed to request GPU adapter: {e}"))?;
-        let adapter_name = adapter.get_info().name;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .map_err(|e| format!("failed to request GPU device: {e}"))?;
-        Ok(Self {
-            instance,
-            adapter,
-            device: Arc::new(device),
-            queue: Arc::new(queue),
-            adapter_name,
-        })
+        Self::from_instance(new_instance(), None)
     }
 
-    pub fn new_with_surface(surface: &wgpu::Surface<'_>) -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    /// Creates the window surface together with a context able to present to it.
+    /// Both must come from one `wgpu::Instance`, so callers never create an instance themselves.
+    pub fn for_window(
+        window: impl Into<wgpu::SurfaceTarget<'static>>,
+    ) -> Result<(wgpu::Surface<'static>, Self), String> {
+        let instance = new_instance();
+        let surface = instance.create_surface(window).map_err(|e| e.to_string())?;
+        let gpu = Self::from_instance(instance, Some(&surface))?;
+        Ok((surface, gpu))
+    }
+
+    fn from_instance(
+        instance: wgpu::Instance,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<Self, String> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(surface),
+            compatible_surface,
             ..Default::default()
         }))
         .map_err(|e| format!("failed to request GPU adapter: {e}"))?;
@@ -51,4 +48,8 @@ impl GpuContext {
             adapter_name,
         })
     }
+}
+
+fn new_instance() -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
 }

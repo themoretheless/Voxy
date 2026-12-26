@@ -51,6 +51,12 @@ impl World {
         self.allocator.spawn()
     }
 
+    /// Revives a despawned entity under its original handle (used by Undo). The entity comes
+    /// back without components. Fails if its slot is occupied.
+    pub(crate) fn revive(&mut self, entity: Entity) -> bool {
+        self.allocator.revive(entity)
+    }
+
     pub fn despawn(&mut self, entity: Entity) -> bool {
         if !self.allocator.despawn(entity) {
             return false;

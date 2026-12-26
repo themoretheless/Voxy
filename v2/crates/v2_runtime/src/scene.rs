@@ -1,0 +1,192 @@
+use std::collections::BTreeMap;
+use v2_ecs::{
+    JsonValue, TypeRegistry, World, WorldSnapshot, capture_scene_snapshot, parse_json,
+    snapshot_from_value, snapshot_to_value, to_json_pretty,
+};
+use v2_world::{BlockId, BlockRegistry, Chunk, ChunkPos, VoxelWorld};
+
+const SCENE_VERSION: u32 = 2;
+
+/// Everything an authored level consists of: ECS entities plus voxel terrain.
+#[derive(Clone, Debug)]
+pub struct SceneDocument {
+    pub entities: WorldSnapshot,
+    /// `None` only for version 1 files, which were written before scenes stored voxels.
+    pub voxels: Option<VoxelWorld>,
+}
+
+impl SceneDocument {
+    pub fn capture(world: &World, voxels: &VoxelWorld, types: &TypeRegistry) -> Self {
+        Self {
+            entities: capture_scene_snapshot(world, types),
+            voxels: Some(voxels.clone()),
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String, String> {
+        let JsonValue::Object(mut root) = snapshot_to_value(&self.entities) else {
+            return Err("scene snapshot is not a JSON object".into());
+        };
+        if let Some(voxels) = &self.voxels {
+            root.insert("version".into(), JsonValue::Number(SCENE_VERSION as f64));
+            root.insert("voxels".into(), voxels_to_value(voxels)?);
+        }
+        Ok(to_json_pretty(&JsonValue::Object(root)))
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let root = parse_json(text).map_err(|e| e.to_string())?;
+        let entities = snapshot_from_value(&root).map_err(|e| e.to_string())?;
+        let voxels = match (entities.version, root.get("voxels")) {
+            (1, None) => None,
+            (SCENE_VERSION, Some(v)) => Some(voxels_from_value(v)?),
+            (SCENE_VERSION, None) => return Err("scene is missing its `voxels` section".into()),
+            (v, _) => return Err(format!("unsupported scene version {v}")),
+        };
+        Ok(Self { entities, voxels })
+    }
+}
+
+/// Chunks are stored as `<palette index>*<count>` runs; the palette holds block names so
+/// renumbering block ids does not break saved scenes.
+fn voxels_to_value(voxels: &VoxelWorld) -> Result<JsonValue, String> {
+    let mut palette: Vec<BlockId> = Vec::new();
+    let mut chunks = Vec::new();
+    for pos in voxels.chunk_positions() {
+        let Some(chunk) = voxels.chunk(pos).filter(|c| !c.is_empty()) else {
+            continue;
+        };
+        let mut runs = Vec::new();
+        for (id, count) in chunk.runs() {
+            if !voxels.blocks.contains(id) {
+                return Err(format!("chunk {pos:?} contains unknown block id {}", id.0));
+            }
+            let slot = palette.iter().position(|&p| p == id).unwrap_or_else(|| {
+                palette.push(id);
+                palette.len() - 1
+            });
+            runs.push(format!("{slot}*{count}"));
+        }
+        chunks.push(JsonValue::Object(BTreeMap::from([
+            (
+                "pos".into(),
+                JsonValue::String(format!("{} {} {}", pos.x, pos.y, pos.z)),
+            ),
+            ("blocks".into(), JsonValue::String(runs.join(" "))),
+        ])));
+    }
+    let names = palette
+        .iter()
+        .map(|&id| JsonValue::String(voxels.blocks.get(id).name.into()))
+        .collect();
+    Ok(JsonValue::Object(BTreeMap::from([
+        ("palette".into(), JsonValue::Array(names)),
+        ("chunks".into(), JsonValue::Array(chunks)),
+    ])))
+}
+
+fn voxels_from_value(value: &JsonValue) -> Result<VoxelWorld, String> {
+    let array = |key: &str| {
+        value
+            .get(key)
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| format!("scene voxels are missing `{key}`"))
+    };
+    let registry = BlockRegistry::with_defaults();
+    let palette = array("palette")?
+        .iter()
+        .map(|v| {
+            let name = v.as_str().ok_or("block palette entries must be strings")?;
+            registry
+                .find(name)
+                .ok_or_else(|| format!("unknown block `{name}`"))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let mut chunks = BTreeMap::new();
+    for item in array("chunks")? {
+        let text = |key: &str| {
+            item.get(key)
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| format!("voxel chunk is missing `{key}`"))
+        };
+        let pos_text = text("pos")?;
+        let bad_pos = || format!("invalid chunk position `{pos_text}`");
+        let coords = pos_text
+            .split_whitespace()
+            .map(|c| c.parse::<i32>().map_err(|_| bad_pos()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let [x, y, z] = coords[..] else {
+            return Err(bad_pos());
+        };
+
+        let runs = text("blocks")?
+            .split_whitespace()
+            .map(|run| {
+                let parsed = run.split_once('*').and_then(|(slot, count)| {
+                    let id = *palette.get(slot.parse::<usize>().ok()?)?;
+                    Some((id, count.parse::<u32>().ok()?))
+                });
+                parsed.ok_or_else(|| format!("invalid block run `{run}` in chunk {pos_text}"))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let chunk = Chunk::from_runs(&runs).map_err(|e| format!("chunk {pos_text}: {e}"))?;
+        if chunks.insert(ChunkPos::new(x, y, z), chunk).is_some() {
+            return Err(format!("duplicate voxel chunk {pos_text}"));
+        }
+    }
+    Ok(VoxelWorld::from_chunks(chunks))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use v2_math::IVec3;
+
+    fn roundtrip(voxels: &VoxelWorld) -> VoxelWorld {
+        let types = TypeRegistry::new();
+        let text = SceneDocument::capture(&World::new(), voxels, &types)
+            .to_json()
+            .unwrap();
+        SceneDocument::from_json(&text).unwrap().voxels.unwrap()
+    }
+
+    #[test]
+    fn voxels_survive_json_roundtrip() {
+        let mut src = VoxelWorld::generate_sandbox_island();
+        src.set_block(IVec3::new(-33, -17, 40), BlockId::GLOW_AMBER);
+        let out = roundtrip(&src);
+        for pos in src.chunk_positions() {
+            let want = src.chunk(pos).unwrap();
+            if !want.is_empty() {
+                assert_eq!(want.runs(), out.chunk(pos).unwrap().runs(), "{pos:?}");
+            }
+        }
+        assert_eq!(out.get_block(IVec3::new(-33, -17, 40)), BlockId::GLOW_AMBER);
+        assert_eq!(roundtrip(&VoxelWorld::new()).chunk_count(), 0);
+    }
+
+    #[test]
+    fn damaged_or_future_scenes_are_rejected() {
+        let v2 = |voxels: &str| format!(r#"{{"version":2,"entities":[],"voxels":{voxels}}}"#);
+        let chunk = |blocks: &str| {
+            v2(&format!(
+                r#"{{"palette":["Air","Stone"],"chunks":[{{"pos":"0 0 0","blocks":"{blocks}"}}]}}"#
+            ))
+        };
+        assert!(SceneDocument::from_json(&chunk("1*4096")).is_ok());
+        for bad in [
+            chunk("1*4095"),
+            chunk("1*4097"),
+            chunk("2*4096"),
+            chunk("junk"),
+            v2(r#"{"palette":["Unobtainium"],"chunks":[]}"#),
+            r#"{"version":2,"entities":[]}"#.to_string(),
+            r#"{"version":3,"entities":[]}"#.to_string(),
+        ] {
+            assert!(SceneDocument::from_json(&bad).is_err(), "accepted {bad}");
+        }
+        let v1 = SceneDocument::from_json(r#"{"version":1,"entities":[]}"#).unwrap();
+        assert!(v1.voxels.is_none());
+    }
+}

@@ -12,7 +12,7 @@ mod scene;
 mod storage;
 mod world;
 
-pub use command::{CommandBus, CommandError, EditorCommand};
+pub use command::{BlockEdit, CommandBus, CommandError, EditTarget, EditorCommand};
 pub use components::{
     Camera3D, DirectionalLight, MeshRenderer, Name, Parent, TransformComponent, register_core_types,
 };
@@ -23,8 +23,9 @@ pub use reflect::{
     TypeRegistry, ValueKind, dynamic_from_json, dynamic_to_json, visit_entity_field,
 };
 pub use scene::{
-    EntitySnapshot, WorldSnapshot, capture_persist_snapshot, capture_scene_snapshot,
-    restore_snapshot, snapshot_from_json, snapshot_to_json,
+    EntitySnapshot, WorldSnapshot, capture_entity, capture_persist_snapshot,
+    capture_scene_snapshot, restore_snapshot, snapshot_from_json, snapshot_from_value,
+    snapshot_to_json, snapshot_to_value,
 };
 pub use v2_reflect_derive::Reflect;
 pub use world::World;
@@ -149,6 +150,70 @@ mod tests {
         let remapped_target = patrol.target.expect("target remapped");
         assert_ne!(remapped_target, target);
         assert_eq!(w2.get::<Name>(remapped_target).unwrap().value, "Target");
+    }
+
+    #[test]
+    fn reference_to_a_deleted_entity_is_not_saved() {
+        let types = test_registry();
+        let mut w = World::new();
+        let target = w.spawn();
+        let guard = w.spawn();
+        w.insert(
+            guard,
+            Patrol {
+                speed: 1.0,
+                target: Some(target),
+                cached_step: 0,
+            },
+        );
+        w.despawn(target);
+        let newcomer = w.spawn();
+        assert_eq!(newcomer.index, target.index);
+
+        let snap = capture_scene_snapshot(&w, &types);
+        let mut w2 = World::new();
+        restore_snapshot(&snap, &mut w2, &types).unwrap();
+        assert_eq!(w2.iter::<Patrol>().next().unwrap().1.target, None);
+    }
+
+    #[test]
+    fn undo_of_despawn_keeps_older_history_working() {
+        let types = test_registry();
+        let mut w = World::new();
+        let mut bus = CommandBus::new();
+        let e = w.spawn();
+        w.insert(e, Name::new("Original"));
+        let rename = EditorCommand::SetField {
+            entity: e,
+            component_id: "core.name".into(),
+            field: "value".into(),
+            new_value: DynamicValue::String("Renamed".into()),
+            merge_key: None,
+        };
+        bus.apply(&mut w, &types, rename).unwrap();
+        bus.apply(&mut w, &types, EditorCommand::Despawn { entity: e })
+            .unwrap();
+        assert!(!w.is_alive(e));
+
+        for _ in 0..2 {
+            assert!(bus.undo(&mut w, &types).unwrap());
+            assert_eq!(w.get::<Name>(e).unwrap().value, "Renamed");
+            assert!(bus.undo(&mut w, &types).unwrap());
+            assert_eq!(w.get::<Name>(e).unwrap().value, "Original");
+            assert!(bus.redo(&mut w, &types).unwrap());
+            assert!(bus.redo(&mut w, &types).unwrap());
+            assert!(!w.is_alive(e));
+        }
+
+        let blocks = EditorCommand::SetBlocks {
+            edits: vec![BlockEdit {
+                pos: v2_math::IVec3::ZERO,
+                block: 1,
+            }],
+            stroke: 0,
+        };
+        let error = bus.apply(&mut w, &types, blocks).unwrap_err();
+        assert_eq!(error, CommandError::NoTerrain);
     }
 
     #[test]

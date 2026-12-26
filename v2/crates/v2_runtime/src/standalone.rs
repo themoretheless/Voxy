@@ -1,5 +1,7 @@
-use crate::{EngineContext, EngineRuntime, GamePlugin, InputKey, MouseBtn};
-use std::path::Path;
+use crate::{
+    EngineContext, EngineRuntime, GamePlugin, GameSource, InputKey, MouseBtn, PAK_FILE, load_game,
+};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use v2_math::Vec2;
@@ -11,23 +13,14 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowAttributes, WindowId};
 
-/// Headless GPU render path used for automated visual inspection and smoke tests.
-pub fn run_headless_screenshot(
-    plugin: &mut dyn GamePlugin,
+/// Renders one frame into memory as RGBA8. With a plugin its HUD is drawn on top.
+pub fn capture_frame(
+    ctx: &mut EngineContext,
+    runtime: &mut EngineRuntime,
+    hud_plugin: Option<&mut dyn GamePlugin>,
     width: u32,
     height: u32,
-    steps: u32,
-    out_path: impl AsRef<Path>,
-) -> Result<FrameStats, String> {
-    let mut ctx = EngineContext::new_headless()?;
-    plugin.register_types(&mut ctx.types);
-    let mut runtime = EngineRuntime::new(&ctx)?;
-    plugin.setup_world(&mut runtime.world, &mut runtime.voxels);
-    runtime.input.viewport_size = Vec2::new(width as f32, height as f32);
-    for _ in 0..steps {
-        runtime.step(plugin, runtime.clock.fixed_dt);
-    }
-
+) -> Result<(Vec<u8>, FrameStats), String> {
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let target = ctx.gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("headless_target"),
@@ -44,32 +37,92 @@ pub fn run_headless_screenshot(
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut stats = runtime.render_to_target(&ctx, &view, width, height, format, None, None);
+    let mut stats = runtime.render_to_target(ctx, &view, width, height, format, None, None);
 
-    let mut hud = UiDrawList::new(width, height);
-    plugin.draw_hud(
-        &runtime.world,
-        &runtime.voxels,
-        stats,
-        width,
-        height,
-        &mut hud,
-    );
-    stats.ui_batches = hud.batches.len() as u32;
-    runtime
-        .renderer
-        .render_ui(&ctx.gpu, &view, width, height, format, &hud, None, None);
+    if let Some(plugin) = hud_plugin {
+        let mut hud = UiDrawList::new(width, height);
+        plugin.draw_hud(
+            &runtime.world,
+            &runtime.voxels,
+            stats,
+            width,
+            height,
+            &mut hud,
+        );
+        stats.ui_batches = hud.batches.len() as u32;
+        runtime
+            .renderer
+            .render_ui(&ctx.gpu, &view, width, height, format, &hud, None, None);
+    }
 
     let rgba = read_texture_rgba(&ctx.gpu, &target, width, height)?;
+    Ok((rgba, stats))
+}
+
+/// Headless GPU render path used for automated visual inspection and smoke tests.
+pub fn run_headless_screenshot(
+    plugin: &mut dyn GamePlugin,
+    source: &GameSource,
+    width: u32,
+    height: u32,
+    steps: u32,
+    out_path: impl AsRef<Path>,
+) -> Result<FrameStats, String> {
+    let mut ctx = EngineContext::new_headless()?;
+    let mut runtime = load_game(&mut ctx, plugin, source)?;
+    runtime.input.viewport_size = Vec2::new(width as f32, height as f32);
+    for _ in 0..steps {
+        runtime.step(&mut ctx, plugin, runtime.clock.fixed_dt);
+    }
+    let (rgba, stats) = capture_frame(&mut ctx, &mut runtime, Some(plugin), width, height)?;
     write_png_rgba(out_path, width, height, &rgba)?;
     Ok(stats)
 }
 
+/// Command line of a shipped game: `[--pak FILE] [--screenshot FILE [--steps N]]`.
+/// Without `--pak` it runs `game.v2.pak` next to the executable, else the world built in code.
+pub fn run_player<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> {
+    let mut pak = None;
+    let mut screenshot = None;
+    let mut steps = 20;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--pak" => pak = Some(PathBuf::from(value()?)),
+            "--screenshot" => screenshot = Some(value()?),
+            "--steps" => steps = value()?.parse().map_err(|e| format!("--steps: {e}"))?,
+            _ => return Err(format!("unknown argument `{arg}`")),
+        }
+    }
+    let bundled = || {
+        let path = std::env::current_exe().ok()?.with_file_name(PAK_FILE);
+        path.is_file().then_some(path)
+    };
+    let source = pak
+        .or_else(bundled)
+        .map_or(GameSource::Code, GameSource::Pak);
+
+    let Some(out) = screenshot else {
+        return run_standalone(plugin, source);
+    };
+    let stats = run_headless_screenshot(&mut plugin, &source, 1280, 720, steps, &out)?;
+    println!(
+        "SCREENSHOT OK {out} ({:.2} ms, chunks={}, quads={}, draws={}, source={source:?})",
+        stats.cpu_render_ms, stats.voxel_chunks, stats.voxel_quads, stats.mesh_draws
+    );
+    Ok(())
+}
+
 /// Runs a shipped standalone game directly on the swapchain — ZERO editor code linked!
-pub fn run_standalone<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> {
+pub fn run_standalone<G: GamePlugin + 'static>(
+    mut plugin: G,
+    source: GameSource,
+) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = StandaloneApp {
         plugin: &mut plugin,
+        source,
         window: None,
         surface: None,
         config: None,
@@ -87,6 +140,7 @@ pub fn run_standalone<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), Stri
 
 struct StandaloneApp<'a> {
     plugin: &'a mut dyn GamePlugin,
+    source: GameSource,
     window: Option<Arc<Window>>,
     surface: Option<wgpu::Surface<'static>>,
     config: Option<wgpu::SurfaceConfiguration>,
@@ -112,17 +166,8 @@ impl ApplicationHandler for StandaloneApp<'_> {
                 return;
             }
         };
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = match instance.create_surface(window.clone()) {
-            Ok(s) => s,
-            Err(e) => {
-                self.error = Some(e.to_string());
-                event_loop.exit();
-                return;
-            }
-        };
-        let gpu = match GpuContext::new_with_surface(&surface) {
-            Ok(g) => g,
+        let (surface, gpu) = match GpuContext::for_window(window.clone()) {
+            Ok(pair) => pair,
             Err(e) => {
                 self.error = Some(e);
                 event_loop.exit();
@@ -151,8 +196,7 @@ impl ApplicationHandler for StandaloneApp<'_> {
         surface.configure(&gpu.device, &config);
 
         let mut ctx = EngineContext::with_gpu(gpu);
-        self.plugin.register_types(&mut ctx.types);
-        let mut runtime = match EngineRuntime::new(&ctx) {
+        let mut runtime = match load_game(&mut ctx, self.plugin, &self.source) {
             Ok(r) => r,
             Err(e) => {
                 self.error = Some(e);
@@ -160,8 +204,6 @@ impl ApplicationHandler for StandaloneApp<'_> {
                 return;
             }
         };
-        self.plugin
-            .setup_world(&mut runtime.world, &mut runtime.voxels);
         let _ = runtime.audio.try_start_output();
         runtime.input.viewport_focused = true;
         runtime.input.viewport_size = Vec2::new(config.width as f32, config.height as f32);
@@ -179,7 +221,7 @@ impl ApplicationHandler for StandaloneApp<'_> {
             self.window.as_ref(),
             self.surface.as_ref(),
             self.config.as_mut(),
-            self.ctx.as_ref(),
+            self.ctx.as_mut(),
             self.runtime.as_mut(),
         ) else {
             return;
@@ -229,7 +271,7 @@ impl ApplicationHandler for StandaloneApp<'_> {
 
                 let steps = runtime.clock.accumulate(dt);
                 for _ in 0..steps {
-                    runtime.step(self.plugin, runtime.clock.fixed_dt);
+                    runtime.step(ctx, self.plugin, runtime.clock.fixed_dt);
                 }
 
                 let frame = match surface.get_current_texture() {

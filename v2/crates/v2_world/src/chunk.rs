@@ -90,6 +90,39 @@ impl Chunk {
         old
     }
 
+    /// Run-length view of the chunk in storage order (X fastest, then Z, then Y).
+    pub fn runs(&self) -> Vec<(BlockId, u32)> {
+        let mut out: Vec<(BlockId, u32)> = Vec::new();
+        for &id in &self.blocks {
+            match out.last_mut() {
+                Some((last, n)) if *last == id => *n += 1,
+                _ => out.push((id, 1)),
+            }
+        }
+        out
+    }
+
+    /// Rebuilds a chunk from `runs()`; the runs must cover exactly `CHUNK_VOLUME` blocks.
+    pub fn from_runs(runs: &[(BlockId, u32)]) -> Result<Self, String> {
+        let mut chunk = Self::new();
+        let mut pos = 0usize;
+        for &(id, n) in runs {
+            let end = pos
+                .checked_add(n as usize)
+                .filter(|&e| e <= CHUNK_VOLUME)
+                .ok_or("block runs exceed chunk volume")?;
+            chunk.blocks[pos..end].fill(id);
+            if id != BlockId::AIR {
+                chunk.solid_count += n;
+            }
+            pos = end;
+        }
+        if pos != CHUNK_VOLUME {
+            return Err(format!("block runs cover {pos} of {CHUNK_VOLUME} blocks"));
+        }
+        Ok(chunk)
+    }
+
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.solid_count == 0

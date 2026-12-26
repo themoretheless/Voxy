@@ -10,7 +10,7 @@ pub use components::{
     AudioBus, AudioListener, AudioSource, PlaySoundEvent, register_audio_types, spawn_sfx,
 };
 pub use device::AudioEngine;
-pub use mixer::{AudioMixer, sync_audio_world};
+pub use mixer::{AudioMixer, is_builtin_clip, sync_audio_world};
 pub use synth::{synth_chime, synth_dig, synth_jump, synth_place};
 
 #[cfg(test)]

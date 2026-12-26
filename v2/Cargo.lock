@@ -2085,6 +2085,7 @@ version = "0.1.0"
 dependencies = [
  "pollster",
  "v2_assets",
+ "v2_audio",
  "v2_ecs",
  "v2_math",
  "v2_physics",
@@ -2131,6 +2132,7 @@ name = "v2_runtime"
 version = "0.1.0"
 dependencies = [
  "pollster",
+ "v2_assets",
  "v2_audio",
  "v2_ecs",
  "v2_math",
@@ -2146,8 +2148,14 @@ dependencies = [
 name = "v2_sandbox_editor"
 version = "0.1.0"
 dependencies = [
+ "v2_assets",
+ "v2_audio",
+ "v2_ecs",
  "v2_editor",
+ "v2_math",
+ "v2_runtime",
  "v2_sandbox_game",
+ "v2_world",
 ]
 
 [[package]]

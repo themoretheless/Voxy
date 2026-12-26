@@ -34,6 +34,14 @@ impl PakWriter {
         self.entries.insert(path.into(), data);
     }
 
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn write_to_vec(&self) -> Vec<u8> {
         let mut table_bytes = Vec::new();
         let mut payload = Vec::new();
@@ -136,6 +144,13 @@ impl PakReader {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         Self::from_bytes(bytes)
+    }
+
+    /// Checks every entry's CRC so a damaged archive is rejected up front.
+    pub fn verify(&self) -> Result<(), String> {
+        self.entries
+            .keys()
+            .try_for_each(|k| self.get(k).map(|_| ()))
     }
 
     pub fn list(&self) -> Vec<&str> {

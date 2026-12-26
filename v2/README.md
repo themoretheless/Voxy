@@ -9,7 +9,7 @@
 | --- | --- |
 | `v2_math` | Векторы, `DVec3`, `Mat3/4` (`z ∈ [0,1]` RH), `Quat`, camera-relative `Transform`, `Aabb`, `Ray`, sRGB→linear `Color`, безопасный `ByteBuf` |
 | `v2_reflect_derive` | Самописный `#[derive(Reflect)]` proc-macro без `syn`/`quote` |
-| `v2_ecs` | Sparse-set ECS с поколениями и `added_since`/`changed_since`, `TypeRegistry` + JSON Schema, свой JSON-кодек, `#[reflect(persist)]` снапшоты с ремапом `Entity`, `CommandBus` (Undo/Redo + валидация + `merge_key`) |
+| `v2_ecs` | Sparse-set ECS с поколениями и `added_since`/`changed_since`, `TypeRegistry` + JSON Schema, свой JSON-кодек, `#[reflect(persist)]` снапшоты с ремапом `Entity`, `CommandBus` (Undo/Redo объектов и блоков в одной истории, валидация, `merge_key`) |
 | `v2_assets` | Generational `Handle<T>`, `.pak` архивы (`V2PK\x01` + CRC-32), парсеры `.obj` и `.wav`, `AssetServer` с `mtime` hot-reload |
 | `v2_audio` | Reflected `AudioBus`/`AudioSource`/`AudioListener`, процедурные SFX, 3D стерео-миксер с ресемплером, опциональный `cpal`-вывод (headless fallback) |
 | `v2_world` | Чанки 16×16×16 с `epoch`, палитра блоков, greedy mesher с cross-chunk culling и 4-уровневым baked AO, 3D DDA raycast |
@@ -17,7 +17,7 @@
 | `v2_ui` | Персистентный 8×8 bitmap-атлас (грузится один раз), immediate-mode виджеты, клавиатурное редактирование текста и чисел, авто-инспектор поверх `Reflect` + `CommandBus` |
 | `v2_render` | Единый Forward+ PBR конвейер для 3D-мешей и вокселей (`ShadowPass` 2048² → `Sky + PBR + Split-band IBL` → `Tonemap` → `UI`), `#include`-препроцессор WGSL, чистый RGBA8 PNG-энкодер |
 | `v2_runtime` | Общий `EngineContext`, `EngineRuntime`, трейт `GamePlugin`, `run_standalone` и headless-рендер |
-| `v2_editor` | Обёртка над двумя изолированными `EngineRuntime` (`Edit` / `Play`), `Play/Pause/Step/Eject`, `Undo/Redo/Load/Pack/Save`, MCP JSON-RPC 2.0 сервер (17 инструментов) |
+| `v2_editor` | Обёртка над двумя изолированными `EngineRuntime` (`Edit` / `Play`), `Play/Pause/Step/Eject`, `Undo/Redo/Load/Pack/Save`, создание и удаление объектов, кисть блоков, MCP JSON-RPC 2.0 сервер (17 инструментов) |
 | `v2_arch_guard` | Автотесты на allow-list внешних крейтов, строгий DAG (игра и плеер не зависят от `v2_editor`) и лимиты LOC |
 | `examples/sandbox/*` | `v2_sandbox_game` (зависит только от runtime), `v2_sandbox_player` (0 байт редактора) и `v2_sandbox_editor` |
 
@@ -27,6 +27,42 @@
 2. **Строгий DAG:** игра и плеер зависят только от `v2_runtime`; `v2_editor` — обёртка поверх `EngineRuntime`.
 3. **Изоляция Play-in-Editor:** `Play` поднимает отдельный `EngineRuntime` из снапшота; `Stop` просто удаляет его, не трогая авторскую сцену.
 4. **Бюджеты под контролем:** `cargo test -p v2_arch_guard` проверяет зависимости и LOC каждого крейта.
+
+## Проект: от редактора до плеера
+
+Папка проекта задаётся ключом `--project` (по умолчанию текущая):
+
+| Файл | Содержимое |
+| --- | --- |
+| `scene.v2.json` | Сущности и воксели. Блоки записаны по именам, чанки сжаты повторами |
+| `assets/` | Модели `.obj` и звуки `.wav`. Компоненты ссылаются на них относительным путём, например `meshes/rock.obj` |
+| `game.v2.pak` | Готовая игра: сцена и вся папка `assets/` |
+
+- Редактор при запуске открывает сохранённую сцену, `Save (F5)` пишет её, `Pack` собирает `.pak`. Изменённые ассеты подхватываются на ходу.
+- `Pack` останавливается с ошибкой, если модель или звук из сцены не найдены или не читаются.
+- Плеер берёт мир из `--pak`, иначе из `game.v2.pak` рядом с исполняемым файлом, иначе из `GamePlugin::setup_world`. Повреждённый архив завершает запуск ошибкой.
+- Для мира из сцены `setup_world` не вызывается, поэтому состояние игры нужно хранить в компонентах.
+
+Весь путь проверяет сквозной тест [`pipeline.rs`](examples/sandbox/editor/tests/pipeline.rs): правка, сохранение, повторное открытие, упаковка, удаление проекта и сравнение мира и кадра с запуском в редакторе.
+
+## Правка сцены в редакторе
+
+| Действие | Мышь | Клавиши |
+| --- | --- | --- |
+| Создать объект | `Add` и тип: куб, сфера, цилиндр, пирамида, плоскость, пустой | |
+| Скопировать выбранный | `Copy` | `Cmd/Ctrl+D` |
+| Удалить выбранный | `Delete` | `Delete` или `Backspace` |
+| Ставить блоки | Выбрать блок в панели `Blocks`, вести с зажатой левой кнопкой | |
+| Стирать блоки | `Erase` в панели `Blocks` | `Shift` при активной кисти |
+| Вернуться к выбору | Повторный клик по блоку | `Esc` |
+| Отменить, повторить | `Undo`, `Redo` | `Z`, `Y` или `Shift+Z` |
+
+- Новый объект встаёт на поверхность в центре вида.
+- Один мазок кисти отменяется целиком. Он остаётся в том слое блоков, где начат, и не заменяет уже стоящие твёрдые блоки.
+- Удалённый объект возвращается под тем же `Entity`, поэтому ссылки на него и более ранняя история продолжают работать.
+- Правки во время `Play` не попадают ни в сцену, ни в её историю.
+
+Поведение проверяет [`editing.rs`](examples/sandbox/editor/tests/editing.rs) через положения указателя и клавиши.
 
 ## Команды (из папки `v2/`)
 
@@ -39,8 +75,11 @@ cargo test --offline --workspace
 # Самостоятельная игра (без v2_editor)
 cargo run --offline --release -p v2_sandbox_player
 
+# Игра, собранная в редакторе
+cargo run --offline --release -p v2_sandbox_player -- --pak my_game/game.v2.pak
+
 # Редактор (Play-in-Editor, Inspector, Load/Pack/Save)
-cargo run --offline --release -p v2_sandbox_editor
+cargo run --offline --release -p v2_sandbox_editor -- --project my_game
 
 # Headless MCP-сервер (stdio JSON-RPC 2.0)
 cargo run --offline --release -p v2_sandbox_editor -- --mcp

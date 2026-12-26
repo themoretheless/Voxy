@@ -9,12 +9,23 @@ pub struct VoxelHit {
     pub block_id: BlockId,
 }
 
-/// Amanatides-Woo 3D DDA traversal against solid blocks in `VoxelWorld`.
+/// Nearest solid block along a ray.
 pub fn raycast_voxels(
     world: &VoxelWorld,
     origin: DVec3,
     dir: Vec3,
     max_dist: f32,
+) -> Option<VoxelHit> {
+    raycast_blocks(world, origin, dir, max_dist, |id| world.blocks.is_solid(id))
+}
+
+/// Amanatides-Woo 3D DDA traversal up to the first block accepted by `hits`.
+pub fn raycast_blocks(
+    world: &VoxelWorld,
+    origin: DVec3,
+    dir: Vec3,
+    max_dist: f32,
+    hits: impl Fn(BlockId) -> bool,
 ) -> Option<VoxelHit> {
     let dir = dir.normalize_or_zero();
     if dir.length_sq() < 1e-8 || max_dist <= 0.0 {
@@ -64,7 +75,7 @@ pub fn raycast_voxels(
 
     for _ in 0..512 {
         let id = world.get_block(cell);
-        if world.blocks.is_solid(id) && t > 0.0 {
+        if hits(id) && t > 0.0 {
             return Some(VoxelHit {
                 block: cell,
                 normal,

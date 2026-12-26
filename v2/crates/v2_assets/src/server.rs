@@ -38,23 +38,32 @@ impl AssetSource for FilesystemSource {
 #[derive(Clone, Debug)]
 pub struct PakSource {
     reader: PakReader,
+    prefix: String,
 }
 
 impl PakSource {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
-        Ok(Self {
-            reader: PakReader::open(path)?,
-        })
+        Ok(Self::from_reader(PakReader::open(path)?))
     }
 
     pub fn from_reader(reader: PakReader) -> Self {
-        Self { reader }
+        Self::with_prefix(reader, "")
+    }
+
+    /// Resolves every key under `prefix` inside the archive (e.g. `assets/`).
+    pub fn with_prefix(reader: PakReader, prefix: impl Into<String>) -> Self {
+        Self {
+            reader,
+            prefix: prefix.into(),
+        }
     }
 }
 
 impl AssetSource for PakSource {
     fn read_bytes(&self, key: &str) -> Result<Vec<u8>, String> {
-        self.reader.get(key).map(<[u8]>::to_vec)
+        self.reader
+            .get(&format!("{}{key}", self.prefix))
+            .map(<[u8]>::to_vec)
     }
 }
 

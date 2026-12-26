@@ -121,6 +121,9 @@ pub fn parse_obj(source: &str) -> Result<MeshData, String> {
             _ => {}
         }
     }
+    if out.indices.is_empty() {
+        return Err("OBJ contains no faces".into());
+    }
     Ok(out)
 }
 

@@ -24,7 +24,9 @@ impl std::fmt::Debug for GpuMesh {
     }
 }
 
-/// Shared pool of built-in procedural 3D PBR meshes.
+const BUILTIN_MESHES: [&str; 5] = ["cube", "sphere", "cylinder", "pyramid", "plane"];
+
+/// Shared pool of built-in procedural meshes plus uploaded mesh assets.
 #[derive(Debug)]
 pub struct MeshPool {
     meshes: HashMap<String, GpuMesh>,
@@ -82,6 +84,16 @@ impl MeshPool {
         );
     }
 
+    /// Procedural shapes that exist without any asset file.
+    pub fn is_builtin(name: &str) -> bool {
+        BUILTIN_MESHES.contains(&name)
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.meshes.contains_key(name)
+    }
+
+    /// Unknown names fall back to the cube so a missing asset stays visible.
     pub fn get(&self, name: &str) -> Option<&GpuMesh> {
         self.meshes.get(name).or_else(|| self.meshes.get("cube"))
     }

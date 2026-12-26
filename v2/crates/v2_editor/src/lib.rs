@@ -3,11 +3,17 @@
 
 mod app;
 mod camera;
+mod edit;
+mod input;
 mod mcp;
+mod pack;
+mod panels;
 
 pub use app::{EditorMode, EditorState, run_editor, run_editor_screenshot};
 pub use camera::EditorCamera;
+pub use edit::Tool;
 pub use mcp::{McpServer, run_mcp_stdio};
+pub use winit::keyboard::KeyCode;
 
 #[cfg(test)]
 mod tests {

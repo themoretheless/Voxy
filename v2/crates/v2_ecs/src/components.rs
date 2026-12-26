@@ -185,7 +185,7 @@ impl DirectionalLight {
     doc = "PBR 3D mesh rendered in the unified Forward+ pass"
 )]
 pub struct MeshRenderer {
-    #[reflect(doc = "Procedural mesh id: cube, sphere, cylinder, plane, pyramid")]
+    #[reflect(doc = "Built-in shape (cube, sphere, cylinder, plane, pyramid) or .obj asset path")]
     pub mesh: String,
     #[reflect(color)]
     pub base_color: Color,

@@ -8,5 +8,13 @@ license.workspace = true
 v2_editor = { path = "../../../crates/v2_editor" }
 v2_sandbox_game = { path = "../game" }
 
+[dev-dependencies]
+v2_assets = { path = "../../../crates/v2_assets" }
+v2_audio = { path = "../../../crates/v2_audio" }
+v2_ecs = { path = "../../../crates/v2_ecs" }
+v2_math = { path = "../../../crates/v2_math" }
+v2_runtime = { path = "../../../crates/v2_runtime" }
+v2_world = { path = "../../../crates/v2_world" }
+
 [lints]
 workspace = true

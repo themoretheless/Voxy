@@ -7,6 +7,19 @@ use v2_math::{DVec3, Quat, Vec3};
 
 const MAX_VOICES: usize = 64;
 
+type ClipSynth = fn() -> AudioClip;
+const BUILTIN_CLIPS: &[(&str, ClipSynth)] = &[
+    ("dig", synth::synth_dig),
+    ("place", synth::synth_place),
+    ("jump", synth::synth_jump),
+    ("chime", synth::synth_chime),
+];
+
+/// Procedural clips that exist without any asset file.
+pub fn is_builtin_clip(name: &str) -> bool {
+    BUILTIN_CLIPS.iter().any(|(n, _)| *n == name)
+}
+
 #[derive(Clone, Debug)]
 struct Voice {
     clip: Arc<AudioClip>,
@@ -48,14 +61,17 @@ impl AudioMixer {
     }
 
     pub fn preload_builtin_sfx(&mut self) {
-        self.register_clip("dig", synth::synth_dig());
-        self.register_clip("place", synth::synth_place());
-        self.register_clip("jump", synth::synth_jump());
-        self.register_clip("chime", synth::synth_chime());
+        for (name, synth) in BUILTIN_CLIPS {
+            self.register_clip(*name, synth());
+        }
     }
 
     pub fn register_clip(&mut self, name: impl Into<String>, clip: AudioClip) {
         self.clips.insert(name.into(), Arc::new(clip));
+    }
+
+    pub fn has_clip(&self, name: &str) -> bool {
+        self.clips.contains_key(name)
     }
 
     pub fn set_bus_gain(&mut self, bus: AudioBus, gain: f32) {

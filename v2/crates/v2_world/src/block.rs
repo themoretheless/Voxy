@@ -153,6 +153,23 @@ impl BlockRegistry {
         self.defs.get(id.0 as usize).unwrap_or(&self.defs[0])
     }
 
+    pub fn ids(&self) -> impl Iterator<Item = BlockId> + use<> {
+        (0..self.defs.len() as u16).map(BlockId)
+    }
+
+    #[inline]
+    pub fn contains(&self, id: BlockId) -> bool {
+        (id.0 as usize) < self.defs.len()
+    }
+
+    /// Resolves a block by its stable name (scene files store names, not numeric ids).
+    pub fn find(&self, name: &str) -> Option<BlockId> {
+        self.defs
+            .iter()
+            .position(|d| d.name == name)
+            .map(|i| BlockId(i as u16))
+    }
+
     #[inline]
     pub fn is_solid(&self, id: BlockId) -> bool {
         self.get(id).solid

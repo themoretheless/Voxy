@@ -23,6 +23,13 @@ impl VoxelWorld {
         }
     }
 
+    pub fn from_chunks(chunks: BTreeMap<ChunkPos, Chunk>) -> Self {
+        Self {
+            chunks,
+            ..Self::new()
+        }
+    }
+
     #[inline]
     pub fn get_block(&self, p: IVec3) -> BlockId {
         let (cpos, lx, ly, lz) = ChunkPos::from_block(p);

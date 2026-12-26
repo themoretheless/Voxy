@@ -54,6 +54,18 @@ impl EntityAllocator {
         true
     }
 
+    /// Brings a despawned handle back, so references to it become valid again.
+    pub(crate) fn revive(&mut self, entity: Entity) -> bool {
+        let i = entity.index as usize;
+        if i >= self.alive.len() || self.alive[i] {
+            return false;
+        }
+        self.free.retain(|&f| f != entity.index);
+        self.alive[i] = true;
+        self.generations[i] = entity.generation;
+        true
+    }
+
     #[inline]
     pub(crate) fn is_alive(&self, entity: Entity) -> bool {
         let i = entity.index as usize;

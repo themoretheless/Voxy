@@ -9,7 +9,7 @@ mod world;
 pub use block::{BlockDef, BlockId, BlockRegistry};
 pub use chunk::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos};
 pub use mesher::{ChunkMesh, VoxelVertex, mesh_chunk};
-pub use raycast::{VoxelHit, raycast_voxels};
+pub use raycast::{VoxelHit, raycast_blocks, raycast_voxels};
 pub use world::VoxelWorld;
 
 #[cfg(test)]
