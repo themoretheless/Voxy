@@ -172,7 +172,9 @@ impl FootPivotTransfer {
         let position = (inverse_actor * (self.contact.position - actor_world.translation)
             - rotation * pivot_in_ankle)
             .as_vec3();
-        let rotation = glam::Quat::from_array(rotation.to_array().map(|v| v as f32)).normalize();
+        let rotation = crate::axis_rotation::normalized(glam::Quat::from_array(
+            rotation.to_array().map(|v| v as f32),
+        ));
         if !position.is_finite() || !rotation.is_finite() {
             return Err(AnimationError::NumericalOverflow);
         }

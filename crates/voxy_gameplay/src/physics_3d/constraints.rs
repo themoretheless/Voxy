@@ -506,7 +506,7 @@ impl Joint {
                 .into())
             }
             PhysicsJointKind::Fixed { relative_rotation } => {
-                let raw = Quat::from_array(relative_rotation).normalize();
+                let raw = crate::axis_rotation::normalized(Quat::from_array(relative_rotation));
                 let relative = quat_normalize([
                     f64::from(raw.x),
                     f64::from(raw.y),

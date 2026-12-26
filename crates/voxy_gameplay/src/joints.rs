@@ -225,7 +225,9 @@ fn hinge_twist(relative: Quat, axis: Vec3) -> f32 {
 pub(crate) fn world_rotation(scene: &SceneGraph, mut node: NodeId) -> Result<Quat, String> {
     let mut rotation = Quat::IDENTITY;
     loop {
-        rotation = (scene.local(node).map_err(|e| e.to_string())?.rotation * rotation).normalize();
+        rotation = crate::axis_rotation::normalized(
+            scene.local(node).map_err(|e| e.to_string())?.rotation * rotation,
+        );
         let Some(parent) = scene.parent(node).map_err(|e| e.to_string())? else {
             return Ok(rotation);
         };
@@ -343,7 +345,7 @@ fn constrained_rotation(
     let target_rotation = world_rotation(scene, target)?;
     let rotation = match kind {
         PhysicsJointKind::Fixed { relative_rotation } => {
-            target_rotation * Quat::from_array(relative_rotation).normalize()
+            target_rotation * crate::axis_rotation::normalized(Quat::from_array(relative_rotation))
         }
         PhysicsJointKind::Hinge {
             axis,
@@ -392,7 +394,8 @@ fn commit_goals(scene: &mut SceneGraph, goals: &BTreeMap<NodeId, JointGoal>) -> 
         while let Some(node) = path.pop() {
             let mut local = scene.local(node).map_err(|e| e.to_string())?;
             if let Some(goal) = goals.get(&node) {
-                local.rotation = (parent_rotation.inverse() * goal.rotation).normalize();
+                local.rotation =
+                    crate::axis_rotation::normalized(parent_rotation.inverse() * goal.rotation);
                 local.translation = parent_world.inverse().transform_point3(goal.anchor)
                     - local.rotation * (local.scale * goal.local_anchor);
                 edits.push((node, local));
@@ -402,7 +405,7 @@ fn commit_goals(scene: &mut SceneGraph, goals: &BTreeMap<NodeId, JointGoal>) -> 
                 return Err("physics joint node has a degenerate world transform".into());
             }
             parent_world = world;
-            parent_rotation = (parent_rotation * local.rotation).normalize();
+            parent_rotation = crate::axis_rotation::normalized(parent_rotation * local.rotation);
             resolved.insert(node, (parent_world, parent_rotation));
         }
     }
