@@ -21,31 +21,26 @@ fn optical_depth_segment(start: vec3<f32>, end: vec3<f32>) -> f32 {
     if hi>lo && distance>0.0 {
         let entry=(start+lo*delta-origin)/spacing;
         var cell=vec3<i32>(floor(entry));
-        for (var axis=0u; axis<3u; axis+=1u) {
-            if delta[axis]<0.0 && entry[axis]==floor(entry[axis]) { cell[axis]-=1; }
-        }
+        // Whole-vector updates: FXC cannot write a component chosen at run time
+        // without unrolling every enclosing loop, including the grid traversal.
+        cell-=select(vec3<i32>(0),vec3<i32>(1),(delta<vec3<f32>(0.0))&(entry==floor(entry)));
         cell=clamp(cell,vec3<i32>(0),vec3<i32>(shape)-vec3<i32>(1));
         var t=lo;
         // Each transition crosses at least one plane; finite bound includes rounding ties.
         let limit=shape.x+shape.y+shape.z+3u;
+        let moving=delta!=vec3<f32>(0.0);
+        let forward=delta>vec3<f32>(0.0);
+        let divisor=select(vec3<f32>(1.0),delta,moving);
+        let ahead=select(vec3<f32>(0.0),vec3<f32>(1.0),forward);
+        let direction=select(vec3<i32>(-1),vec3<i32>(1),forward);
         for (var visit=0u; visit<limit; visit+=1u) {
-            var crossing=vec3<f32>(hi);
-            for (var axis=0u; axis<3u; axis+=1u) {
-                if delta[axis]!=0.0 {
-                    var boundary=f32(cell[axis]);
-                    if delta[axis]>0.0 { boundary+=1.0; }
-                    crossing[axis]=(origin[axis]+boundary*spacing[axis]-start[axis])/delta[axis];
-                }
-            }
+            let boundary=vec3<f32>(cell)+ahead;
+            let crossing=select(vec3<f32>(hi),(origin+boundary*spacing-start)/divisor,moving);
             let next=min(hi,min(crossing.x,min(crossing.y,crossing.z)));
             let index=u32(cell.x)+shape.x*(u32(cell.y)+shape.y*u32(cell.z));
             tau+=value(12u+index)*distance*max(0.0,next-t);
             if next>=hi { break; }
-            for (var axis=0u; axis<3u; axis+=1u) {
-                if crossing[axis]<=next && delta[axis]!=0.0 {
-                    if delta[axis]>0.0 { cell[axis]+=1; } else { cell[axis]-=1; }
-                }
-            }
+            cell+=select(vec3<i32>(0),direction,(crossing<=vec3<f32>(next))&moving);
             if any(cell<vec3<i32>(0)) || any(cell>=vec3<i32>(shape)) { break; }
             t=max(t,next);
         }
