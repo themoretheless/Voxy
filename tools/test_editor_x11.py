@@ -623,10 +623,10 @@ def import_and_export(x11, binary, root):
         def tool(x, y):
             app.click(geo.x + x, geo.y + y)
 
-        tool(1200, 423)
+        tool(1144, 423)
         app.status(lambda s: not s["gridVisible"], "no-grid")
         require(app.capture("no-grid") != grid, "grid toggle did not change the frame")
-        tool(1200, 423)
+        tool(1144, 423)
         app.status(lambda s: s["gridVisible"], "grid")
         tool(1144, 394)
         app.status(lambda s: s["gizmoMode"] == "Rotate", "rotation")
