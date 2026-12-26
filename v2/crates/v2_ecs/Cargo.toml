@@ -1,0 +1,12 @@
+[package]
+name = "v2_ecs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+v2_math = { path = "../v2_math" }
+v2_reflect_derive = { path = "../v2_reflect_derive" }
+
+[lints]
+workspace = true

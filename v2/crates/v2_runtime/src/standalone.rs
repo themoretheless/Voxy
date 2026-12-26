@@ -1,0 +1,323 @@
+use crate::{EngineContext, EngineRuntime, GamePlugin, InputKey, MouseBtn};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+use v2_math::Vec2;
+use v2_render::{FrameStats, GpuContext, read_texture_rgba, write_png_rgba};
+use v2_ui::UiDrawList;
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowAttributes, WindowId};
+
+/// Headless GPU render path used for automated visual inspection and smoke tests.
+pub fn run_headless_screenshot(
+    plugin: &mut dyn GamePlugin,
+    width: u32,
+    height: u32,
+    steps: u32,
+    out_path: impl AsRef<Path>,
+) -> Result<FrameStats, String> {
+    let mut ctx = EngineContext::new_headless()?;
+    plugin.register_types(&mut ctx.types);
+    let mut runtime = EngineRuntime::new(&ctx)?;
+    plugin.setup_world(&mut runtime.world, &mut runtime.voxels);
+    runtime.input.viewport_size = Vec2::new(width as f32, height as f32);
+    for _ in 0..steps {
+        runtime.step(plugin, runtime.clock.fixed_dt);
+    }
+
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let target = ctx.gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("headless_target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut stats = runtime.render_to_target(&ctx, &view, width, height, format, None, None);
+
+    let mut hud = UiDrawList::new(width, height);
+    plugin.draw_hud(
+        &runtime.world,
+        &runtime.voxels,
+        stats,
+        width,
+        height,
+        &mut hud,
+    );
+    stats.ui_batches = hud.batches.len() as u32;
+    runtime
+        .renderer
+        .render_ui(&ctx.gpu, &view, width, height, format, &hud, None, None);
+
+    let rgba = read_texture_rgba(&ctx.gpu, &target, width, height)?;
+    write_png_rgba(out_path, width, height, &rgba)?;
+    Ok(stats)
+}
+
+/// Runs a shipped standalone game directly on the swapchain — ZERO editor code linked!
+pub fn run_standalone<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> {
+    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
+    let mut app = StandaloneApp {
+        plugin: &mut plugin,
+        window: None,
+        surface: None,
+        config: None,
+        ctx: None,
+        runtime: None,
+        last_frame: Instant::now(),
+        error: None,
+    };
+    event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
+    match app.error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+struct StandaloneApp<'a> {
+    plugin: &'a mut dyn GamePlugin,
+    window: Option<Arc<Window>>,
+    surface: Option<wgpu::Surface<'static>>,
+    config: Option<wgpu::SurfaceConfiguration>,
+    ctx: Option<EngineContext>,
+    runtime: Option<EngineRuntime>,
+    last_frame: Instant,
+    error: Option<String>,
+}
+
+impl ApplicationHandler for StandaloneApp<'_> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = WindowAttributes::default()
+            .with_title(format!("Voxy V2 — {}", self.plugin.name()))
+            .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Arc::new(w),
+            Err(e) => {
+                self.error = Some(e.to_string());
+                event_loop.exit();
+                return;
+            }
+        };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let surface = match instance.create_surface(window.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                self.error = Some(e.to_string());
+                event_loop.exit();
+                return;
+            }
+        };
+        let gpu = match GpuContext::new_with_surface(&surface) {
+            Ok(g) => g,
+            Err(e) => {
+                self.error = Some(e);
+                event_loop.exit();
+                return;
+            }
+        };
+        let size = window.inner_size();
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(wgpu::TextureFormat::is_srgb)
+            .unwrap_or(caps.formats[0]);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            alpha_mode: caps.alpha_modes[0],
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&gpu.device, &config);
+
+        let mut ctx = EngineContext::with_gpu(gpu);
+        self.plugin.register_types(&mut ctx.types);
+        let mut runtime = match EngineRuntime::new(&ctx) {
+            Ok(r) => r,
+            Err(e) => {
+                self.error = Some(e);
+                event_loop.exit();
+                return;
+            }
+        };
+        self.plugin
+            .setup_world(&mut runtime.world, &mut runtime.voxels);
+        let _ = runtime.audio.try_start_output();
+        runtime.input.viewport_focused = true;
+        runtime.input.viewport_size = Vec2::new(config.width as f32, config.height as f32);
+
+        self.window = Some(window);
+        self.surface = Some(surface);
+        self.config = Some(config);
+        self.ctx = Some(ctx);
+        self.runtime = Some(runtime);
+        self.last_frame = Instant::now();
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let (Some(window), Some(surface), Some(config), Some(ctx), Some(runtime)) = (
+            self.window.as_ref(),
+            self.surface.as_ref(),
+            self.config.as_mut(),
+            self.ctx.as_ref(),
+            self.runtime.as_mut(),
+        ) else {
+            return;
+        };
+
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(new_size) => {
+                config.width = new_size.width.max(1);
+                config.height = new_size.height.max(1);
+                surface.configure(&ctx.gpu.device, config);
+                runtime.input.viewport_size = Vec2::new(config.width as f32, config.height as f32);
+            }
+            WindowEvent::KeyboardInput { event: kev, .. } => {
+                if let PhysicalKey::Code(code) = kev.physical_key {
+                    let pressed = kev.state == ElementState::Pressed;
+                    if code == KeyCode::Escape && pressed {
+                        event_loop.exit();
+                        return;
+                    }
+                    if let Some(k) = map_keycode(code) {
+                        runtime.input.on_key(k, pressed);
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = Vec2::new(position.x as f32, position.y as f32);
+                runtime.input.mouse_delta += p - runtime.input.mouse_pos;
+                runtime.input.mouse_pos = p;
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = state == ElementState::Pressed;
+                if let Some(b) = map_mouse_btn(button) {
+                    runtime.input.on_button(b, pressed);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                runtime.input.scroll_delta += match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => (p.y / 32.0) as f32,
+                };
+            }
+            WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                let dt = now.duration_since(self.last_frame).as_secs_f32();
+                self.last_frame = now;
+
+                let steps = runtime.clock.accumulate(dt);
+                for _ in 0..steps {
+                    runtime.step(self.plugin, runtime.clock.fixed_dt);
+                }
+
+                let frame = match surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(f)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+                    wgpu::CurrentSurfaceTexture::Outdated => {
+                        surface.configure(&ctx.gpu.device, config);
+                        return;
+                    }
+                    _ => return,
+                };
+                let view = frame
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let stats = runtime.render_to_target(
+                    ctx,
+                    &view,
+                    config.width,
+                    config.height,
+                    config.format,
+                    None,
+                    None,
+                );
+                let mut hud = UiDrawList::new(config.width, config.height);
+                self.plugin.draw_hud(
+                    &runtime.world,
+                    &runtime.voxels,
+                    stats,
+                    config.width,
+                    config.height,
+                    &mut hud,
+                );
+                runtime.renderer.render_ui(
+                    &ctx.gpu,
+                    &view,
+                    config.width,
+                    config.height,
+                    config.format,
+                    &hud,
+                    None,
+                    None,
+                );
+                ctx.gpu.queue.present(frame);
+                runtime.input.end_frame();
+            }
+            _ => {}
+        }
+        window.request_redraw();
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+}
+
+pub fn map_keycode(code: KeyCode) -> Option<InputKey> {
+    match code {
+        KeyCode::KeyW => Some(InputKey::W),
+        KeyCode::KeyA => Some(InputKey::A),
+        KeyCode::KeyS => Some(InputKey::S),
+        KeyCode::KeyD => Some(InputKey::D),
+        KeyCode::Space => Some(InputKey::Space),
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(InputKey::Shift),
+        KeyCode::ArrowUp => Some(InputKey::Up),
+        KeyCode::ArrowDown => Some(InputKey::Down),
+        KeyCode::ArrowLeft => Some(InputKey::Left),
+        KeyCode::ArrowRight => Some(InputKey::Right),
+        KeyCode::Digit1 => Some(InputKey::Digit1),
+        KeyCode::Digit2 => Some(InputKey::Digit2),
+        KeyCode::Digit3 => Some(InputKey::Digit3),
+        KeyCode::Digit4 => Some(InputKey::Digit4),
+        KeyCode::Escape => Some(InputKey::Escape),
+        KeyCode::F5 => Some(InputKey::F5),
+        KeyCode::F6 => Some(InputKey::F6),
+        KeyCode::KeyZ => Some(InputKey::Z),
+        KeyCode::KeyY => Some(InputKey::Y),
+        KeyCode::Period => Some(InputKey::Period),
+        _ => None,
+    }
+}
+
+pub fn map_mouse_btn(btn: MouseButton) -> Option<MouseBtn> {
+    match btn {
+        MouseButton::Left => Some(MouseBtn::Left),
+        MouseButton::Right => Some(MouseBtn::Right),
+        MouseButton::Middle => Some(MouseBtn::Middle),
+        _ => None,
+    }
+}

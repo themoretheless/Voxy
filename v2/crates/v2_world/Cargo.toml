@@ -1,0 +1,11 @@
+[package]
+name = "v2_world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+v2_math = { path = "../v2_math" }
+
+[lints]
+workspace = true

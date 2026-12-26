@@ -1,0 +1,18 @@
+[package]
+name = "v2_sandbox_game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+v2_math = { path = "../../../crates/v2_math" }
+v2_reflect_derive = { path = "../../../crates/v2_reflect_derive" }
+v2_ecs = { path = "../../../crates/v2_ecs" }
+v2_audio = { path = "../../../crates/v2_audio" }
+v2_world = { path = "../../../crates/v2_world" }
+v2_physics = { path = "../../../crates/v2_physics" }
+v2_ui = { path = "../../../crates/v2_ui" }
+v2_runtime = { path = "../../../crates/v2_runtime" }
+
+[lints]
+workspace = true

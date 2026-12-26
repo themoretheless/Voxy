@@ -1,0 +1,15 @@
+[package]
+name = "v2_audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cpal.workspace = true
+v2_math = { path = "../v2_math" }
+v2_reflect_derive = { path = "../v2_reflect_derive" }
+v2_ecs = { path = "../v2_ecs" }
+v2_assets = { path = "../v2_assets" }
+
+[lints]
+workspace = true

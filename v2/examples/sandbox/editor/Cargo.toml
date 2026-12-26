@@ -1,0 +1,12 @@
+[package]
+name = "v2_sandbox_editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+v2_editor = { path = "../../../crates/v2_editor" }
+v2_sandbox_game = { path = "../game" }
+
+[lints]
+workspace = true
