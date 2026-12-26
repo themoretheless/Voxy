@@ -31,12 +31,12 @@ impl PinnaNotch {
     fn coefficients(rate: u32) -> (f64, f64, f64, f64, f64) {
         let center = PINNA_NOTCH_CENTER_HZ.min(rate as f32 * NYQUIST_RATIO);
         let omega = 2.0 * std::f64::consts::PI * f64::from(center) / f64::from(rate.max(1));
-        let alpha = omega.sin() / (2.0 * f64::from(PINNA_NOTCH_Q));
+        let alpha = libm::sin(omega) / (2.0 * f64::from(PINNA_NOTCH_Q));
         let a0 = 1.0 + alpha;
         let b0 = 1.0 / a0;
-        let b1 = -2.0 * omega.cos() / a0;
+        let b1 = -2.0 * libm::cos(omega) / a0;
         let b2 = b0;
-        let a1 = -2.0 * omega.cos() / a0;
+        let a1 = -2.0 * libm::cos(omega) / a0;
         let a2 = (1.0 - alpha) / a0;
         (b0, b1, b2, a1, a2)
     }

@@ -34,7 +34,7 @@ impl HeadShadowFilter {
     pub(super) fn alpha(rate: u32, strength: f32) -> f64 {
         let cutoff = head_shadow_cutoff_hz(strength).min(rate as f32 * HEAD_SHADOW_NYQUIST_RATIO);
         let omega = 2.0 * std::f64::consts::PI * f64::from(cutoff) / f64::from(rate);
-        1.0 - (-omega).exp()
+        1.0 - libm::exp(-omega)
     }
     pub(super) fn new(rate: u32, strength: f32, side: u8, memory: f64) -> Self {
         Self {
@@ -91,7 +91,7 @@ impl PinnaFilter {
     pub(super) fn alpha(rate: u32, cutoff_hz: f32) -> f64 {
         let cutoff = cutoff_hz.min(rate as f32 * HEAD_SHADOW_NYQUIST_RATIO);
         let omega = 2.0 * std::f64::consts::PI * f64::from(cutoff) / f64::from(rate);
-        1.0 - (-omega).exp()
+        1.0 - libm::exp(-omega)
     }
     pub(super) fn new(rate: u32, cutoff_hz: f32, memory: [f64; 2]) -> Self {
         Self {

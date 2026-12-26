@@ -169,7 +169,7 @@ pub fn source_azimuth_radians(
         / right_length;
     let distance_squared = delta.iter().map(|value| value * value).sum::<f64>();
     let forward_squared = (distance_squared - lateral * lateral).max(0.0);
-    let azimuth = lateral.atan2(forward_squared.sqrt());
+    let azimuth = libm::atan2(lateral, forward_squared.sqrt());
     if azimuth.is_finite() {
         let azimuth = azimuth as f32;
         if azimuth == 0.0 { 0.0 } else { azimuth }

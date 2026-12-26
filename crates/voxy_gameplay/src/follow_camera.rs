@@ -113,8 +113,10 @@ impl FollowSmoother {
         } else if x == 0. {
             (1., 0., 0.)
         } else {
-            let decay = (-x).exp();
-            let response = -(-x).exp_m1();
+            // The smoothed position is saved. The system math library rounds expm1
+            // differently on Windows, and one bit breaks a transfer between hosts.
+            let decay = libm::exp(-x);
+            let response = -libm::expm1(-x);
             if x < 0.001 {
                 // Stable series for 1-(1-exp(-x))/x near zero.
                 let ramp = x
@@ -143,6 +145,26 @@ impl FollowSmoother {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_position_is_bit_identical_on_every_platform() {
+        // Bits from correctly rounded exp and expm1 for the authored 0.12 s half-life.
+        let mut filter = FollowSmoother::new(DVec3::ZERO).unwrap();
+        for tick in 1..=20 {
+            let target = DVec3::splat(f64::from(tick) / 60.);
+            let position = filter.advance(target, 0.12, 1. / 60.).unwrap();
+            let expected = match tick {
+                1 => 0x3f49_76ee_486b_e2ef,
+                5 => 0x3f91_9a88_5620_d883,
+                20 => 0x3fc7_bcf5_dbd6_7af3,
+                _ => continue,
+            };
+            assert_eq!(
+                position.to_array().map(f64::to_bits),
+                [expected; 3],
+                "{tick}"
+            );
+        }
+    }
     #[test]
     fn linear_target_response_matches_across_frame_partitions_and_analytic_solution() {
         let half_life = 0.2;
